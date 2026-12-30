@@ -1,47 +1,63 @@
 package io.github.pirut.chunks3.client;
 
-import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongList;
+import java.util.Arrays;
 
 /**
- * Which request an answer belongs to: the oldest it can. A request let go of (too old, or for a place left behind) may
- * still be answered, after the same column was asked for again, and that answer was made for the first request: what it
- * holds may be older than what the server has forgotten since (see {@link FarUnsure}). Taken for an older request than
- * it was made for, a column is asked for once more than it need be. Render thread only.
+ * Every request sent for a column and not accounted for, whether it is still waited for or not: one repeated for its
+ * place in the server's queue, or let go of as too old or left behind, may be answered all the same. Which of them an
+ * answer is for cannot be told, so it is taken for the oldest, until as many answers have come as requests went out or
+ * the oldest is a minute old. Taken for too old a one, a column is asked for once more than it need be (see
+ * {@link FarUnsure}); taken for too new a one, what was built meanwhile would never show. Render thread only.
  */
 final class FarAsks {
-    /** No request, as {@code FarRenderer}'s table of open ones has it: longer ago than any. */
+    /** No request: longer ago than any. */
     static final int NONE = Integer.MIN_VALUE / 2;
-    /** No answer is on its way for longer than this, a minute: a connection silent for half of that is closed. */
+    /**
+     * A request a minute old is not waited for: the server never answers it, or has it waiting still. No answer is on
+     * its way for that long, as a connection silent for half of it is closed.
+     */
     static final int LONGEST = 1200;
-    /** By key, the ticks of the oldest and the newest request let go of and not answered. */
-    private final Long2LongOpenHashMap late = new Long2LongOpenHashMap();
+    /** By key, the ticks of its requests, oldest first. */
+    private final Long2ObjectOpenHashMap<int[]> out = new Long2ObjectOpenHashMap<>();
     private int pruned = 1 << 14;
 
-    /** A request made at tick {@code asked} is not waited for any more. */
-    void letGo(long key, int asked, int now) {
-        int oldest = asked;
-        if (late.containsKey(key)) {
-            int before = (int) (late.get(key) >> 32);
-            if (now - before <= LONGEST) oldest = Math.min(oldest, before);
+    void asked(LongList keys, int now) {
+        for (int i = 0; i < keys.size(); i++) {
+            long key = keys.getLong(i);
+            int[] before = live(out.get(key), now), ticks = Arrays.copyOf(before, before.length + 1);
+            ticks[before.length] = now;
+            out.put(key, ticks);
         }
-        late.put(key, pack(oldest, asked));
-        if (late.size() < pruned) return;
-        late.long2LongEntrySet().removeIf(entry -> now - (int) entry.getLongValue() > LONGEST);
-        pruned = Math.max(1 << 14, 2 * late.size());
+        if (out.size() < pruned) return;
+        out.long2ObjectEntrySet().removeIf(entry -> live(entry.getValue(), now).length == 0);
+        pruned = Math.max(1 << 14, 2 * out.size());
     }
 
-    /** An answer came: the tick of the request it is taken for, {@code asked} being that of the open one, or {@link #NONE}. */
-    int answered(long key, int asked, int now) {
-        if (late.isEmpty() || !late.containsKey(key)) return asked;
-        long ticks = late.remove(key);
-        int oldest = (int) (ticks >> 32), newest = (int) ticks;
-        if (now - newest > LONGEST) return asked;
-        if (now - oldest > LONGEST) oldest = newest;
-        // The requests after it may be answered yet.
-        if (asked != NONE) late.put(key, pack(oldest == newest ? asked : newest, asked));
-        else if (oldest != newest) late.put(key, pack(newest, newest));
-        return oldest;
+    /** An answer came: the tick of the request it is taken for, or {@link #NONE} if there is none it can be for. */
+    int answered(long key, int now) {
+        int[] ticks = live(out.remove(key), now);
+        if (ticks.length == 0) return NONE;
+        // It may have been for any of them. The newest is struck off, so those left are each no newer than what is out.
+        if (ticks.length > 1) out.put(key, Arrays.copyOf(ticks, ticks.length - 1));
+        return ticks[0];
     }
 
-    private static long pack(int oldest, int newest) { return (long) oldest << 32 | newest & 0xFFFFFFFFL; }
+    /** Whether a request made less than {@code within} ticks ago is not accounted for. */
+    boolean recent(long key, int within, int now) {
+        int[] ticks = out.get(key);
+        return ticks != null && now - ticks[ticks.length - 1] < within;
+    }
+
+    int size() { return out.size(); }
+
+    private static final int[] NOTHING = {};
+
+    private static int[] live(int[] ticks, int now) {
+        if (ticks == null) return NOTHING;
+        int old = 0;
+        while (old < ticks.length && now - ticks[old] > LONGEST) old++;
+        return old == 0 ? ticks : Arrays.copyOfRange(ticks, old, ticks.length);
+    }
 }

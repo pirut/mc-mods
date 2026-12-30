@@ -167,12 +167,13 @@ class FarKeepTest {
         fly(-step, 3);
         trip.installing = true;
         trip.settle(3000);
-        trip.ticks(20);
-        trip.settle(3000);
+        for (int i = 0; i < 300 && !gold(key); i++) trip.tick(1, 1_000_000);
         assertTrue(gold(key));
         assertTrue(trip.sent().contains(key));
+        trip.ticks(1500);
+        trip.settle(3000);
         trip.asked.clear();
-        trip.ticks(100);
+        trip.ticks(300);
         assertEquals(0, trip.asked.size(), "and it is not asked for for ever");
     }
 
@@ -233,6 +234,32 @@ class FarKeepTest {
 
     private long keptBytes(it.unimi.dsi.fastutil.longs.LongSet of) {
         return trip.columns.values().stream().filter(column -> of.contains(column.key)).mapToLong(column -> column.ownBytes + column.copies + column.bytes).sum();
+    }
+
+    /** The same, for columns whose answers were here already when the snapshot was made, and put in only after it. */
+    @Test void whatWaitedToBePutInAtASnapshotIsAskedForAgain() throws Exception {
+        trip.go(0, 0);
+        trip.settle(3000);
+        trip.ticks(1300);
+        var view = FarTrip.view(0, 0);
+        trip.go(3000, 0);
+        trip.settle(3000);
+        trip.ticks(1400);
+        var left = new LongOpenHashSet();
+        for (long key : view) if (trip.columns.get(key).kept) left.add(key);
+        assertTrue(left.size() > 100);
+        // As if asked for again just before.
+        var asks = (FarAsks) trip.get("asks");
+        asks.asked(new it.unimi.dsi.fastutil.longs.LongArrayList(left), trip.ticks);
+        trip.renderer.snapshot(packet -> {});
+        var changed = (FarPlanColumns<?>) trip.get("changedColumns");
+        for (long key : left) changed.answered(key, asks.answered(key, trip.ticks));
+        trip.asked.clear();
+        trip.go(0, 0);
+        trip.settle(3000);
+        trip.ticks(30);
+        trip.settle(3000);
+        for (long key : left) assertTrue(trip.asked.contains(key));
     }
 
     /** All of a view wanted again and none of it woken yet, as in the tick a player comes home with no room to spare. */
@@ -480,21 +507,162 @@ class FarKeepTest {
         assertEquals(0, unsure.size());
     }
 
-    @Test void anAnswerIsTakenForTheOldestRequestItCanBelongTo() {
-        var asks = new FarAsks();
-        assertEquals(7, asks.answered(1, 7, 10));
-        assertEquals(FarAsks.NONE, asks.answered(1, FarAsks.NONE, 10));
-        asks.letGo(1, 100, 300);
-        // Asked again at 301; the first to come may be for the first request, the next for the second.
-        assertEquals(100, asks.answered(1, 301, 310));
-        assertEquals(301, asks.answered(1, 311, 320));
-        assertEquals(311, asks.answered(1, FarAsks.NONE, 330));
-        assertEquals(FarAsks.NONE, asks.answered(1, FarAsks.NONE, 331));
-        // No answer is that long on its way.
-        asks.letGo(2, 100, 300);
-        assertEquals(5000, asks.answered(2, 5000, 5001));
-        asks.letGo(3, -5, 0);
-        assertEquals(-5, asks.answered(3, 2, 3));
+    /** Asked for from afar, by an old list or a zoomed view: the server forgets it at once, near as the player may be when it comes. */
+    @Test void whatWasAskedForFromAfarIsNotSureOnComingHome() {
+        var unsure = new FarUnsure();
+        long key = Far.key(1, 6, 0);
+        var held = new LongOpenHashSet(new long[] {key});
+        unsure.stood(held, new int[] {10, 0, 0, 20, 20_000, 0, 31, 0, 0});
+        unsure.answered(key, 21);
+        assertEquals(1, unsure.size());
+        assertTrue(unsure.ask(key, false, 0, 0));
+        unsure.answered(key, 32);
+        assertEquals(0, unsure.size());
+    }
+
+    /** Standing still far off, asked for at 191, forgotten by the server at 200, off home at 201. */
+    @Test void aPlaceStoodAtLastsUntilThePlayerLeavesIt() {
+        var unsure = new FarUnsure();
+        long key = Far.key(1, 6, 0);
+        var held = new LongOpenHashSet(new long[] {key});
+        for (int tick = 10; tick <= 200; tick += 10) unsure.stood(held, new int[] {tick, 20_000, 0});
+        unsure.stood(held, new int[] {201, 0, 0});
+        unsure.answered(key, 191);
+        assertEquals(1, unsure.size());
+    }
+
+    /** Whatever order they come in, and whichever never do, none is taken for a newer request than its own. */
+    @Test void anAnswerIsNeverTakenForANewerRequestThanItsOwn() {
+        int[] sent = {100, 301, 502, 703};
+        int[][] orders = new int[24][];
+        int n = 0;
+        for (int a = 0; a < 4; a++) for (int b = 0; b < 4; b++) for (int c = 0; c < 4; c++)
+            if (a != b && a != c && b != c) orders[n++] = new int[] {a, b, c, 6 - a - b - c};
+        assertEquals(24, n);
+        for (int[] order : orders) for (int lost = 0; lost < 16; lost++) {
+            var asks = new FarAsks();
+            for (int tick : sent) asks.asked(it.unimi.dsi.fastutil.longs.LongLists.singleton(1), tick);
+            int came = 0;
+            for (int i : order) {
+                if ((lost & 1 << i) != 0) continue;
+                int taken = asks.answered(1, 710);
+                assertTrue(taken <= sent[i] && taken != FarAsks.NONE, taken + " for " + sent[i]);
+                came++;
+            }
+            assertEquals(came < 4, asks.recent(1, FarAsks.LONGEST, 710));
+            if (came == 4) assertEquals(0, asks.size());
+            // Those lost stop counting once a minute old: the next answer is taken for its own request.
+            int later = 703 + FarAsks.LONGEST + 1;
+            asks.asked(it.unimi.dsi.fastutil.longs.LongLists.singleton(1), later);
+            assertEquals(later, asks.answered(1, later + 5));
+            assertEquals(FarAsks.NONE, asks.answered(1, later + 5));
+        }
+    }
+
+    /**
+     * At the usual sharpness, home from afar, off again while it is still being asked for, and home again just after
+     * the server has forgotten what is far, which it does every 200 ticks: twelve such trips. A plan takes a few ticks,
+     * so the old list is asked from for a while after leaving, and what is sent then comes only once the player is back.
+     */
+    @ParameterizedTest @ValueSource(ints = {9_000, 20_000}) void noTripLeavesAColumnSureThatTheServerForgot(int far) throws Exception {
+        Far.detail(detail);
+        trip.go(0, 0);
+        trip.settle(3000);
+        trip.planTicks = 4;
+        var wrong = new it.unimi.dsi.fastutil.ints.IntArrayList();
+        int fromAfar = 0;
+        for (int turn = 0; turn < 12; turn++) {
+            int home = 6 + turn, away = 5 + turn % 4;
+            trip.go(far, 0);
+            do trip.tick(1, 0); while (trip.ticks % 200 != 202 - away - home);
+            trip.go(0, 0);
+            trip.ticks(home);
+            trip.go(far, 0);
+            trip.asked.clear();
+            trip.ticks(3);
+            for (long key : trip.asked) if (!Far.near(key, far, 0)) fromAfar++;
+            trip.installing = false;
+            trip.ticks(away - 3);
+            trip.go(0, 0);
+            trip.ticks(8);
+            trip.installing = true;
+            trip.ticks(30);
+            var marked = ((FarPlanHeld) trip.get("plannerHeld")).unsure.marked();
+            var sent = trip.sent();
+            int sure = 0, falsely = 0;
+            for (long key : (LongOpenHashSet) trip.get("wantedKeys")) {
+                if (!trip.columns.containsKey(key) || marked.contains(key)) continue;
+                sure++;
+                if (!sent.contains(key)) falsely++;
+            }
+            assertTrue(sure > 5_000, sure + " sure");
+            wrong.add(falsely);
+        }
+        assertTrue(fromAfar > 500, fromAfar + " asked for from afar");
+        assertEquals(it.unimi.dsi.fastutil.ints.IntList.of(new int[12]), wrong, "falsely sure, by trip");
+    }
+
+    /** One asked for again only for its place in the server's queue counts as asked for twice: both may be answered. */
+    @Test void everyRequestSentIsAccountedFor() throws Exception {
+        trip.installing = false;
+        trip.go(0, 0);
+        trip.ticks(45);
+        var times = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
+        for (long key : trip.asked) times.addTo(key, 1);
+        assertTrue(trip.asked.size() > times.size() + 100, "some more than once");
+        var asks = (FarAsks) trip.get("asks");
+        for (var entry : times.long2IntEntrySet()) {
+            for (int i = 0; i < entry.getIntValue(); i++) assertTrue(asks.answered(entry.getLongKey(), trip.ticks) != FarAsks.NONE);
+            assertEquals(FarAsks.NONE, asks.answered(entry.getLongKey(), trip.ticks));
+        }
+    }
+
+    /** A server that has gone quiet: each is asked for once before any is a second time. */
+    @Test void whatTheServerNeverSendsIsNotAskedForTwiceBeforeTheRestOnce() throws Exception {
+        loadAndLeave();
+        var asked = new it.unimi.dsi.fastutil.longs.LongArrayList();
+        trip.set("server", (java.util.function.Consumer<net.minecraft.network.protocol.common.custom.CustomPacketPayload>) payload -> {
+            if (payload instanceof io.github.pirut.chunks3.net.CubePayloads.FarRequest request) asked.addElements(asked.size(), request.keys());
+        });
+        trip.go(0, 0);
+        trip.ticks(1700);
+        int all = new LongOpenHashSet(asked).size();
+        assertTrue(all > 900 && asked.size() >= 2 * all, asked.size() + " times " + all);
+        assertEquals(all, new LongOpenHashSet(asked.subList(0, all)).size());
+    }
+
+    /** What is missing has three quarters of the window as it is now, however many went out to ask again while it was larger. */
+    @Test void requestsForHeldLandLeaveRoomInAWindowGrownSmaller() throws Exception {
+        loadAndLeave();
+        var again = (FarAgain) trip.get("again");
+        var keys = new it.unimi.dsi.fastutil.longs.LongArrayList();
+        for (int i = 0; i < 1024; i++) keys.add(Far.key(1, 1_000 + i, 9));
+        var out = new it.unimi.dsi.fastutil.longs.LongArrayList();
+        again.plan(keys);
+        again.next(1024, 4096, key -> false, out);
+        assertEquals(1024, out.size());
+        for (long key : out) trip.requested.put(key, trip.ticks);
+        var plan = new it.unimi.dsi.fastutil.longs.LongArrayList();
+        for (int i = 0; i < 2000; i++) plan.add(Far.key(1, 5_000 + i, 9));
+        trip.set("plan", plan);
+        trip.set("planned", 0);
+        trip.set("replanned", false);
+        trip.set("inFlight", new FarRequestWindow(512, 512));
+        trip.asked.clear();
+        java.lang.invoke.MethodHandle request = java.lang.invoke.MethodHandles.privateLookupIn(FarRenderer.class, java.lang.invoke.MethodHandles.lookup())
+                .findVirtual(FarRenderer.class, "request", java.lang.invoke.MethodType.methodType(void.class));
+        try { request.invoke(trip.renderer); }
+        catch (Throwable failed) { throw new AssertionError(failed); }
+        assertEquals(384, trip.asked.size());
+    }
+
+    @Test void aLongReplayDoesNotGatherPlaces() throws Exception {
+        FarRendererFixture.game(FarRendererFixture.replay());
+        for (int i = 0; i < 5000; i++) {
+            trip.go(i * 100, 0);
+            trip.stoodAt();
+        }
+        assertEquals(0, ((it.unimi.dsi.fastutil.ints.IntArrayList) trip.get("stood")).size());
     }
 
     @Test void askingAgainLeavesRoomForNewLandAndWhatNeverComesGoesLast() {
@@ -568,10 +736,13 @@ class FarKeepTest {
         assertFalse(known.bytes.containsKey(c));
         assertTrue(known.kept.contains(b));
         batch = new FarPlanColumns<>();
+        // Received before the snapshot and put in after it.
+        batch.left(b, 31);
         batch.answered(b, 31);
-        batch.left(b);
         batch.apply(held, meshed, known, new int[] {32, 0, 0}, 32);
         assertTrue(unsure.ask(b, true, 0, 0), "left out of a snapshot, whatever came before");
+        unsure.answered(b, 33);
+        assertFalse(unsure.ask(b, true, 0, 0));
         batch = new FarPlanColumns<>();
         batch.grew(a, 7, 0);
         batch.whole();

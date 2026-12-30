@@ -21,7 +21,10 @@ final class FarUnsure {
     /** Was far away; and wanted again since, so to be asked for until its answer comes. */
     private static final byte LEFT = 1, ASK = 2;
     private final Long2ByteOpenHashMap state = new Long2ByteOpenHashMap();
-    /** Where the player has been: tick, x and z in turn. Enough for any request still open; before tick {@link #known}, not known. */
+    /**
+     * Where the player has been: the tick of coming to a place, x and z in turn; each held until the next. Up to and at
+     * tick {@link #known} it is not known, or does not count.
+     */
     private final IntArrayList stood = new IntArrayList();
     private int known = FarAsks.NONE;
     private static final int PLACES = 4096;
@@ -48,7 +51,7 @@ final class FarUnsure {
             if (end == 0 || stood.getInt(end - 2) != went[i + 1] || stood.getInt(end - 1) != went[i + 2]) stood.addElements(end, went, i, 3);
         }
         if (stood.size() > 6 * PLACES) {
-            known = stood.getInt(3 * PLACES);
+            doubt(stood.getInt(3 * PLACES));
             stood.removeElements(0, 3 * PLACES);
         }
         for (LongIterator it = held.iterator(); it.hasNext(); ) {
@@ -62,25 +65,30 @@ final class FarUnsure {
     }
 
     /**
-     * The server sent a column asked for at tick {@code asked}. That makes it sure if the player has not been far from
-     * it since then; one that was on its way meanwhile may be older than what the server has forgotten.
+     * The server sent a column asked for at tick {@code asked}. It is sure if the player was near it when asking and
+     * ever since. In any doubt it is not, and is asked for once more.
      */
     void answered(long key, int asked) {
-        if (since(key, asked)) state.remove(key);
+        if (nearSince(key, asked)) state.remove(key);
         else state.put(key, LEFT);
     }
 
-    /** Whether the player has been near all the time since a tick. */
-    private boolean since(long key, int asked) {
-        if (asked < known) return false;
-        for (int i = stood.size() - 3; i >= 0 && stood.getInt(i) >= asked; i -= 3)
+    /** From the last place back to the one held when tick {@code asked} came. */
+    private boolean nearSince(long key, int asked) {
+        if (asked <= known) return false;
+        for (int i = stood.size() - 3; i >= 0; i -= 3) {
             if (!near(key, stood.getInt(i + 1), stood.getInt(i + 2))) return false;
+            if (stood.getInt(i) <= asked) return true;
+        }
         return true;
     }
 
+    /** No request made until tick {@code now} makes anything sure. */
+    void doubt(int now) { known = Math.max(known, now); }
+
     /** Marks every column: what the server sent of them was lost count of, and where the player was until tick {@code now}. */
     void all(LongSet held, int now) {
-        known = now;
+        doubt(now);
         for (LongIterator it = held.iterator(); it.hasNext(); ) left(it.nextLong());
     }
 

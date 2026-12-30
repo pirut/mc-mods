@@ -13,9 +13,10 @@ import javax.annotation.Nullable;
 final class FarPlanColumns<T> {
     private final Long2ObjectOpenHashMap<T> changed = new Long2ObjectOpenHashMap<>();
     private final LongOpenHashSet ready = new LongOpenHashSet();
-    /** Columns sent, and the tick of the request each came for; and columns to be asked for again whatever came (see {@link FarUnsure}). */
+    /** Columns sent, and the tick of the request each came for; and columns to be asked for again (see {@link FarUnsure}). */
     private final Long2IntOpenHashMap answered = new Long2IntOpenHashMap();
     private final LongOpenHashSet left = new LongOpenHashSet();
+    private int doubt = FarAsks.NONE;
     /** By place, how many bytes more are held there, and how many columns, 1, 0 or -1. */
     private final Long2IntOpenHashMap bytes = new Long2IntOpenHashMap(), came = new Long2IntOpenHashMap();
     /** Columns laid by, or taken back into use. */
@@ -46,15 +47,15 @@ final class FarPlanColumns<T> {
     void kept(long key, boolean laidBy) { kept.put(key, laidBy); }
 
     /** The server sent this column, for a request made at tick {@code asked}. */
-    void answered(long key, int asked) {
-        left.remove(key);
-        answered.put(key, asked);
-    }
+    void answered(long key, int asked) { answered.put(key, asked); }
 
-    /** This column is to be asked for again when it is next wanted. */
-    void left(long key) {
-        answered.remove(key);
+    /**
+     * This column is to be asked for again when it is next wanted. An answer already here or on its way at tick
+     * {@code now} does not do: nor for any other column, which costs those still open then one request more.
+     */
+    void left(long key, int now) {
         left.add(key);
+        doubt = Math.max(doubt, now);
     }
 
     /** Whether the server sent this column since this batch was begun. Any thread, once the batch is handed over. */
@@ -94,11 +95,12 @@ final class FarPlanColumns<T> {
             else held.kept.remove(entry.getLongKey());
         }
         held.unsure.stood(columns.keySet(), stood);
+        held.unsure.doubt(doubt);
+        left.forEach((long key) -> held.unsure.left(key));
         for (var it = answered.long2IntEntrySet().fastIterator(); it.hasNext(); ) {
             var entry = it.next();
             held.unsure.answered(entry.getLongKey(), entry.getIntValue());
         }
-        left.forEach((long key) -> held.unsure.left(key));
         // Answers may have been lost with the batches before.
         if (whole) held.unsure.all(columns.keySet(), now);
         Long2ObjectMaps.fastForEach(changed, entry -> {

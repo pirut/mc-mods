@@ -71,6 +71,9 @@ final class FarTrip implements AutoCloseable {
     final it.unimi.dsi.fastutil.doubles.DoubleArrayList calls = new it.unimi.dsi.fastutil.doubles.DoubleArrayList();
     String longestWhat = "";
     private int[] stoodHere;
+    /** How many ticks a plan takes: until it is done, the list of the one before is asked from. */
+    int planTicks = 1;
+    private int planBegun;
 
     @SuppressWarnings("unchecked")
     FarTrip(Path world, CubeGenerator generator, long serverCacheBytes) throws Exception {
@@ -169,6 +172,8 @@ final class FarTrip implements AutoCloseable {
         FarRendererFixture.set(Entity.class, player, "blockPosition", new BlockPos(bx, 100, bz));
     }
 
+    void stoodAt() throws Exception { call(stoodAt, renderer, bx, bz); }
+
     private static Object call(MethodHandle handle, Object... arguments) throws Exception {
         try { return handle.invokeWithArguments(arguments); }
         catch (Exception | Error failed) { throw failed; }
@@ -258,6 +263,7 @@ final class FarTrip implements AutoCloseable {
         var pending = (CompletableFuture<FarRenderer.PlanSnapshot>) get("pendingPlan");
         if (pending == null) timed("evictSlice", renderer::evictSlice);
         if (wake != null) timed("wake", () -> wake.invoke(renderer));
+        if (pending != null && ticks - planBegun < planTicks) return;
         if (pending != null) {
             // A tick is 50 ms, longer than any plan.
             var done = pending.join();
@@ -270,6 +276,7 @@ final class FarTrip implements AutoCloseable {
         boolean moved = stoodHere == null || Math.abs((long) bx - stoodHere[0]) >= 64 || Math.abs((long) bz - stoodHere[1]) >= 64;
         if (ticks % 10 != 0 && !moved) return;
         stoodHere = new int[] {bx, bz};
+        planBegun = ticks;
         var input = snapshot();
         var batch = (FarPlanColumns<FarRenderer.Column>) get("changedColumns");
         set("changedColumns", new FarPlanColumns<FarRenderer.Column>());

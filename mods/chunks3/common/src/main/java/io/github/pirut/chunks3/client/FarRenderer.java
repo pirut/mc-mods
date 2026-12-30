@@ -26,6 +26,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongList;
 import it.unimi.dsi.fastutil.longs.LongPredicate;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
@@ -268,7 +269,7 @@ public final class FarRenderer {
     /** Whether the camera cruises high over the ground, and smoothing reaches down to {@link FarAtmosphere#FIRST_SMOOTH}. */
     private boolean cruising;
     private final Long2IntOpenHashMap requested = new Long2IntOpenHashMap();
-    /** Requests let go of whose answer may still come. */
+    /** Every request sent and not answered, still in {@link #requested} or not. */
     private final FarAsks asks = new FarAsks();
     /**
      * Whether the server sends quick stand-ins for the coarsest levels' columns (see
@@ -1156,10 +1157,11 @@ public final class FarRenderer {
         });
     }
 
-    /** An answer for a real column came: closes its request, and tells the tick that was made (see {@link FarAsks}). */
+    /** An answer for a real column came: closes its request, and tells the tick of the one it is taken for (see {@link FarAsks}). */
     private int answered(long key) {
         again.answered(key);
-        return asks.answered(key, requested.remove(key), ticks);
+        requested.remove(key);
+        return asks.answered(key, ticks);
     }
 
     // Separate lanes keep a burst of stand-ins from occupying the real-column decoder.
@@ -1788,6 +1790,8 @@ public final class FarRenderer {
     private final IntArrayList stood = new IntArrayList();
 
     private void stoodAt(int bx, int bz) {
+        // Nothing is asked for in a replay, and no plan takes these.
+        if (CubicClient.inReplay()) return;
         int end = stood.size();
         if (end == 0 || Math.abs((long) bx - stood.getInt(end - 2)) >= 64 || Math.abs((long) bz - stood.getInt(end - 1)) >= 64) {
             stood.add(ticks);
@@ -2072,7 +2076,6 @@ public final class FarRenderer {
         wantedBytes = out.heldBytes + changedColumns.bytes(wantedKeys);
         waking.addAll(out.returned);
         plannedBatch = null;
-        again.plan(out.again);
         // The walk splits just the columns the plan asked for the children of, and walks again when they change.
         if (!out.zoomRoots.isEmpty() || input.oldSplit != zoomSplit) {
             changedZoomRoots = input.oldSplit == walkSplit && input.oldSplit == zoomSplit ? out.walkChanges : null;
@@ -2095,12 +2098,10 @@ public final class FarRenderer {
             boolean go = FarRequests.letGo(!Far.kept(entry.getLongKey(), bx, bz, finest, hole, outer)
                     && (lead == null || !Far.kept(entry.getLongKey(), lead[0], lead[1], finest, hole, outer)) && !zoomed.contains(entry.getLongKey()),
                     late, waitingReal(entry.getLongKey()));
-            if (go) {
-                asks.letGo(entry.getLongKey(), entry.getIntValue(), ticks);
-                again.letGo(entry.getLongKey(), late, ticks);
-            }
+            if (go) again.letGo(entry.getLongKey(), late, ticks);
             return go;
         });
+        again.plan(out.again);
         // What a zoomed view looks at comes first, already in order: the player is looking right at it, and behind
         // everything else it sharpened only once the whole far view had loaded.
         focus = out.focus;
@@ -2207,15 +2208,23 @@ public final class FarRenderer {
         if (requested.isEmpty()) return;
         LongArrayList keys = new LongArrayList();
         LongArrayList fresh = new LongArrayList();
-        int room = fillingPatch() ? 0 : Math.min(MOST_IN_FLIGHT, 2 * requestWindow()) - requested.size();
+        int room = fillingPatch() ? 0 : Math.min(MOST_IN_FLIGHT, 2 * requestWindow()) - requestsOpen();
         planned = FarRequests.again(plan, REFRESH, room, key -> requested.containsKey(key) && !waitingReal(key),
                 FarRequests.onItsWay(key -> { Column have = held(key); return have != null && !have.preview; }, requested::containsKey, this::waitingReal), keys, fresh);
         if (keys.isEmpty()) return;
         for (int i = 0; i < fresh.size(); i++) requested.put(fresh.getLong(i), ticks);
         server.accept(new CubePayloads.FarRequest(new long[0]));
         for (int from = 0; from < keys.size(); from += CubePayloads.FarRequest.MAX_KEYS)
-            server.accept(new CubePayloads.FarRequest(keys.subList(from, Math.min(keys.size(), from + CubePayloads.FarRequest.MAX_KEYS)).toLongArray()));
+            send(keys.subList(from, Math.min(keys.size(), from + CubePayloads.FarRequest.MAX_KEYS)));
     }
+
+    private void send(LongList keys) {
+        asks.asked(keys, ticks);
+        server.accept(new CubePayloads.FarRequest(keys.toLongArray()));
+    }
+
+    /** Requests that take room in the window: of those for columns held already, no more than their share of it as it is now. */
+    private int requestsOpen() { return requested.size() - again.beyond(requestWindow()); }
 
     private static final int MAX_REQUEST_PACKETS_PER_TICK = 4;
     /** Where requests go; a test puts a server of its own here. */
@@ -2227,12 +2236,13 @@ public final class FarRenderer {
             replanned = false;
             if (REFRESH > 0) refresh();
         }
-        int room = requestWindow() - requested.size();
+        int room = requestWindow() - requestsOpen();
         if (planned >= plan.size() && !again.waiting(requestWindow()) || room <= 0) return;
         LongArrayList keys = new LongArrayList();
         var onItsWay = FarRequests.onItsWay(key -> { Column have = held(key); return have != null && !have.preview; }, requested::containsKey, this::waitingReal);
-        // Its answer may have come since the plan that says to ask was begun.
-        LongPredicate askedAlready = key -> requested.containsKey(key) || waitingReal(key) || changedColumns.hasAnswer(key)
+        // Its answer may have come since the plan that says to ask was begun. And with an older request not accounted for
+        // no answer settles it (see FarAsks): what came is shown, and it is asked for again every ten seconds until then.
+        LongPredicate askedAlready = key -> asks.recent(key, RETRY_TICKS, ticks) || requested.containsKey(key) || waitingReal(key) || changedColumns.hasAnswer(key)
                 || plannedBatch != null && plannedBatch.hasAnswer(key);
         for (int packets = 0; packets < MAX_REQUEST_PACKETS_PER_TICK && room > 0; packets++) {
             keys.clear();
@@ -2246,7 +2256,7 @@ public final class FarRenderer {
             }
             if (keys.isEmpty()) break;
             for (int i = 0; i < keys.size(); i++) requested.put(keys.getLong(i), ticks);
-            server.accept(new CubePayloads.FarRequest(keys.toLongArray()));
+            send(keys);
             room -= keys.size();
         }
     }
@@ -4567,7 +4577,7 @@ public final class FarRenderer {
         for (Column column : columns.values()) {
             // Not the places left a while ago: the replay would hold them for good, as they were then. They are asked for
             // again on going back, or the replay would never have them.
-            if (column.kept && !wantedKeys.contains(column.key)) changedColumns.left(column.key);
+            if (column.kept && !wantedKeys.contains(column.key)) changedColumns.left(column.key, ticks);
             else if (column.sent != null) out.accept(column.sent);
         }
     }

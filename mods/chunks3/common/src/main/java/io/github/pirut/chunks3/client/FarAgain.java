@@ -20,7 +20,7 @@ final class FarAgain {
     private final LongOpenHashSet open = new LongOpenHashSet();
     private Long2IntOpenHashMap unanswered = new Long2IntOpenHashMap();
 
-    /** Takes a new plan's keys, in its order: those never tried first, then the others, the longest ago first. */
+    /** Takes a new plan's keys, after {@link #letGo} has told of those that never came: in its order: those never tried first, then the others, the longest ago first. */
     void plan(LongArrayList keys) {
         at = 0;
         plan = keys;
@@ -40,15 +40,23 @@ final class FarAgain {
         unanswered = still;
     }
 
+    private static int share(int window) { return Math.max(1, window / SHARE); }
+
     /** How many more may be asked for in a request window of {@code window}. */
-    private int room(int window) { return Math.max(1, window / SHARE) - open.size(); }
+    private int room(int window) { return share(window) - open.size(); }
+
+    /** How many are open past their share of the window, which has got smaller since: those take no room from other land. */
+    int beyond(int window) { return Math.max(0, open.size() - share(window)); }
 
     /** Whether there is one to ask for now. */
     boolean waiting(int window) { return at < plan.size() && room(window) > 0; }
 
+    /** Keys looked at in one call: going over a whole view of them took 1 to 3 ms. */
+    private static final int LOOKS = 2048;
+
     /** Adds to {@code keys}, which is empty, the next ones not {@code onItsWay}, {@code most} at the most; they count as asked for. */
     void next(int most, int window, LongPredicate onItsWay, LongArrayList keys) {
-        at = FarRequests.next(plan, at, Math.min(most, room(window)), onItsWay, keys);
+        at = FarRequests.next(plan.subList(0, Math.min(plan.size(), at + LOOKS)), at, Math.min(most, room(window)), onItsWay, keys);
         open.addAll(keys);
     }
 
