@@ -266,6 +266,8 @@ public final class FarRenderer {
     /** Whether the camera cruises high over the ground, and smoothing reaches down to {@link FarAtmosphere#FIRST_SMOOTH}. */
     private boolean cruising;
     private final Long2IntOpenHashMap requested = new Long2IntOpenHashMap();
+    /** Keys asked for that brought nothing back, which share half the window (see {@link FarUnanswered}). */
+    private final FarUnanswered unanswered = new FarUnanswered();
     /**
      * Whether the server sends quick stand-ins for the coarsest levels' columns (see
      * {@link CubePayloads.FarPreviewRequest}), and when each was last asked for.
@@ -1264,7 +1266,10 @@ public final class FarRenderer {
             if (have != null && !have.preview) return;
             previewsReceived++;
         }
-        else requested.remove(key);
+        else {
+            requested.remove(key);
+            unanswered.answered(key);
+        }
         if (column == null) return;
         column.lastWanted = ticks;
         if (KEEP_SENT && payload != null) column.sent = payload;
@@ -1933,14 +1938,20 @@ public final class FarRenderer {
         // A request the server dropped (its player had moved on) or one for a place left behind
         // frees its place for the columns wanted now; one still wanted is asked for again later.
         // One whose real column came and waits to be read stays, so the 192 asked for still count it (see FarDecodeQueue).
-        requested.long2IntEntrySet().removeIf(entry -> FarRequests.letGo(!Far.kept(entry.getLongKey(), bx, bz, finest, hole, outer)
-                && (lead == null || !Far.kept(entry.getLongKey(), lead[0], lead[1], finest, hole, outer)) && !zoomed.contains(entry.getLongKey()),
-                ticks - entry.getIntValue() > RETRY_TICKS, waitingReal(entry.getLongKey())));
+        requested.long2IntEntrySet().removeIf(entry -> {
+            boolean late = ticks - entry.getIntValue() > RETRY_TICKS;
+            boolean unwanted = !Far.kept(entry.getLongKey(), bx, bz, finest, hole, outer)
+                    && (lead == null || !Far.kept(entry.getLongKey(), lead[0], lead[1], finest, hole, outer)) && !zoomed.contains(entry.getLongKey());
+            boolean go = FarRequests.letGo(unwanted, late, waitingReal(entry.getLongKey()));
+            if (go && late && !unwanted) unanswered.missed(entry.getLongKey());
+            return go;
+        });
         // What a zoomed view looks at comes first, already in order: the player is looking right at it, and behind
         // everything else it sharpened only once the whole far view had loaded.
         focus = out.focus;
         decodes.focus(focus);
         plan = out.plan;
+        unanswered.planned(plan, requested.keySet());
         planned = 0;
         replanned = true;
         previewPlan = out.previews;
@@ -2044,7 +2055,7 @@ public final class FarRenderer {
         LongArrayList fresh = new LongArrayList();
         int room = fillingPatch() ? 0 : Math.min(MOST_IN_FLIGHT, 2 * requestWindow()) - requested.size();
         planned = FarRequests.again(plan, REFRESH, room, key -> requested.containsKey(key) && !waitingReal(key),
-                FarRequests.onItsWay(key -> { Column have = held(key); return have != null && !have.preview; }, requested::containsKey, this::waitingReal), keys, fresh);
+                unanswered.fresh(FarRequests.onItsWay(key -> { Column have = held(key); return have != null && !have.preview; }, requested::containsKey, this::waitingReal)), keys, fresh);
         if (keys.isEmpty()) return;
         for (int i = 0; i < fresh.size(); i++) requested.put(fresh.getLong(i), ticks);
         Platform.INSTANCE.sendToServer(new CubePayloads.FarRequest(new long[0]));
@@ -2061,13 +2072,13 @@ public final class FarRenderer {
             if (REFRESH > 0) refresh();
         }
         int room = requestWindow() - requested.size();
-        if (planned >= plan.size() || room <= 0) return;
+        if (room <= 0 || planned >= plan.size() && unanswered.isEmpty()) return;
         LongArrayList keys = new LongArrayList();
         var onItsWay = FarRequests.onItsWay(key -> { Column have = held(key); return have != null && !have.preview; }, requested::containsKey, this::waitingReal);
-        for (int packets = 0; packets < MAX_REQUEST_PACKETS_PER_TICK && planned < plan.size() && room > 0; packets++) {
+        for (int packets = 0; packets < MAX_REQUEST_PACKETS_PER_TICK && room > 0; packets++) {
             keys.clear();
             // A real column received and not read yet is on its way as much as one asked for; a stand-in waiting is not.
-            planned = FarRequests.next(plan, planned, Math.min(room, CubePayloads.FarRequest.MAX_KEYS), onItsWay, keys);
+            planned = unanswered.next(plan, planned, Math.min(room, CubePayloads.FarRequest.MAX_KEYS), requestWindow(), requested.keySet(), onItsWay, keys);
             if (keys.isEmpty()) break;
             for (int i = 0; i < keys.size(); i++) requested.put(keys.getLong(i), ticks);
             Platform.INSTANCE.sendToServer(new CubePayloads.FarRequest(keys.toLongArray()));
