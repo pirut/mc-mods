@@ -185,6 +185,8 @@ public final class FarServer {
 
         /** Whether {@code than} is a newer picture of the same place than this: of later ground, or real where this is guessed. */
         boolean older(Entry than) { return epoch < than.epoch || epoch == than.epoch && provisional && !than.provisional; }
+        /** See {@link #print}; 0 until it is worked out. */
+        private volatile long print;
 
         private Entry(long key, int bottom, short[] drops, boolean preview,
                       @Nullable FarSurfacePacket packet, @Nullable LevelChunkSection[] sections,
@@ -238,10 +240,12 @@ public final class FarServer {
             return new LocalPipe.FarColumn(key, bottom, sections, drops, packet, preview, size());
         }
 
+        /** Its fingerprint (see {@link FarPrints}), worked out once. */
         long print() {
-            if (hasDirect()) return FarPrints.ofDirect(bottom, packet, sections, drops);
+            if (print != 0) return print;
+            if (hasDirect()) return print = FarPrints.ofDirect(bottom, packet, sections, drops);
             CubePayloads.FarColumnData w = wire;
-            return w == null ? 0L : FarPrints.of(w);
+            return w == null ? 0L : (print = FarPrints.of(w));
         }
 
         boolean encoded() { return wire != null; }
@@ -434,11 +438,15 @@ public final class FarServer {
 
     /** Stand-in jobs in the queue that nobody waits for any more. */
     private final AtomicInteger previewsUnwanted = new AtomicInteger();
-    /** Unwanted stand-in jobs left in the queue, to be skipped at their turn, before a tick goes through it for them. */
+    /**
+     * Unwanted stand-in jobs left in the queue, to be skipped at their turn, before a tick goes through it for them; and
+     * a quarter of the queue at least, so going through it is paid for by the jobs it takes out.
+     */
     private static final int UNWANTED_JOBS = 1024;
 
     /** Takes the stand-in jobs nobody waits for out of the queue, and off the count of the player who started them. */
     private void discardUnwanted() {
+        if (previewsUnwanted.get() <= Math.max(UNWANTED_JOBS, previewWorkers.getQueue().size() / 4)) return;
         previewWorkers.getQueue().removeIf(job -> ((PreviewJob) job).discard());
     }
 
@@ -889,13 +897,19 @@ public final class FarServer {
         }
         /** Queues a real column that is at hand without a far worker, unless it is queued already; {@code forStandIn} if it goes in place of a stand-in the client asked for. */
         void offer(Entry real, boolean zoomed, boolean forStandIn) {
-            refusedStandIns.remove(real.key);
+            // One about to be refused is one the client waits for: if this does not go out either, it is still to be told.
+            boolean wasRefused = refused.remove(real.key), wasRefusedStandIn = refusedStandIns.remove(real.key);
             if (!outbox.contains(real.key)) {
-                refused.remove(real.key);
                 outbox.offer(real, zoomed);
                 outboxTook(real);
             }
-            if (forStandIn) outbox.forStandIn(real.key);
+            if (wasRefused) outbox.asked(real.key);
+            if (standIns.containsKey(real.key)) {
+                // One of the two answers for the stand-in: this column if it is ready to go, else the stand-in still to come.
+                forStandIn = outbox.finished(real.key);
+                if (forStandIn) dropStandIn(real.key);
+            }
+            if (forStandIn || wasRefusedStandIn) outbox.forStandIn(real.key);
         }
         /** The newest make of a column still to be sent: in the outbox, among the edits or for later. */
         @Nullable Entry waits(long key) {
@@ -1266,8 +1280,6 @@ public final class FarServer {
         skipped.addAndGet(waited);
         for (StandIn standIn : session.standIns.values()) session.dropped(standIn);
         session.standIns.clear();
-        // Its jobs leave with it: a player who came back again and again, each time with a new count, piled them up.
-        if (previewsUnwanted.get() > 0) discardUnwanted();
         // Preserve player order for round-robin service.
         lanes = java.util.Arrays.stream(lanes).filter(lane -> lane != session).toArray(Session[]::new);
     }
@@ -1921,7 +1933,6 @@ public final class FarServer {
                 stale.add(key);
             }
         }
-        if (previewsUnwanted.get() > UNWANTED_JOBS) discardUnwanted();
         workers.giveWay(GIVE_WAY ? previewsAtWork.get() : 0);
         for (PreviewDone done; (done = previewsDone.poll()) != null; ) {
             long key = done.job.key;
@@ -2049,6 +2060,8 @@ public final class FarServer {
             end(entry.getValue());
             return true;
         });
+        // After those who left: a player who came back again and again, each time with a new count of jobs, piled them up.
+        discardUnwanted();
     }
 
     /** What a player was last sent of a column with a guess. */

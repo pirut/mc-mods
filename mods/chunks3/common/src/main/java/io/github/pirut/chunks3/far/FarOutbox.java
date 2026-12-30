@@ -67,6 +67,9 @@ final class FarOutbox {
     /** Puts a finished column the client did not ask for itself there (see {@link #forStandIn}). */
     void offer(FarServer.Entry column, boolean zoom) { finish(place(column.key, zoom), column); }
 
+    /** Notes that the client asked for a column here itself. */
+    void asked(long key) { items.get(key).asked = true; }
+
     /** Notes that a column here also goes in place of a stand-in the client asked for. */
     void forStandIn(long key) { items.get(key).forStandIn = true; }
 

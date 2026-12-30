@@ -22,6 +22,7 @@ import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL14C;
 import org.lwjgl.opengl.GL20C;
 import org.lwjgl.opengl.GL30C;
+import org.lwjgl.opengl.GL33C;
 import org.lwjgl.system.MemoryStack;
 
 /**
@@ -90,6 +91,8 @@ public final class FarLod {
     private static boolean failed;
     private static int drawnFrom, gameDepth, waterFrom, waterDepth, previousActive;
     private static final State saved = new State();
+    /** The sampler object that was on {@link #MARK_UNIT}, which a pack may keep one on. */
+    private static int previousMarkSampler;
     private static final int[] previous2d = new int[8];
 
     private static final Matrix4f projection = new Matrix4f(), inverse = new Matrix4f(), previous = new Matrix4f(), vanilla = new Matrix4f();
@@ -263,17 +266,42 @@ public final class FarLod {
         RenderSystem.depthMask(true);
         GL30C.glClearBufferfv(GL11C.GL_DEPTH, 0, CLEAR_DEPTH);
         GL30C.glClearBufferfv(GL11C.GL_COLOR, 1, CLEAR_FACE);
-        GL11C.glColorMask(mask[0], mask[1], mask[2], mask[3]);
+        colourMask(mask);
     }
 
-    private static boolean[] colourMask() {
-        boolean[] colourMask = new boolean[4];
+    /** Each draw buffer's colour mask, four to a buffer: a pack may have them differ. */
+    static boolean[] colourMask() {
+        boolean[] masks = new boolean[maxDrawBuffers() * 4];
         try (MemoryStack stack = MemoryStack.stackPush()) {
             var mask = stack.malloc(4);
-            GL11C.glGetBooleanv(GL11C.GL_COLOR_WRITEMASK, mask);
-            for (int i = 0; i < 4; i++) colourMask[i] = mask.get(i) != 0;
+            for (int buffer = 0; buffer * 4 < masks.length; buffer++) {
+                GL30C.glGetBooleani_v(GL11C.GL_COLOR_WRITEMASK, buffer, mask);
+                for (int i = 0; i < 4; i++) masks[buffer * 4 + i] = mask.get(i) != 0;
+            }
         }
-        return colourMask;
+        return masks;
+    }
+
+    /** Puts {@link #colourMask()}'s back, each on its own draw buffer. */
+    static void colourMask(boolean[] masks) {
+        for (int buffer = 0; buffer * 4 < masks.length; buffer++) {
+            GL30C.glColorMaski(buffer, masks[buffer * 4], masks[buffer * 4 + 1], masks[buffer * 4 + 2], masks[buffer * 4 + 3]);
+        }
+    }
+
+    /** Which draw buffers blend: a pack may have them differ too. */
+    static boolean[] blending() {
+        boolean[] on = new boolean[maxDrawBuffers()];
+        for (int buffer = 0; buffer < on.length; buffer++) on[buffer] = GL30C.glIsEnabledi(GL11C.GL_BLEND, buffer);
+        return on;
+    }
+
+    /** Puts {@link #blending()}'s back, each on its own draw buffer. */
+    static void blending(boolean[] on) {
+        for (int buffer = 0; buffer < on.length; buffer++) {
+            if (on[buffer]) GL30C.glEnablei(GL11C.GL_BLEND, buffer);
+            else GL30C.glDisablei(GL11C.GL_BLEND, buffer);
+        }
     }
 
     /** Projects from the game's projection if far terrain hasn't this frame, so the pack always gets a current one. */
@@ -328,7 +356,7 @@ public final class FarLod {
         dhDraw = packTargets != null;
         faceLocation = patch == null ? 1 : patch.faceDepthLocation();
         if (dhDraw) {
-            dhBlend = GL11C.glIsEnabled(GL11C.GL_BLEND);
+            dhBlend = blending();
             GL11C.glDisable(GL11C.GL_BLEND);
         } else if (voxyBuffers.size() > 1 && faceLocation >= voxyBuffers.size()
                 && faceLocation < maxDrawBuffers() && voxyBuffers.size() < maxColorAttachments()) {
@@ -391,7 +419,9 @@ public final class FarLod {
     private static int maxDrawBuffers, maxColorAttachments, faceLocation;
     /** Color textures for the pack's fragment outputs on this draw, or null for the original first target. */
     @Nullable private static int[] packTargets;
-    private static boolean dhDraw, dhBlend;
+    private static boolean dhDraw;
+    /** The pack's blending, for each draw buffer, while its Distant Horizons program draws without any. */
+    private static boolean[] dhBlend;
 
     /** Attachment 1 is held for far terrain's face depth, whichever output writes it. */
     private static int packAttachment(int output) {
@@ -500,16 +530,19 @@ public final class FarLod {
                 GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, packAttachment(i), GL11C.GL_TEXTURE_2D, 0, 0);
             }
         }
-        if (dhDraw && dhBlend) GL11C.glEnable(GL11C.GL_BLEND);
+        if (dhDraw) blending(dhBlend);
         packTargets = null;
         unbind(SCRATCH_UNIT);
         unbind(VANILLA_UNIT);
-        smooth();
-        // A pack's Distant Horizons program takes no shadows from far terrain's own pass; it shades far terrain itself.
-        if (dhDraw) shadowsReady = false;
-        else shadows();
-        GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, drawnFrom);
-        GlStateManager._activeTexture(previousActive);
+        try {
+            smooth();
+            // A pack's Distant Horizons program takes no shadows from far terrain's own pass; it shades far terrain itself.
+            if (dhDraw) shadowsReady = false;
+            else shadows();
+        } finally {
+            GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, drawnFrom);
+            GlStateManager._activeTexture(previousActive);
+        }
     }
 
     /**
@@ -527,37 +560,47 @@ public final class FarLod {
         if (!programs()) { shadowsReady = false; return; }
         saved.save();
         boolean[] mask = colourMask();
-        GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, shadowFramebuffer);
-        GL11C.glDisable(GL11C.GL_DEPTH_TEST);
-        GL11C.glDepthMask(false);
-        GL11C.glColorMask(true, true, true, true);
-        boolean blend = GL11C.glIsEnabled(GL11C.GL_BLEND);
-        GL11C.glDisable(GL11C.GL_BLEND);
-        bind(VANILLA_UNIT, depth);
-        GL20C.glUseProgram(sun.id);
+        int vp0, vp1, vp2, vp3;
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            FloatBuffer matrix = stack.mallocFloat(16);
-            GL20C.glUniformMatrix4fv(sun.projection, false, projection.get(matrix));
+            var vp = stack.mallocInt(4);
+            GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, vp);
+            vp0 = vp.get(0); vp1 = vp.get(1); vp2 = vp.get(2); vp3 = vp.get(3);
         }
-        GL20C.glUniform2f(sun.nearFar, currentNear, dhFarPlane());
-        computeRayBasis(inverse, rayOrigin, rayX, rayY);
-        GL20C.glUniform3f(sun.rayOrigin, rayOrigin.x, rayOrigin.y, rayOrigin.z);
-        GL20C.glUniform3f(sun.rayX, rayX.x, rayX.y, rayX.z);
-        GL20C.glUniform3f(sun.rayY, rayY.x, rayY.y, rayY.z);
-        GL20C.glUniform3f(sun.sun, sunView.x, sunView.y, sunView.z);
-        GL20C.glUniform1i(sun.sunUp, sunUp ? 1 : 0);
-        GL20C.glUniform3f(sun.up, upView.x, upView.y, upView.z);
-        GL20C.glUniform2f(sun.focal, projection.m00() * 0.5F * width, projection.m11() * 0.5F * height);
-        GL11C.glViewport(0, 0, shadowWidth, shadowHeight);
-        long timer = FarGpuTimers.begin("sun+occlusion");
-        try { fullScreen(); } finally {
-            FarGpuTimers.end(timer);
-            GL11C.glViewport(0, 0, width, height);
+        // Blending is per draw buffer, and a pack may differ between them: only buffer 0's is read, changed and put back.
+        boolean blend = GL30C.glIsEnabledi(GL11C.GL_BLEND, 0), vanillaBound = false;
+        try {
+            GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, shadowFramebuffer);
+            GL11C.glViewport(0, 0, shadowWidth, shadowHeight);
+            GL11C.glDisable(GL11C.GL_DEPTH_TEST);
+            GL11C.glDepthMask(false);
+            GL11C.glColorMask(true, true, true, true);
+            GL30C.glDisablei(GL11C.GL_BLEND, 0);
+            bind(VANILLA_UNIT, depth);
+            vanillaBound = true;
+            GL20C.glUseProgram(sun.id);
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                FloatBuffer matrix = stack.mallocFloat(16);
+                GL20C.glUniformMatrix4fv(sun.projection, false, projection.get(matrix));
+            }
+            GL20C.glUniform2f(sun.nearFar, currentNear, dhFarPlane());
+            computeRayBasis(inverse, rayOrigin, rayX, rayY);
+            GL20C.glUniform3f(sun.rayOrigin, rayOrigin.x, rayOrigin.y, rayOrigin.z);
+            GL20C.glUniform3f(sun.rayX, rayX.x, rayX.y, rayX.z);
+            GL20C.glUniform3f(sun.rayY, rayY.x, rayY.y, rayY.z);
+            GL20C.glUniform3f(sun.sun, sunView.x, sunView.y, sunView.z);
+            GL20C.glUniform1i(sun.sunUp, sunUp ? 1 : 0);
+            GL20C.glUniform3f(sun.up, upView.x, upView.y, upView.z);
+            GL20C.glUniform2f(sun.focal, projection.m00() * 0.5F * width, projection.m11() * 0.5F * height);
+            long timer = FarGpuTimers.begin("sun+occlusion");
+            try { fullScreen(); } finally { FarGpuTimers.end(timer); }
+        } finally {
+            // Whatever throws, the pack gets its state back.
+            GL11C.glViewport(vp0, vp1, vp2, vp3);
+            if (vanillaBound) unbind(VANILLA_UNIT);
+            if (blend) GL30C.glEnablei(GL11C.GL_BLEND, 0);
+            colourMask(mask);
+            saved.restore();
         }
-        unbind(VANILLA_UNIT);
-        if (blend) GL11C.glEnable(GL11C.GL_BLEND);
-        GL11C.glColorMask(mask[0], mask[1], mask[2], mask[3]);
-        saved.restore();
         shadowsReady = true;
     }
 
@@ -758,11 +801,15 @@ public final class FarLod {
         GL11C.glColorMask(false, false, false, false);
         // The mark is written as it is, whatever the pack's water blends.
         boolean blend = GL30C.glIsEnabledi(GL11C.GL_BLEND, 0);
+        boolean vanillaBound = false, scratchBound = false, markBound = false;
         try {
             if (keepDrawn) {
                 bind(VANILLA_UNIT, scratch);
+                vanillaBound = true;
                 bind(SCRATCH_UNIT, before);
+                scratchBound = true;
                 bind(MARK_UNIT, mark);
+                markBound = true;
                 GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, markFramebuffer);
                 GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_DEPTH_ATTACHMENT, GL11C.GL_TEXTURE_2D, waterDepth, 0);
                 GL30C.glColorMaski(0, true, true, true, true);
@@ -779,6 +826,7 @@ public final class FarLod {
                 fullScreen();
             } else {
                 bind(SCRATCH_UNIT, depth);
+                scratchBound = true;
                 surfaceDepth(surface, modelView, heights, cameraY, water);
             }
         } finally {
@@ -788,13 +836,13 @@ public final class FarLod {
                 GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_DEPTH_ATTACHMENT, GL11C.GL_TEXTURE_2D, 0, 0);
                 GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, restoreFramebuffer);
                 if (blend) GL30C.glEnablei(GL11C.GL_BLEND, 0);
-                unbind(MARK_UNIT);
-                unbind(VANILLA_UNIT);
             }
-            unbind(SCRATCH_UNIT);
+            if (markBound) unbind(MARK_UNIT);
+            if (vanillaBound) unbind(VANILLA_UNIT);
+            if (scratchBound) unbind(SCRATCH_UNIT);
             GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_DEPTH_ATTACHMENT, GL11C.GL_TEXTURE_2D, 0, 0);
             saved.restore();
-            GL11C.glColorMask(colourMask[0], colourMask[1], colourMask[2], colourMask[3]);
+            colourMask(colourMask);
         }
     }
 
@@ -937,12 +985,16 @@ public final class FarLod {
         GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + unit);
         previous2d[unit] = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
         GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, texture);
-        if (ShaderBlocks.IRIS) FarLodIris.unbindSampler(unit);
+        if (ShaderBlocks.IRIS) {
+            if (unit == MARK_UNIT) previousMarkSampler = GL11C.glGetInteger(GL33C.GL_SAMPLER_BINDING);
+            FarLodIris.unbindSampler(unit);
+        }
     }
 
     private static void unbind(int unit) {
         GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + unit);
         GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, previous2d[unit]);
+        if (ShaderBlocks.IRIS && unit == MARK_UNIT) FarLodIris.bindSampler(unit, previousMarkSampler);
     }
 
     private static void resize(int newWidth, int newHeight) {

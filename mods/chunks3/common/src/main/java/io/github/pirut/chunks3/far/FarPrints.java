@@ -64,7 +64,9 @@ final class FarPrints {
             if (s.before.containsKey(key)) {
                 // Edited again before it was remade: someone may have been given it as it was between the two edits.
                 if (!s.made.containsKey(key) || s.made.get(key) != s.before.get(key)) s.differ.add(key);
-            } else if (s.made.containsKey(key) && s.before.size() < STRIPE_MOST) {
+            } else if (s.before.size() < STRIPE_MOST) {
+                // How players hold one not noted, or no longer, is not known: a make noted before its remake does not tell.
+                if (!s.made.containsKey(key)) s.differ.add(key);
                 s.before.put(key, s.made.get(key));
                 pendingEdits.incrementAndGet();
             }
