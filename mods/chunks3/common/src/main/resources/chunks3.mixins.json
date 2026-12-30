@@ -103,7 +103,8 @@
     "CubicEntityViewMixin",
     "CubicBlockEntityViewMixin",
     "ParticlePositionAccess",
-    "CubicSectionDirtyMixin"
+    "CubicSectionDirtyMixin",
+    "CubicPlayerPlacedMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -66,7 +66,9 @@ daylight/weather/mob spawning frozen after join) within a ~20-30 minute budget:
    Records per-phase frame-time percentiles, frames > 50 ms / > 100 ms, and Chunks3 stage timings (`far_plan`,
    `far_horizon`, `far_decode`, `far_decode_tick`, `far_upload`, `far_mesh`, `far_draw`, `far_walk`, `cube_mesh`,
    `frame`) plus `far_uploads` from the perf log. The log itself also has `far_evict` (letting far columns go) and
-   `far_work` (far columns installed, freed and meshed by frame, and meshes a column while loading).
+   `far_work` (far columns installed, freed and meshed by frame, and meshes a column while loading). In `far`,
+   `keptColumns`, `keptBytes` and `keepBudget` are what is held for going back, `askedAgain` the columns asked for once
+   more as they may have been built on meanwhile, and `unchanged` those of them that were not.
 4. **Forceload near the cube limit (`forceload`, check `2c-forceload`)**: runs after zoom so extra cubes cannot perturb
    zoom timings. Forces 384 chunks, then 640 chunks past `chunkLoaderCubeLimit`, samples average server tick time and
    loaded cubes, verifies Chunks3 warns about `chunkLoaderCubeLimit`, and runs `/forceload remove all`.
