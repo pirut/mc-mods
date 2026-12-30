@@ -19,6 +19,16 @@ class FarColumnHooksTest {
         boolean lacking, without;
         int near, woodedKept, woodedAsked;
         BlockState soil = GRASS;
+        /** Near cover is made without data: counted up, and what was made so is used while {@link #stillGood}. */
+        boolean without_data, stillGood = true;
+        long lacked;
+        int reused;
+        /** The cover for trees cannot be had: none grow there, and that is noted. */
+        volatile boolean treeless;
+        /** The thread named "late" waits here once it has listed the chunk at the origin without its trees. */
+        final java.util.concurrent.CountDownLatch listed = new java.util.concurrent.CountDownLatch(1),
+                go = new java.util.concurrent.CountDownLatch(1);
+        final ThreadLocal<Boolean> atOrigin = ThreadLocal.withInitial(() -> false);
 
         Forest() { super(5L, SurfacePacketFixtures.biomes(), RandomSource.create(5L)); }
 
@@ -29,11 +39,29 @@ class FarColumnHooksTest {
         @Override protected Surface surface(int x, int z, int ground, int water, int slope) { return cover(100); }
         @Override protected Surface placementSurface(int x, int z, int ground, int water, int slope) {
             if (lacking) throw new IllegalStateException("no data");
+            atOrigin.set(x >> 4 == 0 && z >> 4 == 0);
+            if (treeless) {
+                lacked++;
+                return cover(0);
+            }
             return super.placementSurface(x, z, ground, water, slope);
         }
         @Override protected Surface nearSurface(int x, int z, int ground, int water, int slope) {
             near++;
+            if (without_data) lacked++;
             return super.nearSurface(x, z, ground, water, slope);
+        }
+        @Override protected long lackMark() { return lacked; }
+        @Override protected java.util.function.BooleanSupplier lackedSince(long mark) {
+            if (lacked != mark && atOrigin.get() && "late".equals(Thread.currentThread().getName())) {
+                listed.countDown();
+                try { go.await(); }
+                catch (InterruptedException interrupted) { throw new AssertionError(interrupted); }
+            }
+            return lacked == mark ? null : () -> {
+                reused++;
+                return stillGood;
+            };
         }
         @Override protected boolean farWithout(RuntimeException failure) { return without; }
         @Override protected Surface woodedSurface(int x, int z, int ground, int water, @Nullable Surface kept) {
@@ -84,6 +112,56 @@ class FarColumnHooksTest {
         FarColumn grown = new FarColumn();
         forest.farColumn(1, 0, 0, grown);
         assertTrue(solid(grown) > solid(bare), solid(grown) + " <= " + solid(bare));
+    }
+
+    @Test void aColumnMadeWithoutItsDataIsUsedOnlyWhileTheGeneratorSaysSo() {
+        Forest forest = new Forest();
+        forest.without_data = true;
+        forest.highestSurface(0, 0);
+        forest.highestSurface(0, 0);
+        assertEquals(256, forest.near, "kept for now");
+        assertTrue(forest.reused > 0);
+        forest.without_data = false;
+        forest.stillGood = false;
+        forest.highestSurface(0, 0);
+        assertEquals(512, forest.near, "made again");
+        forest.highestSurface(0, 0);
+        assertEquals(512, forest.near, "and then kept as usual");
+    }
+
+    @Test void aListThatLacksDataNeverReplacesOneThatLacksNothing() throws Exception {
+        Forest forest = new Forest();
+        forest.soil = Blocks.PACKED_MUD.defaultBlockState();
+        Trees trees = new Trees(forest);
+        forest.treeless = true;
+        var late = new Thread(() -> blocks(trees), "late");
+        late.start();
+        assertTrue(forest.listed.await(30, java.util.concurrent.TimeUnit.SECONDS));
+        forest.treeless = false;
+        int grown = blocks(trees);
+        forest.go.countDown();
+        late.join();
+        assertTrue(grown > 0);
+        assertEquals(grown, blocks(trees), "the list made with the data is the one kept");
+    }
+
+    /** How many tree blocks stand in the chunk at the origin. */
+    private static int blocks(Trees trees) {
+        int[] placed = new int[1];
+        trees.place(0, 60, 0, 15, 120, 15, false, (x, y, z, state, kind) -> placed[0]++);
+        return placed[0];
+    }
+
+    @Test void aStructuresBaseCubeMadeWithoutItsDataIsNotKept() {
+        Forest forest = new Forest();
+        forest.without_data = true;
+        var lacking = forest.structureCube(0, 4, 0);
+        assertNotNull(lacking);
+        forest.without_data = false;
+        forest.stillGood = false;
+        var whole = forest.structureCube(0, 4, 0);
+        assertNotSame(lacking, whole, "made again once the data is there");
+        assertSame(whole, forest.structureCube(0, 4, 0), "and then kept");
     }
 
     private static int solid(FarColumn column) {
