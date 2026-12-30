@@ -23,7 +23,7 @@ class FarTripBench {
         org.junit.jupiter.api.Assumptions.assumeTrue("1".equals(System.getenv("CHUNKS3_FRAME_BENCH")));
         var game = FarRendererFixture.game(FarRendererFixture.emptyGame());
         var thread = FarRendererFixture.renderThread(Thread.currentThread());
-        try (FarTrip trip = new FarTrip(world, new FarTrip.Samples(SurfacePacketFixtures.overworld(12345L)), 256L << 20)) {
+        try (FarTrip trip = new FarTrip(world, new FarTrip.Samples(SurfacePacketFixtures.overworld(12345L)), 256L << 20, false)) {
             var pace = (FarFramePace) trip.get("pace");
             for (int i = 0; i < 100; i++) pace.frame(1_000_000_000L / 60);
             if (trip.has("keep")) trip.set("keep", new FarKeepBudget(FarKeepBudget.standard(4L << 30, 16L << 30, false)));

@@ -25,7 +25,7 @@ import org.junit.jupiter.params.provider.ValueSource;
  * When a held column is asked for and what makes it sure (see {@link FarUnsure}), through the real renderer and the real
  * far server, with requests lost and columns long on their way.
  */
-@Timeout(120)
+@Timeout(1800) // Seconds as a rule, minutes on one busy core.
 class FarSureTest {
     private static final int AWAY = 3_000_000;
     /** Out of the view from home, and near enough for the server to go on sending what is built there. */
@@ -44,7 +44,7 @@ class FarSureTest {
         hole = Far.hole();
         detail = (Far.outer() - 1) / 2;
         Far.detail(4);
-        trip = new FarTrip(world, new FarTrip.Samples(new SurfacePacketFixtures.Country(0)), 16L << 20);
+        trip = new FarTrip(world, new FarTrip.Samples(new SurfacePacketFixtures.Country(0)), 16L << 20, true);
         trip.set("keep", new FarKeepBudget(1L << 30));
     }
 
@@ -68,6 +68,7 @@ class FarSureTest {
     /** How many of the column's cells have gold: 64 for each cube built. */
     private int gold() {
         var column = trip.columns.get(key);
+        assertNotNull(column, "the column is not held");
         int cells = 0;
         for (int cell = 0; cell < 256; cell++) for (int row = 0; row < column.rows(); row++)
             if (column.state(cell & 15, row, cell >> 4).is(Blocks.GOLD_BLOCK)) { cells++; break; }
@@ -78,11 +79,11 @@ class FarSureTest {
 
     /** Up to {@code before} ticks before the server next forgets what is far, which it does every 200. */
     private void untilBeforeSweep(int before) throws Exception {
-        do trip.tick(1, 1_000_000); while (trip.ticks % 200 != 200 - before);
+        do trip.tick(); while (trip.ticks % 200 != 200 - before);
     }
 
-    /** Long enough at home for all to be sure, and slow enough for the server, which makes columns beside the ticks. */
-    private void aMinuteAndMore() throws Exception { for (int i = 0; i < 1700; i++) trip.tick(1, 2_000_000); }
+    /** Long enough at home for all to be sure. */
+    private void aMinuteAndMore() throws Exception { trip.ticks(1700); }
 
     /** All that is held of the view is sure, and the server does know the player has it. */
     private void assertAllSure() throws Exception {
@@ -132,8 +133,7 @@ class FarSureTest {
         // What is built now comes of itself.
         trip.asked.clear();
         build(12, 0);
-        // It is made beside the ticks.
-        for (int i = 0; i < 1000 && gold() < 128; i++) trip.tick(1, 5_000_000);
+        trip.until("the second cube built there", () -> gold() >= 128);
         assertEquals(128, gold());
         trip.ticks(1500);
         assertEquals(0, trip.asked.size());
@@ -166,15 +166,15 @@ class FarSureTest {
         assertTrue(trip.ticks - from >= 1200);
         untilBeforeSweep(8);
         trip.server.request(trip.player, new long[] {key});
-        while (!trip.onItsWay(key)) trip.tick(1, 1_000_000);
+        trip.until("the column on its way", () -> trip.onItsWay(key));
         trip.go(AWAY, 0);
-        trip.tick(1, 1_000_000);
-        while (trip.sent().contains(key)) trip.tick(1, 1_000_000);
+        trip.tick();
+        trip.until("the column forgotten by the server", () -> !trip.sent().contains(key));
         assertTrue(trip.onItsWay(key));
         build(13, 1);
         trip.go(0, 0);
         until(4);
-        while (trip.onItsWay(key)) trip.tick(1, 1_000_000);
+        trip.until("the column off its way", () -> !trip.onItsWay(key));
         trip.ticks(5);
         assertEquals(0, gold(), "from before");
         trip.delay = 0;
@@ -189,7 +189,7 @@ class FarSureTest {
         for (int i = 0; i < 3000; i++) {
             var at = trip.askedAt.get(key);
             if (at != null && at.size() >= times) return;
-            trip.tick(1, 1_000_000);
+            trip.tick();
         }
         fail("asked for " + trip.askedAt.get(key));
     }
@@ -204,17 +204,17 @@ class FarSureTest {
         trip.delay = 60;
         untilBeforeSweep(20);
         build(13, 1);
-        for (int i = 0; i < 15 && !trip.onItsWay(key); i++) trip.tick(1, 5_000_000);
+        for (int i = 0; i < 15 && !trip.onItsWay(key); i++) trip.tick();
         assertTrue(trip.onItsWay(key));
         trip.go(AWAY, 0);
-        trip.tick(1, 1_000_000);
-        while (trip.sent().contains(key)) trip.tick(1, 1_000_000);
+        trip.tick();
+        trip.until("the column forgotten by the server", () -> !trip.sent().contains(key));
         build(12, 0);
         trip.lost = lost -> lost == key;
         trip.go(0, 0);
         until(1);
         assertTrue(trip.onItsWay(key));
-        while (trip.onItsWay(key)) trip.tick(1, 1_000_000);
+        trip.until("the column off its way", () -> !trip.onItsWay(key));
         trip.ticks(5);
         assertEquals(64, gold(), "the first is here, and the second not");
         trip.lost = lost -> false;
@@ -227,9 +227,10 @@ class FarSureTest {
     @Test void whatAJumpThrewAwayBeforeItWasHeldIsNoNewLand() throws Exception {
         trip.installing = false;
         trip.go(0, 0);
-        do trip.tick(1, 2_000_000); while (!trip.sent().contains(key) || trip.ticks % 200 > 150);
+        trip.tick();
+        trip.until("the column sent, long before the server forgets", () -> trip.sent().contains(key) && trip.ticks % 200 <= 150);
         trip.go(AWAY, 0);
-        trip.tick(1, 0);
+        trip.tick();
         trip.installing = true;
         trip.go(BESIDE, 0);
         trip.ticks(1300);
@@ -239,17 +240,17 @@ class FarSureTest {
         trip.delay = 60;
         untilBeforeSweep(20);
         build(13, 1);
-        for (int i = 0; i < 15 && !trip.onItsWay(key); i++) trip.tick(1, 5_000_000);
+        for (int i = 0; i < 15 && !trip.onItsWay(key); i++) trip.tick();
         assertTrue(trip.onItsWay(key));
         trip.go(AWAY, 0);
-        trip.tick(1, 1_000_000);
-        while (trip.sent().contains(key)) trip.tick(1, 1_000_000);
+        trip.tick();
+        trip.until("the column forgotten by the server", () -> !trip.sent().contains(key));
         build(12, 0);
         trip.lost = lost -> lost == key;
         trip.go(0, 0);
         until(1);
         assertTrue(trip.onItsWay(key));
-        while (trip.onItsWay(key)) trip.tick(1, 1_000_000);
+        trip.until("the column off its way", () -> !trip.onItsWay(key));
         trip.ticks(5);
         assertEquals(64, gold(), "the first is here, and the second not");
         trip.lost = lost -> false;
@@ -324,7 +325,7 @@ class FarSureTest {
         assertTrue(trip.columns.values().stream().anyMatch(column -> column.kept));
         for (int i = 0; i < 2500; i++) {
             if (i % 600 == 0) trip.renderer.snapshot(packet -> {});
-            trip.tick(1, 2_000_000);
+            trip.tick();
         }
         assertAllSure();
     }

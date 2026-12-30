@@ -41,6 +41,9 @@ import net.minecraft.world.phys.Vec3;
  * A player going places: the real renderer and the real far server, in singleplayer, with no game, window or GL. Goes
  * through a tick as {@link FarRenderer#tick} does. In place of the meshers, a mesh takes two ticks, 512 at once. Reaches
  * the renderer by name, so that the same file also runs on a build from before columns were kept by memory.
+ *
+ * <p>In step (see {@link #inStep}) a tick is the same on every machine: what came is all put in, and what the tick gave to
+ * the threads beside it, to make, plan or list, is done before the next.
  */
 final class FarTrip implements AutoCloseable {
     /** What a column's mesh takes on the GPU by level, as {@link FarMeshCostBench} finds on the Cubic world type. */
@@ -61,7 +64,7 @@ final class FarTrip implements AutoCloseable {
     private final Map<String, Field> fields = new HashMap<>();
     /** Whether what came is let in: off, it waits as if still on its way. */
     boolean installing = true;
-    private final MethodHandle apply, request, stoodAt, wake, grew;
+    private final MethodHandle apply, request, stoodAt, wake, grew, over;
     /** Keys asked for, each time. */
     final LongArrayList asked = new LongArrayList();
     /** By key, the ticks it was asked for at. */
@@ -72,6 +75,12 @@ final class FarTrip implements AutoCloseable {
     int delay;
     private record Way(int due, LocalPipe.FarColumn column) {}
     private final ArrayDeque<Way> way = new ArrayDeque<>();
+    /** Whether each tick waits for all it gave to other threads. Off for measuring: things then take the time they take. */
+    private final boolean inStep;
+    /** The far server's workers, in step only. */
+    private Counted making;
+    /** The longest any one wait of a tick may take before the test fails, saying what for. */
+    private static final long PATIENCE = 300_000_000_000L;
     int bx, bz, ticks, meshes, mostColumns;
     /** The longest any one call of the render thread's work took, in milliseconds, and which it was; Java stopped for its own memory in none of them, but in the longest of those. */
     double longest, longestCollecting;
@@ -84,7 +93,8 @@ final class FarTrip implements AutoCloseable {
     private int planBegun;
 
     @SuppressWarnings("unchecked")
-    FarTrip(Path world, CubeGenerator generator, long serverCacheBytes) throws Exception {
+    FarTrip(Path world, CubeGenerator generator, long serverCacheBytes, boolean inStep) throws Exception {
+        this.inStep = inStep;
         renderer = FarRendererFixture.renderer();
         pipe = LocalPipe.attach(FarRendererFixture.DIMENSION);
         columns = (Long2ObjectOpenHashMap<FarRenderer.Column>) get("columns");
@@ -102,6 +112,19 @@ final class FarTrip implements AutoCloseable {
         var small = recent.getDeclaredConstructor(long.class);
         small.setAccessible(true);
         FarRendererFixture.set(FarServer.class, server, "cache", small.newInstance(serverCacheBytes));
+        if (inStep) {
+            // Counts every job until it is done; the pool itself cannot say so for one just being begun.
+            Object workers = of(server, "workers");
+            making = new Counted((ExecutorService) of(workers, "threads"));
+            FarRendererFixture.set(workers.getClass(), workers, "threads", making);
+            // Its look over the saves goes on beside the ticks too.
+            if (of(server, "scan") instanceof Thread scan) {
+                scan.join(PATIENCE / 1_000_000);
+                if (scan.isAlive()) throw new AssertionError("still looking over the saves after five minutes");
+            }
+            // Frames have time enough for all that is ready.
+            set("installs", new FarInstallBudget(1000 * FarInstallBudget.TICK));
+        }
         player = player();
         set("server", (Consumer<CustomPacketPayload>) payload -> {
             if (!(payload instanceof CubePayloads.FarRequest request)) return;
@@ -115,8 +138,83 @@ final class FarTrip implements AutoCloseable {
         request = find("request", MethodType.methodType(void.class));
         stoodAt = find("stoodAt", MethodType.methodType(void.class, int.class, int.class));
         wake = find("wakeSlice", MethodType.methodType(void.class));
+        over = find("over", MethodType.methodType(long.class));
         grew = find("grew", MethodType.methodType(void.class, long.class, long.class, int.class));
     }
+
+    private static Object of(Object target, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
+    }
+
+    /** Runs jobs on another executor, and counts those not finished. */
+    private static final class Counted extends java.util.concurrent.AbstractExecutorService {
+        private final ExecutorService on;
+        /** Jobs not finished, waiting ones included. */
+        private int open;
+
+        Counted(ExecutorService on) { this.on = on; }
+
+        private synchronized void count(int more) { if ((open += more) == 0) notifyAll(); }
+
+        /** Waits until none is left, {@link #PATIENCE} at most; how many are. */
+        synchronized int left() throws InterruptedException {
+            long until = System.nanoTime() + PATIENCE;
+            for (long wait; open > 0 && (wait = until - System.nanoTime()) > 0; ) wait(wait / 1_000_000 + 1);
+            return open;
+        }
+
+        @Override public void execute(Runnable job) {
+            count(1);
+            try {
+                on.execute(() -> {
+                    try { job.run(); }
+                    finally { count(-1); }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException closed) {
+                count(-1);
+                throw closed;
+            }
+        }
+
+        @Override public void shutdown() { on.shutdown(); }
+        @Override public List<Runnable> shutdownNow() { return on.shutdownNow(); }
+        @Override public boolean isShutdown() { return on.isShutdown(); }
+        @Override public boolean isTerminated() { return on.isTerminated(); }
+        @Override public boolean awaitTermination(long timeout, java.util.concurrent.TimeUnit unit) throws InterruptedException { return on.awaitTermination(timeout, unit); }
+    }
+
+    private AssertionError late(String what) { return new AssertionError("tick " + ticks + ": after five minutes, still " + what); }
+
+    /** Waits for {@code job}, which another thread does; none if null. */
+    private void await(java.util.concurrent.Future<?> job, String what) throws Exception {
+        try { if (job != null) job.get(PATIENCE, java.util.concurrent.TimeUnit.NANOSECONDS); }
+        catch (java.util.concurrent.TimeoutException over) { throw late(what); }
+    }
+
+    /** How many columns came and are not in the renderer yet. */
+    private int received() throws Exception { return ((FarDecodeQueue<?>) get("decodes")).size() + LocalPipe.farCount(FarRendererFixture.DIMENSION); }
+
+    /** Frames until all that came is in the renderer: other threads make it ready. */
+    private void installAll() throws Exception {
+        long until = System.nanoTime() + PATIENCE;
+        for (int left; (left = received()) > 0; ) {
+            if (System.nanoTime() - until > 0) throw late(left + " columns come and not put in");
+            renderer.installFrame();
+            if (received() > 0) java.util.concurrent.locks.LockSupport.parkNanos(50_000L);
+        }
+    }
+
+    /** Waits for what this tick gave to other threads: columns to be made, a plan, and a list of columns to lay by, sorted. */
+    private void finishTick() throws Exception {
+        int left = making.left();
+        if (left > 0) throw late(left + " columns being made by the server");
+        await((CompletableFuture<?>) get("pendingPlan"), "a plan being made");
+        sorted();
+    }
+
+    private void sorted() throws Exception { await((java.util.concurrent.Future<?>) of(get("eviction"), "sorting"), "a list being sorted of columns to lay by"); }
 
     private static MethodHandle find(String name, MethodType type) throws Exception {
         try { return MethodHandles.privateLookupIn(FarRenderer.class, MethodHandles.lookup()).findVirtual(FarRenderer.class, name, type); }
@@ -257,7 +355,10 @@ final class FarTrip implements AutoCloseable {
         else if (ms > longest) { longest = ms; longestWhat = what; }
     }
 
-    /** A tick of both sides, with {@code frames} frames, spread over {@code nanos}. */
+    /** A tick of both sides, with one frame. */
+    void tick() throws Exception { tick(1, 0); }
+
+    /** A tick of both sides, with {@code frames} frames, spread over {@code nanos}: for measuring only, as nothing in step needs time to pass. */
     void tick(int frames, long nanos) throws Exception {
         long begun = System.nanoTime();
         set("ticks", ++ticks);
@@ -266,6 +367,7 @@ final class FarTrip implements AutoCloseable {
         if (stoodAt != null) timed("stood", () -> stoodAt.invoke(renderer, bx, bz));
         for (int frame = 1; frame <= frames; frame++) {
             if (installing) timed("install", renderer::installFrame);
+            if (installing && inStep) installAll();
             for (long wait; (wait = begun + nanos * frame / (frames + 1) - System.nanoTime()) > 0; ) java.util.concurrent.locks.LockSupport.parkNanos(wait);
         }
         mesh();
@@ -275,16 +377,49 @@ final class FarTrip implements AutoCloseable {
         if (delay > 0 || !way.isEmpty())
             for (LocalPipe.FarColumn sent; (sent = LocalPipe.pollFarReal(FarRendererFixture.DIMENSION)) != null; ) way.add(new Way(ticks + delay, sent));
         mostColumns = Math.max(mostColumns, columns.size());
+        if (inStep) finishTick();
     }
 
     boolean onItsWay(long key) { return way.stream().anyMatch(sent -> sent.column.key() == key); }
 
-    void ticks(int count) throws Exception { for (int i = 0; i < count; i++) tick(1, 0); }
+    void ticks(int count) throws Exception { for (int i = 0; i < count; i++) tick(); }
+
+    interface There { boolean is() throws Exception; }
+
+    /** Ticks until {@code there}; fails, saying {@code what} never came, after a thousand. */
+    void until(String what, There there) throws Exception {
+        for (int i = 0; !there.is(); i++) {
+            if (i == 1000) throw new AssertionError("tick " + ticks + ": not after 1000 ticks: " + what);
+            tick();
+        }
+    }
+
+    /** The columns a tick frees before the rest waits for the next. */
+    private static final int FREED = 512;
+
+    /** A slice of evicting ends after a millisecond: goes on with what a slow machine had no time for, of {@code held} columns before it. */
+    private void evictOn(int held) throws Exception {
+        var eviction = (FarEviction<?>) get("eviction");
+        var kept = (FarKept) get("kept");
+        while (held - columns.size() < FREED && (eviction.running() || (long) call(over, renderer) > 0 && kept.size() > 0)) {
+            sorted();
+            // It runs once a tick.
+            set("evictedAt", ticks - 1);
+            renderer.evictSlice();
+        }
+    }
 
     @SuppressWarnings("unchecked") private void plan() throws Exception {
         var pending = (CompletableFuture<FarRenderer.PlanSnapshot>) get("pendingPlan");
-        if (pending == null) timed("evictSlice", renderer::evictSlice);
-        if (wake != null) timed("wake", () -> wake.invoke(renderer));
+        if (pending == null) {
+            int held = columns.size();
+            timed("evictSlice", renderer::evictSlice);
+            if (inStep) evictOn(held);
+        }
+        if (wake != null) {
+            timed("wake", () -> wake.invoke(renderer));
+            while (inStep && !((LongArrayList) get("waking")).isEmpty()) call(wake, renderer);
+        }
         if (pending != null && ticks - planBegun < planTicks) return;
         if (pending != null) {
             // A tick is 50 ms, longer than any plan.
@@ -450,7 +585,7 @@ final class FarTrip implements AutoCloseable {
     /** Ticks until the view here stands whole and nothing more comes. */
     void settle(int most) throws Exception {
         for (int i = 0, still = 0; i < most; i++) {
-            tick(1, 2_000_000);
+            tick(1, inStep ? 0 : 2_000_000);
             still = settled() ? still + 1 : 0;
             if (still > 25) return;
         }

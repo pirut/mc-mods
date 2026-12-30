@@ -23,7 +23,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** Going away and back, through the real renderer and the real far server (see {@link FarTrip}). */
-@Timeout(120)
+@Timeout(1800) // Seconds as a rule, minutes on one busy core.
 class FarKeepTest {
     private static final int AWAY = 3_000_000, TWO_MINUTES = 2400;
     @TempDir Path world;
@@ -39,7 +39,7 @@ class FarKeepTest {
         detail = (Far.outer() - 1) / 2;
         // The smallest view there is: some 2,000 columns.
         Far.detail(4);
-        trip = new FarTrip(world, new FarTrip.Samples(new SurfacePacketFixtures.Country(0)), 16L << 20);
+        trip = new FarTrip(world, new FarTrip.Samples(new SurfacePacketFixtures.Country(0)), 16L << 20, true);
         trip.set("keep", new FarKeepBudget(1L << 30));
     }
 
@@ -75,7 +75,7 @@ class FarKeepTest {
         int meshes = trip.meshes;
         trip.asked.clear();
         trip.go(0, 0);
-        trip.tick(1, 0);
+        trip.tick();
         assertEquals(view.size(), trip.drawn(view));
         trip.settle(3000);
         assertEquals(meshes, trip.meshes, "every column came back the same");
@@ -108,6 +108,7 @@ class FarKeepTest {
 
     private boolean gold(long key) {
         var column = trip.columns.get(key);
+        assertNotNull(column, "the column is not held");
         for (int cell = 0; cell < 256; cell++) for (int row = 0; row < column.rows(); row++)
             if (column.state(cell & 15, row, cell >> 4).is(Blocks.GOLD_BLOCK)) return true;
         return false;
@@ -122,7 +123,7 @@ class FarKeepTest {
         trip.ticks(20);
         int meshes = trip.meshes;
         trip.go(0, 0);
-        trip.tick(1, 0);
+        trip.tick();
         assertTrue(trip.columns.get(key).meshed, "the old one is drawn meanwhile");
         trip.settle(3000);
         assertTrue(gold(key));
@@ -163,7 +164,7 @@ class FarKeepTest {
         assertFalse(trip.sent().contains(key));
         fly(-step, 3);
         trip.installing = false;
-        for (int i = 0; i < 500 && !trip.sent().contains(key); i++) trip.tick(1, 1_000_000);
+        for (int i = 0; i < 500 && !trip.sent().contains(key); i++) trip.tick();
         assertTrue(trip.sent().contains(key) && trip.requested.containsKey(key), "sent, and not here yet");
         fly(step, 3);
         trip.ticks(220);
@@ -174,7 +175,7 @@ class FarKeepTest {
         fly(-step, 3);
         trip.installing = true;
         trip.settle(3000);
-        for (int i = 0; i < 300 && !gold(key); i++) trip.tick(1, 1_000_000);
+        for (int i = 0; i < 300 && !gold(key); i++) trip.tick();
         assertTrue(gold(key));
         assertTrue(trip.sent().contains(key));
         trip.ticks(1500);
@@ -193,7 +194,7 @@ class FarKeepTest {
     private void fly(int step, int steps) throws Exception {
         for (int i = 0; i < steps; i++) {
             trip.go(trip.bx + step, 0);
-            trip.tick(1, 1_000_000);
+            trip.tick();
         }
     }
 
@@ -295,7 +296,7 @@ class FarKeepTest {
         int before = kept().size();
         var waking = (it.unimi.dsi.fastutil.longs.LongArrayList) trip.get("waking");
         waking.addAll(FarTrip.view(0, 0));
-        trip.tick(1, 0);
+        trip.tick();
         assertTrue(waking.isEmpty() || waking.size() < FarTrip.view(0, 0).size());
         assertEquals(before, kept().size());
     }
@@ -336,9 +337,11 @@ class FarKeepTest {
         trip.asked.clear();
         trip.go(0, 0);
         trip.settle(3000);
+        // The first time of each: a new plan tells the server the order anew of all it has not sent yet.
+        var asked = new it.unimi.dsi.fastutil.longs.LongArrayList(new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet(trip.asked));
         int lastMissing = -1, firstKept = Integer.MAX_VALUE;
-        for (int i = 0; i < trip.asked.size(); i++) {
-            if (gone.contains(trip.asked.getLong(i))) lastMissing = i;
+        for (int i = 0; i < asked.size(); i++) {
+            if (gone.contains(asked.getLong(i))) lastMissing = i;
             else firstKept = Math.min(firstKept, i);
         }
         assertTrue(lastMissing >= gone.size() - 1);
@@ -362,7 +365,7 @@ class FarKeepTest {
         // 600 blocks a second.
         for (int tick = 0; tick < 900; tick++) {
             trip.go(trip.bx + 30, 0);
-            trip.tick(1, 1_000_000);
+            trip.tick();
             long now = keptBytes();
             assertEquals(now, tracked(), "counted right at every tick, plans being made meanwhile");
             most = Math.max(most, now);
@@ -707,12 +710,14 @@ class FarKeepTest {
         trip.planTicks = 4;
         var wrong = new it.unimi.dsi.fastutil.ints.IntArrayList();
         int fromAfar = 0;
+        // What the server sends is a while on its way, so much is still to be asked for on leaving home.
+        trip.delay = 6;
         for (int turn = 0; turn < 12; turn++) {
             int home = 6 + turn, away = 5 + turn % 4;
             trip.go(far, 0);
             // Long enough for all of it to be asked for anew.
             trip.ticks(200);
-            do trip.tick(1, 0); while (trip.ticks % 200 != 202 - away - home);
+            do trip.tick(); while (trip.ticks % 200 != 202 - away - home);
             trip.go(0, 0);
             trip.ticks(home);
             trip.go(far, 0);
@@ -736,8 +741,7 @@ class FarKeepTest {
             wrong.add(falsely);
             if (turn < 11) continue;
             // Home for long enough, all of it is sure, and rightly.
-            // The server makes them beside the ticks, which take no time here.
-            for (int i = 0; i < 4000 && (i < 1300 || !settledSure()); i++) trip.tick(1, 200_000);
+            for (int i = 0; i < 4000 && (i < 1300 || !settledSure()); i++) trip.tick();
             marked = ((FarPlanHeld) trip.get("plannerHeld")).unsure.marked();
             sent = trip.sent();
             sure = 0;
@@ -749,8 +753,8 @@ class FarKeepTest {
             }
             assertTrue(sure > 5_000, sure + " sure");
         }
-        // How many depends on how fast the server is beside the ticks: 450 to 1,350 seen at 9,000 blocks.
-        assertTrue(fromAfar > 100, fromAfar + " asked for from afar");
+        // Some 3,200 at 9,000 blocks, and 4,900 at 20,000.
+        assertTrue(fromAfar > 1000, fromAfar + " asked for from afar");
         assertEquals(it.unimi.dsi.fastutil.ints.IntList.of(new int[12]), wrong, "falsely sure, by trip");
     }
 
