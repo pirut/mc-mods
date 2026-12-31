@@ -2508,20 +2508,28 @@ public final class FarRenderer {
     private static final double PUT_BLOCKS = 256;
     /** Where the player was when the finest level was last chosen. */
     private double choseX = Double.NaN, choseY, choseZ;
+    /** The level of the column {@link #ground} last read, past the coarsest when it read none. */
+    private int groundFrom;
+    /** The finest of those the finest level has been chosen from since the player was put where they are. */
+    private int choseFrom;
 
     /**
      * Chooses the finest level for where the player is, and returns how high over the ground that is. The margin
      * that keeps a level from flapping (see {@link #finest(double, double, int, boolean)}) holds along a way
      * travelled only: held over a teleport it kept the level of the place left, and a view come back to from higher up
-     * stood one level coarser than before for as long as the player stayed there.
+     * stood one level coarser than before for as long as the player stayed there. Ground may load after the teleport,
+     * so the margin is also left out, once, when the ground is read from a column finer than any since then. A coarser
+     * one does not count, and each level counts once, so columns coming and going cannot make the level flap.
      */
     double chooseFinest(double x, double y, double z, double blocksPerSecond, boolean blockLevel) {
         double dx = x - choseX, dy = y - choseY, dz = z - choseZ;
-        int current = dx * dx + dy * dy + dz * dz < PUT_BLOCKS * PUT_BLOCKS ? finest : Far.FINEST_LEVEL;
+        boolean put = !(dx * dx + dy * dy + dz * dz < PUT_BLOCKS * PUT_BLOCKS);
         choseX = x;
         choseY = y;
         choseZ = z;
         double height = y - ground(Mth.floor(x), Mth.floor(z), y);
+        int current = put || groundFrom < choseFrom ? Far.FINEST_LEVEL : finest;
+        choseFrom = put ? groundFrom : Math.min(choseFrom, groundFrom);
         finest = finest(height, blocksPerSecond, current, blockLevel);
         return height;
     }
@@ -2531,10 +2539,12 @@ public final class FarRenderer {
         for (int level = Far.FINEST_LEVEL; level <= Far.MAX_LEVEL; level++) {
             Column column = held(level, Far.column(bx, level), Far.column(bz, level));
             if (column == null) continue;
+            groundFrom = level;
             int row = column.topRow((bx - column.x0) >> level, (bz - column.z0) >> level);
             if (row >= 0) return column.baseY() + (row + 1) * (double) Far.voxel(level);
             return column.baseY();
         }
+        groundFrom = Far.MAX_LEVEL + 1;
         return fallback;
     }
 

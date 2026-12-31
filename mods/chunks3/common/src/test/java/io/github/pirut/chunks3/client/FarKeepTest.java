@@ -226,6 +226,71 @@ class FarKeepTest {
         assertEquals(Far.MIN_LEVEL + 1, chosen(8, over));
     }
 
+    /** A column of stone {@code height} blocks tall from 0, under the block column (8, 8). */
+    private static FarRenderer.Column stone(int level, int height) {
+        int rows = height / Far.voxel(level);
+        var sections = new LevelChunkSection[(rows + 15) / 16];
+        for (int s = 0; s < sections.length; s++) sections[s] = new LevelChunkSection(SurfacePacketFixtures.biomes());
+        for (int i = 0; i < rows * 256; i++) sections[i >> 12].setBlockState(i & 15, i >> 8 & 15, i >> 4 & 15, Blocks.STONE.defaultBlockState(), false);
+        return new FarRenderer.Column(Far.key(level, 0, 0), 0, sections, new char[256], null, false);
+    }
+
+    @SuppressWarnings("unchecked") private FarPlaces<FarRenderer.Column> places() throws Exception {
+        return (FarPlaces<FarRenderer.Column>) trip.get("places");
+    }
+
+    private int choose(int x, double y) throws Exception {
+        trip.renderer.chooseFinest(x, y, 8, 0, false);
+        return (int) trip.get("finest");
+    }
+
+    /** Columns are put in one by one, so the ground can come after the arrival, and coarse before fine. */
+    @Test void groundThatLoadsAfterTheArrivalDoesNotLeaveTheViewCoarse() throws Exception {
+        double coarser = (double) Far.hole() * Far.width(Far.MIN_LEVEL), y = coarser * 2 - 3;
+        assertEquals(1, choose(8, y), "no ground yet");
+        places().add(stone(2, 12));
+        assertEquals(2, choose(8, y), "coarse ground, far below");
+        places().add(stone(1, (int) (y - coarser * 0.9) & ~1));
+        assertEquals(1, choose(8, y), "the ground is nearer than that, within the margin");
+        assertEquals(1, choose(8, y));
+    }
+
+    /** Ground read from two levels that disagree, as their columns come and go, settles on one level. */
+    @Test void columnsComingAndGoingDoNotMakeTheLevelFlap() throws Exception {
+        double coarser = (double) Far.hole() * Far.width(Far.MIN_LEVEL), y = 152;
+        int near = (int) (y - coarser * 0.9) & ~3, far = (int) (y - coarser * 1.1) & ~3;
+        assertTrue(y - near >= coarser * 0.8 && y - near < coarser && y - far >= coarser);
+        // The finer says far, the coarser near.
+        var fine = stone(1, far);
+        var rough = stone(2, near);
+        places().add(rough);
+        places().add(fine);
+        assertEquals(2, choose(8, y));
+        for (int i = 0; i < 3; i++) {
+            places().remove(fine);
+            assertEquals(2, choose(8, y), "the coarser ground alone");
+            places().add(fine);
+            assertEquals(2, choose(8, y), "the finer ground back");
+        }
+        places().remove(fine);
+        places().remove(rough);
+        // The finer says near, the coarser far, after an arrival somewhere else and back.
+        choose(20000, y);
+        fine = stone(1, near);
+        rough = stone(2, far);
+        places().add(rough);
+        places().add(fine);
+        assertEquals(1, choose(8, y));
+        places().remove(fine);
+        assertEquals(2, choose(8, y), "the coarser ground alone");
+        for (int i = 0; i < 3; i++) {
+            places().add(fine);
+            assertEquals(2, choose(8, y), "the finer ground back, within the margin");
+            places().remove(fine);
+            assertEquals(2, choose(8, y));
+        }
+    }
+
     /** In steps, the first shorter than {@link FarRenderer#leaveBehind} takes for a jump. */
     private void fly(int step, int steps) throws Exception {
         for (int i = 0; i < steps; i++) {
