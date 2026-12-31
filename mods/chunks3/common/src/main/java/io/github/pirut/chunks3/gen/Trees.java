@@ -149,7 +149,16 @@ final class Trees {
     private static final Planted[] NONE = new Planted[0];
     private final SurfaceGenerator gen;
     private final IntBinaryOperator ground;
-    private final ConcurrentHashMap<Long, Planted[]> chunks = new ConcurrentHashMap<>(), giants = new ConcurrentHashMap<>();
+    /**
+     * A chunk column's trees and, where they were listed from cover that lacked data, what says whether the list may
+     * still be used (see {@link SurfaceGenerator#lackedSince}). One entry, so that no list is ever read without it.
+     */
+    private record Listed(Planted[] trees, @Nullable java.util.function.BooleanSupplier passing) {
+        /** Whether the list may still be used; where it lacks data, this notes that the caller's work does too. */
+        boolean usable() { return passing == null || passing.getAsBoolean(); }
+    }
+
+    private final ConcurrentHashMap<Long, Listed> chunks = new ConcurrentHashMap<>(), giants = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, Integer> ceilings = new ConcurrentHashMap<>(), treeCeilings = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Holder<Biome>, Optional<Own>> owns = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Tree, Pick> homes = new ConcurrentHashMap<>();
@@ -184,7 +193,9 @@ final class Trees {
         }
         if (upperBound <= baseTop || y0 > upperBound) return false;
         if (ceilings.size() > MemoryPressure.scaled(32768)) ceilings.clear();
-        int top = ceilings.computeIfAbsent(key, k -> computeOverhangTop(cx, cz, baseTop));
+        long mark = gen.lackMark();
+        int top = computeOverhangTop(cx, cz, baseTop);
+        if (gen.lackedSince(mark) == null) ceilings.put(key, top);
         return y0 <= top;
     }
 
@@ -199,7 +210,10 @@ final class Trees {
         Integer cached = treeCeilings.get(key);
         if (cached != null) return y0 <= cached;
         if (treeCeilings.size() > MemoryPressure.scaled(32768)) treeCeilings.clear();
-        int top = treeCeilings.computeIfAbsent(key, k -> computeTreeTop(cx, cz, colMax));
+        long mark = gen.lackMark();
+        int top = computeTreeTop(cx, cz, colMax);
+        // A top worked out from trees that lack data is not kept either.
+        if (gen.lackedSince(mark) == null) treeCeilings.put(key, top);
         return y0 <= top;
     }
 
@@ -274,24 +288,43 @@ final class Trees {
         int cz0 = Math.floorDiv(z0 - REACH, 16), cz1 = Math.floorDiv(z1 + REACH, 16);
         TreeShape.Sink drySink = (x, y, z, state, kind) -> sink.put(x, y, z, state, kind, false);
         TreeShape.Sink wetSink = (x, y, z, state, kind) -> sink.put(x, y, z, state, kind, true);
-        if (!giantsOnly) for (int cz = cz0; cz <= cz1; cz++) for (int cx = cx0; cx <= cx1; cx++)
-            for (Planted tree : chunk(cx, cz)) {
+        if (!giantsOnly) for (int cz = cz0; cz <= cz1; cz++) for (int cx = cx0; cx <= cx1; cx++) {
+            Planted[] here;
+            try { here = chunk(cx, cz); }
+            catch (RuntimeException failure) {
+                if (!gen.farWithout(failure)) throw failure;
+                continue;
+            }
+            for (Planted tree : here) {
                 if (clear && gen.cleared(tree.x, tree.z)) continue;
                 tree.place(x0, y0, z0, x1, y1, z1, groundLookup, tree.aquatic ? wetSink : drySink);
             }
+        }
         for (int cz = cz0; cz <= cz1; cz++) for (int cx = cx0; cx <= cx1; cx++) {
             if (!gen.giants((cx << 4) + 8, (cz << 4) + 8)) continue;
-            for (Planted tree : giants(cx, cz)) tree.place(x0, y0, z0, x1, y1, z1, groundLookup, tree.aquatic ? wetSink : drySink);
+            Planted[] here;
+            try { here = giants(cx, cz); }
+            catch (RuntimeException failure) {
+                if (!gen.farWithout(failure)) throw failure;
+                continue;
+            }
+            for (Planted tree : here) tree.place(x0, y0, z0, x1, y1, z1, groundLookup, tree.aquatic ? wetSink : drySink);
         }
     }
 
     // Where trees stand ----------------------------------------------------------------------------
 
+    /** Keeps a list, unless it lacks data and one that lacks nothing is there already; the one kept. */
+    private static Listed keep(ConcurrentHashMap<Long, Listed> lists, long key, Listed made) {
+        return lists.merge(key, made, (kept, next) -> next.passing() != null && kept.passing() == null ? kept : next);
+    }
+
     /** The ordinary trees whose origins are in a chunk column. */
     private Planted[] chunk(int cx, int cz) {
         long key = it.unimi.dsi.fastutil.HashCommon.mix((long) cx << 32 | cz & 0xFFFFFFFFL);
-        Planted[] cached = chunks.get(key);
-        if (cached != null) return cached;
+        Listed cached = chunks.get(key);
+        if (cached != null && cached.usable()) return cached.trees();
+        long mark = gen.lackMark();
         List<Planted> trees = new ArrayList<>();
         boolean colCached = gen.hasColumnCached(cx, cz);
         for (int dz = 0; dz < 16; dz++) for (int dx = 0; dx < 16; dx++) {
@@ -338,8 +371,7 @@ final class Trees {
         }
         Planted[] made = trees.isEmpty() ? NONE : trees.toArray(Planted[]::new);
         if (chunks.size() > 32768) chunks.clear();
-        chunks.putIfAbsent(key, made);
-        return made;
+        return keep(chunks, key, new Listed(made, gen.lackedSince(mark))).trees();
     }
 
     /**
@@ -401,15 +433,17 @@ final class Trees {
         int wet1 = 0;
         for (int i = 0; i < 4; i++) {
             int nx = x + SIDE_X[i], nz = z + SIDE_Z[i];
-            int nw = gen.waterY(nx, nz);
-            if (nw != DRY && nw >= gen.surfaceY(nx, nz)) wet1++;
+            long gw = gen.groundAndWater(nx, nz);
+            int nw = (int) gw;
+            if (nw != DRY && nw >= (int) (gw >> 32)) wet1++;
         }
         if (wet1 >= (wide ? 1 : 2)) return false;
         int wet2 = 0;
         for (int i = 0; i < 4; i++) {
             int nx = x + SIDE_X[i] * 2, nz = z + SIDE_Z[i] * 2;
-            int nw = gen.waterY(nx, nz);
-            if (nw != DRY && nw >= gen.surfaceY(nx, nz)) wet2++;
+            long gw = gen.groundAndWater(nx, nz);
+            int nw = (int) gw;
+            if (nw != DRY && nw >= (int) (gw >> 32)) wet2++;
         }
         return wet2 < 3;
     }
@@ -421,8 +455,9 @@ final class Trees {
      */
     private Planted[] giants(int cx, int cz) {
         long key = it.unimi.dsi.fastutil.HashCommon.mix((long) cx << 32 | cz & 0xFFFFFFFFL);
-        Planted[] cached = giants.get(key);
-        if (cached != null) return cached;
+        Listed cached = giants.get(key);
+        if (cached != null && cached.usable()) return cached.trees();
+        long mark = gen.lackMark();
         List<Planted> trees = new ArrayList<>();
         int x0 = cx << 4, z0 = cz << 4;
         for (int gz = Math.floorDiv(z0, GIANT_CELL); gz <= Math.floorDiv(z0 + 15, GIANT_CELL); gz++)
@@ -431,7 +466,8 @@ final class Trees {
                 int x = gx * GIANT_CELL + 4 + (int) Math.floorMod(r, GIANT_CELL - 8);
                 int z = gz * GIANT_CELL + 4 + (int) Math.floorMod(r >>> 12, GIANT_CELL - 8);
                 if (x >> 4 != cx || z >> 4 != cz || Math.floorMod(r >>> 24, 100) >= 35) continue;
-                int h = gen.surfaceY(x, z), water = gen.waterY(x, z);
+                long gw = gen.groundAndWater(x, z);
+                int h = (int) (gw >> 32), water = (int) gw;
                 if (water != DRY) continue;
                 Surface surface = gen.treeCoverAt(x, z, h, water);
                 if (surface.broadleaf() != Tree.SEQUOIA || surface.trees() <= 0 || !surface.top().is(BlockTags.DIRT)) continue;
@@ -451,8 +487,7 @@ final class Trees {
             }
         Planted[] made = trees.isEmpty() ? NONE : trees.toArray(Planted[]::new);
         if (giants.size() > 32768) giants.clear();
-        giants.putIfAbsent(key, made);
-        return made;
+        return keep(giants, key, new Listed(made, gen.lackedSince(mark))).trees();
     }
 
     // Trees other mods add -----------------------------------------------------------------------
@@ -500,7 +535,8 @@ final class Trees {
         int roll = (int) (r & 0xFFFF);
         // Chances in 65536ths: attempts per chunk x 256, as for vanilla's trees.
         if (roll >= mostAdded() * 256) return null;
-        int h = gen.surfaceY(x, z), water = gen.waterY(x, z);
+        long gw = gen.groundAndWater(x, z);
+        int h = (int) (gw >> 32), water = (int) gw;
         Surface surface = gen.treeCoverAt(x, z, h, water);
         Additions here = additions(surface.biome());
         if (here.trees.length == 0) return null;
@@ -641,10 +677,11 @@ final class Trees {
         BlockState survives = null;
         RandomSource random = RandomSource.create(0x434F554EL);
         for (PlacementModifier modifier : placed.placement()) {
-            JsonElement json = PlacementModifier.CODEC.encodeStart(JsonOps.INSTANCE, modifier).result().orElse(null);
-            if (json == null || !json.isJsonObject()) continue;
-            JsonObject object = json.getAsJsonObject();
             try {
+                // Inside the try: a mod's encoder can throw, not just return an error (#200).
+                JsonElement json = PlacementModifier.CODEC.encodeStart(JsonOps.INSTANCE, modifier).result().orElse(null);
+                if (json == null || !json.isJsonObject()) continue;
+                JsonObject object = json.getAsJsonObject();
                 switch (object.has("type") ? object.get("type").getAsString() : "") {
                     case "minecraft:count", "minecraft:count_on_every_layer" -> perChunk *= mean(object.get("count"), random);
                     case "minecraft:rarity_filter" -> perChunk /= Math.max(1, object.get("chance").getAsInt());
@@ -656,7 +693,7 @@ final class Trees {
                     }
                     default -> {}
                 }
-            } catch (RuntimeException unreadable) {
+            } catch (RuntimeException | LinkageError unreadable) {
                 // A placement this reading does not understand counts as one attempt.
             }
         }

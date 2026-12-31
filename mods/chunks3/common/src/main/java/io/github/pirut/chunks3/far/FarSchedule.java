@@ -1,7 +1,7 @@
 package io.github.pirut.chunks3.far;
 
-import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
-import java.util.PriorityQueue;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import java.util.Arrays;
 
 /**
  * One player's far columns waiting to be made, taken best first. The far workers used to make columns in the order
@@ -17,53 +17,106 @@ import java.util.PriorityQueue;
  * locks round it.
  */
 final class FarSchedule {
-    /** Returned by {@link #take} when nothing waits. */
-    static final long NONE = Long.MIN_VALUE;
+    // Level 8 at (0,0) is Long.MIN_VALUE. Use an invalid level (15) for an empty queue.
+    static final long NONE = -1L;
 
-    /** Each waiting column's place: its round (newer is lower) above its place in the round, and whether a zoomed view asked. */
-    private final Long2LongOpenHashMap places = new Long2LongOpenHashMap();
-    /** {place, key} by place; an entry whose column has since moved or gone is skipped when it comes up. */
-    private final PriorityQueue<long[]> order = new PriorityQueue<>((a, b) -> Long.compare(a[0], b[0]));
-    private long round = Integer.MAX_VALUE;
-    private int next;
+    // One slot per distinct key. The newest round is the prefix ending at tail.
+    // A turn moves the insertion point to the front in constant time. Reordering a
+    // waiting key just splices its slot after tail, leaving the old suffix intact.
+    // Slot zero anchors the list. Removed slots form a free list through next.
+    private final Long2IntOpenHashMap slots = new Long2IntOpenHashMap();
+    private long[] keys = new long[64];
+    private int[] next = new int[64], prev = new int[64];
+    private boolean[] zoomed = new boolean[64];
+    /** Which request each column waits for (see {@link FarOutbox#ask}). */
+    private long[] requests = new long[64];
+    private int tail, free, used;
     private boolean zoomedTaken;
+    private long requestTaken;
 
-    FarSchedule() { places.defaultReturnValue(NONE); }
+    void again() { tail = 0; }
+    boolean waits(long key) { return slots.containsKey(key); }
 
-    /** Starts a new round: the columns put from here on come before all that wait now. */
-    void again() {
-        round--;
-        next = 0;
-    }
-
-    /** Whether a column waits. */
-    boolean waits(long key) { return places.containsKey(key); }
-
-    /** Puts a column at the end of the newest round, moving it there if it waits already. */
-    void put(long key, boolean zoomed) {
-        long place = round << 32 | (long) next++ << 1 | (zoomed ? 1 : 0);
-        places.put(key, place);
-        order.add(new long[] {place, key});
-        // Each time a column moves its old entry stays until it comes up, and those of old rounds never would.
-        if (order.size() > 2 * places.size() + 1024) {
-            order.clear();
-            for (var entry : places.long2LongEntrySet()) order.add(new long[] {entry.getLongValue(), entry.getLongKey()});
+    private int allocate() {
+        if (free != 0) {
+            int slot = free;
+            free = next[slot];
+            return slot;
         }
+        if (++used == keys.length) {
+            int n = used * 2;
+            keys = Arrays.copyOf(keys, n);
+            next = Arrays.copyOf(next, n);
+            prev = Arrays.copyOf(prev, n);
+            zoomed = Arrays.copyOf(zoomed, n);
+            requests = Arrays.copyOf(requests, n);
+        }
+        return used;
     }
 
-    /** Takes the column to make next, or {@link #NONE}. */
+    private void unlink(int slot) {
+        next[prev[slot]] = next[slot];
+        prev[next[slot]] = prev[slot];
+        if (tail == slot) tail = prev[slot];
+    }
+
+    boolean put(long key, boolean zoom) { return put(key, zoom, 0); }
+
+    /** Puts a column at the end of the newest round, from its older place if it has one; true if it did not wait before. */
+    boolean put(long key, boolean zoom, long request) {
+        int slot = slots.get(key);
+        boolean fresh = slot == 0;
+        if (fresh) {
+            slot = allocate();
+            slots.put(key, slot);
+            keys[slot] = key;
+        } else if (slot == tail) {
+            zoomed[slot] = zoom;
+            requests[slot] = request;
+            return false;
+        } else {
+            unlink(slot);
+        }
+        zoomed[slot] = zoom;
+        requests[slot] = request;
+        prev[slot] = tail;
+        next[slot] = next[tail];
+        prev[next[slot]] = slot;
+        next[tail] = slot;
+        tail = slot;
+        return fresh;
+    }
+
     long take() {
-        for (long[] entry; (entry = order.poll()) != null; ) {
-            if (places.get(entry[1]) != entry[0]) continue;
-            places.remove(entry[1]);
-            zoomedTaken = (entry[0] & 1) != 0;
-            return entry[1];
-        }
-        return NONE;
+        int slot = next[0];
+        if (slot == 0) return NONE;
+        long key = keys[slot];
+        zoomedTaken = zoomed[slot];
+        requestTaken = requests[slot];
+        drop(key);
+        return key;
     }
 
-    /** Whether the column last taken was asked for by a zoomed view. */
-    boolean zoomedTaken() { return zoomedTaken; }
+    /** Takes a column out wherever it stands; false if it does not wait here. */
+    boolean drop(long key) {
+        int slot = slots.remove(key);
+        if (slot == 0) return false;
+        unlink(slot);
+        next[slot] = free;
+        free = slot;
+        return true;
+    }
 
-    int size() { return places.size(); }
+    /** Takes every column out; returns how many there were. */
+    int clear() {
+        int size = slots.size();
+        slots.clear();
+        tail = free = used = next[0] = prev[0] = 0;
+        return size;
+    }
+
+    boolean zoomedTaken() { return zoomedTaken; }
+    /** The request the column last taken waited for. */
+    long requestTaken() { return requestTaken; }
+    int size() { return slots.size(); }
 }

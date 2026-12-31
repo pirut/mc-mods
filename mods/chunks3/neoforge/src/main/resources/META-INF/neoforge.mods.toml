@@ -71,6 +71,17 @@ versionRange="[0.8.12-beta.1+mc1.21.1,0.9)"
 ordering="AFTER"
 side="CLIENT"
 
+# Earth Platform carries its own copy of this engine. With both installed, the two copies patch the same lines and
+# the game stops while loading with a mixin error that blames whichever mod loaded next (pirut/mc-mods#164).
+# Earth Platform's first release that depends on Chunks3 instead must be 0.2.0 or later (see MIGRATING-EARTH.md).
+[[dependencies.${mod_id}]]
+modId="earthplatform"
+type="incompatible"
+reason="Earth Platform already includes this cubic engine, so both cannot run together. Remove Chunks3 to play Earth Platform, or remove Earth Platform to use Chunks3."
+versionRange="(,0.2.0-alpha)"
+ordering="NONE"
+side="BOTH"
+
 # C2Chunk 0.0.6 is a cubic-chunks engine of its own: it overrides Level's min height and height and the dimension
 # type's limits, which shrank Chunks3's cubic world to Y 0..16 (pirut/earth-platform#371). The two can't share a game.
 [[dependencies.${mod_id}]]

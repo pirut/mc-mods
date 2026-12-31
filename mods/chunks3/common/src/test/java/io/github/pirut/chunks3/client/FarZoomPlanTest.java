@@ -70,14 +70,29 @@ class FarZoomPlanTest {
                     zoom, distance, level, Far.voxel(level), pixels, planned.asked.size(), at, java.util.Arrays.toString(before)));
         }
         System.out.print(table);
-        // A spyglass (10 times) refines uniformly across the whole viewport (FOCUS=0.55, FOCUS_WEIGHT=3.0):
-        // single blocks 1 km off, 4-block voxels across the whole 8 km frustum, and 2-block voxels at 30x 8 km.
-        assertEquals(Far.FINEST_LEVEL, reached(plan(10, 1000), 1000), table::toString);
-        assertTrue(reached(plan(10, 8000), 8000) <= 2, table::toString);
-        assertTrue(reached(plan(30, 8000), 8000) <= 1, table::toString);
-        assertTrue(reached(plan(10, 50000), 50000) <= 4, table::toString);
-        // A zoom mod at 80 times: single blocks 8 km off.
-        assertEquals(Far.FINEST_LEVEL, reached(plan(80, 8000), 8000), table::toString);
+        assertEquals(0, reached(plan(10, 1000), 1000), table::toString);
+        assertEquals(0, reached(plan(10, 8000), 8000), table::toString);
+        assertEquals(0, reached(plan(30, 8000), 8000), table::toString);
+        assertTrue(reached(plan(10, 50000), 50000) <= 3, table::toString);
+        assertEquals(0, reached(plan(80, 50000), 50000), table::toString);
+    }
+
+    @Test void bothSidesOfTheCrosshairBoundaryArriveInTheFirstBurst() {
+        for (int sign : new int[]{-1, 1}) {
+            float pitch = (float) Math.toDegrees(Math.atan(EYE / 8000));
+            float yaw = sign == 1 ? 0 : 180;
+            FarZoom view = FarZoom.at(80, SPREAD, WIDE, false, 0, 0, 100, 0, EYE, yaw, pitch, null);
+            int outer = Far.outer(), hole = Far.hole();
+            var asked = view.plan(null, 0, 100, 0, yaw, pitch, 0, 0, outer,
+                    (l, x, z) -> l == Far.MAX_LEVEL ? new Flat(Far.voxel(l)) : null,
+                    k -> Far.kept(k, 0, 0, Far.MIN_LEVEL, hole, outer), 192, new LongOpenHashSet());
+            assertTrue(asked.size() <= 192);
+            assertEquals(asked.size(), new LongOpenHashSet(asked).size());
+            for (int x : new int[]{-1, 0}) for (int z : new int[]{7777, 7999, 8000}) {
+                long key = Far.key(0, Far.column(x, 0), Far.column(z * sign, 0));
+                assertTrue(asked.contains(key), "missing x=" + x + " z=" + z * sign);
+            }
+        }
     }
 
     /**
@@ -152,5 +167,34 @@ class FarZoomPlanTest {
         Planned planned = plan(10, 1000);
         for (long key : planned.asked) assertTrue(Far.level(key) >= Far.MIN_LEVEL);
         assertEquals(Far.MIN_LEVEL, reached(planned, 1000));
+    }
+
+    @Test void coldViewRequestsBothSightlinePathsInTheFirst64Slots() {
+        var window = new Far.Window(0, 0, Far.MIN_LEVEL, Far.hole(), Far.outer());
+        for (int distance : new int[] {8000, 50000}) for (float yaw : new float[] {0, 180, 12.321F}) {
+            float pitch = (float) Math.toDegrees(Math.atan(EYE / Math.abs(distance)));
+            FarZoom view = FarZoom.at(80, SPREAD, WIDE, false, 0, 0, 100, 0, EYE, yaw, pitch, null);
+            var aim = new LongArrayList();
+            var seen = view.plan(null, 0, 100, 0, yaw, pitch, 0, 0, Far.outer(),
+                    (l, x, z) -> l == Far.MAX_LEVEL ? new Flat(Far.voxel(l)) : null,
+                    window::contains, 12000, new LongOpenHashSet(), null,
+                    FarZoom.Motion.STILL, view.tanHalfH(), view.tanHalfV(), null, aim);
+            var pending = seen.clone();
+            window.forEach(key -> { if (Far.level(key) < Far.MAX_LEVEL) pending.add(key); });
+            var before = new LongOpenHashSet(pending);
+            FarFocus.from(seen, aim).promote(pending);
+            assertEquals(before, new LongOpenHashSet(pending));
+            // At a grazing angle, rounding a height by a single block shifts the
+            // hit hundreds of metres. Include both the top and bottom of that block.
+            for (double d : new double[] {distance, distance * (EYE - 1) / EYE}) {
+                int x = (int) Math.floor(-d * Math.sin(Math.toRadians(yaw)) + 1e-8);
+                int z = (int) Math.floor(d * Math.cos(Math.toRadians(yaw)) + 1e-8);
+                for (int l = 0; l < Far.MAX_LEVEL; l++) for (int q = 0; q < 4; q++) {
+                    long key = Far.key(l, (Far.column(x, l) & ~1) + (q & 1), (Far.column(z, l) & ~1) + (q >> 1));
+                    int i = pending.indexOf(key);
+                    assertTrue(i >= 0 && i < 64, "distance " + distance + ", level " + l + ", position " + i);
+                }
+            }
+        }
     }
 }

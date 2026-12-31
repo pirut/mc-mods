@@ -90,13 +90,14 @@ own programs. Lithium: Chunks3 turns off the Lithium features that read chunk se
 content mods: Create (machines, contraptions and schematics at any height, elevators whose floors are thousands of blocks apart, Flywheel's moving parts), Mekanism, AE2,
 Waystones, Xaero's maps, JourneyMap, vanilla filled maps, Chunky, Cobblemon, Twilight Forest, the Aether, Sable
 (ships far from the origin), CC: Tweaked, WorldEdit (NeoForge), Axiom (Fabric, and NeoForge through Sinytra
-Connector), ProtoManly's Weather, Cold Sweat, Homeostatic, Tough as Nails, Ragdollified, Bloody Bits, Wakes and
-Immersive Vehicles; ores and trees other mods add to biomes, and biome mods' blocks. `/forceload`, portal tickets and
+Connector), ProtoManly's Weather, Cold Sweat, Homeostatic, Tough as Nails, Ragdollified, Bloody Bits, Wakes, Superb Warfare,
+Immersive Vehicles and Grassier Grass (NeoForge and Fabric); ores and trees other mods add to biomes, and biome mods' blocks. `/forceload`, portal tickets and
 chunk-loader mods keep their cubes loaded (`chunkLoaderCubeLimit` in `config/chunks3-server.properties`). Distant
-Horizons is paused in cubic dimensions, since Chunks3 draws its own distant terrain. On Fabric the mod-compat
+Horizons is paused in cubic dimensions, since Chunks3 draws its own distant terrain. On Fabric most mod-compat
 mixins are skipped for now, as in Earth Platform.
 
-Not compatible: C2Chunk, another cubic-chunks engine. It overrides the world's height and the dimension types
+Not compatible: Earth Platform (below 0.2.0), which carries its own copy of this engine; remove one of the two.
+Also C2Chunk, another cubic-chunks engine. It overrides the world's height and the dimension types
 Chunks3 builds on, so the game refuses to start with both installed (an "incompatible" dependency on NeoForge,
 "breaks" on Fabric).
 

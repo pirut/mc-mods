@@ -16,7 +16,8 @@ import net.minecraft.world.level.chunk.PalettedContainer;
  * A far column as exact vertical runs: for each of its 256 voxel columns, the few spans of one block
  * from the bottom up. The base and its revisioned sparse block overlay are immutable. The server sends
  * and keeps a column this way where its generator can make one (see {@link CubeGenerator#farColumnCompact});
- * columns with trees, strata or builds standing in them stay dense sections.
+ * trees and rock layers are runs too. Columns with builds standing in them, and the few too broken up for
+ * {@link #MAX_RUNS} runs or {@link #MAX_BYTES}, stay dense sections.
  */
 public final class FarSurfacePacket {
     private static final int MAGIC = 0x45505231, VERSION = 2;
@@ -149,6 +150,31 @@ public final class FarSurfacePacket {
     public int[] rawOffsets() { return offsets; }
     /** Read-only packed runs array (exclusive row end in high 32 bits, state registry id in low 32 bits); callers must not mutate. */
     public long[] rawRuns() { return runs; }
+    /** Carries on a 64-bit print with all this holds but its revision: two of the same content give the same, others another but for a chance of about one in 2^64. */
+    public long print(long print) {
+        print = mix(print ^ bottom);
+        print = mix(print ^ ((long) level << 32 | height));
+        for (int cell = 1; cell <= 256; cell++) print = mix(print ^ offsets[cell]);
+        for (int run = 0; run < runCount; run++) print = mix(print ^ runs[run]);
+        for (short drop : drops) print = mix(print ^ drop);
+        for (Holder<Biome> biome : biomes) print = mix(print ^ biome.unwrapKey().map(key -> key.location().hashCode()).orElse(0));
+        // In no order, as the map gives them in none.
+        long edited = 0;
+        for (var edit : edits.entrySet()) edited += mix((long) edit.getKey() << 32 | Block.getId(edit.getValue()));
+        return mix(print ^ edited);
+    }
+
+    /** SplitMix64's finalizer: a bijection, so prints that differ at one step stay different. */
+    public static long mix(long x) {
+        x += 0x9E3779B97F4A7C15L;
+        x = (x ^ x >>> 30) * 0xBF58476D1CE4E5B9L;
+        x = (x ^ x >>> 27) * 0x94D049BB133111EBL;
+        return x ^ x >>> 31;
+    }
+
+    /** About how much of Java's memory this takes. */
+    public int memoryBytes() { return 256 + 4 * offsets.length + 8 * runs.length + 2 * drops.length + 48 * edits.size(); }
+
     /** Exact height of the current immutable snapshot, including raised/removed sparse edits. */
     public int top(int cell, java.util.function.Predicate<BlockState> included) {
         Objects.checkIndex(cell,256);
@@ -161,7 +187,7 @@ public final class FarSurfacePacket {
     }
     /** Filled the first time a mesh needs sections, and never changed after. */
     private volatile List<LevelChunkSection> meshing;
-    /** The column as sections for the meshes that need them (masked or smooth ones); the same list each time, not to be changed. */
+    /** The column as sections for edit overlays and reference meshes; the same list each time, not to be changed. */
     public List<LevelChunkSection> materializeForMeshing() {
         List<LevelChunkSection> made = meshing;
         if (made == null) meshing = made = java.util.Collections.unmodifiableList(fillForMeshing());
@@ -212,6 +238,15 @@ public final class FarSurfacePacket {
 
     /** Existing section/palette and traversal order, including biome defaults and all block states. */
     public List<LevelChunkSection> materialize(IdMap<Holder<Biome>> biomeIds) {
+        return materialize(biomeIds, false);
+    }
+
+    /** Mutable sections to receive saved builds. Uniform rock gets a one-state palette. */
+    public List<LevelChunkSection> materializeForEdits(IdMap<Holder<Biome>> biomeIds) {
+        return materialize(biomeIds, true);
+    }
+
+    private List<LevelChunkSection> materialize(IdMap<Holder<Biome>> biomeIds, boolean compact) {
         int sectionCount = height / 16;
         List<LevelChunkSection> result = new ArrayList<>(sectionCount);
         BlockState air = Blocks.AIR.defaultBlockState();
@@ -221,13 +256,33 @@ public final class FarSurfacePacket {
             System.arraycopy(offsets, 0, cursor, 0, 256);
             long[] runs = this.runs;
             for (int si = 0; si < sectionCount; si++) {
+                int baseRow = si * 16;
+                int uniform = -1;
+                if (compact) {
+                    for (int cell = 0; cell < 256; cell++) {
+                        int run = cursor[cell];
+                        if (runEnd(run) == baseRow) cursor[cell] = ++run;
+                        int state = runStateId(run);
+                        if (runEnd(run) < baseRow + 16 || cell > 0 && uniform != state) {
+                            uniform = -1;
+                            break;
+                        }
+                        uniform = state;
+                    }
+                    if (uniform == airId) { result.add(null); continue; }
+                }
                 var palette = new PalettedContainer<>(biomeIds, initialBiome, PalettedContainer.Strategy.SECTION_BIOMES);
                 for (int z = 0; z < 4; z++) for (int x = 0; x < 4; x++) for (int y = 0; y < 4; y++)
                     palette.set(x, y, z, biomes.get(z * 4 + x));
+                if (uniform >= 0) {
+                    var block = Block.BLOCK_STATE_REGISTRY.byId(uniform);
+                    result.add(block.isAir() ? null : new LevelChunkSection(new PalettedContainer<>(
+                            Block.BLOCK_STATE_REGISTRY, block, PalettedContainer.Strategy.SECTION_STATES), palette));
+                    continue;
+                }
                 var section = new LevelChunkSection(new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, air,
                         PalettedContainer.Strategy.SECTION_STATES), palette);
                 boolean anyNonAir = false;
-                int baseRow = si * 16;
                 for (int y = 0; y < 16; y++) {
                     int row = baseRow + y;
                     for (int z = 0; z < 16; z++) {

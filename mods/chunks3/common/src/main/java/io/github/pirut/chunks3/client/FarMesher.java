@@ -96,6 +96,12 @@ final class FarMesher {
             this(key,version,level,slot,x0,z0,bottom,sections,drops,sides,diagonals,drawn,textured,looks,faces,shaderIds,shade,white,null);
         }
         int height() { return packet == null ? sections.length * 16 : packet.height(); }
+        Job resolveEdits() {
+            if (packet == null || packet.editCount() == 0) return this;
+            return new Job(key, version, level, slot, x0, z0, bottom,
+                    packet.materializeForMeshing().toArray(LevelChunkSection[]::new), drops, sides, diagonals,
+                    drawn, textured, looks, faces, shaderIds, shade, white, null, smoothFrom, cutsWater);
+        }
         Job dense() {
             Side[] plainSides=denseSides(sides),plainDiagonals=denseSides(diagonals);
             if(packet==null&&plainSides==sides&&plainDiagonals==diagonals)return this;
@@ -125,13 +131,14 @@ final class FarMesher {
     /**
      * The column's opaque faces, 4 ints each, grouped as {@link #GROUPS} with {@code counts}
      * faces per group in order, the points of its smooth ground (see {@link FarSmoothGround}) or null, and
-     * its water, drawn see-through after everything opaque.
+     * its water, drawn see-through after everything opaque, and in {@code foot} how far in blocks its
+     * faces reach under its base, as a negative number, or 0.
      */
     record Built(long key, int version, int[] quads, int[] counts, @Nullable int[] grid, @Nullable int[] colours, @Nullable Part water,
-                 @Nullable Part[] waterWalls, float waterMinY, float waterMaxY) {
+                 @Nullable Part[] waterWalls, float waterMinY, float waterMaxY, float foot) {
         Built(long key, int version, int[] quads, int[] counts, @Nullable int[] grid, @Nullable Part water, @Nullable Part[] waterWalls,
               float waterMinY, float waterMaxY) {
-            this(key, version, quads, counts, grid, null, water, waterWalls, waterMinY, waterMaxY);
+            this(key, version, quads, counts, grid, null, water, waterWalls, waterMinY, waterMaxY, 0.0F);
         }
         /** What is uploaded after the faces: smooth ground's points, or a blocky column's top colours (see {@link FarColumnMesh#colours}), or null. */
         @Nullable int[] points() { return grid != null ? grid : colours; }
@@ -171,9 +178,6 @@ final class FarMesher {
         return job.packet==null?buildRunPrototype(job):buildPrepared(job);
     }
     private static Built buildPrepared(Job job) {
-        // Bounded direct consumer: coverage masks, smooth terrain and edit overlays retain the dense oracle.
-        // Smooth ground reads its neighbours' sections too, so it is filled in even when only they came as runs.
-        if (smooth(job) || job.packet != null && (job.drawn != null && !job.drawn.isEmpty() || job.packet.editCount() != 0)) job=job.dense();
         return FarColumnMesh.build(job);
     }
 
