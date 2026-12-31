@@ -7,6 +7,8 @@ import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.far.Far;
 import io.github.pirut.chunks3.gen.SurfacePacketFixtures;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -188,6 +190,40 @@ class FarKeepTest {
         trip.asked.clear();
         trip.ticks(300);
         assertEquals(0, trip.asked.size(), "and it is not asked for for ever");
+    }
+
+    /** The finest level chosen for a player {@code over} blocks above the ground held at a block column. */
+    private int chosen(int x, double over) throws Throwable {
+        // Not by reflection, which would load every type the renderer's methods name, mixins among them.
+        var ground = MethodHandles.privateLookupIn(FarRenderer.class, MethodHandles.lookup())
+                .findVirtual(FarRenderer.class, "ground", MethodType.methodType(double.class, int.class, int.class, double.class));
+        double at = (double) ground.invokeExact(trip.renderer, x, 8, Double.NaN);
+        assertFalse(Double.isNaN(at), "no ground held at " + x);
+        trip.renderer.chooseFinest(x, at + over, 8, 0, false);
+        return (int) trip.get("finest");
+    }
+
+    /**
+     * The height here is one where the margin against flapping holds the coarser level for whoever came down from
+     * higher up. Coming back by teleport is not coming down: the view is as sharp as the first time.
+     */
+    @Test void aViewTeleportedBackToIsAsSharpAsTheFirstTime() throws Throwable {
+        double coarser = (double) Far.hole() * Far.width(Far.MIN_LEVEL), over = coarser * 0.9;
+        trip.go(0, 0);
+        trip.settle(3000);
+        assertEquals(Far.MIN_LEVEL, chosen(8, over));
+        trip.go(20000, 0);
+        trip.settle(3000);
+        assertTrue(chosen(20008, coarser * 8) > Far.MIN_LEVEL + 1);
+        trip.go(0, 0);
+        trip.settle(3000);
+        assertEquals(Far.MIN_LEVEL, chosen(8, over));
+        // Straight up and down again, without going anywhere else.
+        assertTrue(chosen(8, coarser * 8) > Far.MIN_LEVEL + 1);
+        assertEquals(Far.MIN_LEVEL, chosen(8, over));
+        // Where the player only moved, the margin still holds.
+        assertEquals(Far.MIN_LEVEL + 1, chosen(8, coarser * 1.1));
+        assertEquals(Far.MIN_LEVEL + 1, chosen(8, over));
     }
 
     /** In steps, the first shorter than {@link FarRenderer#leaveBehind} takes for a jump. */

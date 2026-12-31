@@ -48,6 +48,7 @@ import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
@@ -1611,8 +1612,7 @@ public final class FarRenderer {
         // A rider's own velocity stays at nothing; its boat's is how fast it goes.
         var motion = player.getRootVehicle().getDeltaMovement();
         double blocksPerSecond = motion.horizontalDistance() * 20.0;
-        double height = player.getY() - ground(player.getBlockX(), player.getBlockZ(), player.getY());
-        finest = finest(height, blocksPerSecond, finest, blockLevelActive());
+        double height = chooseFinest(player.getX(), player.getY(), player.getZ(), blocksPerSecond, blockLevelActive());
         if (MESH_QUEUE && FarFlightPace.ENABLED) flight.tick(FarFlightPace.speed(blocksPerSecond, Minecraft.getInstance().isPaused()), pace.smoothed());
         if (FarAtmosphere.cruises()) cruise(height);
         smoothing.slice(EVICT_NANOS, System::nanoTime, this::smooth);
@@ -2502,6 +2502,28 @@ public final class FarRenderer {
         if (blocksPerSecond >= JET_BLOCKS_PER_SECOND * slack) finest = Math.max(finest, JET_LEVEL);
         else if (blocksPerSecond >= FAST_BLOCKS_PER_SECOND * slack) finest = Math.max(finest, 3);
         return finest;
+    }
+
+    /** Further in one tick than any flight goes: the player was put there, by a teleport or a respawn. */
+    private static final double PUT_BLOCKS = 256;
+    /** Where the player was when the finest level was last chosen. */
+    private double choseX = Double.NaN, choseY, choseZ;
+
+    /**
+     * Chooses the finest level for where the player is, and returns how high over the ground that is. The margin
+     * that keeps a level from flapping (see {@link #finest(double, double, int, boolean)}) holds along a way
+     * travelled only: held over a teleport it kept the level of the place left, and a view come back to from higher up
+     * stood one level coarser than before for as long as the player stayed there.
+     */
+    double chooseFinest(double x, double y, double z, double blocksPerSecond, boolean blockLevel) {
+        double dx = x - choseX, dy = y - choseY, dz = z - choseZ;
+        int current = dx * dx + dy * dy + dz * dz < PUT_BLOCKS * PUT_BLOCKS ? finest : Far.FINEST_LEVEL;
+        choseX = x;
+        choseY = y;
+        choseZ = z;
+        double height = y - ground(Mth.floor(x), Mth.floor(z), y);
+        finest = finest(height, blocksPerSecond, current, blockLevel);
+        return height;
     }
 
     /** The ground's height under a block position from the finest column held there, or {@code fallback} when none is. */
