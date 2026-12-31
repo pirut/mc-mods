@@ -173,6 +173,40 @@ class FarColumnHooksTest {
         assertTrue(blocks(trees) > 0);
     }
 
+    @Test void farTreesShowWhatTheGeneratorAsksFor() {
+        BlockState shown = Blocks.GOLD_BLOCK.defaultBlockState();
+        Forest plain = new Forest();
+        Forest painted = new Forest() {
+            @Override protected BlockState farTreeBlock(BlockState tree, int x, int z, int v) { return shown; }
+        };
+        Forest none = new Forest() {
+            @Override protected int farTreeFill(BlockState leaves, int v, int quarter) { return v * v * v + 1; }
+        };
+        // Level 4 covers cells by the odds, on the grass it takes for crown ground.
+        assertEquals(0, count(plain, 4, shown));
+        assertTrue(count(painted, 4, shown) > 0);
+        // Level 1 rasterizes the trees themselves; packed mud is a soil they grow on without bound block tags.
+        for (Forest forest : new Forest[] {plain, painted, none}) forest.soil = Blocks.PACKED_MUD.defaultBlockState();
+        assertEquals(0, count(plain, 1, shown));
+        assertTrue(count(painted, 1, shown) > 0);
+        FarColumn bare = new FarColumn(), grown = new FarColumn();
+        none.farColumn(1, 0, 0, bare);
+        plain.farColumn(1, 0, 0, grown);
+        assertTrue(solid(bare) < solid(grown), solid(bare) + " >= " + solid(grown));
+    }
+
+    private static int count(Forest forest, int level, BlockState wanted) {
+        FarColumn column = new FarColumn();
+        forest.farColumn(level, 0, 0, column);
+        int count = 0;
+        for (var section : column.sections) {
+            if (section == null) continue;
+            for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++)
+                if (section.getBlockState(x, y, z) == wanted) count++;
+        }
+        return count;
+    }
+
     private static void assertHeights(Forest forest, int ground, int water) {
         assertEquals(ground, forest.surfaceY(3, 3));
         assertEquals(water, forest.waterY(3, 3));
