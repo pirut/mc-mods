@@ -33,11 +33,9 @@ final class FarRequests {
     static void sortByRank(LongArrayList keys, LongUnaryOperator rank) {
         int size = keys.size();
         if (size < 2) return;
-        long[] ranks = new long[size], sorted = keys.toLongArray();
+        long[] ranks = new long[size], sorted = keys.elements();
         for (int i = 0; i < size; i++) ranks[i] = rank.applyAsLong(sorted[i]);
-        LongArrays.quickSort(ranks, sorted);
-        keys.clear();
-        keys.addElements(0, sorted, 0, size);
+        LongArrays.quickSort(ranks, sorted, 0, size);
     }
 
     /**
@@ -60,6 +58,7 @@ final class FarRequests {
      * it stopped.
      */
     static int next(LongList plan, int planned, int room, LongPredicate onItsWay, LongArrayList keys) {
+        if (planned >= plan.size() || keys.size() >= room) return planned;
         LongOpenHashSet batch = new LongOpenHashSet(keys);
         while (planned < plan.size() && keys.size() < room) {
             long key = plan.getLong(planned++);

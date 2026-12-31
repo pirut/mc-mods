@@ -10,6 +10,7 @@ import io.github.pirut.chunks3.compat.CubicMaps;
 import io.github.pirut.chunks3.compat.FlywheelCompat;
 import io.github.pirut.chunks3.net.CubePayloads;
 import io.github.pirut.chunks3.net.LocalPipe;
+import io.github.pirut.chunks3.platform.ClientPlatform;
 import io.github.pirut.chunks3.platform.Platform;
 import java.util.List;
 import javax.annotation.Nullable;
@@ -31,6 +32,8 @@ public final class ClientCubeWorld extends CubeWorld {
     private final ClientLevel client;
     private final Registry<Biome> biomes;
     final CubeRenderer renderer;
+    private final FarRequestLink farLink = new FarRequestLink(
+            () -> ClientPlatform.INSTANCE.canSendToServer(CubePayloads.FarForget.TYPE), Platform.INSTANCE::sendToServer);
     private final FarRenderer far;
     private final Object localPipeToken;
     private boolean drainingLocalPipe;
@@ -63,6 +66,9 @@ public final class ClientCubeWorld extends CubeWorld {
     public ClientLevel client() { return client; }
     public CubeRenderer renderer() { return renderer; }
     public FarRenderer far() { return far; }
+    FarRequestLink farLink() { return farLink; }
+    /** The server will not send these far columns now (see {@link FarRequestLink}). */
+    public void farRefused(CubePayloads.FarRefused payload) { farLink.refused(payload); }
     @Override public double mercatorMetresPerBlock() { return far.metresPerBlock(); }
 
     /** Unknown columns count as open sky until the server sends their tops. */
@@ -71,7 +77,7 @@ public final class ClientCubeWorld extends CubeWorld {
     @Override public void blockChanged(BlockPos pos) {}
 
     /** A cube a mod rewrote in place, such as an Axiom edit, is meshed again. */
-    @Override protected void onRewritten(Cube cube) { renderer.cubeArrived(cube.key); }
+    @Override protected void onRewritten(Cube cube) { renderer.cubeRewritten(cube.key); }
 
     /** Flywheel hears of it as of one a chunk stored, including one replacing another in the same block. */
     @Override protected void blockEntityStored(BlockEntity entity) {
@@ -121,6 +127,7 @@ public final class ClientCubeWorld extends CubeWorld {
 
     private void receiveSection(int x, int y, int z, LevelChunkSection section, List<CompoundTag> blockEntities) {
         Cube cube = new Cube(x, y, z, section);
+        Cube before = cubes.get(cube.key);
         adopt(cube);
         for (CompoundTag tag : blockEntities) {
             BlockEntity entity = getBlockEntity(new BlockPos(tag.getInt("x"), tag.getInt("y"), tag.getInt("z")), true);
@@ -129,7 +136,7 @@ public final class ClientCubeWorld extends CubeWorld {
                 FlywheelCompat.blockEntityUpdated(client, entity, ViewHeights::blockEntityVisible);
             }
         }
-        renderer.cubeArrived(cube.key);
+        renderer.cubeArrived(cube.key, before);
         CubicMaps.columnChanged(client, cube.x, cube.z);
     }
 
@@ -172,7 +179,7 @@ public final class ClientCubeWorld extends CubeWorld {
         for (long key : keys) {
             Cube cube = cubes.get(key);
             if (cube != null) forget(cube);
-            renderer.drop(key);
+            renderer.drop(key, cube);
         }
     }
 
@@ -252,7 +259,7 @@ public final class ClientCubeWorld extends CubeWorld {
         LocalPipe.clearCubes(client.dimension());
         for (Cube cube : new java.util.ArrayList<>(cubes.values())) {
             forget(cube);
-            renderer.drop(cube.key);
+            renderer.drop(cube.key, cube);
         }
         clearTops();
     }

@@ -68,6 +68,9 @@
     "ComputerCraftModemRangeMixin",
     "ImmersiveVehiclesWorldMixin",
     "ImmersiveVehiclesEntityMixin",
+    "ImmersiveVehiclesTickMixin",
+    "SuperbWarfareBlockReadsMixin",
+    "SuperbWarfareHitHeightMixin",
     "HbmNukeRaysMixin",
     "PMWeatherServerConfigMixin",
     "PMWeatherLevelUpdaterMixin",
@@ -84,10 +87,14 @@
     "PMWeatherWeatherHandlerMixin"
   ],
   "client": [
+    "PhysicsModWaterSnowMixin",
     "XaeroMinimapWriterMixin",
     "XaeroWorldMapWriterMixin",
     "XaeroWorldMapDimensionMixin",
     "XaeroWorldMapSlopeMixin",
+    "DeepSeasCoreShaderMixin",
+    "DeepSeasPackTerrainMixin",
+    "DeepSeasVeilShaderMixin",
     "JourneyMapDataCacheMixin",
     "JourneyMapSnapshotMixin",
     "JourneyMapChunkMixin",
@@ -96,6 +103,8 @@
     "WakesCubicHeightMixin",
     "SableRenderOffsetMixin",
     "SodiumSectionDirtyMixin",
+    "GrassierGrassSectionMixin",
+    "GrassierGrassRegionMixin",
     "PMWeatherVolumeShaderMixin",
     "FlashbackSnapshotMixin"
   ],
