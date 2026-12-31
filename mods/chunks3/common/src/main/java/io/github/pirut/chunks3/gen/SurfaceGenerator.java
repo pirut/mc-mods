@@ -610,8 +610,11 @@ public abstract class SurfaceGenerator implements CubeGenerator {
     /** A column's surface for a quick stand-in, as {@link #farSurface} gives it. */
     protected Surface previewSurface(int level, int x, int z, int ground, int water, int slope) { return farSurface(level, x, z, ground, water, slope); }
 
-    /** Blocks a far forest's top stands above its ground at one voxel: about the height of that kind of tree, varied from voxel to voxel. */
-    private int crownHeight(BlockState leaves, int wx, int wz) {
+    /**
+     * Blocks a far forest's top stands above its ground at one voxel: about the height of that kind of tree, varied from
+     * voxel to voxel. A generator that plants trees of its own heights on a surface answers with those, so near and far join.
+     */
+    protected int crownHeight(Surface surface, BlockState leaves, int wx, int wz, int voxel) {
         int roll = (int) Math.floorMod(mix(wx, 0x43524F574EL, wz) >>> 20, 100);
         Block block = leaves.getBlock();
         if (block == Blocks.JUNGLE_LEAVES) return 7 + roll % 8;
@@ -669,7 +672,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
                 BlockState leaves = water[g] > h ? null : canopy(surface, wx, wz, v);
                 if (leaves != null) {
                     top[cell] = leaves;
-                    lift[cell] = crownHeight(leaves, wx, wz);
+                    lift[cell] = crownHeight(surface, leaves, wx, wz, v);
                 }
             } else if (preview && water[g] <= h) {
                 // A quick stand-in rasterises no trees: forests stand as the crowns the 8-block level draws, one to
@@ -677,7 +680,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
                 int sx = (wx & ~7) + 4, sz = (wz & ~7) + 4;
                 crown[cell] = canopy(surface, sx, sz, 8);
                 if (crown[cell] != null) {
-                    tall[cell] = crownHeight(crown[cell], sx, sz);
+                    tall[cell] = crownHeight(surface, crown[cell], sx, sz, 8);
                     max = Math.max(max, h + Math.max(v, tall[cell]));
                 }
             } else if (v == 4 && !giants && water[g] <= h) {
@@ -685,7 +688,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
                 // scanning 36 full-resolution tree chunks (1,300+ level-0 height and cover probes) per column.
                 crown[cell] = canopy(surface, wx, wz, 4);
                 if (crown[cell] != null) {
-                    tall[cell] = crownHeight(crown[cell], wx, wz);
+                    tall[cell] = crownHeight(surface, crown[cell], wx, wz, 4);
                     max = Math.max(max, h + Math.max(v, tall[cell]));
                 }
             }
