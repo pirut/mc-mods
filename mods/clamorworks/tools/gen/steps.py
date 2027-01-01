@@ -115,6 +115,17 @@ STEPS = [
     ('long_gun', 'nest', 'long_gun', 'From a Safe Distance',
      'Build a Long Gun and let it shell nests that you cannot even see from here.', placed('long_gun'), 'goal'),
 
+    # The Nether
+    ('lava', 'oil', 'lava_engine', 'Hot Ground',
+     'Take a Water Pump and a Lava Engine to a lake of lava in the Nether. There is no water down there, and no need for any.', placed('lava_engine'), 'task'),
+    ('crystal', 'lava', 'echo_crystal', 'Louder, Please',
+     'Build an Echo Chamber in the Nether, right among your loudest machines. The louder it is, the faster the crystals grow.', has('echo_crystal'), 'task'),
+    ('echo', 'crystal', 'echo_card', 'It Answers Back',
+     'Press Echo Cards from crystals, with logic cores and frames from home. They open the best things there are.', has('echo_card'), 'goal'),
+    ('gate', 'echo', 'echo_gate', 'Mind the Step',
+     'Put up an Echo Gate in each world and walk from one to the other.', placed('echo_gate'), 'goal'),
+    ('floor', 'echo', 'deep_drill', 'Down to the Floor',
+     'Stand a Deep Drill on bedrock and keep it in grease and power. It brings up the ore you pick, and never runs dry.', placed('deep_drill'), 'goal'),
     ('howler', 'wave', 'howler', 'Shout Back',
      'Build a Howler among your loudest machines. It fills itself with their noise and throws a whole pack off its feet.', placed('howler'), 'goal'),
     ('colossus', 'howler', 'seam_heart', 'Bring Friends',

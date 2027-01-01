@@ -57,7 +57,7 @@ public final class Finds {
             if (f != null) out[i] = f;
         }
         if (land != Lands.OPEN) return out;
-        SkarnWorld.forEachHomeLode(level, (block, at) -> {
+        SkarnWorld.forEachHomeLode(level, from, (block, at) -> {
             int i = kind(block);
             // What was seen is a place in a chunk, and may well be the same one
             if (i < 0 || out[i] != null && Math.sqrt(best[i]) <= Math.sqrt(flat(at, from)) + 24) return;

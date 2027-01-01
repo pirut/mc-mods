@@ -1,0 +1,28 @@
+{
+  "parent": "clamorworks:works/oil",
+  "display": {
+    "icon": {
+      "id": "clamorworks:lava_engine"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.lava.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.lava.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "placed": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:block_state_property",
+            "block": "clamorworks:lava_engine"
+          }
+        ]
+      }
+    }
+  }
+}

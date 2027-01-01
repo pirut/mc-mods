@@ -88,7 +88,7 @@ public class LensTurretBlockEntity extends TurretBlockEntity implements PowerNod
 
     private static final SkarnEntity[] IN_LINE = new SkarnEntity[600];
 
-    /** Burns everyone who stands in the light. */
+    /** Burns everyone who stands in the light, and the Cinder Skarn twice as much: what is baked so hard bursts. */
     private void pierce(ServerLevel level, double amount) {
         SkarnEntity first = creature();
         if (first == null) {
@@ -97,14 +97,14 @@ public class LensTurretBlockEntity extends TurretBlockEntity implements PowerNod
         }
         Vec3 from = pivot(), end = beamEnd(level, aim(1)), way = end.subtract(from);
         double long2 = Math.max(0.01, way.lengthSqr()), half = Math.sqrt(long2) / 2;
-        int n = SkarnWorld.at(level, worldPosition).swarm().near(from.x + way.x / 2, from.z + way.z / 2, half + 1, IN_LINE);
+        int n = SkarnWorld.near(level, from.x + way.x / 2, from.z + way.z / 2, half + 1, IN_LINE);
         float dealt = raised(level, amount);
         for (int i = 0; i < n; i++) {
             SkarnEntity e = IN_LINE[i];
             IN_LINE[i] = null;
             Vec3 at = e.position().add(0, e.getBbHeight() * 0.5, 0), d = at.subtract(from);
             double along = Mth.clamp(d.dot(way) / long2, 0, 1), miss = d.subtract(way.scale(along)).length();
-            if (miss <= Math.max(e.getBbWidth(), e.getBbHeight()) * 0.5 + 0.15) shoot(level, e, dealt);
+            if (miss <= Math.max(e.getBbWidth(), e.getBbHeight()) * 0.5 + 0.15) shoot(level, e, e.cinder() ? 2 * dealt : dealt);
         }
     }
 

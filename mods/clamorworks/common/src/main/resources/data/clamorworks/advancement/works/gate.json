@@ -1,0 +1,28 @@
+{
+  "parent": "clamorworks:works/echo",
+  "display": {
+    "icon": {
+      "id": "clamorworks:echo_gate"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.gate.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.gate.description"
+    },
+    "frame": "goal"
+  },
+  "criteria": {
+    "placed": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:block_state_property",
+            "block": "clamorworks:echo_gate"
+          }
+        ]
+      }
+    }
+  }
+}

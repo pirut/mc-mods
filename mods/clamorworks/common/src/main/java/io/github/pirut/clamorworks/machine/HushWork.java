@@ -1,10 +1,12 @@
 package io.github.pirut.clamorworks.machine;
 
 import io.github.pirut.clamorworks.core.echo.Echo;
+import io.github.pirut.clamorworks.nether.NetherContent;
 import io.github.pirut.clamorworks.skarn.Din;
 import io.github.pirut.clamorworks.world.Works;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
 /**
@@ -30,7 +32,7 @@ final class HushWork extends Work {
             if (crystals.isEmpty()) {
                 ready = false;
                 took = 0;
-                m.halt(Status.NEEDS_ITEM, net.minecraft.world.item.Item.getId(crystal()));
+                m.halt(Status.NEEDS_ITEM, Item.getId(crystal()));
                 return;
             }
             Works.used(level, crystals.getItem(), 1);
@@ -54,8 +56,8 @@ final class HushWork extends Work {
         else m.run(Status.WORKING, 0, Math.max(0.1, took / spec.speed()));
     }
 
-    private static net.minecraft.world.item.Item crystal() {
-        return io.github.pirut.clamorworks.nether.NetherContent.ECHO_CRYSTAL.get();
+    private static Item crystal() {
+        return NetherContent.ECHO_CRYSTAL.get();
     }
 
     @Override

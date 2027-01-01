@@ -96,7 +96,7 @@ public final class Look {
             case "diamond_fabricator" -> Txt.of("look.diamond_fabricator", "Crafts the recipe you pick, at four times the pace of stone");
             case "mixer" -> Txt.of("look.mixer", "Mixes items with fluids");
             case "still" -> Txt.of("look.still", "Boils oil down into tar and heavy oil, light oil or vapor");
-            case "intake_pump" -> Txt.of("look.intake_pump", "Pumps the water beside it into pipes");
+            case "intake_pump" -> Txt.of("look.intake_pump", "Pumps the water or lava beside it into pipes");
             case "seep_jack" -> Txt.of("look.seep_jack", "Pumps oil up from the oil seep below it");
             case "boiler" -> Txt.of("look.boiler", "Boils water into steam. Burns fuel");
             case "steam_engine" -> Txt.of("look.steam_engine", "Turns steam into power");

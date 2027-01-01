@@ -52,7 +52,7 @@ BLOCKS = {
     'diamond_fabricator': ('Diamond Fabricator', 'For recipes of up to 6 ingredients.'),
     'mixer': ('Chemical Mixer', 'Its fluids come and go by pipe.'),
     'still': ('Oil Still', 'You pick what it makes of oil: heavy oil, light oil or vapor. Every time tar is left over. What there is no room for it burns off, loudly.'),
-    'intake_pump': ('Water Pump', 'Place it on or beside water.'),
+    'intake_pump': ('Water Pump', 'Place it on or beside water, or at a lake of lava. That runs six times as fast in the Nether.'),
     'seep_jack': ('Oil Pump', 'Place it on an oil seep, a black spring in the ground. The map marks the ones you came near.'),
     'boiler': ('Boiler', 'Pipe water in and steam out.'),
     'steam_engine': ('Steam Engine', 'Makes 60 power.'),
