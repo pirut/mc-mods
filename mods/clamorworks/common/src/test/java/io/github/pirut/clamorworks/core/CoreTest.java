@@ -26,6 +26,8 @@ class CoreTest {
     @Test void twoPipesAtOneTank() { AccessChecks.twoPipes(); }
     @Test void cablesAtAPole() { AccessChecks.cables(); }
     @Test void pagesOfRecipeLists() { AccessChecks.pages(); }
+    @Test void soundFiles() { SoundChecks.files(); }
+    @Test void whoIsHeard() { SoundChecks.chorus(); }
     @Test void books() { DataChecks.books(); }
     @Test void machines() { DataChecks.machines(); }
     @Test void recipes() { DataChecks.recipes(); }

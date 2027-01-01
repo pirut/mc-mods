@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.core.logic.Signals;
 import io.github.pirut.clamorworks.logic.SignalWorld;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.world.SignalPort;
+import io.github.pirut.clamorworks.world.Sounds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.network.chat.Component;
@@ -31,7 +32,10 @@ public final class RelayBlockEntity extends BlockEntity implements SignalPort {
         Relays relays = Relays.of(level.getServer());
         RelayBlock.Link link = relays.link(here());
         BlockState state = getBlockState();
-        if (state.getValue(RelayBlock.LINK) != link) level.setBlock(worldPosition, state.setValue(RelayBlock.LINK, link), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        if (state.getValue(RelayBlock.LINK) != link) {
+            level.setBlock(worldPosition, state.setValue(RelayBlock.LINK, link), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+            if (link == RelayBlock.Link.ON && state.getValue(RelayBlock.LINK) == RelayBlock.Link.AWAY) Sounds.ECHO_SEND.at(level, worldPosition);
+        }
         // Nobody tells it when the last cable is cut
         relays.hears(here(), SignalWorld.others(level, worldPosition));
     }

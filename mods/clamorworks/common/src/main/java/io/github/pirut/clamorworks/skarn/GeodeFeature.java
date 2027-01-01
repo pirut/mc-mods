@@ -6,6 +6,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -37,6 +38,7 @@ public class GeodeFeature extends Feature<NoneFeatureConfiguration> {
         WorldGenLevel level = context.level();
         if (!SkarnConfig.skarn() || level.getLevel() == null) return false;
         int cx = context.origin().getX() >> 4, cz = context.origin().getZ() >> 4;
+        if (level.getLevel().dimension() == Level.NETHER) return under(level, cx, cz, context.random());
         NestFields.Plan plan = NestFields.round(level.getSeed(), cx * 16 + 8, cz * 16 + 8, Home.start(level.getLevel(), context.origin()));
         if (plan == null) return false;
         boolean any = false;
@@ -45,6 +47,38 @@ public class GeodeFeature extends Feature<NoneFeatureConfiguration> {
             if (x >> 4 == cx && z >> 4 == cz) any |= put(level, x, z, 0, context.random()) != null;
         }
         return any;
+    }
+
+    /** A chunk of the Nether: the geodes that stand there, and its share of the lode in the middle of the field. */
+    private static boolean under(WorldGenLevel level, int cx, int cz, RandomSource random) {
+        NestFields.Plan plan = Under.round(level.getLevel(), cx * 16 + 8, cz * 16 + 8);
+        if (plan == null) return false;
+        boolean any = CaveLodeFeature.guarded(level, plan, cx, cz);
+        for (int i = 0; i < plan.size(); i++) {
+            int x = plan.geodes()[i * 2], z = plan.geodes()[i * 2 + 1];
+            if (x >> 4 == cx && z >> 4 == cz) any |= den(level, x, plan.y(), z, random) != null;
+        }
+        return any;
+    }
+
+    /** How far up and down from the middle of their field geodes of the Nether look for a floor. */
+    private static final int STOREYS = 22;
+
+    /** {@link #put} for caves: on the floor nearest to a height, away from lava. Returns its bottom middle block, or null. Also for a live level. */
+    @Nullable
+    public static BlockPos den(WorldGenLevel level, int x, int y, int z, RandomSource random) {
+        int floor = Ground.cave(level, x, z, y - 1, STOREYS, GeodeBlock.HEIGHT + 2);
+        if (floor == Ground.NONE) return null;
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                boolean under = Math.abs(dx) <= 1 && Math.abs(dz) <= 1;
+                if (under && Ground.cave(level, x + dx, z + dz, floor, 2, GeodeBlock.HEIGHT + 1) == Ground.NONE) return null;
+                for (int dy = -1; dy <= 2; dy++) if (!level.getBlockState(new BlockPos(x + dx, floor + dy, z + dz)).getFluidState().isEmpty()) return null;
+            }
+        }
+        BlockPos pos = new BlockPos(x, floor + 1, z);
+        stand(level, pos, SkarnEntity.CINDERS, random, Blocks.BLACKSTONE, Blocks.SMOOTH_BASALT, Blocks.MAGMA_BLOCK);
+        return pos;
     }
 
     /**
@@ -62,14 +96,19 @@ public class GeodeFeature extends Feature<NoneFeatureConfiguration> {
             }
         }
         BlockPos pos = new BlockPos(x, ground + 1, z);
-        BlockState geode = SkarnContent.GEODE.get().defaultBlockState().setValue(GeodeBlock.GRADE, Mth.clamp(grade, 0, 3))
+        stand(level, pos, Mth.clamp(grade, 0, 3), random, Blocks.STONE, Blocks.ANDESITE, Blocks.COBBLESTONE);
+        return pos;
+    }
+
+    private static void stand(WorldGenLevel level, BlockPos pos, int grade, RandomSource random, Block rock, Block other, Block third) {
+        BlockState geode = SkarnContent.GEODE.get().defaultBlockState().setValue(GeodeBlock.GRADE, grade)
                 .setValue(GeodeBlock.FACING, Direction.Plane.HORIZONTAL.getRandomDirection(random));
         // A footing of stone, then the geode; the cells round its middle are fillers, as the block itself would place them
         for (BlockPos p : BlockPos.betweenClosed(pos.offset(-2, -1, -2), pos.offset(2, -1, 2))) {
-            boolean under = Math.abs(p.getX() - x) <= 1 && Math.abs(p.getZ() - z) <= 1;
+            boolean under = Math.abs(p.getX() - pos.getX()) <= 1 && Math.abs(p.getZ() - pos.getZ()) <= 1;
             BlockState s = level.getBlockState(p);
-            if (under ? !s.isSolidRender(level, p) || random.nextInt(3) > 0 : Ground.isGround(s) && random.nextInt(2) == 0) {
-                level.setBlock(p.immutable(), (random.nextInt(3) == 0 ? Blocks.COBBLESTONE : random.nextBoolean() ? Blocks.ANDESITE : Blocks.STONE).defaultBlockState(), Block.UPDATE_CLIENTS);
+            if (under ? !s.isSolidRender(level, p) || random.nextInt(3) > 0 : (Ground.isGround(s) || Ground.isNether(s)) && random.nextInt(2) == 0) {
+                level.setBlock(p.immutable(), (random.nextInt(3) == 0 ? third : random.nextBoolean() ? other : rock).defaultBlockState(), Block.UPDATE_CLIENTS);
             }
         }
         level.setBlock(pos, geode, Block.UPDATE_ALL);
@@ -80,6 +119,5 @@ public class GeodeFeature extends Feature<NoneFeatureConfiguration> {
                 }
             }
         }
-        return pos;
     }
 }

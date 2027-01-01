@@ -1,7 +1,6 @@
 package io.github.pirut.clamorworks.drone;
 
 import io.github.pirut.clamorworks.Clamorworks;
-import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.lib.Net;
 import java.util.LinkedHashMap;
@@ -49,7 +48,7 @@ public final class DroneNet {
         if (player.isSpectator()) return;
         Map<Item, Integer> things = new LinkedHashMap<>();
         for (String id : tag.getAllKeys()) {
-            Item item = ModItems.item(id);
+            Item item = item(id).getItem();
             int n = tag.getInt(id);
             if (item != Items.AIR && n > 0 && things.size() < MOST_KINDS) things.put(item, Math.min(n, Wishes.MOST));
         }

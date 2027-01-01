@@ -348,7 +348,7 @@ public final class HandbookScreen extends PageScreen {
         Component speed = switch (s.category()) {
             case DRILL -> Txt.of("page.dig_pace", "one piece in %s", Words.seconds(MachineSpec.DRILL_TICKS / s.speed()));
             case CRAFT, CHEM, REFINE, SMELT, TUNE -> Component.literal(Math.round(s.speed() * 100) + "%");
-            case ECHO -> Txt.of("page.echo_pace", "25% to 400%, by the noise around it");
+            case ECHO -> Txt.of("page.echo_pace", "25% to 400%, by noise");
             case LAVA -> Txt.of("page.lava_pace", "%s lava a second", plain(s.speed() * 20));
             case HUSH -> Txt.of("page.hush_pace", "swallows up to %s noise a second", plain(s.speed()));
             case PUMP, SEEP, BOIL, MOVE, EXCHANGE -> Txt.of("page.flow_pace", "%s a second", plain(s.speed() * 20));
@@ -383,6 +383,8 @@ public final class HandbookScreen extends PageScreen {
             case WELL -> Txt.of("found.well", "Wells up at the surface here and there. It never runs dry.");
             case NEST -> Txt.of("found.nest", "Skarn grow it, away from where the world begins. Break it for shards.");
             case SKARN -> Txt.of("found.skarn", "Skarn leave it behind when they fall, and broken nests give a lot.");
+            case SEAM -> Txt.of("found.seam", "Lies far apart in the Nether. A Colossus gets up when it is hurt.");
+            case COLOSSUS -> Txt.of("found.colossus", "Bring down the Colossus of a Mother Seam, in the Nether.");
             case BELL -> Txt.of("found.bell", "Ringing the Great Bell also gives some.");
             case CREATIVE -> Txt.of("found.creative", "For creative mode only.");
         };

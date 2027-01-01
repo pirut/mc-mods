@@ -22,8 +22,12 @@ import net.minecraft.world.phys.Vec3;
  * Turrets that a roar has turned off for some seconds. To them it is as if the condition on their signal cable were not met: every one of them
  * asks for that before it does anything. Not saved: after a restart they hear again.
  */
-final class Deafened {
+public final class Deafened {
     private static final Map<Level, Map<BlockPos, Long>> UNTIL = new IdentityHashMap<>();
+    /** The roars themselves, for guns that have no place of their own: on trains and ships. */
+    private static final Map<Level, List<Roar>> ROARS = new IdentityHashMap<>();
+
+    private record Roar(Vec3 at, double radius, long until) {}
 
     /** Puts itself between the turrets and their cables. After the logic has started. */
     static void init() {
@@ -36,6 +40,16 @@ final class Deafened {
         Map<BlockPos, Long> here = UNTIL.get(level);
         Long until = here == null ? null : here.get(pos);
         return until != null && level.getGameTime() < until;
+    }
+
+    /** For a gun that moves: whether the last roar reaches where it is now. Whoever works it by hand can go on. */
+    public static boolean here(Level level, Vec3 at) {
+        if (ROARS.isEmpty()) return false;
+        List<Roar> all = ROARS.get(level);
+        if (all == null) return false;
+        long now = level.getGameTime();
+        for (Roar r : all) if (now < r.until && at.distanceToSqr(r.at) <= r.radius * r.radius) return true;
+        return false;
     }
 
     static boolean turret(BlockEntity be) {
@@ -58,11 +72,14 @@ final class Deafened {
         List<BlockEntity> all = turrets(level, at, radius);
         Map<BlockPos, Long> here = UNTIL.computeIfAbsent(level, k -> new HashMap<>());
         for (BlockEntity be : all) here.merge(be.getBlockPos().immutable(), level.getGameTime() + ticks, Math::max);
+        ROARS.computeIfAbsent(level, k -> new ArrayList<>()).add(new Roar(at, radius, level.getGameTime() + ticks));
         return all.size();
     }
 
     /** Every tick of a level: they can be seen to be out of order. */
     static void tick(ServerLevel level) {
+        List<Roar> roars = ROARS.get(level);
+        if (roars != null && roars.removeIf(r -> level.getGameTime() >= r.until) && roars.isEmpty()) ROARS.remove(level);
         Map<BlockPos, Long> here = UNTIL.get(level);
         if (here == null) return;
         long now = level.getGameTime();
@@ -76,6 +93,7 @@ final class Deafened {
 
     static void clear() {
         UNTIL.clear();
+        ROARS.clear();
     }
 
     private Deafened() {}

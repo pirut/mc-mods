@@ -681,7 +681,7 @@ public final class Skyship extends Vehicle implements WagonGun.Seat, Hurtable {
     /** With the balloon. */
     @Override
     public AABB getBoundingBoxForCulling() {
-        return new AABB(getX() - 6.5, getY() - 1.5, getZ() - 6.5, getX() + 6.5, getY() + 9.5, getZ() + 6.5);
+        return new AABB(getX() - 7, getY() - 1.5, getZ() - 7, getX() + 7, getY() + 10, getZ() + 7);
     }
 
     @Override
@@ -825,6 +825,10 @@ public final class Skyship extends Vehicle implements WagonGun.Seat, Hurtable {
         if (fire && random.nextFloat() < flame * 0.5f) {
             Vec3 at = position().add(hung(0, 3.6, 0));
             level().addParticle(ParticleTypes.LAVA, at.x, at.y, at.z, 0, 0, 0);
+        }
+        if (fire && random.nextInt(12) == 0) {
+            Vec3 at = position().add(hung(0, 4.5, 0));
+            level().addParticle(ParticleTypes.SMOKE, at.x, at.y, at.z, 0, 0.03, 0);
         }
         if (health() < 0.5f && random.nextFloat() < (broken() ? 0.9f : 0.5f - health())) {
             Vec3 at = position().add(hung(random.nextGaussian(), broken() ? BAG_Y : 1, random.nextGaussian() * 2));

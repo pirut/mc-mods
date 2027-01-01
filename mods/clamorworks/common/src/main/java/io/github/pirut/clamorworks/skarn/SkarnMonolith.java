@@ -76,6 +76,6 @@ public class SkarnMonolith extends SkarnEntity {
             level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, ground), getX() + Math.cos(a) * r, getY() + 0.1, getZ() + Math.sin(a) * r,
                     4, 0.3, 0.1, 0.3, 0.15);
         }
-        voice().land().from(this, 1, getVoicePitch());
+        thud();
     }
 }

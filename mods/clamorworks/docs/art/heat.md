@@ -113,6 +113,13 @@ Ids and blockstates are as asked. What differs, and why:
 - **Reactor**: up to drive 3 it holds itself back from 720 degrees on and makes nothing new at 880. With up to a quarter less load than its drive is for it stays in tune; with less it is safe but dull.
   At 4 and 5 it can't hold back: with too little load it cracks.
 - **Pipes**: what there is goes to everybody in equal shares, every 4 ticks. Pipes that run dry stay pipes for their fluid as long as a machine on them uses it.
+- **Lava**: a pump beside at least 12 blocks of still lava has a lake, which never runs dry: 240 a second in the Nether, 40 anywhere else. A lava engine takes up to 120 a second for 150 power, no water, and is louder than steam for the same power.
+- **Echo chamber**: once a second it listens to its chunk. Every doubling of the noise makes it half as fast again, from a quarter of its recipe's pace to four times. Its screen has a line for it: noise, a gauge, the pace; under the pointer what twice as loud would give. Outside the Nether it stays at a quarter.
+- **Din dynamo**: 240 power at 1,000 noise, 121 at 320, 57 at 90, in any land. It only listens. Dynamos within 24 blocks of each other share. It goes before engines that burn fuel, like solar panels.
+- **Hush post**: takes up to 400 a second out of its chunk and the eight around it, in proportion to what each has, and a crystal for every 16,000. Quiet plates are the cheaper way where machines take plates; engines and turbines don't, and a big yard is more than plates can do.
+- **Deep drill**: bedrock within 6 blocks below its middle. Ores are recipes of their own (category DEEP) that take only grease. Better crowns (`bore_yield`) count for it.
+- **Echo relay**: using one on another ties the two. `nether/Relays` keeps for the whole server what each of them heard last, so a twin passes on old numbers while nobody is at the other one; its crystal is dim then, and its label says so.
+- **The bell's clapper** is hung by using it on the bell, stays with it, and comes back when it is taken down. Without it only the bell's own land rests.
 - **Plates**: swift costs more power and noise for each thing made, thrifty time and noise, plenty time, power and noise, quiet time and power. The numbers are in `core/plate/Plate.java`; `HeatChecks.plates` holds them to it.
 
 ## Nether: done by the art (`tools/gen/art_nether.py`)

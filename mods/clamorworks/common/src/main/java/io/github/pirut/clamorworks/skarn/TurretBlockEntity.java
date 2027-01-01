@@ -169,7 +169,7 @@ public abstract class TurretBlockEntity extends BlockEntity implements SignalPor
             target(best, null);
             return;
         }
-        BlockPos nest = SkarnWorld.of(level).nearestGeode(worldPosition);
+        BlockPos nest = SkarnWorld.at(level, worldPosition).nearestGeode(worldPosition);
         boolean sees = nest != null && nest.closerToCenterThan(from, range()) && level.isLoaded(nest)
                 && level.getBlockState(nest).getBlock() instanceof GeodeBlock && Sights.clear(level, from, Vec3.atBottomCenterOf(nest).add(0, 1.1, 0), nest);
         target(null, sees ? nest : null);

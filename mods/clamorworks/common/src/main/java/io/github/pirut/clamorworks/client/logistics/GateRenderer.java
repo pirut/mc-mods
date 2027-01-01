@@ -50,17 +50,17 @@ public final class GateRenderer implements BlockEntityRenderer<GateBlockEntity> 
     @Override
     public void render(GateBlockEntity be, float partialTick, PoseStack ps, MultiBufferSource buf, int light, int overlay) {
         if (be.getLevel() == null) return;
-        float veil = be.veil(partialTick);
+        float veil = be.veil(partialTick), wound = be.wound(partialTick);
         double time = BeltWorld.of(be.getLevel()).clock(partialTick);
         for (int i = 0; i < GateBlockEntity.CRYSTALS; i++) tint.put("crystal" + i, i < be.lit() ? 0xFFFFFF : UNLIT);
         tint.put("plate", be.color().getTextureDiffuseColor() & 0xFFFFFF);
-        // The jaws close on the ring, and once they have, the crystals breathe
-        options.mix = Mth.clamp(veil * 5 - 4, 0, 1);
+        // The jaws close on the ring, then the veil comes and the crystals breathe
+        options.mix = veil;
         options.mixTime = (float) (time / 20 % 3600);
         options.glow = be.lit() == 0 ? 0 : 1;
         ps.pushPose();
         BeltRenderer.turn(ps, be.getBlockState().getValue(GateBlock.FACING).get2DDataValue() + 2 & 3);
-        model.render(ps, buf, light, overlay, "open", veil, options);
+        model.render(ps, buf, light, overlay, "open", wound, options);
         if (veil > 0) {
             ps.translate(0.5, 0, 0.5);
             veil(ps, buf, be.goalColor().getTextureDiffuseColor() & 0xFFFFFF, veil, time);

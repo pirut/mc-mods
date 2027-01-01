@@ -222,6 +222,23 @@ public final class Lands {
         return ground == NONE ? otherwise : Math.max(ground, water(level, x, z)) + 1;
     }
 
+    /**
+     * Only for levels that are {@link #cubic}, where the game's own notes of nether portals don't work: a block of the one that somebody comes out of who
+     * walks into the portal with this lowest corner, if both are in this level. Null until somebody has gone through it.
+     */
+    @Nullable
+    public static BlockPos linked(ServerLevel level, BlockPos corner) {
+        CubeLand e = engine(level);
+        return e == null ? null : e.linked(level, corner);
+    }
+
+    /** Likewise: a block of the nether portal nearest to a column, at most {@code reach} blocks away. */
+    @Nullable
+    public static BlockPos portal(ServerLevel level, BlockPos near, int reach) {
+        CubeLand e = engine(level);
+        return e == null ? null : e.portal(level, near, reach);
+    }
+
     /** For people who look into a problem: what keeps a level's land, and which lands it has. */
     public static String describe(Level level) {
         CubeLand e = ENGINES.length == 0 ? null : engine(level);

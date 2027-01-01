@@ -91,6 +91,11 @@ as far as they aren't 100%: name in SOFT at x 183, number right-aligned at 240, 
 | tuning_mast, 176 x 166 | "Gives 40% of" (8,20); plates (8,34) (26,34) (44,34), in the panel and not at its side; "within 6 blocks" (8,54); map `sunken(88, 17, 47, 47)`: 15 x 15 blocks, 3 px each, north up, the mast in the middle, machines that take plates as raised footprints, COPPER while it runs, else DIM; block (138) "Power" |
 | pump, 176 x 166 | button (126, 4, 43, 14) "On" / "Off", dead while redstone holds it; block (8, w 44) the side of the world it takes from, "64%"; "480/s" centred over `arrow(56, 46, 28)` with drops running along it, a gate across it when shut; block (88, w 44) the side it pushes to; block (138) "Power" |
 | heat_exchanger, 176 x 166 | rows "Water" (8,28) and "Hot water" (8,42) with `gauge(60, y, 32, 8)`; standing glass `sunken(99, 20, 12, 42)`, 0 to 900 degrees, marks at 260 and 700; block (118, w 51) "Dry steam" |
+| echo_chamber, 176 x 238 | like the mixer, and a line more at y 130: "Noise 320" at x 8, gauge (74, 130, 62, 8) in turquoise 8ff0df, a quarter of it for each doubling of the pace, "2.1x" right-aligned at 168. No echo: "No echo" in the alert colour. Status at y 143 |
+| din_dynamo, 176 x 166 | block "Noise here" (8, 28, 104) filled by what it is worth; block Power (124, 28, 45) |
+| hush_post, 176 x 166 | crystal slot (8, 34), under it a gauge (7, 54, 18, 5) of what is left of the one at work; block "Swallows" (32, 28, 96); block Power |
+| deep_drill, 176 x 222 | the mixer's tray; no slots on the left, the arrow starts there; grease at y 108 as a mixer's fluid; result (104, 86) |
+| lava_engine, 176 x 166 | like the steam engine |
 
 ## 5. Research (`LoomScreen`): W x H grows with the window
 
@@ -200,3 +205,14 @@ On the page a phone is narrower than any game window: a way then shows only the 
 | wishes | 18 slots, nine across, items at (8+18i, 20) and (8+18i, 38), amounts as counts; the chosen one on a copper plate |
 | chosen | name (8, 63), amount box (118, 60, 50, 14), "Each costs about 96 power" (8, 78) SOFT, or "No supply chest has any" |
 | inventory | items (8, 92), hotbar (8, 150) |
+
+**By hand**, the first strip under "How to get it": "By hand" (8), plates 15 high from x 72 with "1", "5", "All: 12", DIM when there isn't enough; the time at the right. Under it
+"Makes first" or, in ALERT, "Missing", and slots from x 72. With something in the queue the field ends 22 px higher: a groove, then a raised plate 20 x 20 for each line from x 8, its
+progress 16 x 2 at the bottom in COPPER_LIGHT, and "Making 4 Cog" after them. In the world the same lines stand at the left edge, half way up, on 90000000.
+
+## 10. Planner (`PlannerScreen`): the same panel
+
+Plates at y 3: back (8), book (26), ledger (44), list (62), tree (80). Second line at y 23: the thing `sunken(8, 23, 18, 18)` and its name; at the right a minus, the number (44 wide), a plus,
+"a minute". The field starts at y 44. List: research that is missing as plates with its icons, "To build" (slots with numbers, 20 apart), power and noise, "To bring", "Left over", then a line of 21 for
+each kind of machine: plate with how many, arrow filled as far as they are busy, product, amount, power at the right. Tree: 9 px further in for each step down, with a fold plate 9 x 9. A click on
+either opens the ways, machines and tuning plates for that one thing.

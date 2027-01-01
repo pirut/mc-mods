@@ -5,7 +5,7 @@ stacked boulders and bundles of basalt, and then cut into 16 px cells. Lava is a
 import glob, math, os, re
 from PIL import Image
 from cwlib import ASSETS, rgb, rng, save_tex, _face, write_json
-from skarn import (Art, Sheets, FACES, CINDER, GRIT, TAU, OFF, crop, edges, toned, clamp, mix, ease, fall, rise, line, track, ring_out, rot, mm, mv, tr, add, sub, mul, euler, colour, c_lava, c_ash, c_eye, FLAME, TURN)
+from skarn import (Art, Sheets, FACES, GRIT, TAU, OFF, clamp, mix, ease, fall, rise, line, track, ring_out, rot, mm, mv, tr, add, sub, mul, euler, colour, c_lava, c_eye, FLAME, TURN)
 
 
 class Panels(Sheets):
@@ -130,9 +130,30 @@ class Rock(Art):
             on = self.skinof(bone) if up else bone; p = [q(x0, y1), q(x1, y1), q(x1, y0), q(x0, y0)]; self._quad(on, t, n, [(p[0], uv[0], uv[3]), (p[1], uv[2], uv[3]), (p[2], uv[2], uv[1]), (p[3], uv[0], uv[1])], g)
             on.planes.append((f, *[tuple(fn(k[i] for k in p) for i in range(3)) for fn in (min, max)], t, uv, g))
 
+    def solid(self, bone, a, b): self.solids = getattr(self, 'solids', {}); self.solids.setdefault(bone.name, []).append((tuple(map(min, a, b)), tuple(map(max, a, b))))
+
+    def box(self, bone, a, b, mat='rock', *more, **k): self.solid(bone, a, b); super().box(bone, a, b, mat, *more, **k)
+
+    def prune(self):
+        """Leaves out every face that lies wholly inside other boxes of its own bone."""
+        for b in self.bones:
+            inside = getattr(self, 'solids', {}).get(b.name, []); keep = []
+            for i, q in enumerate(b.quads):
+                P = [tuple(q['v'][k:k + 3]) for k in (0, 5, 10, 15)]; n = q['n']; seen = False
+                for s in (.02, .25, .5, .75, .98):
+                    for t in (.02, .25, .5, .75, .98):
+                        p = add(add(mix(mix(P[0], P[1], s), mix(P[3], P[2], s), t), mul(tuple(n), .06)), (0, 0, 0))
+                        if not any(all(lo[k] < p[k] < hi[k] for k in range(3)) for lo, hi in inside): seen = True; break
+                    if seen: break
+                if seen or not inside: keep.append(i)
+            if len(b.planes) == len(b.quads): b.planes = [b.planes[i] for i in keep]
+            b.quads = [b.quads[i] for i in keep]
+
+    def save(self, **k): self.prune(); super().save(**k)
+
     def rock(self, bone, a, b, mat='cliff', skip='', hot=.3, marks=None, **k):
         """A cuboid painted whole. mat: cliff | pipes."""
-        a, b = tuple(map(float, a)), tuple(map(float, b))
+        a, b = tuple(map(float, a)), tuple(map(float, b)); self.solid(bone, a, b)
         for f in FACES:
             if f[0] in skip: continue
             _, _, (w, h) = _face(f, a, b); w, h = max(1, round(w)), max(1, round(h)); name = f'{self.id} {bone.name} {a} {f}'
@@ -426,9 +447,9 @@ def colossus():
     c.bone('smoke1', b, (8, 24, 8)); c.motion('idle', 2., lambda t: {'shard': {'rot': (0, 180 * t, 0)}}, 8); c.save(block_model=False)
 
 
-def distant(m, least=230, much=90):
+def distant(m, least=230, much=90, drop=('rubble', 'smoke', 'at_', 'flame')):
     """`<id>_far`: the same bones and anims with only the big faces (least: px of area; much: for lava)."""
-    Art.skin = 'cinder'; f = Giant(m.id + '_far', m.size); f.id = f.base = m.id + '_far'; Art.skin = ''; drop = ('rubble', 'smoke', 'at_', 'flame')
+    f = type(m)(m.id + '_far', m.size); f.sheets = m.sheets
     def area(q): v = q['v']; a, b, c = v[0:3], v[5:8], v[15:18]; return math.dist(a, b) * math.dist(a, c)
     for b in m.bones:
         if b.name.startswith(drop): continue
@@ -443,8 +464,28 @@ def distant(m, least=230, much=90):
 # ------------------------------------------------------------------ the Mother Seam
 def heartstone(name, w, h):
     """The Seam Heart: turquoise, white-hot in the middle, chips of black rock still on it."""
-    f, g = field(name, w, h, 5), field(name + 'b', w, h, 3.5); d = lambda x, y: math.hypot((x + .5) / w - .5, (y + .5) / h - .5) * 1.7
-    return [['rock:1' if f(x, y) > .8 and d(x, y) > .45 else f'teal:{max(1, min(4, int(4.3 - 2.2 * d(x, y) - 1.3 * g(x, y) + .6 * (x + y < (w + h) * .4))))}' for x in range(w)] for y in range(h)]
+    f, g = field(name, w, h, 2.6), field(name + 'b', w, h, 3.5); d = lambda x, y: math.hypot((x + .5) / w - .5, (y + .5) / h - .5) * 1.7
+    return [['rock:1' if f(x, y) > .8 and d(x, y) > .62 else f'teal:{max(1, min(4, int(4.3 - 2.2 * d(x, y) - 1.3 * g(x, y) + .6 * (x + y < (w + h) * .4))))}' for x in range(w)] for y in range(h)]
+
+
+def knot(m, b, c, r):
+    """The Seam Heart as a shape: four boxes through one another, r px from its middle to its farthest side."""
+    for i, k in enumerate(((.8, .6, .7), (.6, .9, .6), (1, .4, .5), (.5, .5, .9))):
+        d = tuple(max(1., round(r * q)) + .07 * i for q in k); lo, hi = sub(c, d), add(c, d)
+        for f in FACES: _, _, (w, h) = _face(f, lo, hi); m._paint(b, f, lo, hi, heartstone(f'heart {i} {f}', round(w), round(h)), 1)
+    for i, (x, y, z, w, l) in enumerate(((-.35, .8, -.2, .36, .65), (.3, .85, .25, .3, .4), (-.95, .1, .2, .3, .35), (.95, .25, -.25, .3, .45), (.1, -.2, -.9, .32, .4))):      # crystals that stand out of it
+        d = (w, l, w) if y > .5 else (l, w, w) if abs(x) > .9 else (w, w, l); d = tuple(max(1., round(r * q)) for q in d); lo = tuple(round(c_ + r * q - e / 2 * (1 if q > 0 else 1)) * 1. for c_, q, e in zip(c, (x, y, z), d)); hi = add(lo, d)
+        for f in FACES: _, _, (w_, h) = _face(f, lo, hi); m._paint(b, f, lo, hi, shard_(round(w_), round(h), i), 1)
+
+
+def seam_heart():
+    """The Seam Heart lying there, torn out: it still beats."""
+    m = Giant('seam_heart', (1, 1, 1)); m.skinof = lambda b: b; b = m.bone('crust', None, (8, 0, 8)); fl = lambda *c: tuple(map(float, c))
+    for a, c in (((3, 0, 4), (13, 3, 13)), ((2, 0, 6), (5, 5, 11)), ((11, 0, 5), (14, 6, 9)), ((6, 0, 11), (11, 7, 14))): m.rock(b, a, c, skip='d', hot=0., lump=6)      # the rock it came out of
+    h = m.bone('heart', None, (8, 7, 8)); knot(m, h, (8., 7., 8.), 5); m.bone('at_heart', h, (8, 7, 8))
+    def idle(t):
+        b = sum(k * math.exp(-((t - a) / .07) ** 2) for a, k in ((.2, 1), (.5, .7))); k = 1 + .13 * b; return {'heart': {'scale': (k, k, k), 'rot': (0, 3 * math.sin(TAU * t / 1.6), 0)}}
+    m.motion('idle', 1.6, idle, 40); m.save(block_model=False)
 
 
 def dim(t, k): return [[f'{c[:-1]}{max(0, int(c[-1]) - k)}' for c in row] for row in t]
@@ -489,17 +530,17 @@ def mother_seam():
         x0, x1 = X(13, 38); m._paint(b, 'north', fl(x0, 13, -13.25), fl(x1, 36, -13.2), river(f'lip {n}', 25, 23, (25 if s > 0 else 0, 8), (0, 60)), 1); x0, x1 = X(11, 35); m._paint(b, 'north', fl(x0, 36, -10.25), fl(x1, 54, -10.2), river(f'lip2 {n}', 24, 18, (24 if s > 0 else 0, 20), (0, 60)), 1)
     den = m.bone('den'); m._paint(den, 'north', fl(-6, 14, 28.), fl(22, 62, 28.1), [[f'void:{1 if (x * 5 + y * 3) % 11 else 2}' for x in range(28)] for y in range(48)]); m._paint(den, 'up', fl(-4, 14., -12), fl(20, 14.1, 28), [[f'rock:{1 + (x + y) % 2}' if (x - 12) ** 2 + (y - 18) ** 2 > 90 + 40 * math.sin(x * .9) else f"teal:{2 if (x - 12) ** 2 + (y - 18) ** 2 < 40 else 1}" for x in range(24)] for y in range(40)])
     H = m.bone('heart', None, (8, 34, 5))
-    for i, (a, c) in enumerate((((0, 28, -2), (16, 40, 12)), ((2, 25, -1), (14, 43, 11)), ((-2, 30, 0), (18, 38, 10)), ((3, 29, -4), (13, 39, 14)))): plain(H, a, c, lambda f, w, h: heartstone(f'heart {i} {f}', w, h), g=1)
-    ties = m.bone('ties')      # it hangs in strands of crystal
-    for i, (x, z, w, y0, y1) in enumerate(((9, 5, 2, 14, 26), (1, 9, 2, 14, 29), (13, 1, 2, 14, 29), (4, 7, 2, 42, 66), (11, 10, 2, 41, 62))): plain(ties, (x, y0, z), (x + w, y1, z + w), lambda f, w_, h: shard_(w_, h, i), skip='ud', g=1)
+    knot(m, H, (8, 34, 5), 10)
+    ties = m.bone('ties')      # one crystal from below and one from above hold it
+    for i, (r, y0, y1) in enumerate(((5, 14, 18), (4, 18, 23), (3, 23, 27), (2, 41, 46), (3, 46, 52), (4, 52, 60))): plain(ties, (8 - r, y0, 7 - r), (8 + r, y1, 7 + r), lambda f, w_, h: dim(shard_(w_, h, i), 1), skip='d' if i < 3 else 'u', g=1)
     veins = m.bone('veins')
     for i, (f, a, c, start) in enumerate((('north', (-16, 0, -12.25), (32, 14, -12.2), (24, 2)), ('up', (-16, 14.2, -12), (32, 14.25, 32), (24, 20)), ('north', (-26, 0, -27.25), (-7, 11, -27.2), (0, 0)), ('north', (22, 0, -30.25), (43, 8, -30.2), (21, 0)), ('west', (-32.25, 0, -8), (-32.2, 24, 40), (16, 4)), ('east', (48.2, 0, -12), (48.25, 20, 36), (32, 4)))): _, _, (w, h) = _face(f, a, c); m._paint(veins, f, fl(*a), fl(*c), river(f'mound {i}', round(w), round(h), start, (0, 70)), 1)
     for k, (lo, hi) in enumerate(((0, 13), (13, 27), (27, 46))):      # the beat running outward: three rings, lit one after the other
         b = m.bone(f'pulse{k + 1}')
-        for i, (f, a, c, start) in enumerate((('north', (-16, 0, -12.4), (32, 14, -12.35), (24, 2)), ('north', (-26, 0, -27.4), (-7, 11, -27.35), (0, 0)), ('north', (22, 0, -30.4), (43, 8, -30.35), (21, 0)))):
+        for i, (f, a, c, start) in enumerate((('north', (-16, 0, -12.4 - .05 * k), (32, 14, -12.3), (24, 2)), ('north', (-26, 0, -27.4 - .05 * k), (-7, 11, -27.3), (0, 0)), ('north', (22, 0, -30.4 - .05 * k), (43, 8, -30.3), (21, 0)))):
             _, _, (w, h) = _face(f, a, c); px = river(f'mound {(0, 2, 3)[i]}', round(w), round(h), start, (lo, hi), 4)
             if any(map(any, px)): m._paint(b, f, fl(*a), fl(*c), px, 1)
-    for i, (x, y, z, r) in enumerate(((-24, 24, 14, 6), (41, 20, 4, 5), (30, 30, 41, 5))):      # young nests on its back, something awake in each
+    for i, (x, y, z, r) in enumerate(((-25, 24, 14, 6), (42, 20, 4, 5), (30, 30, 39, 5))):      # young nests on its back, something awake in each
         m.rock(mound, (x - r, y, z - r), (x + r, y + r * 1.5 // 1, z + r), skip='d', hot=.6, lump=7); m._paint(mound, 'north', fl(x - r + 2, y + 2, z - r - .1), fl(x + r - 2, y + 6, z - r), [['void:0'] * (2 * r - 4)] * 4); m.eyes(m.bone(f'eyes{i + 1}', None, (x, y + 4, z - r - .1)), z - r - .15, y + 3, (x - 3, x + 1), ('##', '##'))
     for i, (at, lean) in enumerate((((-22, 22, 34), (-14, 0, 24)), ((40, 18, 30), (-18, 0, -26)), ((-20, 10, -18), (20, 0, 22)), ((36, 7, -22), (24, 0, -18)))): m.spike(f'crystal{i + 1}', at, lean, ((6, 10), (4, 6), (2, 3)))
     m.bone('at_heart', None, (8, 34, 5)); m.bone('smoke1', None, (8, 74, 40)); m.bone('smoke2', None, (-20, 60, 42))
@@ -530,4 +571,4 @@ def mother_seam():
 
 
 def build():
-    colossus(); mother_seam(); BIG.write()
+    colossus(); mother_seam(); seam_heart(); BIG.write()

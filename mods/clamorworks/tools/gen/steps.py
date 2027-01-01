@@ -115,6 +115,13 @@ STEPS = [
     ('long_gun', 'nest', 'long_gun', 'From a Safe Distance',
      'Build a Long Gun and let it shell nests that you cannot even see from here.', placed('long_gun'), 'goal'),
 
+    ('howler', 'wave', 'howler', 'Shout Back',
+     'Build a Howler among your loudest machines. It fills itself with their noise and throws a whole pack off its feet.', placed('howler'), 'goal'),
+    ('colossus', 'howler', 'seam_heart', 'Bring Friends',
+     'Find a Mother Seam deep in the Nether, hurt it, and bring down what gets up. Everybody who took part gets a Seam Heart.', has('seam_heart'), 'challenge'),
+    ('guard', 'colossus', 'tuned_ram', 'Your Own Stone',
+     'Put a Seam Heart into a Tuning Stand and wake a Stone Guard. Use it with an empty hand to tell it what to do.', has('tuned_ram', 'tuned_monolith'), 'goal'),
+
     # Trains
     ('engine', 'steel', 'engine', 'All Aboard',
      'Put an Engine on rails, hitch a Cargo Car behind it and get in. Trains carry a lot, a long way, for a little coal.', riding('engine'), 'task'),

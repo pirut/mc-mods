@@ -1,0 +1,27 @@
+{
+  "parent": "clamorworks:works/howler",
+  "display": {
+    "icon": {
+      "id": "clamorworks:seam_heart"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.colossus.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.colossus.description"
+    },
+    "frame": "challenge"
+  },
+  "criteria": {
+    "has": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "clamorworks:seam_heart"
+          }
+        ]
+      }
+    }
+  }
+}

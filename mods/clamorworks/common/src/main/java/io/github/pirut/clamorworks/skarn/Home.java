@@ -82,6 +82,13 @@ final class Home {
 
     private static final ResourceLocation AXIS = ResourceLocation.fromNamespaceAndPath("axismundi", "world");
 
+    /** The level whose generator made the nether land of this one, with all that our features have put there; null if it has none, or none of ours. */
+    @Nullable
+    static ServerLevel nether(ServerLevel level) {
+        if (level.dimension() == Level.NETHER) return Lands.cubic(level) || level.getChunkSource().getGenerator() instanceof FlatLevelSource ? null : level;
+        return Lands.stacked(level) && source(level) != null ? level.getServer().getLevel(Level.NETHER) : null;
+    }
+
     /** Whether there are nests in the open land of a level: those {@link NestFields} plans. */
     static boolean nests(ServerLevel level) {
         if (Lands.cubic(level)) return source(level) != null || Sowing.of(level).sows(level);

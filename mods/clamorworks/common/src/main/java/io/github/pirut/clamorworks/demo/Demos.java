@@ -39,10 +39,13 @@ public final class Demos {
         KINDS.put("drones", new Kind(DronePart::new, -76, 80));
         KINDS.put("gear", new Kind(GearPart::new, 0, 148));
         KINDS.put("express", new Kind(ExpressPart::new, -69, 147));
-        KINDS.put("nether", new Kind(NetherPart::new, 78, 30));
-        KINDS.put("gates", new Kind(site -> new GatePart(site, false), 78, -6));
+        // Not right beside the factory: that is where attacks come from, and where the zoo goes
+        KINDS.put("nether", new Kind(NetherPart::new, 88, 100));
+        KINDS.put("gates", new Kind(site -> new GatePart(site, false), 88, 140));
         KINDS.put("gates_nether", new Kind(site -> new GatePart(site, true), 0, 0, false));
         KINDS.put("trains_nether", new Kind(CrossingPart::new, 0, 0, false));
+        KINDS.put("choir", new Kind(ChoirPart::new, 0, 0, false));
+        KINDS.put("seam", new Kind(SeamPart::new, 0, 0, false));
         KINDS.put("recipes", new Kind(RecipePart::new, 0, 0, false));
         KINDS.put("others", new Kind(OthersPart::new, 0, 0, false));
         KINDS.put("vault", new Kind(VaultPart::new, 0, 0, false));

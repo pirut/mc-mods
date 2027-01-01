@@ -1520,7 +1520,10 @@ final class RailChecks {
             for (Train t : y.net.trains()) for (Car c : t.cars()) Check.that(now.put(c.id, c.load) == null, "no car twice");
             Check.equal(loads, now, "every car is there with its load");
             crossed += y.crossings;
-            if (planned) y.progress(2, "city over several worlds " + seed);
+            if (planned) {
+                y.progress(2, "city over several worlds " + seed);
+                continue;
+            }
             for (Train t : y.net.trains()) {
                 trains++;
                 if (y.arrivals.getOrDefault(t.id, 0) == 0) late++;
@@ -1528,7 +1531,7 @@ final class RailChecks {
         }
         cuts = new int[] {};
         Check.that(crossed > 1000, "cars went through portals: " + crossed);
-        System.out.printf("      over several worlds: %,d times a car went through a portal; %d of %d trains found no way or no room%n", crossed, late, trains);
+        System.out.printf("      over several worlds: %,d times a car went through a portal; on random track %d of %d trains found no way or no room%n", crossed, late, trains);
     }
 
     /** A ring of 24 by 8 with two trains on it, as the version before portals saved it, packed. */

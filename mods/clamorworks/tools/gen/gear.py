@@ -6,7 +6,7 @@ a cw_model. Front is north (-z), one pixel is one sixteenth of a block.
 import math
 from PIL import Image
 from cwlib import rgb, save_tex, write_json
-from skarn import Art, MATS, RAMPS, Sheets, TAU, add, clamp, colour, ease, edges, facing, fall, line, m_void, mm, mv, ring_out, rise, rot, sub, toned, track
+from skarn import GLOWING, GRIT, OFF, Art, MATS, RAMPS, crop, mix, stand, Sheets, TAU, add, clamp, colour, ease, edges, facing, fall, line, m_void, mm, mv, ring_out, rise, rot, sub, toned, track
 
 RAMPS.update({
     'fuel': ['5e2208', 'a5460f', 'd9741c', 'f2a238', 'ffd070', 'fff2c0'], 'honey': ['6b3506', 'a9600c', 'dd8f1a', 'f7bd45', 'ffe48f'], 'diamond': ['0e4a50', '1f7a78', '2fb5ab', '5de0d3', 'b5fff4'],
@@ -48,6 +48,17 @@ MATS.update({k: (f,) * 3 for k, f in (('fuel', m_fuel), ('level', m_level), ('tr
 INKS = {'w': 'iron:5', 'W': 'iron:3', 'd': 'iron:1', 'b': 'planks:5', 'B': 'planks:3', 'o': 'lamp:1', 'r': 'lamp:2', 'y': 'lamp:3', 'Y': 'lamp:4', 's': 'stone:4', 'S': 'stone:2', 'p': 'wool:3', 'n': 'copper:4', 'k': 'void:0', 'e': 'copper:5', 'E': 'copper:3', 'c': 'sky:2'}
 SHELL = ('......www.', '.....wWWW.', '.....wWWd.', '....wWWWd.', '....nnnn..', '...yWWd...', '..y.......', '.s..ss....', 'sSSkSSsk..', 'SSSkkSSSS.')
 EAR = ('.eeee....c', 'eE..Ee.c.c', 'e.ee.e.c.c', 'e.Ee.e.c.c', 'e..E.e.c.c', 'E..ee..c.c', '.E.e...c.c', '..E.e..c.c', '..E.e....c', '...EE.....')
+
+
+def m_basalt(w, h, v): return toned('ash', edges([[max(0, k - 1) for k in row] for row in crop(GRIT, w, h, v)], frame=True))
+def m_echo(w, h, v): return [[f'teal:{max(0, min(4, (3 if x == 0 else 1 if x == w - 1 else 2) + ((x + y + v * 3) % 6 == 0) + (y < 2) - (y > h - 3)))}' for x in range(w)] for y in range(h)]       # an echo crystal
+def m_folds(w, h, v): return [[f'leather:{max(0, 3 - y % 3 - (x == w - 1))}' for x in range(w)] for y in range(h)]
+
+
+def m_tube(w, h, v): return [[f'deep:{1 if 0 < x < w - 1 else 3}' if (y + 1) % 3 else 'deep:4' for x in range(w)] for y in range(h)]       # an empty glass with marks on it
+
+
+MATS.update({'tube': (m_tube,) * 3, 'basalt': (m_basalt,) * 3, 'echo': (m_echo,) * 3, 'folds': (m_folds,) * 3}); GLOWING.add('echo')
 
 
 class Gear(Art):
@@ -407,6 +418,8 @@ def icons():
     b = Icon().rows(0, 2, ('.......5444443..', '.......4.....2..', '.......4.....2..', '...q...4qp...2qq', '....q..4qo...2po', '5444444qqqqo42qn', 'yx43333333333322', 'xw43322222222211', '.#1111111111111#'))
     for x in (4, 12): b.ball(x, 12.5, 3.4, 'tyre').rows(x - 1, 11, ('54.', '43.', '...')); [b.px.__setitem__(q, 'tyre:1') for q in ((x - 2, 12), (x + 1, 12), (x - 1, 10), (x, 10), (x - 1, 14), (x, 14))]
     b.rim().save('buggy')
+    s = Icon().rows(1, 0, ('....ZdZZdZ....', '..ZZZdZYdoo.Z.', '.oooZdYYdoodZe', '.oonYcYYcnndYd', '.YXXXcnncXXcXc', '..WWXcnncWWbWb', '....WbWWbW....', '...,..DD..,...', '...,..EF..,...', '..,...{].,....', 'q.,...[(..,..q', 'qp,...0B..,.qo', 'qppooqBBpqpppn', '.jkkjjjkkjjji.', '..oooonooonn..', '...mnmmnmmm...'))
+    s.rim().save('skyship')
     c = Icon().rows(0, 1, ('.......54444332.', '.......zVzzVzz2.', '54444444zzVzzVz.', '#3222221VzzVzzz.', '.......zzVzzVzz.', '.544444444333332', '.4yxVzzVzzVzzVz1', '.4xwzzVzzVzzVzz1', '5333333333333332'))
     for y in range(10, 16):
         for x in range(1, 16):
@@ -426,6 +439,48 @@ def plug(id, draw):
     i.rows(4, 14, ('ec....ec', 'db....db')); draw(i); i.save(id)
 
 
+def howler():
+    """A speaking trumpet for a giant: a great copper horn on the turrets' own foot, a bellows at its back, an echo crystal for a tongue."""
+    m = Gear('howler', (1, 2, 1)); base = stand(m); base.name = 'root'; m.at['root'] = m.at.pop('base'); X, Y = 8, 23
+    yaw = m.bone('yaw', None, (8, 15.5, 8)); m.box(yaw, (3, 12, 3), (13, 14, 13), 'iron'); m.box(yaw, (1, 14, 5), (15, 16, 11), 'iron')
+    for x in (1, 13): m.box(yaw, (x, 16, 5), (x + 2, 26, 11), 'iron', skip='d')
+    p = m.bone('pitch', yaw, (8, Y, 8))
+    def ring(r, t, z0, z1, mat, skip=''):      # a square tube, t thick; its front edge shows, the back is open to the next one
+        for a, b, off in (((X - r, Y + r - t), (X + r, Y + r), ''), ((X - r, Y - r), (X + r, Y - r + t), ''), ((X - r, Y - r + t), (X - r + t, Y + r - t), 'ud'), ((X + r - t, Y - r + t), (X + r, Y + r - t), 'ud')): m.box(p, (*a, z0), (*b, z1), mat, skip=off + skip)
+    m.box(p, (X - 3, Y - 3, 9), (X + 3, Y + 3, 14), 'copper', skip='s'); m.box(p, (X - 4, Y - 4, 4), (X + 4, Y + 4, 9), 'copper', faces={'north': 'void'}); ring(5, 2, 0, 5, 'copper', 's'); ring(7, 2, -5, 1, 'copper'); ring(9, 2, -9, -4, 'copper'); ring(11, 2, -12, -8, 'basalt')
+    for r, z in ((5, 3), (7.5, -3)): ring(r + .4, 1, z, z + 1, 'gold')      # bands
+    for s in (-1, 1): a, b = sorted((X + s * 8.5, X + s * 10.5)); m.box(p, (a, Y + 8.5, -12.6), (b, Y + 10.5, -12), 'iron', skip='s'); m.box(p, (a, Y - 10.5, -12.6), (b, Y - 8.5, -12), 'iron', skip='s')      # bolts in the rim
+    cr = m.bone('crystal', p, (8, Y, 4)); m.box(cr, (6, Y - 2, -1), (10, Y + 2, 4), 'echo', skip='s'); m.box(cr, (7, Y - 1, -5), (9, Y + 1, -1), 'echo', skip='s'); m.box(cr, (4.5, Y - 1, 1), (6, Y + 1, 4), 'echo', skip='es'); m.box(cr, (10, Y - 1, 0), (11.5, Y + 1, 4), 'echo', skip='ws')
+    for s in (-1, 1):      # a tall glass on either side, filling from its foot
+        a, b = sorted((X + s * 7, X + s * 10)); m.box(p, (a, Y - 7, 0), (b, Y - 5, 3), 'gold'); m.box(p, (a, Y + 7, 0), (b, Y + 9, 3), 'gold'); i0, i1 = sorted((X + s * 7.5, X + s * 9.4)); m.box(p, (i0, Y - 5, .6), (i1, Y + 7, 2.4), 'tube', skip='ud' + ('e' if s < 0 else 'w'))
+    g = m.bone('charge', p, (8, Y - 5, 1.5))
+    for s in (-1, 1): a, b = sorted((X + s * 7.6, X + s * 9.7)); m.box(g, (a, Y - 5, .3), (b, Y + 7, 2.7), 'echo', skip='d' + ('e' if s < 0 else 'w'))
+    b = m.bone('bellows', p, (8, Y, 14))
+    for i in range(6): r = 6 if i % 2 else 4.5; m.box(b, (X - r, Y - r, 14 + 2 * i), (X + r, Y + r, 16 + 2 * i), 'leather' if i % 2 else 'folds', skip='' if i % 2 else 'ns')
+    m.box(b, (X - 7, Y - 7, 26), (X + 7, Y + 7, 28), 'planks'); m.box(b, (X - 2, Y - 2, 28), (X + 2, Y + 2, 30), 'copper', skip='n')      # its back board and the handle it is filled by
+    m.bone('mouth', p, (8, Y, -12)); H = 13
+    for k in (1, 2):      # the sound, as square hoops
+        h = m.bone(f'hoop{k}', p, (8, Y, -14)); n = 2 * H; m.card(h, [''.join('5' if min(x, y, n - 1 - x, n - 1 - y) == 0 else '3' if min(x, y, n - 1 - x, n - 1 - y) == 1 else '.' for x in range(n)) for y in range(n)], (X - H, Y - H, -14), 'z', .2, ramp='copper', g=1)
+    off = {'scale': (OFF,) * 3}
+    def idle(t): b = math.sin(TAU * t / 3); return {'bellows': {'scale': (1 + .015 * b, 1 + .015 * b, 1 + .05 * b)}, 'crystal': {'scale': (1 + .03 * b,) * 3}, 'hoop1': off, 'hoop2': off}
+    m.motion('idle', 3., idle, 24)
+    def drink(t):      # hoops shrink into the mouth, the crystal shivers as each goes in
+        q = {}
+        for k in (0, 1): u = (t / 1.5 + k / 2) % 1; s = mix(1.15, .42, u ** .8); q[f'hoop{k + 1}'] = {'pos': (0, 0, mix(-17., 9., u ** 1.2)), 'scale': (s, s, 1)} if .02 < u < .9 else {**off, 'pos': (0, 0, 9. if u >= .9 else -17.)}
+        a = TAU * t / .75; q['bellows'] = {'scale': (1 + .03 * math.sin(a), 1 + .03 * math.sin(a), 1 + .06 * math.sin(a + .5))}; k = 1 + .1 * max(0, math.sin(a)); q['crystal'] = {'scale': (k, k, 1 + .06 * math.sin(2 * a))}; q['pitch'] = {'pos': (.12 * math.sin(4 * a), 0, 0)}; return q
+    m.motion('drink', 1.5, drink, 60)
+    def fire(t):      # a breath in, then everything at once
+        z = track(t, (0, 0), (.1, -.8), (.15, 3, line), (.3, 2.2), (.8, 0)); shut = track(t, (0, 1), (.1, 1.12), (.16, .3, line), (.5, .34), (1.2, 1)); q = {'pitch': {'pos': (.35 * ring_out(t, .15, 1, 14, 5), 0, z), 'rot': (1.6 * ring_out(t, .15, 1, 5, 5), 0, 0)}, 'bellows': {'scale': (2 - shut ** .3, 2 - shut ** .3, shut)}}
+        k = track(t, (0, 1), (.12, .8), (.16, 1.6, rise), (.6, 1)); q['crystal'] = {'scale': (k, k, k)}
+        for i in (0, 1): u = clamp((t - .15 - .09 * i) / .3); s = mix(.7, 1.9, rise(u)); q[f'hoop{i + 1}'] = {'pos': (0, 0, -34 * rise(u)), 'scale': (s, s, 1)} if 0 < u < 1 else {**off, 'pos': (0, 0, -34. if u >= 1 else 0.)}
+        return q
+    m.motion('fire', 1.2, fire, 96, loop=False, hit=.15)
+    m.save(particle='ward_bricks'); facing(m.id)
+    for n in ('hoop1', 'hoop2'): m.at[n].planes = []
+    m.save_item()
+
+
 def build():
-    weapons(); flame_turret(); long_gun(); listening_post(); buggy(); crawler(); crawler_track(); walker(); tin_hopper(); icons()
+    howler(); weapons(); flame_turret(); long_gun(); listening_post(); buggy(); crawler(); crawler_track(); walker(); tin_hopper(); icons()
     Gear.sheets.write()
+    import skyship; skyship.build()

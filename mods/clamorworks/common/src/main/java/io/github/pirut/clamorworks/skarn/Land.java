@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.skarn;
 
+import io.github.pirut.clamorworks.core.swarm.Cave;
 import io.github.pirut.clamorworks.core.swarm.FlowField;
 import io.github.pirut.clamorworks.world.Lands;
 import javax.annotation.Nullable;
@@ -13,7 +14,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
  * The land as the swarm sees it, read straight from loaded chunks: for the flow field one height and one cost a column, for a single
  * Skarn the floor under its feet. Never loads a chunk. Keeps the last chunk at hand, so neighbours are cheap to ask about.
  */
-final class Land implements io.github.pirut.clamorworks.core.swarm.Ground {
+final class Land implements io.github.pirut.clamorworks.core.swarm.Ground, Cave {
     /** How far below the top of a column its floor is looked for: under trees, walls and machines. */
     private static final int DEEP = 24;
     /** What breaking a block is worth in blocks of walking, for each point of its toughness. */
@@ -23,12 +24,15 @@ final class Land implements io.github.pirut.clamorworks.core.swarm.Ground {
     /** {@link #stand}: nothing underfoot for a long way down. */
     static final double PIT = Double.NEGATIVE_INFINITY;
 
+    /** {@link #height}: no ground. */
+    private static final int NONE = Integer.MIN_VALUE;
+
     private final ServerLevel level;
     private final BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
     @Nullable
     private LevelChunk chunk;
     private int chunkX = Integer.MIN_VALUE, chunkZ;
-    private final int bottom;
+    private final int bottom, top;
     /** Its land is kept in cubes: then a chunk only says that a column may be there, and the level is asked for blocks. */
     private final boolean cubic;
 
@@ -38,6 +42,7 @@ final class Land implements io.github.pirut.clamorworks.core.swarm.Ground {
     Land(ServerLevel level) {
         this.level = level;
         bottom = Lands.bottom(level);
+        top = Lands.top(level);
         cubic = Lands.cubic(level);
     }
 
@@ -153,6 +158,57 @@ final class Land implements io.github.pirut.clamorworks.core.swarm.Ground {
     public float cost(int x, int z) {
         if (x != lastX || z != lastZ) height(x, z);
         return lastCost <= 0 ? FlowField.FAR : lastCost;
+    }
+
+    // ------------------------------------------------------------------ for caves
+
+    @Override
+    public int at(int x, int y, int z) {
+        LevelChunk c = chunk(x, z);
+        if (c == null || !there(x, y, z)) return Cave.NONE;
+        BlockState state = block(c, x, y, z);
+        if (state.isAir()) return OPEN;
+        Solid s = Solid.of(state);
+        return s.fluid ? LIQUID : s.top <= 0 ? OPEN : s.top < 0.6f ? LOW : ROCK;
+    }
+
+    @Override
+    public float breaking(int x, int y, int z) {
+        BlockState state = state(x, y, z);
+        if (state == null) return FlowField.FAR;
+        float t = Solid.of(state).toughness;
+        return t < 0 ? FlowField.FAR : Math.min(400, t * DETOUR);
+    }
+
+    @Override
+    public boolean grown(int x, int y, int z) {
+        BlockState state = state(x, y, z);
+        return state != null && Solid.of(state).grown;
+    }
+
+    @Override
+    public int lowest() {
+        return bottom;
+    }
+
+    @Override
+    public int highest() {
+        return top;
+    }
+
+    /**
+     * The floor in a column that is nearest to a height and has room for somebody {@code tall}, at most {@code reach} blocks up or down; or
+     * {@link #WALL}. Not in water or lava, unless {@code wade}.
+     */
+    double floor(int x, int z, int near, int reach, float tall, boolean wade) {
+        for (int i = 0; i <= reach * 2; i++) {
+            int y = near + ((i & 1) == 0 ? i / 2 : -(i + 1) / 2), under = at(x, y - 1, z);
+            if (under != ROCK && under != LOW && !(wade && under == LIQUID) || at(x, y, z) != OPEN) continue;
+            boolean room = true;
+            for (int up = 1; up < tall; up++) room &= at(x, y + up, z) == OPEN;
+            if (room) return stand(x, z, y, 0.1f, tall);
+        }
+        return WALL;
     }
 
     // ------------------------------------------------------------------ for one pair of feet

@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.client.logistics;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import io.github.pirut.clamorworks.core.PoleGraph;
+import io.github.pirut.clamorworks.core.Spots;
 import io.github.pirut.clamorworks.logistics.ArmBlockEntity;
 import io.github.pirut.clamorworks.logistics.PostBlock;
 import io.github.pirut.clamorworks.logistics.PostBlockEntity;
@@ -29,6 +30,7 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -142,6 +144,8 @@ public final class PoleRange {
     private BlockPos placing;
     private PostKind kind;
     private int age;
+    /** The player's height: {@code taken} counts sixteenths of a block from there. */
+    private int middle;
 
     private void clear() {
         poles.clear();
@@ -233,6 +237,7 @@ public final class PoleRange {
         wires.clear();
         Seen mine = placing == null ? null : new Seen(placing, kind, null);
         LongOpenHashSet taken = new LongOpenHashSet();
+        middle = me.getY();
         if (mine != null) {
             tint(mine, taken, NEW | STRONG);
             for (Seen s : PoleGraph.string(mine, poles)) {
@@ -257,7 +262,7 @@ public final class PoleRange {
             double y = Double.NaN;
             for (int x = s.pos.getX() - r; x <= s.pos.getX() + r + 1; x++) {
                 double here = x <= s.pos.getX() + r ? surface(x, s.pos.getY(), z, r) : Double.NaN;
-                if (!Double.isNaN(here) && !taken.add(BlockPos.asLong(x, Mth.floor(here * 16), z))) here = Double.NaN;
+                if (!Double.isNaN(here) && !taken.add(Spots.key(x, Mth.floor((here - middle) * 16), z))) here = Double.NaN;
                 if (here == y) {
                     to = x + 1;
                     continue;
@@ -270,13 +275,16 @@ public final class PoleRange {
         }
     }
 
-    /** The top of what one would stand on there, near a height; NaN if there is nothing within reach up or down. */
+    /** The top of what one would stand on there, or of the lava or water one would look at, near a height; NaN if there is nothing within reach up or down. */
     private double surface(int x, int y, int z, int reach) {
         BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos(x, y, z);
         VoxelShape here = level.getBlockState(at).getCollisionShape(level, at);
         if (here.isEmpty()) {
+            boolean dry = level.getFluidState(at).isEmpty();
             for (int i = 1; i <= reach + 1; i++) {
                 at.setY(y - i);
+                FluidState fluid = level.getFluidState(at);
+                if (dry && !fluid.isEmpty()) return at.getY() + fluid.getHeight(level, at);
                 here = level.getBlockState(at).getCollisionShape(level, at);
                 if (!here.isEmpty()) return at.getY() + here.max(Direction.Axis.Y);
             }

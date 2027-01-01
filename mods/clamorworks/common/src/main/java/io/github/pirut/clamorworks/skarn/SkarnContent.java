@@ -84,6 +84,7 @@ public final class SkarnContent {
 
     public static final Reg<HomeLodeFeature> HOME_LODE_FEATURE = Reg.of(Registries.FEATURE, "home_lodes", HomeLodeFeature::new);
     public static final Reg<LodeFeature> LODE_FEATURE = Reg.of(Registries.FEATURE, "lode", LodeFeature::new);
+    public static final Reg<CaveLodeFeature> CAVE_LODE_FEATURE = Reg.of(Registries.FEATURE, "cave_lode", CaveLodeFeature::new);
     public static final Reg<SeepFeature> SEEP_FEATURE = Reg.of(Registries.FEATURE, "seep", SeepFeature::new);
     public static final Reg<GeodeFeature> GEODE_FEATURE = Reg.of(Registries.FEATURE, "geode", GeodeFeature::new);
 
@@ -98,6 +99,15 @@ public final class SkarnContent {
         List<Placed> out = new ArrayList<>();
         for (String id : List.of("home_lodes", "lode_iron", "lode_copper", "lode_coal", "lode_stone", "lode_ember", "seep", "geode")) {
             out.add(new Placed(ResourceKey.create(Registries.PLACED_FEATURE, Clamorworks.id(id)), GenerationStep.Decoration.UNDERGROUND_ORES));
+        }
+        return out;
+    }
+
+    /** What to add to every biome of the Nether, in this order; NeoForge has it in {@code under.json}. After what is built there, so that nobody builds over a nest. */
+    public static List<Placed> netherFeatures() {
+        List<Placed> out = new ArrayList<>();
+        for (String id : List.of("cinder_nest", "lode_quartz", "lode_glow", "lode_ancient")) {
+            out.add(new Placed(ResourceKey.create(Registries.PLACED_FEATURE, Clamorworks.id(id)), GenerationStep.Decoration.UNDERGROUND_DECORATION));
         }
         return out;
     }

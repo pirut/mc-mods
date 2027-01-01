@@ -10,6 +10,7 @@ import io.github.pirut.clamorworks.client.screen.Handbook;
 import io.github.pirut.clamorworks.client.screen.HandbookScreen;
 import io.github.pirut.clamorworks.client.screen.PlannerScreen;
 import io.github.pirut.clamorworks.client.settings.SettingsScreen;
+import io.github.pirut.clamorworks.client.team.TeamScreen;
 import io.github.pirut.clamorworks.core.Category;
 import io.github.pirut.clamorworks.core.Ing;
 import io.github.pirut.clamorworks.core.Recipe;
@@ -21,6 +22,7 @@ import io.github.pirut.clamorworks.core.rail.RailGraph;
 import io.github.pirut.clamorworks.core.rail.Train;
 import io.github.pirut.clamorworks.core.settings.AllSettings;
 import io.github.pirut.clamorworks.core.settings.Setting;
+import io.github.pirut.clamorworks.core.team.TeamBook;
 import io.github.pirut.clamorworks.demo.DemoGear;
 import io.github.pirut.clamorworks.demo.Demos;
 import io.github.pirut.clamorworks.demo.Part;
@@ -42,8 +44,11 @@ import io.github.pirut.clamorworks.rail.TrainView;
 import io.github.pirut.clamorworks.skarn.SkarnEntity;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
 import io.github.pirut.clamorworks.skarn.Swarm;
+import io.github.pirut.clamorworks.team.TeamNet;
+import io.github.pirut.clamorworks.team.Teams;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -52,6 +57,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
@@ -122,7 +128,7 @@ final class Script implements Runnable {
 
     /** The pictures of a short run, besides those of screens: one or two of everything there is. */
     private static final Set<String> FEW = Set.of("06-curve-and-slope", "08-belt-iron-straight", "08-belt-iron-slope", "09-divider", "10-arms", "13-fabricators", "20-defence",
-            "21-great-bell", "80-logic", "81-logic-desks", "85-heat", "86-reactor", "89-pump-and-tunnel", "91-nether", "91-echo-chamber",
+            "21-great-bell", "80-logic", "81-logic-desks", "85-heat", "86-reactor", "89-pump-and-tunnel", "91-nether", "91-echo-chamber", "91-echo-gate",
             "98-trains", "98-signals", "95-drone-tower", "96-tagged-chest",
             "99-express", "99-high-speed-rail-corner", "99-high-speed-rail-slope", "99-gun-car", "101-vehicles", "102-turrets", "104-long-gun");
 
@@ -192,7 +198,7 @@ final class Script implements Runnable {
         if (factory == null) throw new IllegalStateException("no factory");
         at(factory);
         // These take a while to get going, so they start now. The others begin when the camera is there
-        Part logic = part("logic"), heat = part("heat"), trains = part("trains"), nether = part("nether");
+        Part logic = part("logic"), heat = part("heat"), trains = part("trains"), nether = part("nether"), gates = part("gates");
 
         step("items", this::items);
         world("01-loops", 0, 17, -12, 0, 0, 10);
@@ -279,6 +285,7 @@ final class Script implements Runnable {
         handbook();
         step("by hand", this::byHand);
         step("planner", this::planner);
+        step("teams", this::teams);
         step("settings", this::settings);
         step("settings copied", this::copied);
         step("pipes by hand", this::pipes);
@@ -286,6 +293,7 @@ final class Script implements Runnable {
         if (logic != null) logic(logic);
         if (heat != null) heat(heat);
         if (nether != null) nether(nether);
+        if (gates != null) gates(gates);
         if (trains != null) trains(trains);
         express();
         drones();
@@ -301,6 +309,7 @@ final class Script implements Runnable {
         step("advancements", this::advancements);
         if (mod.few) return;
         step("zoo", this::zoo);
+        choir();
         step("attack", this::attack);
         step("swarm by night", () -> swarm("night", NIGHT, 33, 0, 31, 30, 9, 16, 54, 0, 34));
     }
@@ -569,11 +578,28 @@ final class Script implements Runnable {
         }
     }
 
+    /** Two Echo Gates with a ring of fast belt between them. The veil is only up while somebody is within nine blocks. */
+    private void gates(Part p) throws Exception {
+        at(p);
+        fov(WIDE);
+        look(0, 11, -6, 0, 0, 14);
+        works(p, 300);
+        world("91-gates", 0, 12, -7, 0, 0, 14);
+        fov(NEAR);
+        step("echo gate", () -> {
+            look(-19.5, 2.2, 7.5, -22, 1.6, 14);
+            Thread.sleep(3000);
+            mod.shot("91-echo-gate", false);
+        });
+        screen("echo-gate", () -> use(site.at(-22, 0, 14), Direction.SOUTH, -21.5, 1.8, 8.5));
+    }
+
     private void trains(Part p) throws Exception {
         at(p);
         fov(WIDE);
         look(0, 12, -8, 0, 0, 20);
-        works(p, 300);
+        // The gun wagon has to meet Skarn on its way, which may take it some rounds
+        works(p, 420);
         world("98-trains", 0, 22, -10, 0, 0, 22);
         fov(NEAR);
         step("train being loaded", () -> {
@@ -617,6 +643,14 @@ final class Script implements Runnable {
             });
         });
         step("riding the train", () -> ride("98-riding-the-train", 8, () -> waitFor("it to go", 90_000, () -> ask(q -> own(q) > 0.6))));
+        step("gun wagon against Skarn", () -> {
+            look(25, 6, 13, 37, 0.5, 27);
+            // They come up on their own floor at the right while the train is on the far side, a second or two before it gets here. Asked for while
+            // it stands at the near side, so that it can't be past that already
+            standing(10, -1);
+            server(q -> p.again());
+            caught("98-wagon-against-skarn", 33, 0, 30);
+        });
     }
 
     /**
@@ -929,7 +963,7 @@ final class Script implements Runnable {
         fov(WIDE);
         time(MORNING);
         look(0, 50, -24, 0, 0, 16);
-        int before = Shots.deaths(), came = ask(q -> SkarnWorld.of(q.serverLevel()).swarm(site.at(0, 0, 16), 800, 36));
+        int before = Shots.deaths(), came = ask(q -> SkarnWorld.of(q.serverLevel(), false).swarm(site.at(0, 0, 16), 800, 36));
         facts.put("swarm_day_came", String.valueOf(came));
         Thread.sleep(1200);
         mod.shot("110-swarm-day-a-all", false);
@@ -949,7 +983,7 @@ final class Script implements Runnable {
     }
 
     private void stats(String name, int before) throws Exception {
-        Swarm.Stats s = ask(p -> SkarnWorld.of(p.serverLevel()).swarm().stats());
+        Swarm.Stats s = ask(p -> SkarnWorld.of(p.serverLevel(), false).swarm().stats());
         double tick = ask(p -> p.server.getAverageTickTimeNanos() / 1e6);
         facts.put("swarm_" + name, String.format(Locale.ROOT, "%d awake, swarm %.2f ms (worst %.2f), tick %.2f ms, %d fps, %d killed",
                 s.awake(), s.average(), s.worst(), tick, client(() -> mc().getFps()), Shots.deaths() - before));
@@ -1084,7 +1118,7 @@ final class Script implements Runnable {
         time(time);
         look(fromX, fromY, fromZ, atX, atY, atZ);
         BlockPos target = site.at(x, y, z);
-        int before = Shots.deaths(), came = ask(p -> SkarnWorld.of(p.serverLevel()).swarm(target, 400, 36));
+        int before = Shots.deaths(), came = ask(p -> SkarnWorld.of(p.serverLevel(), false).swarm(target, 400, 36));
         facts.put("swarm_" + name + "_came", String.valueOf(came));
         Thread.sleep(5000);
         mod.shot("110-swarm-" + name + "-a", false);
@@ -1275,6 +1309,48 @@ final class Script implements Runnable {
         Thread.sleep(900);
         mod.shot("45-planner-tree", true);
         close();
+    }
+
+    /** The board's Team page: with Everyone, when somebody else's team invites, and as the leader of one's own. All of it is ended again. */
+    private void teams() throws Exception {
+        List<String> names = List.of("Mirabel", "Otto", "Juno", "Tamsin");
+        try {
+            server(p -> {
+                TeamBook book = Teams.book(p.server);
+                for (String n : names) book.player(UUID.nameUUIDFromBytes(n.getBytes(StandardCharsets.UTF_8)), n);
+                book.found(book.named("Otto"), "The Quiet Ones", 9);
+                book.invite(book.named("Otto"), book.player(p.getUUID(), p.getGameProfile().getName()));
+            });
+            client(() -> {
+                mc().setScreen(new TeamScreen(null));
+                return null;
+            });
+            aside();
+            Thread.sleep(1500);
+            mod.shot("46-teams", true);
+            client(() -> {
+                TeamNet.found("The Night Shift");
+                return null;
+            });
+            waitFor("a team", 20_000, () -> ask(p -> Teams.team(p) != Teams.EVERYONE));
+            server(p -> {
+                TeamBook book = Teams.book(p.server);
+                int me = book.number(p.getUUID());
+                book.invite(me, book.named("Mirabel"));
+                book.join(book.named("Mirabel"), book.teamOf(me));
+                book.invite(me, book.named("Juno"));
+                book.ask(book.named("Tamsin"), book.teamOf(me));
+            });
+            Thread.sleep(2000);
+            mod.shot("46-team-of-ones-own", true);
+            if (ask(p -> Teams.research(p).research().done.size()) != 0) throw new IllegalStateException("a new team knows something already");
+        } finally {
+            server(p -> {
+                TeamBook book = Teams.book(p.server);
+                for (TeamBook.Team t : List.copyOf(book.teams())) book.disband(t);
+            });
+            close();
+        }
     }
 
     /** The slot of a chest of six rows that is in the middle of the window. */
@@ -1532,8 +1608,8 @@ final class Script implements Runnable {
 
     private void zoo() throws Exception {
         // Go there first, so its chunks are loaded
-        look(110, 12, -14, 110, 0, 10);
-        Site zoo = ask(p -> Zoo.build(p.serverLevel(), site.at(110, 0, -4), Direction.NORTH));
+        look(110, 12, -70, 110, 0, -46);
+        Site zoo = ask(p -> Zoo.build(p.serverLevel(), site.at(110, 0, -60), Direction.NORTH));
         for (int grade = 0; grade < 4; grade++) {
             int z = Zoo.row(grade);
             look(zoo.point(6, 5, z - 15), zoo.point(6, 1.6, z));
@@ -1544,11 +1620,38 @@ final class Script implements Runnable {
         mod.shot("51-skarn-close", false);
         look(zoo.point(15, 2.6, 5), zoo.point(18, 1.6, 12));
         mod.shot("51-skarn-spire", false);
+        look(zoo.point(4, 7, Zoo.row(4) - 12), zoo.point(4, 5, Zoo.row(4) + 9));
+        Thread.sleep(1500);
+        mod.shot("51-colossus-and-guards", false);
         // Its geodes would join in the attack
         server(p -> {
             for (int grade = 0; grade < 4; grade++) p.serverLevel().removeBlock(zoo.at(Zoo.GEODES_X, 0, Zoo.row(grade)), false);
-            p.serverLevel().getEntitiesOfClass(SkarnEntity.class, new AABB(zoo.point(-30, -4, -10), zoo.point(30, 20, 80))).forEach(SkarnEntity::discard);
+            p.serverLevel().removeBlock(zoo.at(20, 0, Zoo.row(4) + 8), false);
+            p.serverLevel().getEntitiesOfClass(SkarnEntity.class, new AABB(zoo.point(-30, -4, -10), zoo.point(30, 30, 110))).forEach(SkarnEntity::discard);
         });
+    }
+
+    /** A Mother Seam and its Colossus, a Howler and Stone Guards at work. Far in front of everything else, as he wrecks what stands near. */
+    private void choir() throws Exception {
+        at(factory);
+        fov(WIDE);
+        look(30, 9, -226, 0, 5, -214);
+        BlockPos at = site.at(0, 0, -280);
+        Demos.Built b = ask(p -> Demos.build("choir", p.serverLevel(), at, Direction.NORTH));
+        Part p = b.part();
+        if (p == null) {
+            failures.add("choir was not built: " + b.trouble());
+            return;
+        }
+        at(p);
+        look(30, 9, 48, 0, 5, 62);
+        // Each is noted in the tick in which it begins
+        for (String move : new String[] {"rise", "rain", "roar"}) step("colossus " + move, () -> {
+            waitFor("the Colossus to " + move, 120_000, () -> ask(q -> Demos.check(p)).all().getOrDefault("colossus_did", "").contains(move));
+            Thread.sleep(move.equals("rise") ? 1500 : 500);
+            mod.shot("52-colossus-" + move, false);
+        });
+        works(p, 240);
     }
 
     private void attack() throws Exception {

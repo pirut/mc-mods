@@ -72,17 +72,21 @@ public final class SkarnClient {
         RandomSource random = mc.level.random;
         float each = swell;
         for (Entity e : mc.level.entitiesForRendering()) {
-            if (!(e instanceof SkarnEntity s) || s.isDeadOrDying() || s.tuned()) continue;
+            if (!(e instanceof SkarnEntity s) || s.isDeadOrDying()) continue;
             double d = s.distanceToSqr(mc.player);
             // Each of them with the same chance, without a list
             if (d < 24 * 24 && s.kind() != SkarnKind.COLOSSUS && random.nextInt(++close) == 0) one = s;
-            if (d > 96 * 96 || s.pace(1) < 0.5f) continue;
+            if (d > 96 * 96 || s.pace(1) < 0.5f || s.tuned()) continue;
             walking++;
             float heavy = s.kind() == SkarnKind.CHIPPER ? 0.1f : s.kind() == SkarnKind.MONOLITH ? 0.35f : 0.18f;
             if (each > 0) Loops.tell(Sounds.SKARN_HORDE, 0, s.getId(), s.getX(), s.getY(), s.getZ(), 1, heavy * each);
         }
         swell = Mth.clamp((walking - 10) / 20f, 0, 1);
         if (one == null || random.nextFloat() > 0.05f + Math.min(0.2f, close * 0.01f)) return;
+        if (one.tuned()) {
+            Sounds.GUARD_IDLE.from(one);
+            return;
+        }
         one.voice().idle().from(one, 1, one.getVoicePitch());
         if (one.cinder()) Sounds.SKARN_CINDER_IDLE.from(one);
     }

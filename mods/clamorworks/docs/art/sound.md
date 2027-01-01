@@ -45,6 +45,14 @@ Hum.entity(this, Sounds.SHIP_BURNER, 0.9f + 0.2f * lift, lift);   // several at 
 | Skyship | `Hum.entity` with `SHIP_BURNER` (loudness by lift), `SHIP_PROPS` (pitch by speed), `SHIP_WIND` (only for those on board); `SHIP_CREAK`, `SHIP_MOOR`, `SHIP_DROP`; hull: `VEHICLE_HIT`, `VEHICLE_BREAK` |
 | Cinder Lining, Echo Sight | `SUIT_LAVA_STEP` for each step on lava, `SUIT_ECHO_SIGHT` when the fork is struck |
 
+## How it is made and checked
+
+- `tools/gen/soundkit.py` is what sounds are made of (struck metal, stone, bells, steam, loops), `tools/gen/sounds.py` has the table and one recipe for each event. `python3 sounds.py train.` makes
+  those with that in their name. It also writes `sounds.json`, the subtitles and the list below. A machine's loudness follows its Din in `MachineSpec`: after changing that, make its sound again.
+- `python3 check_sounds.py -v` measures every file: loudness, peaks, where in the spectrum it lies, seams of loops, silence. `SoundChecks` in the normal tests checks files, subtitles, size and `Sounds.java`.
+- **Loops:** `core/sound/Chorus` decides who is heard (32 voices at most, 3 of a kind, one for a field of equal things within 11 blocks), `client/sound/Loops` plays them. Both are fed by `Hum`.
+  A player's own settings: `hum` and `hum_voices`.
+
 ## The list
 
 In `Sounds.java` by these names. "Heard" is how many blocks away it is just gone.

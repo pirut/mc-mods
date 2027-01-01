@@ -1,12 +1,15 @@
 package io.github.pirut.clamorworks.client.sound;
 
 import io.github.pirut.clamorworks.core.Spots;
+import io.github.pirut.clamorworks.core.Spots;
 import io.github.pirut.clamorworks.core.belt.BeltGraph;
+import io.github.pirut.clamorworks.core.settings.AllSettings;
 import io.github.pirut.clamorworks.core.sound.Chorus;
 import io.github.pirut.clamorworks.logistics.BeltWorld;
 import io.github.pirut.clamorworks.world.Hum;
 import io.github.pirut.clamorworks.world.Sounds;
 import io.github.pirut.clamorworks.world.Sounds.Sound;
+import io.github.pirut.clamorworks.world.Spot;
 import io.github.pirut.clamorworks.world.Spot;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
@@ -43,6 +46,8 @@ public final class Loops implements Hum.Ear {
     private static Vec3 ear = Vec3.ZERO;
     private static int clock;
     private static float taps = TAPS;
+    /** The player's own setting. */
+    private static float hum = 1;
 
     public static void init() {
         Hum.ear = new Loops();
@@ -60,6 +65,8 @@ public final class Loops implements Hum.Ear {
         clock++;
         taps = Math.min(TAPS, taps + TAP_BACK);
         belts(mc.level);
+        hum = (float) AllSettings.HUM.number();
+        CHORUS.most(AllSettings.HUM_VOICES.whole());
         CHORUS.tick(ear.x, ear.y, ear.z);
         SoundManager manager = mc.getSoundManager();
         for (Chorus.Voice<Kind> v : CHORUS.voices()) {
@@ -93,7 +100,7 @@ public final class Loops implements Hum.Ear {
             x = voice.x;
             y = voice.y;
             z = voice.z;
-            volume = voice.volume;
+            volume = voice.volume * hum;
             pitch = voice.pitch;
         }
 

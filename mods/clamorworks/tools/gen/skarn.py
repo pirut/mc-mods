@@ -355,6 +355,20 @@ def c_den(w, h, v): k = crop(ROCK, w, h, v); return [['glow:0' if k[y][x] < 1 an
 
 CINDER = {**MATS, 'rock': (c_char, c_ash, c_belly), 'plain': (c_char, c_ash, c_belly), 'strata': (c_basalt, c_ash, c_belly), 'under': (c_belly,) * 3, 'pale': (lambda w, h, v: veined(c_basalt(w, h, v), w, h, v), c_ash, c_belly),
           'chalky': (lambda w, h, v: veined(c_char(w, h, v), w, h, v + 1, True),) * 3, 'face': (lambda w, h, v: toned('rock', edges([[max(0, k - 1) for k in row] for row in crop(GRIT, w, h, v)])),) * 3, 'horn': (c_hot, c_hot, c_basalt), 'seam': (c_lava,) * 3, 'eye': (c_eye,) * 3, 'crystal': (c_magma,) * 3, 'tip': (lambda w, h, v: c_magma(w, h, v, 0),) * 3, 'void': (c_den,) * 3}
+def g_bricks(w, h, v):
+    """Dressed stone in uneven courses; here and there the joint between two stones shines."""
+    t = toned('rock', edges(ashlar(w, h, v), 0, 1))
+    for y in range(h):
+        for x in range(w):
+            if t[y][x] == 'rock:0' and 1 < x < w - 2 and 1 < y < h - 1 and (((x + 3 * (y // 5)) // 9) * 5 + (y // 5) * 2 + v) % 3 == 0: t[y][x] = f'glow:{1 if (x * 3 + y) % 5 else 2}'
+    return t
+
+
+def g_smooth(w, h, v): return toned('rock', slabs(w, h, v, 2, 3))
+def g_light(w, h, v): return toned('rock', slabs(w, h, v, 3, 4))
+def g_top(w, h, v): return toned('rock', slabs(w, h, v, 3, 4))
+GUARD = {**MATS, 'rock': (g_bricks, g_top, m_under), 'plain': (g_smooth, g_top, m_under), 'strata': (g_bricks, g_top, m_under), 'pale': (g_light, g_light, m_under), 'horn': (g_light,) * 3, 'face': (g_smooth,) * 3}
+
 SPARK = ('..b..', '.b...', '.bc.b', 'bccb.', 'bcdcb', '.cdc.')
 FLAME = ('...b...', '..b....', '..bb.b.', '.bcb.b.', '.bccbb.', 'bbcdcb.', 'bcddccb', 'bcdddcb', '.cdddc.')
 
@@ -422,6 +436,7 @@ class Sheets:
 
 SHEETS = Sheets(side=16)
 CINDERS = Sheets('skarn_cinder', side=16)
+GUARDS = Sheets('skarn_guard', side=16)
 
 
 def paint(fn, h=16):
@@ -437,8 +452,11 @@ class Art(Model):
     sheets = SHEETS
     skin = ''        # 'cinder' while the Nether's models are made: the same builders, other materials, a few shapes more
 
+    guard = False    # True while the Stone Guards are made: the same again in dressed stone with turquoise seams
+
     def __init__(self, id, size=(1, 1, 1)):
         self.base = id
+        if self.guard: id = id.replace('skarn_', 'guard_'); self.sheets = GUARDS
         if self.skin and isinstance(self.sheets, Sheets) and self.sheets is SHEETS: self.sheets = CINDERS
         super().__init__(id.removesuffix('_far') + '_cinder' + ('_far' if id.endswith('_far') else '') if self.skin and not id.removesuffix('_far').endswith('_cinder') else id, size); self.at = {}
 
@@ -474,7 +492,7 @@ class Art(Model):
             k = (faces or {}).get(f, mat)
             if getattr(self, 'skin', '') and k in ('plain', 'rock') and any(len(row.strip('.')) > 5 for _, _, rows in (marks or {}).get(f, ()) for row in rows): k = 'face'
             n, c, (w, h) = _face(f, a, b); w, h = max(1, round(w)), max(1, round(h))
-            px = (CINDER if getattr(self, 'skin', '') else MATS)[k][1 if f == 'up' else 2 if f == 'down' else 0](w, h, v + (1 if f in ('west', 'east') else 0))
+            px = (CINDER if getattr(self, 'skin', '') else GUARD if getattr(self, 'guard', False) else MATS)[k][1 if f == 'up' else 2 if f == 'down' else 0](w, h, v + (1 if f in ('west', 'east') else 0))
             for mx, my, rows in (marks or {}).get(f, ()):
                 ramp = 'rock' if getattr(self, 'skin', '') else px[0][0].split(':')[0]
                 for y, row in enumerate(rows):
@@ -485,6 +503,10 @@ class Art(Model):
     def _paint(self, bone, f, a, b, px, g=0):
         """Lays a painted tone grid on face f of the box a..b, cut into pieces of at most 16 dots."""
         n, c, _ = _face(f, a, b); h, w = len(px), len(px[0])
+        if getattr(self, 'guard', False):      # stone for rock, turquoise for the glow, and where a face has both the light is a skin of its own
+            px = [[c_ and ('stone:' + c_[-1] if c_[:4] == 'rock' else f'teal:{min(4, int(c_[-1]) + 1)}' if c_[:4] == 'glow' else c_) for c_ in row] for row in px]; lit = lambda c_: bool(c_) and c_[:4] == 'teal'; some = [c_ for row in px for c_ in row if c_]
+            if not g and any(map(lit, some)) and not all(map(lit, some)):
+                o = mul(n, .1); self._paint(bone, f, add(a, o), add(b, o), [[c_ if lit(c_) else None for c_ in row] for row in px], 1); px = [['stone:0' if lit(c_) else c_ for c_ in row] for row in px]
         if getattr(self, 'skin', ''): g = g or int(any(c_ and c_[:4] == 'glow' for row in px for c_ in row))
         for y0 in range(0, h, 16):
             for x0 in range(0, w, 16):
@@ -789,6 +811,38 @@ def saw(n, teeth, h):
     return rows
 
 
+def fork(m, b, x, y, z, w, h, t=2):
+    """A copper tuning fork standing on its stem, seen from the front: what every guard carries."""
+    m.box(b, (x - t / 2, y, z - t / 2), (x + t / 2, y + h * .22, z + t / 2), 'copper', skip='d'); m.box(b, (x - w / 2, y + h * .22, z - t / 2), (x + w / 2, y + h * .22 + t, z + t / 2), 'copper')
+    for s in (-1, 1): a, c = sorted((x + s * w / 2, x + s * (w / 2 - t))); m.box(b, (a, y + h * .22 + t, z - t / 2), (c, y + h, z + t / 2), 'copper', skip='d'); m.box(b, (a - .3, y + h, z - t / 2 - .3), (c + .3, y + h + t, z + t / 2 + .3), 'seam', skip='d')
+
+
+def bell(m, b, x, y, z, r):
+    """A small gold bell hanging from (x, y, z)."""
+    m.box(b, (x - 1, y - 1, z - 1), (x + 1, y, z + 1), 'iron', skip='ud'); m.box(b, (x - r + 1, y - r - 1, z - r + 1), (x + r - 1, y - 1, z + r - 1), 'gold'); m.box(b, (x - r, y - r - 3, z - r), (x + r, y - r - 1, z + r), 'gold_band'); m.box(b, (x - 1, y - r - 4, z - 1), (x + 1, y - r - 3, z + 1), 'dark', skip='u')
+
+
+def split_(w, h, seed):
+    """A dark crack with a few chips out of its edges, on a sheet with holes."""
+    r = rng(f'split {seed}'); g = [[None] * w for _ in range(h)]; x = w * r.uniform(.3, .7)
+    for y in range(h):
+        x = clamp(x + r.choice((-1.6, -.8, 0, .8, 1.6)), 1, w - 2)
+        for q in range(-1, 2):
+            if q == 0 or r.random() < .45: g[y][int(x) + q] = 'void:0' if q == 0 else 'stone:0'
+        if r.random() < .14: k = r.choice((-1, 1)); [g[min(h - 1, y + j // 2)].__setitem__(int(clamp(x + k * j, 0, w - 1)), 'void:0') for j in range(1, r.randint(4, 7))]
+    return g
+
+
+def battered(m, faces):
+    """`cracks`: splits and missing corners drawn over the stone; the game shows it on a badly hurt guard. faces: (face, from, to)."""
+    b = m.bone('cracks', 'body', m.at['body'].pivot)
+    for i, (f, a, c) in enumerate(faces):
+        n, _, (w, h) = _face(f, a, c); o = mul(n, .22); px = split_(round(w), round(h), f'{m.id} {i}')
+        for k in range(3 + i % 2):       # a corner gone
+            for j in range(4 + i % 2 - k): px[k][j if i % 3 else round(w) - 1 - j] = 'void:0' if j + k < 3 else 'stone:0'
+        m._paint(b, f, add(tuple(map(float, a)), o), add(tuple(map(float, c)), o), px)
+
+
 def chipper():
     """A stone hound with a saw blade spinning in a groove along its back."""
     m = Art('skarn_chipper')
@@ -878,6 +932,11 @@ def ram():
     if m.skin:      # a ridge of basalt where the plain one has a hump
         m.columns(body, ((1, 3, 5, 5, 25, 30), (6, 5, 5, 4, 25, 33), (11, 3, 4, 5, 25, 28)))
         m.flame(body, (8.5, 32, 7)); m.marks_(smoke1=(body, (8, 20, 14)), smoke2=('head', (8, 7, -12)), ember1=(body, (8, 9, 6)), ember2=(body, (8, 9, 19)))
+    if m.guard:      # collar, bell, a fork on its back, a copper plate on each flank
+        m.box(head, (-.4, 5.4, -1.5), (16.4, 18.5, 1.6), 'copper'); m.box(head, (16.4, 14, -1), (19.6, 15.5, 1), 'iron', skip='w'); bell(m, head, 18.8, 14.2, 0, 2.5); fork(m, body, 8, 25, 7, 12, 17, 2.5)
+        for s in (-1, 1): a, c = sorted((8 + s * 11, 8 + s * 11.6)); m.box(body, (a, 10, 4), (c, 19, 11), 'copper', skip='e' if s < 0 else 'w'); a, c = sorted((8 + s * 11.6, 8 + s * 12)); m.box(body, (a, 13, 6), (c, 16, 9), 'seam', skip='e' if s < 0 else 'w')
+        m.box(m.at['slab'], (5, 18, -12.5), (11, 22, -12), 'copper', skip='s')
+        battered(m, (('west', (-3, 8, 2), (-3, 21, 13)), ('east', (19, 8, 2), (19, 21, 13)), ('up', (-3, 21, 2), (19, 21, 13)), ('west', (-1, 9, 15), (-1, 19, 24)), ('east', (17, 9, 15), (17, 19, 24)), ('south', (-1, 9, 24), (17, 19, 24))))
 
     def idle(t):
         a = TAU * t / 3.2; p = {'body': {'pos': (0, -.3 + .3 * math.sin(a), 0), 'rot': (.7 * math.sin(a), 0, 0)}, 'head': {'rot': (-4 + 3 * math.sin(a - .8), 9 * math.sin(a), 0)}, 'tail': {'rot': (0, 0, 20 * math.sin(3 * a))}}
@@ -910,11 +969,17 @@ def ram():
         if side: m.spin(p, 24 * side + 4 * math.sin(a), (8, 0, -12))
         return p
     m.hanging(1.1, hang, 33)
+    if m.guard:
+        def rest(t):      # lies on its folded legs, head up, watching
+            a = TAU * t / 4; b = math.sin(a); p = {'body': {'pos': (0, -6.6 + .3 * b, 0), 'rot': (.5 * b, 0, 0)}, 'head': {'rot': (19 - b, 13 * math.sin(a + .6), 0)}, 'tail': {'rot': (0, 0, 8 * math.sin(2 * a))}, 'eyes': {'scale': (1, .1 if 2.5 < t < 2.64 else 1, 1)}}
+            for i in range(4): m.foot(p, f'leg{i + 1}', 80 if i < 2 else 76, -9. if i < 2 else -11.)
+            return p
+        m.motion('rest', 4., rest, 32)
     m.collapse(1.8, ['body', 'head', 'slab', 'rump', 'tail', 'leg1', 'leg2', 'leg3', 'leg4'], 8, 4, snuff=('core', 'eyes'), n=42, g=330.,
                delay={'slab': 0, 'head': .18, 'tail': .3, 'leg1': .36, 'leg2': .5, 'leg3': .58, 'leg4': .46, 'body': .5, 'rump': .56},
                flat={'slab': (80, 8, 0), 'head': (6, 30, 82), 'body': (6, 8, 7), 'rump': (-9, -12, 7), 'tail': (0, 50, 88), 'leg1': (86, 60, 0), 'leg2': (82, -40, 0), 'leg3': (-88, 30, 0), 'leg4': (-85, -70, 0)})
     m.save(block_model=False); legs = ['leg1', 'leg2', 'leg3', 'leg4']
-    m.far([((-3, 8, 2), (19, 23, 24), ['body', 'rump', 'core', 'tail'], 'weus', 1), ((0, 3, -12), (16, 25, 2), ['head', 'slab', 'eyes'], 'nweu', 1), ((-8, 18, -11), (24, 31, -9), ['slab'], 'n', 0), ((-8, 18, -11), (24, 31, -9), ['slab'], 's', 0)],
+    m.far([*([((1, 25, 6.9), (15, 45, 7.1), ['body'], 'ns', 0)] if m.guard else []), ((-3, 8, 2), (19, 23, 24), ['body', 'rump', 'core', 'tail'], 'weus', 1), ((0, 3, -12), (16, 25, 2), ['head', 'slab', 'eyes'], 'nweu', 1), ((-8, 18, -11), (24, 31, -9), ['slab'], 'n', 0), ((-8, 18, -11), (24, 31, -9), ['slab'], 's', 0)],
           [((-1, 0, 3), (17, 9, 23), 'nswe')], legs, glow=[((0, 3, -12), (16, 25, 2), ['eyes'])])
 
 
@@ -1005,10 +1070,22 @@ def monolith():
         for s in (-1, 1): x = 8 + 22 * s; m.columns(m.at['arm_l' if s < 0 else 'arm_r'], ((x - 4 + s, 4, 5, 5, 55, 61 + s),))
         m.flame('head', (8, 78, 1)); m.marks_(smoke1=('head', (8, 78, 1)), smoke2=(body, (-9, 53, 8)), smoke3=(body, (25, 53, 8)), ember1=('arm_l', (-15, 8, 6)), ember2=('arm_r', (31, 8, 6)), ember3=(body, (8, 24, 1)))
 
+    if m.guard:      # a yoke of copper round its neck with a bell, a plate on its chest, and a great fork on its back
+        m.box(body, (-5, 50, -2.6), (21, 53, 16.6), 'copper'); bell(m, body, -2, 50, -5, 3.5); m.box(body, (-3.5, 50, -6), (-.5, 52, -2.6), 'iron', skip='s'); fork(m, body, 8, 50, 18, 18, 36, 3.5)
+        for a, c in (((1, 36, -1.7), (15, 39, -1)), ((1, 48, -1.7), (15, 50, -1)), ((1, 39, -1.7), (4, 48, -1)), ((12, 39, -1.7), (15, 48, -1))): m.box(body, a, c, 'copper', skip='s')
+        for n, s in (('arm_l', -1), ('arm_r', 1)): x = 8 + 23 * s; m.box(m.at[n], (x - 6.5, 16, -2.5), (x + 6.5, 19, 13.5), 'copper')
+        battered(m, (('north', (-8, 36, -1), (0, 52, -1)), ('north', (16, 36, -1), (24, 52, -1)), ('south', (-8, 36, 15), (24, 52, 15)), ('west', (-8, 36, -1), (-8, 52, 15)), ('east', (24, 36, -1), (24, 52, 15)), ('north', (-4, 22, 1), (20, 36, 1)), ('south', (-4, 22, 15), (20, 36, 15))))
+
     def idle(t):
         a = TAU * t / 4; p = {'body': {'pos': (0, -.6 + .4 * math.sin(a), 0), 'rot': (.8 * math.sin(a), 0, 0)}, 'head': {'rot': (-1.5 * math.sin(a), 9 * math.sin(a), 0)}, 'eyes': {'scale': (1, .1 if 2.6 < t < 2.8 else 1, 1)}}
         p['arm_l'] = {'rot': (2 * math.sin(a), 0, -1.5 + math.sin(a))}; p['arm_r'] = {'rot': (-2 * math.sin(a), 0, 1.5 - math.sin(a))}; k = 1 + .06 * math.sin(2 * a); p['core'] = {'scale': (k, k, 1)}; return p
     m.motion('idle', 4., idle, 32)
+
+    if m.guard:
+        def rest(t):      # on guard: fists together before it, only its head turns
+            a = TAU * t / 4; b = math.sin(a); p = {'body': {'pos': (0, -.4 + .3 * b, 0)}, 'head': {'rot': (-3 - b, 16 * math.sin(a + .4), 0)}, 'eyes': {'scale': (1, .1 if 1.4 < t < 1.55 else 1, 1)}, 'core': {'scale': (1 + .05 * b, 1 + .05 * b, 1)}}
+            p['arm_l'] = {'rot': (31 + .5 * b, 0, 23)}; p['arm_r'] = {'rot': (31 + .5 * b, 0, -23)}; return p
+        m.motion('rest', 4., rest, 32)
 
     T, duty, TR = 2.4, .62, 21.
     def walk(t):
@@ -1035,7 +1112,7 @@ def monolith():
     m.collapse(2.6, ['body', 'head', 'crest1', 'arm_l', 'arm_r', 'leg_l', 'leg_r'], 12, 4, snuff=('core', 'eyes', 'mouth'), n=44, g=330., delay={'arm_l': .1, 'arm_r': .24, 'crest1': .3, 'head': .36, 'body': .6, 'leg_l': .72, 'leg_r': .8},
                flat={'body': (6, 10, 5), 'head': (-8, 26, 78), 'crest1': (-20, 30, 12), 'arm_l': (88, 24, 0), 'arm_r': (-86, -20, 0), 'leg_l': (-88, 20, 0), 'leg_r': (86, -28, 0)})
     m.save(block_model=False); legs = ['leg_l', 'leg_r']
-    m.far([((-8, 22, -1), (24, 52, 15), ['body', 'core'], 'nswe', 1), ((-2, 50, -2), (18, 71, 9), ['head', 'eyes', 'mouth', 'crest1'], 'nsweu', 1), ((-20, 5, 2), (36, 54, 13), ['arm_l', 'arm_r'], 'nswe', 0)],
+    m.far([*([((-2, 53, 17.9), (18, 89, 18.1), ['body'], 'ns', 0)] if m.guard else []), ((-8, 22, -1), (24, 52, 15), ['body', 'core'], 'nswe', 1), ((-2, 50, -2), (18, 71, 9), ['head', 'eyes', 'mouth', 'crest1'], 'nsweu', 1), ((-20, 5, 2), (36, 54, 13), ['arm_l', 'arm_r'], 'nswe', 0)],
           [((-5, 0, 0), (21, 23, 13), 'ns')], legs, glow=[((-2, 50, -2), (18, 71, 9), ['eyes', 'mouth']), ((-8, 22, -1), (24, 52, 15), ['core'])])
 
 
@@ -1418,7 +1495,7 @@ def build():
     cinder = veined(toned('rock', crop(GRIT, 16, 16, 0, -1)), 16, 16, 0); bricks = [[f'deep:{k}' for k in row] for row in ashlar(16, 16, 0)]; save_tex('ward_bricks', paint(lambda x, y: colour(bricks[y][x], 0)))
     save_tex('cinder_rock', paint(lambda x, y: colour(cinder[y][x], 4)))
     for skin in ('', 'cinder'): Art.skin = skin; chipper(); ram(); lobber(); monolith(); spire(); shot(); nests()
-    Art.skin = ''
+    Art.skin = ''; Art.guard = True; ram(); monolith(); Art.guard = False
     bolt_turret(); lens_turret(); great_bell()
-    SHEETS.write(); CINDERS.write(); lodes(); seep(); icons()
+    SHEETS.write(); CINDERS.write(); GUARDS.write(); lodes(); seep(); icons()
     import colossus; colossus.build()      # the Nether's great ones and the Stone Guards

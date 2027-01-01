@@ -15,17 +15,15 @@ import io.github.pirut.clamorworks.rail.TrainMenu;
 import io.github.pirut.clamorworks.rail.TrainView;
 import io.github.pirut.clamorworks.rail.WagonEntity;
 import net.minecraft.client.Minecraft;
-import net.minecraft.world.level.Level;
 
 /** Trains on vanilla rails: the client side. */
 public final class RailClient {
-    private static Level level;
-
     public static void init() {
         RailMsg.menu = (id, use) -> {
             Minecraft mc = Minecraft.getInstance();
             if (mc.player != null && mc.player.containerMenu instanceof TrainMenu m && m.containerId == id) use.accept(m);
         };
+        TrainView.where = () -> Minecraft.getInstance().level;
         RailMsg.station = StationScreen::heard;
         RailMsg.list = TrainListScreen::heard;
     }
@@ -42,11 +40,6 @@ public final class RailClient {
     }
 
     public static void tick() {
-        Level now = Minecraft.getInstance().level;
-        if (now != level) {
-            level = now;
-            TrainView.forget();
-        }
         TrainView.tick();
     }
 

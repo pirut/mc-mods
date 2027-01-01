@@ -33,7 +33,7 @@ final class ByHand {
     private int tech = -1;
     private boolean free;
     private long looked;
-    private final int[] counts = new int[CHOICES];
+    private final int[] counts = {1, 5, 0};
     private final Handiwork.Plan[] plans = new Handiwork.Plan[CHOICES];
 
     ByHand(String item) {

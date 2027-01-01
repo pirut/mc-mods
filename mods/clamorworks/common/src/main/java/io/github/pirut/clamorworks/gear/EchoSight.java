@@ -8,6 +8,7 @@ import io.github.pirut.clamorworks.skarn.SkarnEntity;
 import io.github.pirut.clamorworks.skarn.SkarnSpire;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
 import io.github.pirut.clamorworks.world.Lands;
+import io.github.pirut.clamorworks.world.Sounds;
 import net.minecraft.ChatFormatting;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -42,6 +43,7 @@ public final class EchoSight {
         }
         Targets.skarn(level, player.blockPosition(), world -> world.swarm().forEachFar((fx, fz, size) -> EAR.add(fx - x, fz - z, size)));
         GearNet.ears(player, EAR.groups());
+        Sounds.SUIT_ECHO_SIGHT.from(player, 1, 1);
     }
 
     private EchoSight() {}

@@ -27,13 +27,13 @@ final class DynamoPanel extends HeatPanel {
         note = List.of(Txt.of("dynamo.worth", "%s noise is worth %s power", loud, Math.round(full * menu.dial(1) / 100)),
                 loud >= Echo.FULL ? Txt.of("dynamo.loudest", "More noise gives no more")
                         : Txt.of("dynamo.twice", "Twice as loud: %s", Math.round(full * Echo.hum(Math.max(1, loud) * 2, others + 1))),
-                others > 0 ? Txt.of("dynamo.shares", "%s other dynamos within %s blocks hear the same noise. They share it", others, Echo.DYNAMO_APART)
+                others > 0 ? Txt.of("dynamo.shares", "Hears the same noise as %s more within %s blocks, so they share it", others, Echo.DYNAMO_APART)
                         : Txt.of("dynamo.alone", "Two within %s blocks would share it", Echo.DYNAMO_APART));
     }
 
     @Override
     Component status(Status s) {
-        return s == Status.WORKING ? menu.statusArg() > 0 ? Txt.of("dynamo.status_shared", "Listening, with %s others", menu.statusArg()) : Txt.of("dynamo.status", "Listening")
+        return s == Status.WORKING ? menu.statusArg() > 0 ? Txt.of("dynamo.status_shared", "Shares the noise with %s more", menu.statusArg()) : Txt.of("dynamo.status", "Listening")
                 : s == Status.IDLE ? Txt.of("look.now.engine_idle", "Ready. Nothing needs its power") : super.status(s);
     }
 }

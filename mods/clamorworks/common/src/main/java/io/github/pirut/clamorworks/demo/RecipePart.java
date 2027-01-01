@@ -118,7 +118,7 @@ final class RecipePart extends Part {
         for (int i = 0; i < dry.size(); i++) {
             Recipe r = dry.get(i);
             int x = LEFT_EDGE + 4 * (i % ACROSS), z = 3 + 6 * (i / ACROSS);
-            MachineSpec spec = MachineSpec.ARC_KILN;
+            MachineSpec spec = r.category() == Category.TUNE ? MachineSpec.TUNER : MachineSpec.ARC_KILN;
             if (r.category() == Category.CRAFT) {
                 MachineSpec[] tiers = {MachineSpec.STONE_FABRICATOR, MachineSpec.IRON_FABRICATOR, MachineSpec.DIAMOND_FABRICATOR, MachineSpec.NETHERITE_FABRICATOR};
                 spec = r.ticks() > LONG ? tiers[2 + turn++ % 2] : tiers[turn++ % 4];

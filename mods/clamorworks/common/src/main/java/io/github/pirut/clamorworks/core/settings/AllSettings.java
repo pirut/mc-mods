@@ -54,7 +54,14 @@ public final class AllSettings {
     // ---- drones
 
     public static final Setting DRONE_CHUNK_CAP = add(Setting.whole(Side.WORLD, Holds.AT_ONCE,
-            "drone_chunk_cap", "Most land for drones", "The most chunks kept loaded in each dimension while drones build what was planned from the map; one tower takes 49. With 0 they only build where somebody is", 200, 0, 2000, 10));
+            "drone_chunk_cap", "Most land for drones", "The most chunks kept loaded in each dimension while drones build what was planned from the map. One tower takes 49", 200, 0, 2000, 10));
+
+    // ---- each player's own: sound
+
+    public static final Setting HUM = add(Setting.number(Side.OWN, Holds.AT_ONCE,
+            "hum", "Loudness of what runs", "How loud machines, belts, trains and drones hum, compared to normal. 0 is silent. The game's own sliders count as well", 1, 0, 1, 0.05));
+    public static final Setting HUM_VOICES = add(Setting.whole(Side.OWN, Holds.AT_ONCE,
+            "hum_voices", "Most running sounds", "The most machines, or groups of the same machine, that are heard at once. The nearest and loudest come first", 32, 4, 32, 2));
 
     // ---- each player's own: which alerts they hear of. "tell_" and the kind of alert, see world.Works
 

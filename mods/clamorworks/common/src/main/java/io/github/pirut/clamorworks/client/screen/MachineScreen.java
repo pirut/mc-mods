@@ -421,8 +421,10 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
         for (int i = 0; i < r.fluidIn().size() && i < 2; i++) {
             FluidAmount f = r.fluidIn().get(i);
             int y = 108 + 10 * i;
-            Ui.text(g, Status.fluidTitle(f.fluid()), 8, y, Theme.SOFT);
-            Ui.gauge(g, 40, y, 40, 8, menu.amount(i) / (float) spec.tank(), f.fluid().color());
+            Component name = Status.fluidTitle(f.fluid());
+            int from = Math.max(40, 8 + font.width(name) + 3);
+            Ui.text(g, name, 8, y, Theme.SOFT);
+            Ui.gauge(g, from, y, 80 - from, 8, menu.amount(i) / (float) spec.tank(), f.fluid().color());
             if (Ui.in(mx, my, 8, y, 72, 9)) fluidNote(g, f.fluid(), menu.amount(i));
         }
         FluidAmount out = r.fluidOut();
@@ -471,7 +473,7 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
     /** Where the plate is that opens the handbook; 0 on machines without recipes to choose from. */
     private int askX() {
         return switch (spec.category()) {
-            case CRAFT, CHEM, ECHO, DEEP -> ASK_X;
+            case CRAFT, CHEM, ECHO, DEEP, TUNE -> ASK_X;
             case REFINE -> CUT_ASK_X;
             default -> 0;
         };

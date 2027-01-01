@@ -17,7 +17,11 @@ First version.
 - **Weapons**: four guns, charges, armour plug-ins, a buggy, a crawler and a walker. Four turrets and a listening post.
 - **Din**: machines are loud, sound spreads over the land, and nests that hear it send the Skarn. Wool, leaves, moss and snow soak it up.
 - Works in tall worlds: Earth Platform, Axis Mundi and the Cubic worlds of Chunks3.
+- **Sounds of its own**, with subtitles: each machine, train, gun and kind of Skarn can be told by ear, and what is loud in Din is loud.
 - **The Skarn**: four kinds in four grades, in waves of up to hundreds.
+- **Howler**: a turret that is loaded with the noise of your own works and shouts it back at packs of Skarn.
+- **Mother Seams** in the far Nether, each with a **Colossus** under it. He leaves a Seam Heart to everyone who helped to bring him down.
+- **Stone Guards**: Rams and Monoliths of your own that guard a place, follow you or walk a patrol.
 - Look at any block to see what it does and what it is waiting for.
 - **H** on any item shows how it's made and what it is for, or a list of everything.
 - **Crafting by hand** from those pages, with a queue that makes missing parts first. Slow, one thing at a time.

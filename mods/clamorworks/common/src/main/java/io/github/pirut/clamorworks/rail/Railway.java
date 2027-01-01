@@ -82,6 +82,8 @@ public final class Railway extends SavedData implements RailNet.Host {
     private static final TicketType<ChunkPos> TICKET = TicketType.create("clamorworks_train", Comparator.comparingLong(ChunkPos::toLong), 120);
     /** How often chunks are asked for again, in ticks. */
     private static final int TICKET_EVERY = 50;
+    /** No car gets this far, in blocks, from one look at it to the next: it has gone through a portal. */
+    private static final double JUMP = 64;
     /** Blocks before its station at which a train has the land there loaded. */
     private static final double APPROACH = 110;
     /** An engine is low on fuel when it has less than this left, in ticks of full work: eight pieces of coal. */
@@ -128,6 +130,9 @@ public final class Railway extends SavedData implements RailNet.Host {
         boolean ridden;
         /** It has whistled for the portal it is coming to. */
         boolean whistled;
+        /** It is coming to where tracks meet, and the server's tick in which it last whistled for that. */
+        boolean crossing;
+        int blew = -1000;
     }
 
     private final Map<Integer, Link> links = new HashMap<>();
@@ -205,19 +210,20 @@ public final class Railway extends SavedData implements RailNet.Host {
 
     private void tick() {
         long time = server.overworld().getGameTime();
+        if (time % 20 == 0) release();
+        if (net.trains().isEmpty() && net.graph.signals().isEmpty() && net.graph.stations().isEmpty()) {
+            // Nobody needs to know this track any more
+            for (RailWorld w : worlds) if (w != null) w.idle();
+            if (net.graph.size() > 0) {
+                net.graph.clear();
+                net.settle();
+                setDirty();
+            }
+            return;
+        }
         for (RailWorld w : worlds) if (w != null) w.scan();
         portals.tick(time);
-        if (time % 20 == 0) release();
         if (net.trains().isEmpty()) {
-            if (net.graph.signals().isEmpty() && net.graph.stations().isEmpty()) {
-                // Nobody needs to know this track any more
-                if (net.graph.size() > 0) {
-                    net.graph.clear();
-                    net.settle();
-                    setDirty();
-                }
-                return;
-            }
             net.tick();
             lights(time);
             return;
@@ -235,11 +241,14 @@ public final class Railway extends SavedData implements RailNet.Host {
         boolean tickets = time % TICKET_EVERY == 0, chunks = time % 10 == 0 && RailConfig.load != RailConfig.Load.NEVER;
         if (chunks) for (RailWorld w : worlds) if (w != null) w.asked.clear();
         for (Train t : new ArrayList<>(net.trains())) {
+            // What one train runs over may blow up another, or itself
+            if (net.train(t.id) != t) continue;
             Link link = link(t);
             place(t, link, time);
             if (t.speed() > 0) {
                 ahead(t, link);
                 run(t, link, time);
+                if (net.train(t.id) != t) continue;
             }
             if (time % 4 == 0 || t.speed() > 0.3) press(t, link);
             if (t.auto() && t.speed() > 0) {
@@ -304,17 +313,27 @@ public final class Railway extends SavedData implements RailNet.Host {
                 net.graph.remove(c.w, c.x, c.y, c.z);
             }
         }
-        boolean[] portal = {false};
-        net.ahead(t, 12 + (int) (t.speed() * 30), c -> portal[0] |= c.mouth() >= 0);
-        if (portal[0] && !link.whistled && t.hasEngine()) whistle(t);
+        boolean[] portal = {false}, crossing = {false};
+        net.ahead(t, 12 + (int) (t.speed() * 30), c -> {
+            portal[0] |= c.mouth() >= 0;
+            crossing[0] |= c.junction();
+        });
+        if (portal[0] && !link.whistled && t.hasEngine()) whistle(t, 1);
         link.whistled = portal[0];
+        // Where tracks meet as well, softer, and not at every one of them
+        int now = server.getTickCount();
+        if (crossing[0] && !link.crossing && !portal[0] && t.speed() > 0.3 && now - link.blew > 600 && t.hasEngine()) {
+            link.blew = now;
+            whistle(t, 0.45f);
+        }
+        link.crossing = crossing[0];
     }
 
-    private void whistle(Train t) {
+    private void whistle(Train t, float loud) {
         for (Car c : t.cars()) {
             CarEntity e = CarBox.of(c).entity;
             if (c.kind != CarKind.ENGINE || e == null || e.isRemoved()) continue;
-            Sounds.TRAIN_WHISTLE.from(e);
+            Sounds.TRAIN_WHISTLE.from(e, loud, 0.98f + 0.04f * e.level().random.nextFloat());
             return;
         }
     }
@@ -528,9 +547,10 @@ public final class Railway extends SavedData implements RailNet.Host {
         link.relaid = t.relaid();
         link.cars = cars;
         if (still && (time + t.id) % 10 != 0) return;
-        course.on(t);
         long at = t.nose();
         for (Car c : t.cars()) {
+            // Anew for each: putting one into the world may set others looking
+            course.on(t);
             CarBox box = CarBox.of(c);
             long middle = at - c.kind.length / 2, axle = (long) ((c.kind.vanilla() ? CarEntity.CART_AXLE : CarEntity.AXLE) * RailGraph.BLOCK), step = course.step(middle);
             at -= c.kind.length;
@@ -539,7 +559,8 @@ public final class Railway extends SavedData implements RailNet.Host {
             RailWorld w = world(course.world(step));
             BlockPos here = BlockPos.containing((front[0] + back[0]) / 2, (front[1] + back[1]) / 2, (front[2] + back[2]) / 2);
             CarEntity e = box.entity;
-            if (e != null && !e.isRemoved() && (w == null || e.level() != w.level)) {
+            // A portal may also lead to another height of the same world
+            if (e != null && !e.isRemoved() && (w == null || e.level() != w.level || e.distanceToSqr(here.getX(), here.getY(), here.getZ()) > JUMP * JUMP)) {
                 cross(e, w, t, c, box, here);
                 continue;
             }
@@ -560,7 +581,7 @@ public final class Railway extends SavedData implements RailNet.Host {
     @Nullable
     private CarEntity make(RailWorld w, Train t, Car c, CarBox box, BlockPos here) {
         box.entity = null;
-        if (!w.level.isPositionEntityTicking(here)) return null;
+        if (!w.level.isPositionEntityTicking(here) || !Chunks.there(w.level, here)) return null;
         CarEntity e = RailContent.type(c.kind).create(w.level);
         if (e == null) return null;
         box.entity = e;
@@ -745,25 +766,30 @@ public final class Railway extends SavedData implements RailNet.Host {
         long[] last = {Long.MIN_VALUE, -1};
         net.ahead(t, (int) net.stopping(t) + 8, c -> {
             int i = n[0]++;
-            long chunk = ChunkPos.asLong(c.x >> 4, c.z >> 4);
+            RailWorld w = world(c);
+            long chunk = w == null ? Long.MIN_VALUE : Chunks.piece(w.level, pos(c));
             if (n[1] >= 0 || chunk == last[0] && c.w == last[1]) return;
             last[0] = chunk;
             last[1] = c.w;
-            RailWorld w = world(c);
-            if (w == null || !w.level.isPositionEntityTicking(pos(c))) n[1] = i;
+            if (w == null || !w.level.isPositionEntityTicking(pos(c)) || !Chunks.there(w.level, pos(c))) n[1] = i;
         });
         if (n[1] >= 0) net.stopWithin(t, n[1] * 0.78 - 3);
     }
 
     private static void keep(@Nullable RailWorld w, BlockPos pos) {
-        if (w == null || w.asked.size() >= RailConfig.cap || !w.asked.add(ChunkPos.asLong(pos))) return;
+        if (w == null || w.asked.size() >= RailConfig.cap || !w.asked.add(Chunks.piece(w.level, pos))) return;
         load(w.level, pos);
     }
+
+    /** What {@link Chunks#keep} knows such a place by. */
+    private record Kept(long piece) {}
 
     /** Has the land around a place loaded for some seconds. */
     static void load(ServerLevel level, BlockPos pos) {
         ChunkPos c = new ChunkPos(pos);
         level.getChunkSource().addRegionTicket(TICKET, c, 2, c);
+        // Where land is kept in cubes a ticket does not bring them
+        Chunks.keep(level, new Kept(Chunks.piece(level, pos)), 120, pos, 1);
     }
 
     // ------------------------------------------------------------------ telling players

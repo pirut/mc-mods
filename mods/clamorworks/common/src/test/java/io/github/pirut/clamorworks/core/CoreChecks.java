@@ -35,6 +35,8 @@ public final class CoreChecks {
         ALL.put("two pipes at one tank", AccessChecks::twoPipes);
         ALL.put("cables at a pole", AccessChecks::cables);
         ALL.put("pages of recipe lists", AccessChecks::pages);
+        ALL.put("sound files", SoundChecks::files);
+        ALL.put("who is heard", SoundChecks::chorus);
         ALL.put("books", DataChecks::books);
         ALL.put("machines", DataChecks::machines);
         ALL.put("recipes", DataChecks::recipes);
@@ -82,6 +84,7 @@ public final class CoreChecks {
         ALL.put("choir: how long the Colossus stands", ChoirChecks::fight);
         ALL.put("choir: what the Colossus does", ChoirChecks::giant);
         ALL.put("choir: where Mother Seams lie", ChoirChecks::seams);
+        ALL.put("choir: what Stone Guards do", ChoirChecks::guards);
         ALL.put("signal names", LogicChecks::names);
         ALL.put("signal terms", LogicChecks::terms);
         ALL.put("settings kept", LogicChecks::settings);

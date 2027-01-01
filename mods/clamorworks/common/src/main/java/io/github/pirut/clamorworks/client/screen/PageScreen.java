@@ -285,28 +285,19 @@ abstract class PageScreen extends Screen {
 
     // ------------------------------------------------------------------ the list of everything
 
-    /** The groups of {@link MachineContent#groups}, in that order, and then the fluids. */
-    static List<Component> groups() {
-        return List.of(Txt.of("group.belts", "Belts, arms, pipes and power poles"), Txt.of("group.machines", "Machines"), Txt.of("group.land", "The land, Skarn and turrets"),
-                Txt.of("group.trains", "Trains"), Txt.of("group.drones", "Drones and plans"), Txt.of("group.logic", "Signals and numbers"),
-                Txt.of("group.gear", "Weapons, armour plug-ins and vehicles"), Txt.of("group.heavy", "Heavy industry"), Txt.of("group.parts", "Tools, parts and punch cards"),
-                Txt.of("group.fluids", "Fluids"));
-    }
-
+    /** Everything in the mod, a system at a time, and then the fluids; only what has these words in it, if there are any. */
     void list(String sought) {
         String want = sought.trim().toLowerCase(Locale.ROOT);
-        List<Component> names = groups();
-        int k = 0;
         List<String> ours = new ArrayList<>();
-        for (List<? extends Reg<? extends Item>> group : MachineContent.groups()) {
+        for (MachineContent.Group group : MachineContent.catalogue()) {
             List<String> ids = new ArrayList<>();
-            for (Reg<? extends Item> r : group) ids.add(r.id.toString());
+            for (Reg<? extends Item> r : group.items()) ids.add(r.id.toString());
             ours.addAll(ids);
-            entries(names.get(k++), ids, want);
+            entries(group.name(), ids, want);
         }
         List<String> fluids = new ArrayList<>();
         for (Fluid f : Fluid.values()) fluids.add(Ways.id(f));
-        entries(names.get(k), fluids, want);
+        entries(Txt.of("group.fluids", "Fluids"), fluids, want);
         if (want.isEmpty()) return;
         // The game's own that our recipes know are found by name, but not listed
         List<String> theirs = new ArrayList<>();

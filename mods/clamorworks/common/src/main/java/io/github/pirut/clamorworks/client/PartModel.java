@@ -53,6 +53,8 @@ public final class PartModel {
         public Map<String, Integer> boneTint;
         /** Bones not drawn (their children still are). */
         public Set<String> hidden;
+        /** What hangs on a hidden bone is hidden with it. */
+        public boolean hideBelow;
         /** Below 1 the model is drawn see-through. */
         public float alpha = 1;
         /** 0xRRGGBB, or -1 for none. */
@@ -171,7 +173,7 @@ public final class PartModel {
         int grade = Mth.clamp(o.grade, 0, 3);
         for (int i = 0; i < bones.length; i++) {
             Bone b = bones[i];
-            if (b.quads == 0 || b.baked && o.skipBaked || o.hidden != null && o.hidden.contains(b.name)) continue;
+            if (b.quads == 0 || b.baked && o.skipBaked || o.hidden != null && hidden(b, o)) continue;
             int tint = o.tint;
             if (o.boneTint != null) {
                 Integer t = o.boneTint.get(b.name);
@@ -179,6 +181,11 @@ public final class PartModel {
             }
             draw(out, b, mats[i], grade, light, overlay, (int) (alpha * 255) << 24, tint, o.fullBright ? 1 : Mth.clamp(o.glow, 0, 1), o.fullBright);
         }
+    }
+
+    private boolean hidden(Bone b, Options o) {
+        for (; !o.hidden.contains(b.name); b = bones[b.parent]) if (!o.hideBelow || b.parent < 0) return false;
+        return true;
     }
 
     /** Moves the PoseStack to a bone of a model: see {@link #bone(String, float, String, PoseStack, Options)}. */

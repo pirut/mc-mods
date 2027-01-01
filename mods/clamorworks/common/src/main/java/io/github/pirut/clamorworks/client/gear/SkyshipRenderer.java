@@ -30,14 +30,16 @@ public final class SkyshipRenderer extends EntityRenderer<Skyship> {
     /** What the guns' brackets carry them on, and where the anchor hangs: blocks from the middle of the keel. */
     private static final double PLATE_X = 2.125, PLATE_Y = 0.875, ANCHOR_X = -1.375, ANCHOR_Y = 1.375, ANCHOR_Z = -3.25;
     private static final int DARK = 0x55524C;
+    /** From here on, in blocks, the simpler model does. */
+    private static final double FAR = 60;
     /** Seconds of fuel that fill the window of the tank. */
     private static final float FULL = 900;
 
-    private final PartModel ship = PartModel.get("skyship"), gun = PartModel.get("skyship_gun");
+    private final PartModel near = PartModel.get("skyship"), far = PartModel.get("skyship_far"), gun = PartModel.get("skyship_gun");
     private final PartModel.Options options = new PartModel.Options(), head = new PartModel.Options();
     private final Map<String, float[]> turn = new HashMap<>(), size = new HashMap<>(), aim = new HashMap<>();
     private final Set<String> hidden = new HashSet<>();
-    private final Map<String, Integer> off = Map.of("lamps", DARK);
+    private final Map<String, Integer> off = Map.of("lamp1", DARK, "lamp2", DARK);
 
     public SkyshipRenderer(EntityRendererProvider.Context context) {
         super(context);
@@ -46,6 +48,8 @@ public final class SkyshipRenderer extends EntityRenderer<Skyship> {
         options.extraRot = turn;
         options.extraScale = size;
         options.hidden = hidden;
+        // Loose boards and flaps come and go with the holes they hang at
+        options.hideBelow = true;
         head.extraRot = aim;
     }
 
@@ -98,6 +102,7 @@ public final class SkyshipRenderer extends EntityRenderer<Skyship> {
         ps.mulPose(Axis.XP.rotationDegrees(nose));
         ps.mulPose(Axis.ZP.rotationDegrees(-bank));
         ps.translate(-0.5, -Skyship.PIVOT, -0.5);
+        PartModel ship = far.hasBone("hull") && entityRenderDispatcher.distanceToSqr(v) > FAR * FAR ? far : near;
         if (ship.hasBone("hull")) ship.render(ps, buf, light, OverlayTexture.NO_OVERLAY, "idle", seconds, options);
         else plain(ps, buf);
         for (int i = 0; i < 2; i++) {

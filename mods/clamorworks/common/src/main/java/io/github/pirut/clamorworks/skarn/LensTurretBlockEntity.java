@@ -97,7 +97,7 @@ public class LensTurretBlockEntity extends TurretBlockEntity implements PowerNod
         }
         Vec3 from = pivot(), end = beamEnd(level, aim(1)), way = end.subtract(from);
         double long2 = Math.max(0.01, way.lengthSqr()), half = Math.sqrt(long2) / 2;
-        int n = SkarnWorld.of(level).swarm().near(from.x + way.x / 2, from.z + way.z / 2, half + 1, IN_LINE);
+        int n = SkarnWorld.at(level, worldPosition).swarm().near(from.x + way.x / 2, from.z + way.z / 2, half + 1, IN_LINE);
         float dealt = raised(level, amount);
         for (int i = 0; i < n; i++) {
             SkarnEntity e = IN_LINE[i];

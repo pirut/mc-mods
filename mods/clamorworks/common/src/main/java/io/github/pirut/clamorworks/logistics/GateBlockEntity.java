@@ -42,7 +42,8 @@ public final class GateBlockEntity extends BlockEntity implements PowerNode, Bui
     public static final double HOLDS = GateRules.HOLDS;
     /** The veil goes up for somebody this near, and down when nobody is within a few blocks more. */
     private static final double NEAR = 9, AWAY = 13;
-    private static final float EASE = 16;
+    /** Ticks in which the ring winds up, and in which the veil then spreads: as {@link Sounds#GATE_OPEN} has it. */
+    private static final int WIND = 18, SPREAD = 4;
 
     private int id;
     private double stored;
@@ -170,7 +171,7 @@ public final class GateBlockEntity extends BlockEntity implements PowerNode, Bui
     }
 
     static void clientTick(Level level, BlockPos pos, BlockState state, GateBlockEntity gate) {
-        if (gate.open) Hum.block(level, pos, Sounds.GATE_VEIL, 1, 1);
+        if (gate.open && gate.veil(0) > 0) Hum.block(level, pos, Sounds.GATE_VEIL, 1, 1);
     }
 
     /** How it is doing, for the label at the crosshair. */
@@ -288,11 +289,21 @@ public final class GateBlockEntity extends BlockEntity implements PowerNode, Bui
         return price;
     }
 
+    /** How far it has come, in ticks: 0 at rest, all of them when it is open. */
+    private float turned(float partial) {
+        if (level == null) return 0;
+        float t = Mth.clamp(level.getGameTime() - since + partial, 0, WIND + SPREAD);
+        return open ? t : WIND + SPREAD - t;
+    }
+
+    /** 0 while the ring is at rest, 1 when it is wound up: the veil comes after that. */
+    public float wound(float partial) {
+        return Math.min(1, turned(partial) / WIND);
+    }
+
     /** 0 while the veil is down, 1 when it is up. */
     public float veil(float partial) {
-        if (level == null) return 0;
-        float t = Mth.clamp((level.getGameTime() - since + partial) / EASE, 0, 1);
-        return open ? t : 1 - t;
+        return Math.max(0, turned(partial) - WIND) / SPREAD;
     }
 
     // ------------------------------------------------------------------ saving
@@ -316,8 +327,10 @@ public final class GateBlockEntity extends BlockEntity implements PowerNode, Bui
             lit = tag.getByte("lit");
             price = tag.getInt("price");
             if (open != tag.getBoolean("open")) {
+                // From where it is, also if that is halfway
+                float left = WIND + SPREAD - turned(0);
                 open = !open;
-                since = level.getGameTime();
+                since = level.getGameTime() - Math.round(open ? WIND + SPREAD - left : left);
             }
             return;
         }

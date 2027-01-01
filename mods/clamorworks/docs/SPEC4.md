@@ -45,6 +45,10 @@ JR (2027-01-01, second message): "Give the nether more. It should have some real
 Owners: as named; **choir** is a new owner (packages `choir/`, `client/choir/`, `core/choir/`, `core/book/ChoirBook`). Art: art-machines does gate, dynamo, deep drill, netherite belts and fabricator, tuner; art-skarn does Howler, Colossus, Mother Seam, Stone Guard, Skyship.
 Every one of them has its place in a fight or a factory of its own: nothing here only replaces an older thing by a bigger number, except the netherite tier, which is meant to.
 
+**Note for the pace check** (heat to core; what it goes by): the order is hot_wind, singing_glass, echo_press with the Overworld's cards; then echo cards (`core/book/NetherBook` has the rungs as columns). An echo chamber's pace is `Echo.pace(noise of its
+chunk, true)`: about 1 at 90, 2 at 320, 4 at 1,000, and a quarter anywhere but in the Nether. Six crystals and two logic cores make three cards, so both worlds are needed in each direction. Netherite scrap only comes from a bore on an ancient lode
+(16 goes a piece) or, late, from a deep drill. The Colossus is a step without cards (`TechTree.deed`), and a heart each goes into the tuning stand and the skyship. A hush post eats a crystal for 16,000 noise; a din dynamo makes `240 * Echo.hum(noise, 1)`.
+
 ## 2. Crafting by hand (machines)
 On a "How it's made" page: **Make 1, 5, as many as I can**. Takes from your pockets, makes what is missing on the way by itself (cogs for a motor), about as fast as a stone fabricator, in a **queue** you can see small at the edge of the
 screen and take back one by one (ingredients come back). Goes on with the screen closed; stops when you log off or die, and nothing is lost. Only what is researched, and nothing that needs a fluid, heat or an Echo Chamber: the page says so.

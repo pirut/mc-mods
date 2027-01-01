@@ -6,6 +6,7 @@ import io.github.pirut.clamorworks.core.rail.RailGraph;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Lands;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -34,7 +35,8 @@ import net.minecraft.world.level.dimension.DimensionType;
  * who walks into the other would come out of: the game's own rule, looked up the way the game does. What is found stays as it is while either side isn't
  * loaded, and is looked at again now and then while both are.
  *
- * <p>Everything starts from the side that is not the Nether: from a portal in the Nether the one above is looked for first.
+ * <p>Everything starts from the side that is not the Nether: from a portal in the Nether the one above is looked for first. Where both are parts of one
+ * level ({@link Lands#stacked}), the way goes on at another height of it.
  */
 final class PortalRails {
     /** How far the game looks for the other portal, in blocks: in the Nether and elsewhere. */
@@ -104,7 +106,7 @@ final class PortalRails {
                 BlockPos p = new BlockPos(c.x, c.y, c.z);
                 if (w == null || !Chunks.there(w.level, p)) continue;
                 if (!w.level.getBlockState(p).is(Blocks.NETHER_PORTAL)) out(c);
-                else if (w.level.dimension() != Level.NETHER) see(w, p);
+                else if (!under(w, p)) see(w, p);
             }
             for (Iterator<Map.Entry<Id, Long>> it = waiting.entrySet().iterator(); it.hasNext(); ) {
                 Map.Entry<Id, Long> e = it.next();
@@ -141,7 +143,7 @@ final class PortalRails {
      * @param news it was not there a moment ago
      */
     void ask(RailWorld w, BlockPos block, boolean news) {
-        if (w.level.dimension() != Level.NETHER) {
+        if (!under(w, block)) {
             Portal p = see(w, block);
             if (p == null || !news) return;
             p.pause = AGAIN;
@@ -149,7 +151,7 @@ final class PortalRails {
             return;
         }
         Shape s = shape(w.level, block);
-        ServerLevel above = w.level.getServer().getLevel(Level.OVERWORLD);
+        ServerLevel above = Lands.stacked(w.level) ? w.level : w.level.getServer().getLevel(Level.OVERWORLD);
         if (s == null || above == null) return;
         Id id = new Id(w, s.corner);
         Long last = asked.get(id);
@@ -184,7 +186,7 @@ final class PortalRails {
             known.remove(new Id(p.world, p.shape.corner));
             return;
         }
-        ServerLevel nether = level.getServer().getLevel(Level.NETHER);
+        ServerLevel nether = Lands.stacked(level) ? level : level.getServer().getLevel(Level.NETHER);
         if (nether == null || !open(p.world, now)) {
             leave(p);
             p.next = time + AGAIN;
@@ -299,6 +301,11 @@ final class PortalRails {
 
     // ------------------------------------------------------------------ the world
 
+    /** Whether a place is in the Nether, as a world of its own or as a part of one. */
+    private static boolean under(RailWorld w, BlockPos p) {
+        return w.level.dimension() == Level.NETHER || Lands.at(w.level, p) == Lands.BELOW;
+    }
+
     /** Whether all of a portal is there, and what stands before it. */
     private static boolean there(ServerLevel level, Shape s) {
         return Chunks.there(level, s.corner, 2) && Chunks.there(level, s.corner.relative(s.along(), s.width - 1).above(s.height - 1), 2);
@@ -331,11 +338,13 @@ final class PortalRails {
      */
     @Nullable
     private static BlockPos other(RailWorld from, Shape s, RailWorld to) {
+        if (from == to) return Lands.linked(to.level, s.corner);
         WorldBorder border = to.level.getWorldBorder();
         double scale = DimensionType.getTeleportationScale(from.level.dimensionType(), to.level.dimensionType());
         BlockPos middle = s.corner.relative(s.along(), s.width / 2);
         BlockPos at = border.clampToBounds((middle.getX() + 0.5) * scale, middle.getY(), (middle.getZ() + 0.5) * scale);
         int reach = to.level.dimension() == Level.NETHER ? REACH_NETHER : REACH;
+        if (Lands.cubic(to.level)) return Lands.portal(to.level, at, reach);
         PoiManager notes = to.level.getPoiManager();
         notes.ensureLoadedAndValid(to.level, at, reach);
         Optional<BlockPos> found = notes.getInSquare(type -> type.is(PoiTypes.NETHER_PORTAL), at, reach, PoiManager.Occupancy.ANY).map(PoiRecord::getPos)

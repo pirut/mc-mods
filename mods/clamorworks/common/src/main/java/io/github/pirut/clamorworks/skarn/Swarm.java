@@ -1,11 +1,15 @@
 package io.github.pirut.clamorworks.skarn;
 
 import io.github.pirut.clamorworks.core.Waking;
+import io.github.pirut.clamorworks.core.swarm.Burrow;
+import io.github.pirut.clamorworks.core.swarm.Cave;
+import io.github.pirut.clamorworks.core.swarm.CaveField;
 import io.github.pirut.clamorworks.core.swarm.Crowd;
 import io.github.pirut.clamorworks.core.swarm.FlowField;
 import io.github.pirut.clamorworks.core.swarm.Front;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Hurtable;
 import io.github.pirut.clamorworks.world.Lands;
 import io.github.pirut.clamorworks.world.Sounds;
 import io.github.pirut.clamorworks.world.Step;
@@ -41,6 +45,9 @@ import net.minecraft.world.phys.Vec3;
  * once, every body takes its step, and one in {@link #THINK} thinks: whom to fight, which machine to go for, what to do about a wall.
  * Those in parts of the level where nothing moves are kept as {@link Far} columns, a few numbers each, and walk on as such until they
  * reach land that is awake. Sleeping guards are only asked now and then whether someone is near.
+ *
+ * <p>In the Nether the land has a roof, floors above floors, cliffs and seas of lava. There the way comes from a {@link CaveField}, and they climb
+ * and dig where it says so; everything else is the same.
  */
 public final class Swarm {
     /** Ticks between two thoughts of the same body. */
@@ -58,22 +65,35 @@ public final class Swarm {
     private static final int BITE_EVERY = 10;
     /** Ticks after which attackers that got nowhere give up. */
     private static final int PATIENCE = 6000;
+    /** The same for fields of caves, which hold so many floors; and ticks between two readings of that land, if it has changed a lot and a little. */
+    private static final int CAVE_WORK = 900, FLOORS = 120_000, SOON = 100, LATER = 1200;
+    /** Blocks a tick up a cliff, for the quickest. */
+    private static final float CLIMBS = 0.13f;
     /** Chunks of each field that are looked at in a tick, for land that was loaded since. */
     private static final int GLANCES = 32;
 
     /** The shared way to one place. */
     private static final class Route {
+        /** One of the two. */
+        @Nullable
         final FlowField field;
-        final int x, z;
+        @Nullable
+        final CaveField cave;
+        /** Caves: what it leads to, the nearest of it; and whether the land has changed since it was read, much or only by those who dig their way. */
+        private List<BlockPos> goals = List.of();
+        private boolean stale, scratched;
+        final int x, y, z;
         long used, read;
         /** Which chunks of the field were loaded when last looked at, row by row from ({@code cx}, {@code cz}), and which is next. */
         private final BitSet loaded = new BitSet();
         private final int cx, cz;
         private int next;
 
-        Route(Land land, int x, int z) {
-            field = new FlowField(land, FIELD, CELL, FlowField.Rules.WALKER);
+        Route(Land land, int x, int y, int z, boolean roofed) {
+            field = roofed ? null : new FlowField(land, FIELD, CELL, FlowField.Rules.WALKER);
+            cave = roofed ? new CaveField(land, FIELD, FLOORS) : null;
             this.x = x;
+            this.y = y;
             this.z = z;
             cx = x - FIELD / 2 >> 4;
             cz = z - FIELD / 2 >> 4;
@@ -86,12 +106,48 @@ public final class Swarm {
                 int i = next, x = cx + i % ACROSS, z = cz + i / ACROSS;
                 next = (next + 1) % (ACROSS * ACROSS);
                 boolean now = land.loaded(x, z);
-                if (now && !loaded.get(i)) field.changed(x << 4, z << 4, (x << 4) + 15, (z << 4) + 15);
+                if (now && !loaded.get(i)) {
+                    if (cave != null) stale = true;
+                    else field.changed(x << 4, z << 4, (x << 4) + 15, (z << 4) + 15);
+                }
                 loaded.set(i, now);
             }
         }
 
         private static final int ACROSS = FIELD / 16 + 1;
+
+        /** A block is gone. {@code grown}: a piece of the land itself, so the way will hardly be another one. */
+        void changed(BlockPos pos, boolean grown) {
+            if (cave == null) field.changed(pos.getX() - 1, pos.getZ() - 1, pos.getX() + 1, pos.getZ() + 1);
+            else if (grown) scratched = true;
+            else stale = true;
+        }
+
+        /** Caves: from now on it leads to the nearest of these. */
+        void aim(List<BlockPos> works) {
+            if (cave == null || works.equals(goals)) return;
+            goals = works;
+            stale = true;
+        }
+
+        boolean busy(long now) {
+            if (cave == null) return field.busy();
+            if (!cave.busy() && (stale && now - read > SOON || scratched && now - read > LATER)) {
+                read = now;
+                stale = scratched = false;
+                cave.clearTargets();
+                // Some of many are enough: whoever gets there sees the rest
+                int step = 1 + goals.size() / 200;
+                for (int i = 0; i < goals.size(); i += step) cave.target(goals.get(i).getX(), goals.get(i).getY(), goals.get(i).getZ(), 0);
+                if (goals.isEmpty()) cave.target(x, y, z, 0);
+            }
+            return cave.busy();
+        }
+
+        void work(int share) {
+            if (cave == null) field.work(FIELD_WORK / share);
+            else cave.work(CAVE_WORK / share);
+        }
     }
 
     /** All who go for the same works together. */
@@ -123,7 +179,7 @@ public final class Swarm {
     /** A column nobody sees: where it is and who is in it. */
     static final class Far {
         final Attack attack;
-        double x, z;
+        double x, y, z;
         final int[] left = new int[4];
         final int grade;
         /** Ticks until it sets off. */
@@ -135,9 +191,10 @@ public final class Swarm {
         /** How many it was when it began to come out. */
         int whole;
 
-        Far(Attack attack, double x, double z, int grade) {
+        Far(Attack attack, double x, double y, double z, int grade) {
             this.attack = attack;
             this.x = x;
+            this.y = y;
             this.z = z;
             this.grade = grade;
         }
@@ -146,6 +203,8 @@ public final class Swarm {
             return left[0] + left[1] + left[2] + left[3];
         }
     }
+
+    private static final SkarnEntity[] CLOSE = new SkarnEntity[64];
 
     private static final class Bite {
         float sum;
@@ -157,6 +216,8 @@ public final class Swarm {
 
     private final ServerLevel level;
     private final SkarnWorld world;
+    /** These are the Cinder Skarn, and the land they are in has a roof. */
+    private final boolean cinder;
     final Land land;
     private final Crowd crowd = new Crowd(256);
 
@@ -166,14 +227,16 @@ public final class Swarm {
     private int solved;
     private final List<SkarnEntity> sleepers = new ArrayList<>();
     /** They stand in the crowd like rocks and are part of no attack. */
-    private final List<SkarnSpire> spires = new ArrayList<>();
+    private final List<SkarnLoner> loners = new ArrayList<>();
+    /** Those on the players' side, as of this tick. */
+    private final List<SkarnEntity> tuned = new ArrayList<>();
     private int nextSleeper;
     private final List<Attack> attacks = new ArrayList<>();
     private final List<Route> routes = new ArrayList<>();
     private final List<Far> far = new ArrayList<>();
     private final Map<LivingEntity, Bite> bites = new IdentityHashMap<>();
     private final List<ServerPlayer> players = new ArrayList<>();
-    private final float[] way = new float[2];
+    private final float[] way = new float[5];
     private int births;
 
     /** Time the bodies' own ticks took, of all levels, since it was last asked for. */
@@ -184,10 +247,16 @@ public final class Swarm {
     Swarm(ServerLevel level, SkarnWorld world) {
         this.level = level;
         this.world = world;
+        this.cinder = world.cinder();
         this.land = new Land(level);
     }
 
     // ------------------------------------------------------------------ asking
+
+    /** The Cinder Skarn: land with a roof, where a height has to come with every place. */
+    boolean cinder() {
+        return cinder;
+    }
 
     /** Marching or fighting right now, in the whole level, seen or not. Guards of nests don't count. */
     public int marching() {
@@ -220,15 +289,20 @@ public final class Swarm {
 
     /**
      * Those awake in a circle, for turrets and blasts; cheap. Fills {@code out} from the front and returns how many; some may have died
-     * since the crowd was last looked at.
+     * since the crowd was last looked at. Tuned ones are left out. Where land lies over land, {@link SkarnWorld#near} knows all.
      */
     public int near(double x, double z, double radius, SkarnEntity[] out) {
+        return near(x, z, radius, out, 0);
+    }
+
+    /** The same, behind the {@code found} that are in there already. */
+    int near(double x, double z, double radius, SkarnEntity[] out, int found) {
         int[] at = scratch(out.length);
-        int n = crowd.near(x, z, radius, at, out.length), found = 0;
+        int n = crowd.near(x, z, radius, at, out.length - found);
         for (int i = 0; i < n; i++) {
             // Players stand in the crowd too, after the Skarn; and since the last solve some have gone
             SkarnEntity e = at[i] < solved ? seen[at[i]] : null;
-            if (e != null && e.isAlive()) out[found++] = e;
+            if (e != null && e.isAlive() && !e.tuned()) out[found++] = e;
         }
         return found;
     }
@@ -248,8 +322,8 @@ public final class Swarm {
     void enlist(SkarnEntity e) {
         if (e.listed || e.isNoAi()) return;
         e.listed = true;
-        if (e instanceof SkarnSpire s) {
-            spires.add(s);
+        if (e instanceof SkarnLoner s) {
+            loners.add(s);
             return;
         }
         e.markX = e.getX();
@@ -294,7 +368,7 @@ public final class Swarm {
         for (Far f : far) {
             if (f.attack == a && f.grade == e.grade() && f.tremor < 0 && f.wait <= 0 && Math.abs(f.x - e.getX()) < 24 && Math.abs(f.z - e.getZ()) < 24) into = f;
         }
-        if (into == null) far.add(into = new Far(a, e.getX(), e.getZ(), e.grade()));
+        if (into == null) far.add(into = new Far(a, e.getX(), e.getY(), e.getZ(), e.grade()));
         into.left[e.kind().ordinal()]++;
         a.far++;
     }
@@ -311,18 +385,25 @@ public final class Swarm {
     private Route route(BlockPos target) {
         long now = level.getGameTime();
         for (Route r : routes) {
-            if (Math.abs(r.x - target.getX()) > 24 || Math.abs(r.z - target.getZ()) > 24) continue;
+            if (Math.abs(r.x - target.getX()) > 24 || Math.abs(r.z - target.getZ()) > 24 || cinder && Math.abs(r.y - target.getY()) > 24) continue;
             // Walls may have gone up since
-            if (now - r.read > 1200) {
+            if (r.cave != null) {
+                r.scratched = true;
+            } else if (now - r.read > 1200) {
                 r.read = now;
                 r.field.reread();
             }
             r.used = now;
             return r;
         }
-        Route r = new Route(land, target.getX(), target.getZ());
-        r.field.center(r.x, r.z);
-        r.field.target(r.x, r.z, 0);
+        Route r = new Route(land, target.getX(), target.getY(), target.getZ(), cinder);
+        if (r.cave != null) {
+            r.cave.center(r.x, r.y, r.z);
+            r.cave.target(r.x, r.y, r.z, 0);
+        } else {
+            r.field.center(r.x, r.z);
+            r.field.target(r.x, r.z, 0);
+        }
         r.used = r.read = now;
         routes.add(r);
         return r;
@@ -335,7 +416,7 @@ public final class Swarm {
 
     void join(SkarnEntity e, Attack a) {
         enlist(e);
-        if (e instanceof SkarnSpire) return;
+        if (e instanceof SkarnLoner || e.tuned()) return;
         if (e.attack == a) return;
         if (e.attack != null) e.attack.alive--;
         if (e.nest != null) {
@@ -360,10 +441,10 @@ public final class Swarm {
     }
 
     /** A column of an attack, out where nobody sees it. */
-    void send(BlockPos target, double x, double z, Waking.Wave wave, int wait) {
+    void send(BlockPos target, double x, double y, double z, Waking.Wave wave, int wait) {
         if (wave.size() == 0) return;
         Attack a = attackOn(target);
-        Far f = new Far(a, x, z, wave.grade());
+        Far f = new Far(a, x, y, z, wave.grade());
         f.left[SkarnKind.CHIPPER.ordinal()] = wave.chippers();
         f.left[SkarnKind.RAM.ordinal()] = wave.rams();
         f.left[SkarnKind.LOBBER.ordinal()] = wave.lobbers();
@@ -375,7 +456,7 @@ public final class Swarm {
 
     /** All of them lie down: the great bell. */
     void hush() {
-        for (int i = 0; i < count; i++) if (units[i].attack != null && !units[i].hasCustomName()) units[i].crumbleIn = 1 + level.random.nextInt(60);
+        for (int i = 0; i < count; i++) if (units[i].attack != null && !units[i].hasCustomName() && (units[i].crumbleIn < 0 || units[i].crumbleIn > 60)) units[i].crumbleIn = 1 + level.random.nextInt(60);
         for (Attack a : attacks) {
             a.over = true;
             a.far = 0;
@@ -387,7 +468,7 @@ public final class Swarm {
     List<Far> snapshot() {
         List<Far> out = new ArrayList<>();
         for (Far f : far) {
-            Far c = new Far(f.attack, f.x, f.z, f.grade);
+            Far c = new Far(f.attack, f.x, f.y, f.z, f.grade);
             c.wait = f.wait;
             System.arraycopy(f.left, 0, c.left, 0, 4);
             out.add(c);
@@ -397,7 +478,7 @@ public final class Swarm {
             if (e.attack == null || e.attack.over || !e.isAlive()) continue;
             Far into = null;
             for (Far f : out) if (f.attack == e.attack && f.grade == e.grade() && f.wait <= 0 && Math.abs(f.x - e.getX()) < 16 && Math.abs(f.z - e.getZ()) < 16) into = f;
-            if (into == null) out.add(into = new Far(e.attack, e.getX(), e.getZ(), e.grade()));
+            if (into == null) out.add(into = new Far(e.attack, e.getX(), e.getY(), e.getZ(), e.grade()));
             into.left[e.kind().ordinal()]++;
         }
         return out;
@@ -418,22 +499,24 @@ public final class Swarm {
             gone(e);
             drop(i--);
         }
-        for (Iterator<SkarnSpire> i = spires.iterator(); i.hasNext(); ) {
-            SkarnSpire s = i.next();
+        for (Iterator<SkarnLoner> i = loners.iterator(); i.hasNext(); ) {
+            SkarnLoner s = i.next();
             if (!s.isRemoved() && !s.isDeadOrDying()) continue;
             i.remove();
             gone(s);
         }
-        int all = count + spires.size();
+        int all = count + loners.size();
+        tuned.clear();
         if (all > 0) {
             crowd.clear();
             if (seen.length < Math.max(all, units.length)) seen = new SkarnEntity[Math.max(all, units.length)];
             for (int i = 0; i < count; i++) {
                 SkarnEntity e = seen[i] = units[i];
                 crowd.add(e.getX(), e.getY(), e.getZ(), e.kind().width * 0.46f, e.kind().weight());
+                if (e.tuned()) tuned.add(e);
             }
-            for (int i = 0; i < spires.size(); i++) {
-                SkarnSpire s = spires.get(i);
+            for (int i = 0; i < loners.size(); i++) {
+                SkarnLoner s = loners.get(i);
                 seen[count + i] = s;
                 crowd.add(s.getX(), s.getY(), s.getZ(), s.kind().width * 0.5f, 0);
             }
@@ -453,7 +536,7 @@ public final class Swarm {
                 e.strikeStep(level);
                 move(e, i, now);
             }
-            for (int i = 0; i < spires.size(); i++) spires.get(i).stand(level, this, now);
+            for (int i = 0; i < loners.size(); i++) loners.get(i).stand(level, this, now);
         } else if (solved > 0) {
             Arrays.fill(seen, 0, solved, null);
             solved = 0;
@@ -497,10 +580,10 @@ public final class Swarm {
                 continue;
             }
             r.glance(land);
-            if (r.field.busy()) busy++;
+            if (r.busy(now)) busy++;
         }
         if (busy == 0) return;
-        for (Route r : routes) if (r.field.busy()) r.field.work(FIELD_WORK / busy);
+        for (Route r : routes) if (r.busy(now)) r.work(busy);
     }
 
     /** What is there to wreck: every block entity of ours round the target. Every few seconds. */
@@ -533,6 +616,7 @@ public final class Swarm {
             }
         }
         a.works = found;
+        a.route.aim(found);
         if (!found.isEmpty() || !arrived(a)) return;
         // Done here. On to the next noise, or that was it
         BlockPos next = world.loudest(a.target, 160);
@@ -556,7 +640,7 @@ public final class Swarm {
     private boolean arrived(Attack a) {
         for (int i = 0; i < count; i++) {
             SkarnEntity e = units[i];
-            if (e.attack == a && flat(e, a.target) < 8) return true;
+            if (e.attack == a && flat(e, a.target) < 8 && (!cinder || Math.abs(e.getY() - a.target.getY()) < 8)) return true;
         }
         return false;
     }
@@ -583,8 +667,10 @@ public final class Swarm {
             }
             return;
         }
+        if (e.lies()) return;
+        if (e.mind != null) e.mind.think(e, level);
         if (e.foe != null && !worth(e, e.foe)) e.foe = null;
-        if (e.foe == null) e.foe = seek(e, e.nest != null ? GUARDS : SEES);
+        if (e.foe == null && !e.tuned()) e.foe = seek(e, e.nest != null ? GUARDS : SEES);
         if (e.foe != null) {
             if (e.attack != null && !e.attack.over) e.crumbleIn = -1;
             hunt(e);
@@ -604,7 +690,8 @@ public final class Swarm {
 
     private boolean worth(SkarnEntity e, LivingEntity foe) {
         if (!foe.isAlive() || foe.isRemoved() || foe.level() != level || !e.canAttack(foe)) return false;
-        if (foe instanceof ServerPlayer p && (p.isCreative() || p.isSpectator())) return false;
+        if (foe instanceof ServerPlayer p && (e.tuned() || p.isCreative() || p.isSpectator())) return false;
+        if (foe instanceof SkarnEntity s && !e.against(s)) return false;
         // Guards don't leave their nest far behind, marchers don't forget what they came for
         return e.distanceToSqr(foe) < 28 * 28 && (e.nest == null || flat(e, e.nest.centre) < 70);
     }
@@ -618,6 +705,12 @@ public final class Swarm {
             if (d >= bestD) continue;
             bestD = d;
             best = p;
+        }
+        for (SkarnEntity s : tuned) {
+            double d = e.distanceToSqr(s);
+            if (d >= bestD || !s.isAlive()) continue;
+            bestD = d;
+            best = s;
         }
         return best;
     }
@@ -633,7 +726,7 @@ public final class Swarm {
         towards(e, t.getX() - e.getX(), t.getZ() - e.getZ());
         if (!e.readyToStrike()) return;
         double side = Math.hypot(t.getX() - e.getX(), t.getZ() - e.getZ());
-        if (t.getY() - e.getY() > 2 && side < 2 + e.getBbWidth()) {
+        if (t.getY() - e.getY() > 2 && side < 2 + e.getBbWidth() && !e.tuned()) {
             // Up on a pillar, out of reach: then the pillar goes
             BlockPos foot = land.barrier(Mth.floor(t.getX()), Mth.floor(t.getZ()), e.getY(), e.kind().step, e.kind().height);
             if (foot != null) e.beginStrike(foot);
@@ -651,8 +744,12 @@ public final class Swarm {
         }
         // And those that never get there don't walk about for ever
         if (a.over && e.crumbleIn < 0) e.crumbleIn = 1200 + level.random.nextInt(600);
+        if (cinder) {
+            delve(e, a);
+            return;
+        }
         if (d2 < (PICK + 14) * (PICK + 14) && !a.works.isEmpty() || e.prey != null) {
-            if (e.prey == null || !BlockWounds.isWorks(level, e.prey, level.getBlockState(e.prey))) e.prey = pick(e, a);
+            if (e.prey == null || !BlockWounds.isWorks(level, e.prey, level.getBlockState(e.prey))) e.prey = pick(e, a, Double.MAX_VALUE);
             if (e.prey != null) {
                 wreck(e, e.prey);
                 return;
@@ -673,9 +770,58 @@ public final class Swarm {
         breach(e);
     }
 
-    /** Something of the works near this one, not always the nearest, and not where as many are as find room, so that they spread out. */
+    /** The same through caves. What is straight ahead may be behind rock or three floors up, so the field leads to the very door. */
+    private void delve(SkarnEntity e, Attack a) {
+        if (e.prey != null && (!BlockWounds.isWorks(level, e.prey, level.getBlockState(e.prey)) || e.distanceToSqr(Vec3.atCenterOf(e.prey)) > 14 * 14)) e.prey = null;
+        if (e.prey == null && !a.works.isEmpty()) e.prey = pick(e, a, e.kind() == SkarnKind.LOBBER ? 14 : 7);
+        if (e.prey != null) {
+            wreck(e, e.prey);
+            return;
+        }
+        BlockPos t = a.target;
+        int lead = a.route.cave.way(e.getX(), e.getY(), e.getZ(), way);
+        if (lead == CaveField.CLIMB && !e.ploughs()) {
+            e.climb(way);
+            return;
+        }
+        if (lead == CaveField.LOST || lead == CaveField.CLIMB) {
+            // Straight for it, through whatever is there
+            towards(e, t.getX() + 0.5 - e.getX(), t.getZ() + 0.5 - e.getZ());
+            double up = t.getY() - e.getY();
+            lead = up > 1.5 ? CaveField.UP : up < -1.5 ? CaveField.DOWN : CaveField.LEVEL;
+            if (flat(e, t) < 1.5 && Math.abs(up) < 3) return;
+        } else {
+            if (lead == CaveField.WALK && e.blocked >= 6) e.careful = 6;
+            if (lead == CaveField.WALK && e.careful > 0) {
+                e.careful--;
+                a.route.cave.careful(e.getX(), e.getY(), e.getZ(), way);
+            }
+            e.wantX = way[0];
+            e.wantZ = way[1];
+            // Who gets nowhere all the same breaks what is ahead
+            if (lead == CaveField.WALK && e.blocked < 14) return;
+            if (lead == CaveField.WALK) lead = CaveField.UP;
+        }
+        if (!BlockWounds.allowed(level)) return;
+        if (e.ploughs()) {
+            if (e.blocked >= 4) {
+                e.plough(level);
+                e.blocked = 0;
+            }
+            return;
+        }
+        // Dig from firm footing only
+        if (e.fall != 0 || Math.abs(e.getY() - e.floorY) > 0.01 || !Burrow.next(land, e.getX(), e.getY(), e.getZ(), e.wantX, e.wantZ, lead, e.kind().width * 0.5, e.kind().height, BLOCK)) return;
+        // Waiting for the tools, it stays where it is
+        e.wantX = e.wantZ = 0;
+        if (e.readyToStrike()) e.beginStrike(new BlockPos(BLOCK[0], BLOCK[1], BLOCK[2]));
+    }
+
+    private static final int[] BLOCK = new int[3];
+
+    /** Something of the works near this one, at most so many blocks off, not always the nearest, and not where as many are as find room, so that they spread out. */
     @Nullable
-    private BlockPos pick(SkarnEntity e, Attack a) {
+    private BlockPos pick(SkarnEntity e, Attack a, double most) {
         BlockPos best = null;
         double bestScore = Double.MAX_VALUE;
         RandomSource random = level.random;
@@ -686,7 +832,8 @@ public final class Swarm {
         for (int i = from; i < n; i += step) {
             BlockPos p = works.get(i);
             double dx = p.getX() + 0.5 - x, dy = p.getY() - y, dz = p.getZ() + 0.5 - z;
-            double score = Math.sqrt(dx * dx + 2 * dy * dy + dz * dz) + random.nextFloat() * 5;
+            double far = Math.sqrt(dx * dx + 2 * dy * dy + dz * dz), score = far + random.nextFloat() * 5;
+            if (far > most) continue;
             if (score >= bestScore) continue;
             BlockState s = level.getBlockState(p);
             if (!Solid.of(s).works) continue;
@@ -740,7 +887,7 @@ public final class Swarm {
 
     /** If something has been in its way for a moment, it goes at that. */
     private void breach(SkarnEntity e) {
-        if (e.blocked < 4 || e.wantX == 0 && e.wantZ == 0 || !BlockWounds.allowed(level)) return;
+        if (e.blocked < 4 || e.wantX == 0 && e.wantZ == 0 || e.tuned() || !BlockWounds.allowed(level)) return;
         if (e.ploughs()) {
             e.plough(level);
             e.blocked = 0;
@@ -822,6 +969,10 @@ public final class Swarm {
             if (Math.abs(e.kickX) + Math.abs(e.kickZ) < 0.01f) e.kickX = e.kickZ = 0;
         }
         double x = e.getX(), y = e.getY(), z = e.getZ();
+        if (e.climbing > 0) {
+            scale(e, k, x, y, z);
+            return;
+        }
         boolean rests = dx * dx + dz * dz < 2e-5;
         // Standing on something: nothing to work out, but the floor may be dug away
         if (rests && e.fall == 0 && y == e.floorY && (now + e.getId()) % 10 != 0) return;
@@ -841,7 +992,8 @@ public final class Swarm {
                 nx = x;
                 nz = z;
                 floor = floor(e, k, x, z, y, 0, 0, now);
-                // Shut in, by a block put on top of it
+                // Too low over its head to step up: then it only comes down. Or shut in, by a block put on top of it
+                if (floor == Land.WALL) floor = land.stand(Mth.floor(x), Mth.floor(z), y, 0, k.height);
                 if (floor == Land.WALL) floor = y;
             }
             if (e.blocked < 20) e.blocked++;
@@ -863,6 +1015,35 @@ public final class Swarm {
             e.setOnGround(e.fall == 0);
         }
         if (!e.striking() && (e.wantX != 0 || e.wantZ != 0)) e.face(e.wantX, e.wantZ, k == SkarnKind.CHIPPER ? 24 : 12);
+    }
+
+    /** Up a cliff: to where there is room to go straight up, hand over hand, and over the edge. Whatever hits it throws it off. */
+    private void scale(SkarnEntity e, SkarnKind k, double x, double y, double z) {
+        float[] c = e.climb;
+        e.climbing--;
+        if (Math.abs(e.kickX) + Math.abs(e.kickZ) > 0.15f || e.lies()) {
+            e.climbing = 0;
+            return;
+        }
+        e.fall = 0;
+        e.blocked = 0;
+        e.floorX = Integer.MIN_VALUE;
+        float speed = k.speed(e.grade()), rise = CLIMBS * k.speed / SkarnKind.CHIPPER.speed;
+        if (y < c[2]) {
+            double nx = x + Mth.clamp(c[3] - x, -speed, speed), nz = z + Mth.clamp(c[4] - z, -speed, speed), ny = y;
+            if (Math.abs(c[3] - nx) + Math.abs(c[4] - nz) < 0.3) {
+                int bx = Mth.floor(nx), bz = Mth.floor(nz);
+                boolean inside = land.at(bx, Mth.floor(y), bz) == Cave.ROCK;
+                if (!inside && land.at(bx, Mth.floor(y + Math.min(k.height, 2) + rise), bz) == Cave.ROCK) e.climbing = 0;
+                else ny = Math.min(c[2], y + rise);
+            }
+            e.setPos(nx, ny, nz);
+        } else {
+            double nx = x + c[0] * speed, nz = z + c[1] * speed;
+            e.setPos(nx, y, nz);
+            if (land.stand(Mth.floor(nx), Mth.floor(nz), y, 0.5f, k.height) >= c[2] - 0.1) e.climbing = 0;
+        }
+        e.face(c[0], c[1], 24);
     }
 
     /** The floor where a step would end, or WALL if the step can't be made: under its middle and under its leading edge. */
@@ -926,30 +1107,40 @@ public final class Swarm {
         return players;
     }
 
-    /** Who a heavy blow in a box can hit: players, and the one it was meant for. */
-    List<LivingEntity> victims(AABB box, @Nullable LivingEntity meant) {
+    /** Whom a heavy blow in a box can hit: everybody of the other side, and the one it was meant for. */
+    List<LivingEntity> victims(@Nullable SkarnEntity by, AABB box, @Nullable LivingEntity meant) {
         List<LivingEntity> out = new ArrayList<>();
-        for (ServerPlayer p : players) if (p.getBoundingBox().intersects(box)) out.add(p);
+        if (by != null && by.tuned()) {
+            int n = near(box.getCenter().x, box.getCenter().z, Math.hypot(box.getXsize(), box.getZsize()) / 2 + 2, CLOSE);
+            for (int i = 0; i < n; i++) {
+                if (CLOSE[i].getBoundingBox().intersects(box)) out.add(CLOSE[i]);
+                CLOSE[i] = null;
+            }
+        } else {
+            for (ServerPlayer p : players) if (p.getBoundingBox().intersects(box)) out.add(p);
+            for (SkarnEntity s : tuned) if (s.isAlive() && s.getBoundingBox().intersects(box)) out.add(s);
+        }
         if (meant != null && !out.contains(meant) && meant.isAlive() && meant.getBoundingBox().intersects(box)) out.add(meant);
         return out;
     }
 
     /** A blow at a block. When it breaks, the ways through there are worked out again. */
     boolean dig(BlockPos pos, float damage, @Nullable Entity by) {
-        boolean works = damage > 0 && BlockWounds.isWorks(level, pos, level.getBlockState(pos));
+        BlockState was = level.getBlockState(pos);
+        boolean works = damage > 0 && BlockWounds.isWorks(level, pos, was), grown = Solid.of(was).grown;
         if (!BlockWounds.hit(level, pos, damage, by)) return false;
         Entity who = by instanceof Projectile shot ? shot.getOwner() : by;
         if (who instanceof SkarnEntity s && s.attack != null) {
             s.attack.stir = level.getGameTime();
             if (works) s.attack.broke++;
         }
-        for (Route r : routes) r.field.changed(pos.getX() - 1, pos.getZ() - 1, pos.getX() + 1, pos.getZ() + 1);
+        for (Route r : routes) r.changed(pos, grown);
         return true;
     }
 
     /** One of them was hit. */
     void struck(SkarnEntity e, @Nullable LivingEntity by) {
-        if (by instanceof SkarnEntity) return;
+        if (by instanceof SkarnEntity s && !e.against(s)) return;
         if (e.nest != null) e.nest.alarm(this, e.getX(), e.getZ(), 14, by);
         if (by != null && (e.foe == null || e.foe.distanceToSqr(e) > by.distanceToSqr(e)) && worth(e, by)) e.foe = by;
         wake(e, by);
@@ -985,6 +1176,12 @@ public final class Swarm {
                 wake(e, p);
                 break;
             }
+            for (SkarnEntity s : tuned) {
+                if (e.distanceToSqr(s) > 14 * 14) continue;
+                if (e.nest != null) e.nest.alarm(this, e.getX(), e.getZ(), 10, s);
+                wake(e, s);
+                break;
+            }
         }
     }
 
@@ -1012,7 +1209,7 @@ public final class Swarm {
                 f.wait -= 10;
                 continue;
             }
-            if (Chunks.alive(level, f.x, Lands.height(level, Lands.OPEN), f.z)) {
+            if (Chunks.alive(level, f.x, cinder ? f.y : Lands.height(level, Lands.OPEN), f.z) && footing(f)) {
                 // In sight of somebody it announces itself; out there it is simply on its way
                 boolean seen = false;
                 for (ServerPlayer p : level.players()) seen |= Math.hypot(p.getX() - f.x, p.getZ() - f.z) < 96;
@@ -1020,7 +1217,7 @@ public final class Swarm {
                 continue;
             }
             double dx = f.attack.target.getX() - f.x, dz = f.attack.target.getZ() - f.z, d = Math.hypot(dx, dz);
-            if (d < 24) {
+            if (d < (cinder ? 10 : 24)) {
                 // The works themselves are asleep: nobody is there, so nothing happens there
                 f.wait = 200;
                 if (++f.waited > 60) {
@@ -1031,7 +1228,27 @@ public final class Swarm {
             }
             f.x += dx / d * PACE * 10;
             f.z += dz / d * PACE * 10;
+            f.y += (f.attack.target.getY() - f.y) * Math.min(1, PACE * 10 / d);
         }
+    }
+
+    /**
+     * Whether a column may come up where it is. Under the open sky anywhere; in caves only where there is a floor from which a way leads to the
+     * works, and then its height is set to that. Else it goes on through the rock, as what it is.
+     */
+    private boolean footing(Far f) {
+        if (!cinder) return true;
+        CaveField cave = f.attack.route.cave;
+        // The first reading of the land takes a moment
+        if (f.attack.route.busy(level.getGameTime()) && cave.size() == 0 || cave.busy() && cave.floor(f.x, f.z, f.y) == Integer.MIN_VALUE) return false;
+        int best = Integer.MIN_VALUE;
+        for (int i = 0; i < 9; i++) {
+            int y = cave.floor(f.x + (i % 3 - 1) * 4, f.z + (i / 3 - 1) * 4, f.y);
+            if (y != Integer.MIN_VALUE && (best == Integer.MIN_VALUE || Math.abs(y - f.y) < Math.abs(best - f.y))) best = y;
+        }
+        if (best == Integer.MIN_VALUE) return false;
+        f.y = best;
+        return true;
     }
 
     /** Ticks of tremors before a column comes up, and how fast it walks while nobody sees it. */
@@ -1046,7 +1263,7 @@ public final class Swarm {
         if (f.tremor % 4 == 0) {
             for (int k = 0; k < 2 + near * 8; k++) {
                 berth(f);
-                int x = Mth.floor(berthX), z = Mth.floor(berthZ), y = surface(x, z);
+                int x = Mth.floor(berthX), z = Mth.floor(berthZ), y = surface(x, z, f);
                 BlockState s = level.getBlockState(new BlockPos(x, y - 1, z));
                 if (s.isAir()) continue;
                 level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, random.nextInt(3) == 0 ? SkarnEntity.rubble(f.grade) : s),
@@ -1054,7 +1271,7 @@ public final class Swarm {
             }
         }
         if (f.tremor % 40 == 0) {
-            BlockPos at = new BlockPos(Mth.floor(f.x), surface(Mth.floor(f.x), Mth.floor(f.z)), Mth.floor(f.z));
+            BlockPos at = new BlockPos(Mth.floor(f.x), surface(Mth.floor(f.x), Mth.floor(f.z), f), Mth.floor(f.z));
             if (f.tremor == 0) Sounds.SKARN_RISE.at(level, at);
             else Sounds.SKARN_QUAKE.at(level, at, 0.5f + 0.5f * near, 0.9f + 0.15f * near);
         }
@@ -1073,8 +1290,15 @@ public final class Swarm {
         berthZ = f.z + (dz * deep + dx * wide) / d;
     }
 
+    /** The ground a column comes out of. */
+    private int surface(int x, int z, Far f) {
+        if (!cinder) return surface(x, z);
+        int y = f.attack.route.cave.floor(x, z, f.y);
+        return y == Integer.MIN_VALUE || Math.abs(y - f.y) > 14 ? Mth.floor(f.y) : y;
+    }
+
     private int surface(int x, int z) {
-        return Lands.surface(level, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z, Lands.height(level, Lands.OPEN));
+        return Lands.surface(level, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z, Lands.height(level, cinder && Lands.stacked(level) ? Lands.BELOW : Lands.OPEN));
     }
 
     /** They come up, a few each tick. */
@@ -1088,7 +1312,7 @@ public final class Swarm {
                 SkarnEntity e = null;
                 for (int tries = 0; tries < 6 && e == null; tries++) {
                     berth(f);
-                    e = placeAt(KINDS[kind], f.grade, berthX, berthZ, Integer.MIN_VALUE, tries == 5);
+                    e = placeAt(KINDS[kind], f.grade, berthX, berthZ, cinder ? surface(Mth.floor(berthX), Mth.floor(berthZ), f) : Integer.MIN_VALUE, tries == 5);
                 }
                 if (e == null) continue;
                 join(e, f.attack);
@@ -1099,7 +1323,7 @@ public final class Swarm {
 
     /**
      * Puts one on the ground in a ring round a point, and into the level. {@code near}: a height to look for a floor at, for places that
-     * are not on the surface; Integer.MIN_VALUE for the surface.
+     * are not on the surface, and always in caves; Integer.MIN_VALUE for the surface.
      */
     @Nullable
     SkarnEntity place(SkarnKind kind, int grade, double x, double z, double from, double to, int near) {
@@ -1116,10 +1340,11 @@ public final class Swarm {
     SkarnEntity placeAt(SkarnKind kind, int grade, double x, double z, int near, boolean anyhow) {
         int bx = Mth.floor(x), bz = Mth.floor(z);
         if (land.chunk(bx, bz) == null) return null;
-        double y = near == Integer.MIN_VALUE ? surface(bx, bz) : land.stand(bx, bz, near, 3, kind.height);
+        double y = cinder ? land.floor(bx, bz, near == Integer.MIN_VALUE ? surface(bx, bz) : near, 14, kind.height, true)
+                : near == Integer.MIN_VALUE ? surface(bx, bz) : land.stand(bx, bz, near, 3, kind.height);
         if (y == Land.WALL || y == Land.PIT) return null;
         if (!anyhow && land.stand(bx, bz, y, 0.5f, kind.height) == Land.WALL) return null;
-        SkarnEntity e = SkarnEntity.create(level, kind, grade, x, y, z, level.random.nextFloat() * 360);
+        SkarnEntity e = SkarnEntity.create(level, kind, grade, cinder, x, y, z, level.random.nextFloat() * 360);
         return e != null && level.addFreshEntity(e) ? e : null;
     }
 }

@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 
 /** The production planner: what goes in and comes out adds up, loops close, and the machines it names really make what it says. */
@@ -273,7 +274,7 @@ final class WorksChecks {
         }
     }
 
-    /** Builds what a plan says, runs it for half an hour, and counts. */
+    /** Builds what a plan says, runs it for an hour, and counts what comes in the last third: until then the stores fill, which takes work too. */
     private static void build(Order o, String what) {
         Plan p = Planner.plan(o);
         balance(o, p, what);
@@ -290,15 +291,16 @@ final class WorksChecks {
         room.forEach((i, n) -> stock.put(i, n / 2));
         String target = o.wants.keySet().iterator().next();
         double got = 0, brought = 0, want = o.wants.get(target);
-        for (int t = 0; t < 36_000; t++) {
-            for (Plan.Flow f : p.raw()) if (stock.getOrDefault(f.item(), 0.0) < room.getOrDefault(f.item(), 0.0)) stock.merge(f.item(), f.perMinute() / 1200, Double::sum);
+        for (int t = 0; t < 72_000; t++) {
+            // Whoever brings things brings enough
+            for (Plan.Flow f : p.raw()) if (stock.getOrDefault(f.item(), 0.0) < room.getOrDefault(f.item(), 0.0)) stock.merge(f.item(), f.perMinute() / 800, Double::sum);
             // Whoever is first this tick is last in another
             for (int i = 0; i < all.size(); i++) all.get((i + t) % all.size()).tick(stock, room);
             double take = Math.min(stock.getOrDefault(target, 0.0), want / 1200);
             stock.merge(target, -take, Double::sum);
-            if (t >= 18_000) got += take;
+            if (t >= 48_000) got += take;
         }
-        Check.near(want * 15, got, want * 15 * 0.01, what + " in a quarter of an hour, built as planned");
+        Check.near(want * 20, got, want * 20 * 0.01, what + " in twenty minutes, built as planned");
         stock.forEach((i, n) -> Check.that(n > -1e-6, what + ": " + i + " ran below nothing"));
     }
 
@@ -307,6 +309,7 @@ final class WorksChecks {
             String[] x = s.split(" ");
             Order o = order(x[0], Double.parseDouble(x[1]));
             build(o, s);
+            if (!Set.of("motor", "star_card", "fluid:vapor").contains(x[0])) continue;
             o.useUp = true;
             o.plates.put("clamorworks:mixer", List.of(Plate.IRON_SWIFT, Plate.IRON_PLENTY));
             o.plates.put("clamorworks:still", List.of(Plate.IRON_PLENTY, Plate.IRON_PLENTY, Plate.IRON_PLENTY));

@@ -93,6 +93,9 @@ public abstract class SkarnEntity extends Monster {
     double floorY;
     long floorAt;
     int blocked, idle, sideFor;
+    /** Caves: for how many thoughts it goes by the middle of the way, since it got stuck. Ticks left of a climb, and that climb, as a CaveField says it. */
+    int careful, climbing;
+    final float[] climb = new float[5];
     double markX, markZ;
     /** Damage that turrets have promised it, and until when that counts. */
     private float promised;
@@ -147,6 +150,11 @@ public abstract class SkarnEntity extends Monster {
         /** A player uses a hand on it. */
         default InteractionResult touched(SkarnEntity self, Player player, InteractionHand hand) {
             return InteractionResult.PASS;
+        }
+
+        /** What is left of a hit before its armour takes its part; 0: it feels nothing. */
+        default float taken(SkarnEntity self, DamageSource source, float amount) {
+            return amount;
         }
 
         /** It was killed. */
@@ -428,6 +436,15 @@ public abstract class SkarnEntity extends Monster {
         }
     }
 
+    /** Begins to climb the cliff in front of it. {@code way}: see {@link io.github.pirut.clamorworks.core.swarm.CaveField#way}. */
+    void climb(float[] way) {
+        if (climbing > 0) return;
+        System.arraycopy(way, 0, climb, 0, climb.length);
+        climbing = 60 + (int) ((way[2] - getY()) * 24);
+        wantX = way[0];
+        wantZ = way[1];
+    }
+
     /** Where the blow is aimed: the block, or the middle of the foe. */
     @Nullable
     Vec3 aim() {
@@ -541,6 +558,7 @@ public abstract class SkarnEntity extends Monster {
         if (source.getEntity() instanceof SkarnEntity s && !against(s)) return false;
         if (cinder() && (source.is(DamageTypeTags.IS_FIRE) || source.is(GearDamage.FLAME))) return false;
         if (source.getDirectEntity() instanceof Player p && p.getMainHandItem().is(ItemTags.PICKAXES)) amount *= 1.6f;
+        if (mind != null && (amount = mind.taken(this, source, amount)) <= 0) return false;
         boolean hurt = super.hurt(source, amount);
         if (hurt && level() instanceof ServerLevel level) {
             if (kind() != SkarnKind.CHIPPER || random.nextInt(4) == 0) chips(kind() == SkarnKind.MONOLITH ? 6 : 3);
@@ -617,6 +635,12 @@ public abstract class SkarnEntity extends Monster {
             case SPIRE -> Sounds.SPIRE;
             case COLOSSUS -> Sounds.COLOSSUS;
         };
+    }
+
+    /** The blow has landed. Those in tune ring with it. */
+    final void thud() {
+        voice().land().from(this, 1, getVoicePitch());
+        if (tuned()) Sounds.GUARD_STRIKE.from(this);
     }
 
     /** The harder the stone, the lower; those in tune with a player are higher. */

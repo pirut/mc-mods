@@ -17,7 +17,10 @@ import io.github.pirut.clamorworks.gear.TinHopper;
 import io.github.pirut.clamorworks.gear.Vehicle;
 import io.github.pirut.clamorworks.gear.WagonGun;
 import io.github.pirut.clamorworks.gear.Walker;
+import io.github.pirut.clamorworks.world.Sounds;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.player.Player;
 
 /** Ties the client half of the gear together; called by {@code client.GearClient}. */
@@ -67,6 +70,17 @@ public final class Gear {
         SkyView.tick();
         Feel.tick();
         Feel.takeOver();
+        lavaSteps();
+    }
+
+    private static float stepped;
+
+    /** The game has no footstep for lava. */
+    private static void lavaSteps() {
+        Player p = Minecraft.getInstance().player;
+        if (p == null || Math.abs(p.walkDist - stepped) < 1) return;
+        stepped = p.walkDist;
+        if (p.onGround() && Lining.holds(p) && p.level().getFluidState(BlockPos.containing(p.getX(), p.getY() - 0.2, p.getZ())).is(FluidTags.LAVA)) Sounds.SUIT_LAVA_STEP.from(p, 1, 0.94f + 0.12f * p.getRandom().nextFloat());
     }
 
     public static void openPlugs() {

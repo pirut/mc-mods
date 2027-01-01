@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.world;
 
 import java.util.function.Consumer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -52,6 +53,14 @@ interface CubeLand {
 
     /** Keeps the cubes of a box loaded, the corners given in cubes, until so many ticks from now or until {@code holder} asks for others. */
     void keep(ServerLevel level, Object holder, int ticks, int x0, int y0, int z0, int x1, int y1, int z1);
+
+    /** The lowest corner of the nether portal that the one with this lowest corner leads to within the same level; null if none is known. */
+    @Nullable
+    BlockPos linked(ServerLevel level, BlockPos corner);
+
+    /** A block of the nether portal nearest to a column, at most {@code reach} blocks away: the game's own notes of them don't work in such a level. */
+    @Nullable
+    BlockPos portal(ServerLevel level, BlockPos near, int reach);
 
     /** Where a level that is made of several lands has skylight, as its lowest and highest block; null if that is everywhere. */
     @Nullable

@@ -37,10 +37,13 @@ public final class Zoo extends Part {
 
     @Override
     protected void build() {
-        floor(-18, 30, -2, 68, 9);
+        floor(-18, 30, -2, 100, 15);
+        choir();
         SkarnKind[] kinds = SkarnKind.values();
         for (int grade = 0; grade < 4; grade++) {
             for (int k = 0; k < kinds.length; k++) {
+                // There is only ever one of him: see below
+                if (kinds[k] == SkarnKind.COLOSSUS) continue;
                 Vec3 p = site.point(-14 + 8 * k, 0, row(grade));
                 SkarnEntity e = SkarnEntity.create(level, kinds[k], grade, p.x, p.y, p.z, site.ahead().getOpposite().toYRot());
                 if (e == null) continue;
@@ -51,6 +54,25 @@ public final class Zoo extends Part {
             }
             level.setBlock(site.at(GEODES_X, 0, row(grade)), face(block("geode"), BACK).setValue(GeodeBlock.GRADE, grade), Block.UPDATE_ALL);
         }
+    }
+
+    /** Behind all the others, in a row of its own: two Stone Guards, the Colossus, a Mother Seam. */
+    private void choir() {
+        still(SkarnKind.RAM, -14, row(4) + 6, true);
+        still(SkarnKind.MONOLITH, -7, row(4) + 6, true);
+        still(SkarnKind.COLOSSUS, 5, row(4) + 10, false);
+        level.setBlock(site.at(20, 0, row(4) + 8), face(block("mother_seam"), BACK), Block.UPDATE_ALL);
+    }
+
+    private void still(SkarnKind kind, int x, int z, boolean tuned) {
+        Vec3 p = site.point(x, 0, z);
+        SkarnEntity e = SkarnEntity.create(level, kind, 3, p.x, p.y, p.z, site.ahead().getOpposite().toYRot());
+        if (e == null) return;
+        e.tune(tuned);
+        e.setNoAi(true);
+        e.setSilent(true);
+        e.setPersistenceRequired();
+        level.addFreshEntity(e);
     }
 
     @Override

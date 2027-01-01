@@ -325,19 +325,21 @@ def _(name):
 
 @loop('machine.bore', din('bore'))
 def _(name):
-    # Heavy: a gear box that whines, rock that breaks, and every two seconds the whole point comes down
+    # Heavy: a gear box that whines, rock that gives way piece by piece, and every two seconds the whole point comes down
     o = Ring(4.0, name)
-    down = o.wave(0.5, 0.6, 1.0, 1.2)
-    o.add(o.tone(52, [1, 0.8, 0.5, 0.6, 0.25, 0.3, 0.12, 0.2, 0.1, 0.08], 0.008, 4), 0.75)
-    o.add(o.tone(312, [0.6, 0.3, 0.22, 0.1, 0.06], 0.006, 5) * o.slow(3, 0.4), 0.28)
-    o.add(o.noise(90, 420) * down * o.slow(11, 0.8), 0.8)
-    o.add(o.noise(500, 2600) * down * o.slow(18, 1.0), 0.42)
-    o.add(unit(gravel(o.r, 4.0, 700, 420, 4200, 0.0045)) * down, 3.0)
-    o.often(5, lambda r: stone(r, 0.2, 170 * 2 ** r.uniform(-0.6, 0.8), 0.035, 0.9, 0.5), gain=(0.3, 1.1))
+    down = o.wave(0.5, 0.8, 1.0, 1.4)
+    whine = 1 + 0.5 * down
+    o.add(o.tone(52, [0.9, 1, 0.8, 0.9, 0.45, 0.6, 0.25, 0.4, 0.2, 0.25, 0.1, 0.16], 0.006, 4) * whine, 0.95)
+    o.add(o.tone(312, [0.8, 0.5, 0.35, 0.2, 0.1], 0.006, 5) * whine * o.slow(3, 0.4), 0.42)
+    o.add(o.noise(90, 420) * down * o.slow(11, 0.9), 0.42)
+    o.add(o.noise(500, 2600) * down * o.slow(18, 1.2), 0.15)
+    o.add(unit(gravel(o.r, 4.0, 170, 420, 3600, 0.006)) * down, 2.6)
+    o.often(7, lambda r: stone(r, 0.2, 190 * 2 ** r.uniform(-0.6, 0.9), 0.03, 1.0, 0.5), gain=(0.5, 2.2))
     for k in range(2):
-        o.put(stone(o.r, 0.4, 74, 0.09, 0.6, 1.4), 1.0 + k * 2, 3.0)
-        o.put(metal(o.r, 0.35, 236, 0.10, 0.55), 1.01 + k * 2, 0.9)
-    return soft(unit(o.x), 1.6)
+        o.put(stone(o.r, 0.4, 84, 0.10, 0.6, 1.3), 1.0 + k * 2, 5.5)
+        o.put(metal(o.r, 0.4, 236, 0.11, 0.6), 1.01 + k * 2, 2.6)
+        o.put(metal(o.r, 0.25, 330, 0.05, 0.5), 1.62 + k * 2, 1.0)
+    return soft(unit(o.x), 1.2)
 
 
 @loop('machine.arc_kiln', din('arc_kiln'))
@@ -400,14 +402,15 @@ def _(name):
 
 @loop('machine.still', din('still'))
 def _(name):
-    # Fat bubbles in a closed kettle over a roaring fire, and the drip into the barrel
+    # Fat bubbles in a closed kettle, slow and hollow, a fire under it, and the drip into the barrel
     o = Ring(4.5, name)
-    o.add(o.noise(55, 330) * o.slow(8, 0.9), 0.8)
-    o.add(o.noise(400, 1400) * o.slow(12, 1.0), 0.16)
-    o.often(15, lambda r: band(bubble(0.2, r.uniform(85, 300), 0.6, r.uniform(0.025, 0.06)), None, 900), gain=(0.4, 1.8))
-    o.often(5, lambda r: unit(hiss(r, 0.03, 700, 6000) * decay(0.03, 0.003, 0.0002)), gain=(0.1, 0.6))
-    for k in range(3): o.put(mix(bubble(0.12, 900 * o.r.uniform(0.9, 1.15), 0.9, 0.018), (bubble(0.1, 560, 0.5, 0.02), 0.03)), 1.4 + k * 1.5, 1.0)
-    o.add(o.noise(2600, 6500) * o.wave(1 / 1.5, 0.9, power=3), 0.12)
+    o.add(o.noise(70, 300) * o.slow(8, 1.0), 0.28)
+    o.often(9, lambda r: band(bubble(0.26, r.uniform(95, 260), 0.8, r.uniform(0.035, 0.07)), None, 1100), gain=(0.8, 2.6))
+    o.often(9, lambda r: bubble(0.1, r.uniform(330, 620), 0.6, 0.02), gain=(0.1, 0.5))
+    o.often(5, lambda r: unit(hiss(r, 0.03, 700, 6000) * decay(0.03, 0.003, 0.0002)), gain=(0.1, 0.5))
+    for k in range(3):
+        o.put(mix(bubble(0.14, 900 * o.r.uniform(0.9, 1.15), 0.9, 0.022), (bubble(0.12, 560, 0.5, 0.024), 0.03)), 1.4 + k * 1.5, 1.8)
+        o.put(unit(hiss(o.r, 0.5, 1500, 6000) * swell(0.5, 0.15, 0.05)), 0.7 + k * 1.5, 0.22)
     return o
 
 
@@ -430,15 +433,14 @@ def _(name):
 def _(name):
     # A bucket chain out of a well of oil: links over an iron wheel, a groan, thick gulps
     o = Ring(4.0, name)
-    o.add(o.noise(60, 380) * o.slow(6, 0.6), 0.5)
-    o.add(o.tone(38, [1, 0.9, 0.5, 0.45, 0.2, 0.15], 0.015, 3), 0.5)
+    o.add(o.noise(60, 380) * o.slow(6, 0.8), 0.16)
     groan = o.tone(128, [1, 0.6, 0.8, 0.3, 0.4, 0.1, 0.2], 0.03, 2) * o.wave(0.5, 1, 1.2, 3)
-    o.add(groan, 0.55)
+    o.add(groan, 0.5)
     for k in range(24):
-        o.put(metal(o.r, 0.14, 540 * o.r.uniform(0.9, 1.12), 0.028, 0.55), k / 6 + o.r.uniform(-0.012, 0.012), o.r.uniform(0.35, 0.9))
+        o.put(metal(o.r, 0.14, 540 * o.r.uniform(0.9, 1.12), 0.028, 0.55), k / 6 + o.r.uniform(-0.012, 0.012), o.r.uniform(0.5, 1.2))
     for k in range(8):
-        o.put(band(bubble(0.3, o.r.uniform(75, 130), 1.1, 0.07), None, 700), 0.2 + k / 2, o.r.uniform(1.1, 2.0))
-        o.put(metal(o.r, 0.3, 265 * o.r.uniform(0.96, 1.04), 0.06, 0.4), 0.02 + k / 2, 0.8)
+        o.put(band(bubble(0.32, o.r.uniform(85, 140), 1.1, 0.08), None, 800), 0.2 + k / 2, o.r.uniform(1.4, 2.4))
+        o.put(metal(o.r, 0.3, 265 * o.r.uniform(0.96, 1.04), 0.07, 0.5), 0.02 + k / 2, 1.3)
     return o
 
 
@@ -446,11 +448,11 @@ def _(name):
 def _(name):
     # A fire under a great deal of water
     o = Ring(4.2, name)
-    o.add(o.noise(50, 260) * o.slow(9, 1.0), 0.9)
-    o.add(o.noise(300, 1200) * o.slow(14, 1.1), 0.18)
-    o.often(30, lambda r: band(bubble(0.1, r.uniform(200, 900), 0.5, r.uniform(0.008, 0.02)), None, 2200), gain=(0.1, 0.7))
+    o.add(o.noise(60, 260) * o.slow(9, 1.3), 0.6)
+    o.add(o.noise(300, 1200) * o.slow(14, 1.3), 0.12)
+    o.often(34, lambda r: band(bubble(0.1, r.uniform(200, 900), 0.5, r.uniform(0.008, 0.02)), None, 2200), gain=(0.1, 0.7))
     o.often(6, lambda r: unit(hiss(r, 0.04, 800, 7000) * decay(0.04, r.uniform(0.002, 0.006), 0.0002)), gain=(0.2, 1.1))
-    o.add(o.noise(2800, 7500) * o.wave(1 / 1.05, 0.7, power=2), 0.13)
+    o.add(o.noise(2800, 7500) * o.wave(1 / 1.05, 0.9, power=3), 0.2)
     return o
 
 
@@ -519,14 +521,14 @@ def _(name):
 
 @loop('machine.ember_reactor', din(0.45))
 def _(name):
-    # Heat that can be heard: a slow throb under stone, coals that settle
+    # Heat that can be heard: a slow throb under stone, coals that tick and settle
     o = Ring(5.0, name)
-    throb = o.wave(1.2, 0.5, power=1.5)
-    o.add(o.noise(32, 150) * throb, 1.2)
-    o.add(o.tone(41, [1, 0.8, 0.6, 0.35, 0.3, 0.12, 0.1], 0.01, 2) * throb, 0.65)
-    o.add(o.noise(260, 900) * o.slow(6, 0.9), 0.22)
-    o.often(8, lambda r: unit(hiss(r, 0.05, 500, 5200) * decay(0.05, r.uniform(0.002, 0.009), 0.0002)), gain=(0.1, 0.9))
-    o.often(0.8, lambda r: crystal(r, 0.5, r.uniform(900, 1500), 0.12), gain=(0.1, 0.25))
+    throb = o.wave(1.2, 0.85, power=1.8)
+    o.add(o.noise(40, 160) * throb, 0.7)
+    o.add(o.tone(49, [0.8, 1, 0.9, 0.6, 0.55, 0.25, 0.25, 0.12], 0.006, 2) * throb, 1.0)
+    o.add(o.noise(260, 900) * o.slow(6, 1.2), 0.07)
+    o.often(9, lambda r: unit(hiss(r, 0.05, 500, 5200) * decay(0.05, r.uniform(0.002, 0.009), 0.0002)), gain=(0.1, 1.1))
+    o.often(0.8, lambda r: crystal(r, 0.5, r.uniform(900, 1500), 0.12), gain=(0.1, 0.35))
     return o
 
 
@@ -582,15 +584,15 @@ def _(name):
 def _(name):
     # A slow heavy beat: lava is swallowed, something the size of a cow is thrown up and falls back
     o = Ring(4.0, name)
-    o.add(o.noise(45, 210) * o.slow(7, 0.8), 0.9)
-    o.add(o.noise(300, 1300) * o.slow(12, 1.0), 0.3)
+    o.add(o.noise(45, 210) * o.slow(7, 0.8), 0.35)
+    o.add(o.noise(300, 1300) * o.slow(12, 1.2), 0.08)
     for k in range(4):
-        o.put(thump(0.5, 105, 38, 0.13), k, 2.6)
-        o.put(metal(o.r, 0.4, 168, 0.10, 0.45), k + 0.01, 1.1)
-        o.put(unit(hiss(o.r, 0.5, 120, 1500) * points(0.5, [(0, 0), (0.03, 1), (0.15, 0.4), (0.5, 0)])), k + 0.06, 1.5)
-        for j in range(3): o.put(band(bubble(0.4, o.r.uniform(55, 120), 1.2, 0.09), None, 600), k + 0.45 + j * 0.15, o.r.uniform(1.0, 1.9))
-    o.often(5, lambda r: unit(hiss(r, 0.06, 500, 5000) * decay(0.06, r.uniform(0.003, 0.01), 0.0002)), gain=(0.2, 1))
-    return soft(unit(o.x), 1.5)
+        o.put(thump(0.5, 130, 52, 0.12), k, 3.0)
+        o.put(metal(o.r, 0.5, 168, 0.12, 0.55), k + 0.01, 1.7)
+        o.put(unit(hiss(o.r, 0.45, 120, 1500) * points(0.45, [(0, 0), (0.03, 1), (0.13, 0.35), (0.45, 0)])), k + 0.05, 1.7)
+        for j in range(3): o.put(band(bubble(0.3, o.r.uniform(80, 170), 1.3, 0.07), None, 800), k + 0.47 + j * 0.16, o.r.uniform(1.0, 1.9))
+    o.often(4, lambda r: unit(hiss(r, 0.06, 500, 5000) * decay(0.06, r.uniform(0.003, 0.01), 0.0002)), gain=(0.1, 0.6))
+    return soft(unit(o.x), 1.2)
 
 
 @loop('machine.echo_chamber', din('echo_chamber'))
@@ -656,12 +658,13 @@ def _(name):
 
 @loop('turret.flame', -19.5)
 def _(name):
-    # A jet of burning oil
+    # A jet of burning oil: it tears at the air a dozen times a second
     o = Ring(3.0, name)
-    o.add(o.noise(70, 420) * o.slow(16, 1.0), 1.0)
-    o.add(o.noise(450, 2400) * o.slow(26, 0.9), 0.5)
-    o.add(o.noise(2800, 8000) * o.slow(20, 0.6), 0.10)
-    return soft(unit(o.x), 1.6)
+    tear = o.wave(13, 0.75, power=1.6) * o.slow(5, 0.5)
+    o.add(o.noise(70, 380) * tear, 0.9)
+    o.add(o.noise(700, 2600) * tear * o.slow(26, 0.9), 0.6)
+    o.add(o.noise(3000, 8500) * o.slow(20, 0.8), 0.16)
+    return soft(unit(o.x), 1.3)
 
 
 @loop('vehicle.buggy', -22)
@@ -704,23 +707,25 @@ def _(name):
 
 @loop('train.roll', -22.5)
 def _(name):
-    # Iron wheels on iron rails
+    # Iron wheels on iron rails: a hollow rumble that goes round with them, flat spots that tick
     o = Ring(4.0, name)
-    o.add(o.noise(70, 330) * o.slow(5, 0.5), 1.0)
-    o.add(o.noise(420, 1500) * o.wave(4, 0.4) * o.slow(8, 0.6), 0.34)
-    o.add(o.tone(262, [1, 0, 0.5, 0, 0.3], 0.03, 7) * o.slow(3, 0.9), 0.09)
-    o.often(5, lambda r: metal(r, 0.1, r.uniform(500, 900), 0.02, 0.4), gain=(0.1, 0.45))
+    turn = o.wave(3.5, 0.6, power=1.5)
+    o.add(o.noise(80, 300) * turn, 0.75)
+    o.add(o.tone(112, [1, 0.7, 0.8, 0.3, 0.5, 0.2, 0.3], 0.03, 7) * turn, 0.5)
+    o.add(o.noise(420, 1500) * o.wave(7, 0.7) * o.slow(8, 0.6), 0.14)
+    for k in range(14): o.put(metal(o.r, 0.14, 520 * o.r.uniform(0.9, 1.1), 0.03, 0.5), k * 4 / 14 + 0.06, 1.1 * o.r.uniform(0.5, 1))
     return o
 
 
 @loop('train.rush', -19.5)
 def _(name):
-    # Fast: the air it pushes, and the rails that sing
+    # Fast: the air it pushes, rails that sing, and wheels that have become a patter
     o = Ring(4.0, name)
-    o.add(o.noise(80, 520) * o.slow(4, 0.4), 0.9)
-    o.add(o.noise(600, 3200) * o.slow(3, 0.5), 0.5)
-    for f in (787, 1180, 1710, 2344): o.add(o.tone(f, [1], 0.012, 8) * o.slow(3, 1.2), 0.07)
-    for k in range(24): o.put(metal(o.r, 0.07, 430 * o.r.uniform(0.95, 1.05), 0.014, 0.45, hit=0.8), k / 6 + (0.045 if k % 2 else 0), 0.45)
+    o.add(o.noise(80, 420) * o.slow(4, 0.4), 0.55)
+    o.add(o.noise(600, 3200) * o.wave(12, 0.5) * o.slow(3, 0.5), 0.26)
+    for f, a in ((587, 1), (787, 0.8), (1180, 0.8), (1710, 0.5), (2344, 0.3)): o.add(o.tone(f, [1, 0.3], 0.012, 8) * o.slow(3, 1.2), 0.17 * a)
+    for k in range(24):
+        for j in range(2): o.put(metal(o.r, 0.09, 430 * o.r.uniform(0.95, 1.05), 0.018, 0.5, hit=0.9), k / 6 + j * 0.05, 1.5 - 0.5 * j)
     return o
 
 
@@ -737,11 +742,11 @@ def _(name):
 
 @loop('train.burn', -26)
 def _(name):
+    # Planks that burn: mostly the cracking
     o = Ring(3.6, name)
-    o.add(o.noise(70, 380) * o.slow(10, 1.1), 0.8)
-    o.add(o.noise(500, 2000) * o.slow(16, 1.2), 0.2)
-    o.often(13, lambda r: unit(hiss(r, 0.05, 700, 8000) * decay(0.05, r.uniform(0.002, 0.01), 0.0002)), gain=(0.2, 1.8))
-    o.often(2, lambda r: wood(r, 0.1, r.uniform(300, 700), 0.015), gain=(0.2, 0.8))
+    o.add(o.noise(90, 380) * o.slow(6, 1.5), 0.28)
+    o.often(15, lambda r: unit(hiss(r, 0.05, 700, 8000) * decay(0.05, r.uniform(0.002, 0.012), 0.0002)), gain=(0.2, 2.6))
+    o.often(5, lambda r: wood(r, 0.1, r.uniform(300, 900), 0.018), gain=(0.3, 1.6))
     return o
 
 
@@ -1229,11 +1234,11 @@ def _(r, i):
     return soft(unit(boom(r, 1.3, 33 * r.uniform(0.93, 1.08), 0.24, 1.1, 22)), 2.6)
 
 
-@sound('blast.ember', -8.5, 1)
+@sound('blast.ember', -10.3, 1)
 def _(r, i):
     a = boom(r, 2.8, 24, 0.6, 1.3, 40, 1.6)
     fire = unit(hiss(r, 2.6, 90, 1400) * points(2.6, [(0, 0), (0.25, 1), (1.2, 0.5), (2.6, 0)]) * (1 + 0.4 * np.sin(TAU * 13 * axis(2.6))))
-    return soft(unit(mix(a, (fire, 0.1, 0.55), (boom(r, 1.2, 36, 0.2, 0.6, 0), 0.13, 0.6))), 3.2)
+    return soft(unit(mix(a, (fire, 0.1, 0.55), (boom(r, 1.2, 36, 0.2, 0.6, 0), 0.13, 0.6))), 2.4)
 
 
 @sound('suit.zap', -23, 2)
@@ -1350,7 +1355,7 @@ def _(r, i):
 def _(r, i):
     # A foot like a table, and the knee that lets off steam
     k = r.uniform(0.93, 1.07)
-    return mix(stone(r, 0.3, 84 * k, 0.055, 0.5, 1.4), (metal(r, 0.25, 240 * k, 0.04, 0.45), 0.008, 0.4), (unit(hiss(r, 0.24, 700, 3800) * swell(0.24, 0.03, 0.05)), 0.08, 0.2))
+    return mix(stone(r, 0.3, 112 * k, 0.06, 0.6, 1.3), (metal(r, 0.25, 240 * k, 0.05, 0.5), 0.008, 0.9), (unit(hiss(r, 0.24, 500, 2600) * swell(0.24, 0.03, 0.05)), 0.09, 0.10))
 
 
 # ================================================================================================================ trains
@@ -1768,18 +1773,21 @@ def _(name):
 
 @loop('machine.deep_drill', din('deep_drill'))
 def _(name):
-    # The floor of the world is scraped off: a bass that shakes, iron that screams a little, blows from far down
+    # The floor of the world is scraped off: a bass that shakes, iron that screams a little, a blow from far down every second
     o = Ring(6.0, name)
-    bite = o.wave(1 / 3, 0.5, power=1.3)
-    o.add(o.noise(28, 120) * o.slow(8, 0.9), 1.2)
-    o.add(o.tone(36.7, [1, 1, 0.8, 0.6, 0.5, 0.3, 0.25, 0.15, 0.1], 0.008, 3), 0.85)
-    o.add(o.noise(200, 1100) * bite * o.slow(13, 1.1), 0.6)
-    o.add(unit(gravel(o.r, 6.0, 800, 240, 3000, 0.006)) * bite, 3.6)
-    o.add(o.tone(523, [0.5, 1, 0.3, 0.5], 0.02, 9) * np.clip(o.slow(5, 1.8) - 0.8, 0, 2), 0.16)
+    bite = o.wave(1 / 3, 0.75, power=1.3)
+    shake = o.wave(6, 0.55, power=1.5)
+    o.add(o.noise(40, 150) * shake, 0.8)
+    o.add(o.tone(41, [0.8, 1, 1, 0.8, 0.8, 0.5, 0.5, 0.3, 0.3, 0.2, 0.15], 0.006, 3) * (0.6 + 0.4 * shake), 1.1)
+    o.add(o.noise(200, 1100) * bite * o.slow(13, 1.3), 0.25)
+    o.add(unit(gravel(o.r, 6.0, 190, 240, 2600, 0.007)) * bite, 3.0)
+    o.add(o.tone(523, [0.5, 1, 0.3, 0.6, 0.2], 0.02, 9) * np.clip(o.slow(5, 1.8) - 0.9, 0, 2), 0.35)
     for k in range(6):
-        o.put(stone(o.r, 0.6, 46 * o.r.uniform(0.95, 1.05), 0.13, 0.7, 1.7), k + 0.3, 3.4 if k % 3 == 0 else 2.0)
-        o.put(metal(o.r, 0.4, 155, 0.09, 0.5), k + 0.31, 0.9)
-    return soft(unit(o.x), 1.9)
+        v = 1.5 if k % 3 == 0 else 1
+        o.put(stone(o.r, 0.7, 62 * o.r.uniform(0.95, 1.05), 0.14, 0.7, 1.6), k + 0.3, 5.0 * v)
+        o.put(metal(o.r, 0.6, 155, 0.14, 0.6), k + 0.31, 2.2 * v)
+        o.put(chunks(o.r, 0.5, 8, 300, 0.016), k + 0.34, 0.9 * v)
+    return soft(unit(o.x), 1.3)
 
 
 @loop('machine.tuner', din('tuner'))
@@ -1869,7 +1877,7 @@ def _(r, i):
     return mix((unit(sweep(r, 0.35, 1400, 300, 0.6) * swell(0.35, 0.28, 0.02)), 0, 0.5), (metal(r, 0.3, 260, 0.05, 0.5), 0.32, 0.8), (unit(x), 0.34, 0.6))
 
 
-@sound('howl.shout', -9.5, 2)
+@sound('howl.shout', -9.7, 2)
 def _(r, i):
     # Every machine of the works at once, backwards out of a horn: starts like a blow, holds, drops
     sec, k = 1.2, (1, 0.95)[i]
@@ -1949,7 +1957,7 @@ def _(r, i):
     return mix((creak, 0, 1), (unit(hiss(r, sec, 60, 260) * swell(sec, 0.8, 0.1)), 0, 0.6), (gravel(r, sec, 500, 300, 2400, 0.004) * swell(sec, 0.9, 0.05), 0, 0.5), (chunks(r, 0.9, 12, 480, 0.012, when=lambda q: q.random()), 0.1, 0.35))
 
 
-@sound('colossus.stomp', -9.5, 2)
+@sound('colossus.stomp', -11, 2)
 def _(r, i):
     return soft(unit(mix(boom(r, 1.8, 27, 0.4, 0.7, 0, 1.5), (stone(r, 1.2, 36, 0.2, 1.0, 2.0), 0, 1.2), (chunks(r, 1.6, 44, 240, 0.024), 0.02, 0.9), (gravel(r, 1.6, 1000, 180, 2400, 0.005) * decay(1.6, 0.45), 0.01, 0.6))), 2.4)
 
@@ -1986,7 +1994,7 @@ def _(r, i):
     return soft(unit(mix(*notes, (unit(hiss(r, sec, 50, 300) * swell(sec, 1.7, 0.05)), 0, 0.5))), 1.3)
 
 
-@sound('colossus.roar', -8.5, 1)
+@sound('colossus.roar', -10, 1)
 def _(r, i):
     sec = 1.4
     t = axis(sec)
@@ -2051,20 +2059,22 @@ def _(r, i):
 
 
 @sound('guard.strike', -21, 2)
-def _(r, i): return mix(fork(r, 0.7, (293.7, 329.6, 261.6)[i], 0.11), (stone(r, 0.25, 130, 0.035, 0.9, 1.1), 0, 1.8), (metal(r, 0.2, 880, 0.03, 0.5), 0, 0.4))
+def _(r, i): return mix(fork(r, 0.7, (293.7, 329.6, 261.6)[i], 0.10) * 0.35, (stone(r, 0.25, 130, 0.035, 0.9, 1.1), 0, 1.6), (metal(r, 0.25, 587, 0.05, 0.7, BAR), 0, 0.7))
 
 
 # ---------------------------------------------------------------------------------------------------------------- the Skyship
 
 @loop('ship.burner', -19)
 def _(name):
-    # A tongue of fire the height of a man into a bag the size of a barn
+    # A tongue of fire the height of a man into a bag the size of a barn, which gives it a deep hollow note
     o = Ring(4.0, name)
-    o.add(o.noise(45, 260) * o.slow(9, 0.9), 1.1)
-    o.add(o.noise(260, 1300) * o.slow(17, 0.9), 0.55)
-    o.add(o.noise(1500, 5200) * o.slow(24, 0.8), 0.12)
-    o.add(o.noise(95, 150, 5) * o.slow(3, 0.9), 0.5)
-    return soft(unit(o.x), 1.5)
+    surge = o.wave(1.5, 0.6, power=1.5) * o.slow(3, 0.5)
+    o.add(o.noise(95, 150, 6) * surge, 1.1)
+    o.add(o.noise(190, 290, 6) * surge, 0.7)
+    o.add(o.noise(45, 420) * o.slow(9, 1.0), 0.45)
+    o.add(o.noise(600, 2600) * surge * o.slow(17, 0.9), 0.16)
+    for k in range(6): o.put(thump(0.3, 150, 70, 0.07, 0.01), k * 4 / 6 + 0.1, 1.4)
+    return soft(unit(o.x), 1.2)
 
 
 @loop('ship.props', -21)

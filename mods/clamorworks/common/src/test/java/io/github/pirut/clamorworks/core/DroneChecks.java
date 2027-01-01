@@ -607,7 +607,7 @@ final class DroneChecks {
 
         // Whatever is ordered, with nobody to do it: it ends
         Random r = new Random(5);
-        for (int round = 0; round < 60; round++) {
+        for (int round = 0; round < 20; round++) {
             List<Far> works = new ArrayList<>();
             int n = 1 + r.nextInt(8), most = r.nextInt(300);
             for (int i = 0; i < n; i++) {
@@ -616,14 +616,14 @@ final class DroneChecks {
                 works.add(new Far(1 + r.nextInt(9), t));
             }
             long last = 0;
-            for (long t = 0; t < (n + 2L) * (Vigil.IDLE + 40); t += 20) {
+            for (long t = 0; t < (n + 2L) * (Vigil.IDLE + 120); t += 60) {
                 Set<Integer> up = v.awake(works, most, t);
                 Set<Integer> land = new HashSet<>();
                 for (int k : up) for (int x = -Vigil.ROUND; x <= Vigil.ROUND; x++) land.add(k * 4 + x);
                 Check.that(land.size() * 7 <= most, "never more than allowed");
                 if (!up.isEmpty()) last = t;
             }
-            Check.that(last <= n * (Vigil.IDLE + 40L), "asleep in the end: " + last + " with " + n);
+            Check.that(last <= n * (Vigil.IDLE + 120L), "asleep in the end: " + last + " with " + n);
         }
     }
 

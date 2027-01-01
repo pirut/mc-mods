@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.core.choir.Giant;
 import io.github.pirut.clamorworks.core.choir.Hide;
 import io.github.pirut.clamorworks.core.choir.Howl;
 import io.github.pirut.clamorworks.core.choir.Seams;
+import io.github.pirut.clamorworks.core.choir.Watch;
 import java.util.List;
 import java.util.Random;
 
@@ -317,5 +318,44 @@ final class ChoirChecks {
             }
         }
         System.out.println("      a hall has " + opened + " open blocks");
+    }
+
+    // ------------------------------------------------------------------ the Stone Guard
+
+    static void guards() {
+        Check.that(Watch.Order.STAY.next(false) == Watch.Order.FOLLOW && Watch.Order.FOLLOW.next(false) == Watch.Order.STAY
+                && Watch.Order.FOLLOW.next(true) == Watch.Order.PATROL && Watch.Order.PATROL.next(true) == Watch.Order.STAY, "a hand on it: the next order, a patrol only if it has a way");
+        Check.that(Watch.Order.of(-3) == Watch.Order.STAY && Watch.Order.of(99) == Watch.Order.STAY && Watch.Order.of(2) == Watch.Order.PATROL, "whatever was saved");
+        // The limit: twelve rams, or four monoliths, or some of both
+        int have = 0, n = 0;
+        while (Watch.fits(have, true, 12)) {
+            have += Watch.weight(true);
+            n++;
+        }
+        Check.that(n == 4 && !Watch.fits(have, false, 12) && Watch.fits(11, false, 12) && !Watch.fits(10, true, 12) && !Watch.fits(0, false, 0), "limit");
+        // Whom it goes for, and that it lets go later than it begins
+        Check.that(Watch.goes(20, 20, false) && !Watch.goes(20, 30, false) && Watch.goes(20, 30, true) && !Watch.goes(10, 40, true), "not led away from its post");
+        Check.that(Watch.score(10, 5, true) < Watch.score(8, 5, false) && Watch.score(10, 5, true) > Watch.score(4, 5, false), "stays with the one it is at, unless somebody is much nearer");
+        // Places: nobody on top of anybody else
+        for (int i = 0; i < 40; i++) {
+            for (int k = 0; k < i; k++) {
+                double[] a = Watch.place(i, 2.5), b = Watch.place(k, 2.5);
+                Check.that(Math.hypot(a[0] - b[0], a[1] - b[1]) > 2.4, "room for each: " + i + ", " + k);
+            }
+        }
+        // There and back along a line, round and round in a ring, every point each time
+        List<double[]> line = List.of(new double[] {0, 0}, new double[] {60, 0}, new double[] {120, 10}), ring = List.of(new double[] {0, 0}, new double[] {60, 0}, new double[] {60, 60}, new double[] {5, 12});
+        Check.that(!Watch.loops(line) && Watch.loops(ring), "line and ring");
+        int[] at = {0, 1};
+        StringBuilder walk = new StringBuilder("0");
+        for (int i = 0; i < 8; i++) walk.append((at = Watch.next(at[0], at[1], line))[0]);
+        Check.equal("012101210", walk.toString(), "there and back");
+        at = new int[] {0, 1};
+        walk = new StringBuilder("0");
+        for (int i = 0; i < 8; i++) walk.append((at = Watch.next(at[0], at[1], ring))[0]);
+        Check.equal("012301230", walk.toString(), "round and round");
+        Check.near(5, Watch.off(30, 5, line.get(0), line.get(1)), 1e-9, "beside its way");
+        Check.near(5, Watch.off(63, 4, line.get(0), line.get(1)), 1e-9, "past its end");
+        Check.near(5, Watch.off(3, 4, line.get(0), line.get(0)), 1e-9, "a way of one point");
     }
 }

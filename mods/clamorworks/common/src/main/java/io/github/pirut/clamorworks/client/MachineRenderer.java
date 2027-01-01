@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
+import io.github.pirut.clamorworks.client.choir.TunerBody;
 import io.github.pirut.clamorworks.core.Category;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.MachineSpec;
@@ -99,6 +100,11 @@ public final class MachineRenderer implements BlockEntityRenderer<MachineBlockEn
                 // In a kiln it sits in the fire
                 int glow = spec.category() == Category.SMELT && activity > 0.05f ? LightTexture.pack(15, LightTexture.sky(lit)) : lit;
                 item(be, model, anim, time, ps, buffers, glow);
+            }
+            if (working && spec.category() == Category.TUNE) {
+                ps.pushPose();
+                if (model.bone(anim, time, TunerBody.BONE, ps, options)) TunerBody.draw(be.product(), time, ps, buffers, lit);
+                ps.popPose();
             }
         }
         ps.popPose();

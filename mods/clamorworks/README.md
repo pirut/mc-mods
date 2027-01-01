@@ -71,6 +71,8 @@ Keys, all of which can be changed: **H** how it's made: a page for the item unde
 | Oil Pump, Oil Still, Chemical Mixer | oil from an oil seep, then what is in it |
 | Research Desk | eats punch cards, does research |
 | Crossbow, Beam, Flame Turret | shoots clips; burns with light, 20 power; burns oil from a pipe |
+| Howler | a turret without ammunition: the noise round it fills it, the louder the faster, and it shouts that back at packs of Skarn |
+| Tuning Stand | makes Stone Guards out of shards and echo crystals |
 | Echo Gate | walk or ride into one and come out of another of your team's, any distance, in either world. Power by distance, out of its own battery. People and what they carry, ride and lead; goods go by train |
 | Great Bell | the end |
 
@@ -90,6 +92,9 @@ to drive. Minecraft's own minecarts can be hitched on too.
 - A **rail signal** lets one train at a time into the track behind it. Put a **chain signal** before a crossing: a train only goes in if it
   can get out again.
 - A train finds its own way at junctions and turns them: the quickest, not the shortest. It runs over Skarn.
+- Rails that lead into a **nether portal** go on at the rails that lead out of the portal on the other side, once that is researched. Trains pass
+  with everybody and everything on board, and routes find their way through both worlds. Station names count in both. Two rails side by side go
+  through as two tracks.
 - Better fuel pulls harder and runs a little faster: fuel bricks, blaze rods, and best of all lava.
 - A **gun wagon** has a crossbow turret that shoots while the train runs. Arms and hoppers load it with clips at a station, or get on and
   aim yourself. A **long gun wagon** shells nests far away: it loads with the steam of the engine and fires while the train stands.
@@ -104,8 +109,9 @@ to drive. Minecraft's own minecarts can be hitched on too.
   plan book. Each is a text file in `config/clamorworks/plans`, to be handed on as it is.
 - **Build from the map**: press *Build* on the works map, or open the map with a plan or marker in hand. A plan hangs on the pointer, to
   scale; before you click you see whether a tower reaches it, what isn't in stock and what it takes in power. You can also drag a box to
-  take things down, upgrade them or forget plans. It works far away, wherever somebody has been before.
-- A **drone tower** sends out drones, 32 blocks each way. Towers that touch work as one.
+  take things down, upgrade them or forget plans. It works far away, wherever somebody has been before: the towers there stay awake until
+  it is done, or until nothing has moved for two minutes. They need their power from close by.
+- A **drone tower** sends out drones, 32 blocks each way. Towers of a team that touch work as one, and build what that team has planned.
 - **Carrier drones** work between chests with tags: *supply* gives, *request* keeps a stock of what you choose, *store* takes what is
   left over, *buffer* does a bit of both. With a **drone radio** they bring things to you.
 - **Builder drones** build plans, take down what is marked, and put back what the Skarn broke.
@@ -113,6 +119,17 @@ to drive. Minecraft's own minecarts can be hitched on too.
   engines. The tower and the tags say what an item costs. Small drones from an armour dock pay from the armour's cells.
 - So use **belts** for a lot over short ways (they run for nothing), **trains** for a lot over long ways (a little coal), and **drones** for
   a little of everything, to anywhere, and for building.
+
+## Teams
+
+Everybody works together until somebody founds a team: the small banner on the research board, or `/clamorworks team found <name>`.
+
+- A team has research, a ledger, alerts and a bell of its own, and starts from nothing. Machines, arms, turrets, trains and drone towers work with what the
+  team of whoever placed them knows.
+- **What you have built is yours.** It goes with you when you join a team and when you leave one. What drones build belongs to whoever planned it.
+- Invite people or let those in who ask. Whoever leads can hand the team over.
+- Guns don't hurt players who are in a team. Blocks aren't locked: that is for claim mods. Noise is everybody's problem.
+- Operators: `/clamorworks team admin` puts people into teams, and `admin adopt` takes over the teams of Minecraft's own `/team`.
 
 ## Signal cable
 
@@ -158,12 +175,26 @@ Four kinds come: the small quick **chipper**, the **ram** that charges, the **lo
 
 To play without them, set `skarn=false`, or play on Peaceful.
 
+## The Colossus and the Stone Guard
+
+- Once in every region of the far Nether, 420 blocks and more from where it begins, lies a **Mother Seam** in a hall of its own, with some hundred sleeping Skarn round it. You
+  hear it beat. The tuning fork points to it, the listening post hears it 450 blocks off, and with *Something Larger* researched the works map shows the nearest one.
+- When it is hurt, by you or by a long gun, it shuts, and the **Colossus** stands up. Everything he does is announced. He lifts his foot: jump when the ring comes through the
+  ground, or be far off. He draws back his long arm: step back, to his left side, or right under it. Seven pipes leave his back: get off the rings on the ground. Seven pipes light up one
+  after the other: he roars, and every turret within 48 blocks is deaf for six seconds.
+- Hit him from the front, where his seam is: his back takes half. Twice he goes down on his knee, and then every hit counts double.
+- Walls don't stop him, and nobody is out of his reach for long. If you leave he goes back into the ground, and after a minute begins to mend.
+- Everybody who took part gets a **Seam Heart**; more people make him tougher. The next Mother Seam of that region grows after 20 days, somewhere else.
+- A Seam Heart makes a **Tuning Stand**, and that makes **Stone Guards**. Use one with an empty hand to have it guard the place where it is, follow you, or walk its patrol; a spanner
+  (crouching) takes it up, a repair kit mends it. On the works map you send guards to a place or click the points of a patrol. They fight Skarn, hurt nobody else, break nothing,
+  and come along through portals.
+
 ## Settings
 
 On a screen: on NeoForge from the list of mods, on Fabric from [Mod Menu](https://modrinth.com/mod/modmenu) if you have it, on either by
 `/clamorworks settings`. On a server only operators can change what counts for everybody; others can read it. Every change holds at once.
 
-Five presets set the first four together: **Peaceful** (no Skarn), **Calm**, **Normal**, **Brutal** and **Swarm**.
+Five presets set `skarn`, `swarm`, `swarm_cap` and `reactor_blast` together: **Peaceful** (no Skarn), **Calm**, **Normal**, **Brutal** and **Swarm**.
 
 The world's settings are in `config/clamorworks.properties` on the server, and can be changed there too while it is stopped:
 
@@ -172,10 +203,13 @@ The world's settings are in `config/clamorworks.properties` on the server, and c
 | `skarn` | `true` | `false`: no new nests, and the ones there never wake |
 | `swarm` | `1` | how many Skarn come: 0.5 is half as many, 2 twice as many. 0 to 5 |
 | `swarm_cap` | `800` | the most that are out at any one time. Lower it if the server can't keep up. 0 to 3000 |
+| `colossus` | `1` | how much the Colossus stands and how hard he hits. 0.25 to 4 |
+| `seam_days` | `20` | days until a region grows a new Mother Seam |
+| `stone_guards` | `12` | the most Stone Guards of one team. A Monolith counts as three |
 | `reactor_blast` | `false` | `true`: a reactor that cracks blows up what stands round it |
 | `train_chunks` | `stations` | which land trains keep loaded: `stations`, `always` or `never`. They run on either way |
 | `train_chunk_cap` | `200` | the most chunks kept loaded for trains in each dimension. 0 to 2000 |
-| `drone_chunk_cap` | `200` | the same for drones that build what was planned from the map. With 0 they only build where somebody is |
+| `drone_chunk_cap` | `200` | the same for drones that build what was planned from the map; one tower takes 49. With 0 they only build where somebody is |
 
 Each player's own are on the same screen: which notes pop up in the corner, such as "under attack" or "out of fuel".
 
@@ -201,6 +235,8 @@ It works in worlds built on [Chunks3](../chunks3): its own **Cubic** worlds, [Ax
   water, off cliffs and away from buildings. Everybody has the four lodes near where they first set foot, and calm round it, also if that is on
   another continent.
 - In **Axis Mundi** the Nether, the Overworld and the End lie over one another. Each has its own noise and its own sheet of the works map.
+  Trains pass its nether portals once somebody has walked through.
+- Trains can't go through nether portals between the **Earth** and the Nether.
 
 ## Commands
 
@@ -210,12 +246,13 @@ For operators, all but `/clamorworks lodes`.
 | --- | --- |
 | `/clamorworks demo` | builds a working factory in front of you, about 100 by 80 blocks. **It clears everything in the way.** |
 | `/clamorworks demo <part>` | builds a small working piece of one system: `logic`, `heat`, `trains`, `express` (high-speed rail), `nether`, `gates` (Echo Gates and netherite belts), `drones` or `gear`. `factory` is the one above |
-| `/clamorworks demo all` | all of them side by side, about 230 by 200 blocks |
+| `/clamorworks demo all` | all of them side by side, about 240 by 200 blocks |
 | `/clamorworks demo recipes` | a test: makes every recipe once, each in a machine of its own, and finishes the research they need |
 | `/clamorworks demo vault` | a test: a bit of everything that holds something. Close the game, open it, and `/clamorworks demo recount` from the same spot, looking the same way, says whether all is still there |
 | `/clamorworks demo others` | a test: takes things, oil and energy in and out of our blocks as another mod's pipes do, 900 times at random, and counts |
 | `/clamorworks demo crack` | a test: an ember reactor that cracks within seconds. Stand back |
 | `/clamorworks demo gates_nether` | a test: sends a pig in a boat, with a cow on a lead, through an Echo Gate to one down in the Nether. Builds a small hall down there |
+| `/clamorworks demo trains_nether` | a test: a train that carries iron through a portal into the Nether and back. The same kind of hall |
 | `/clamorworks demo check [part]` | says how they are running |
 | `/clamorworks settings` | the screen of settings. From the console it lists them |
 | `/clamorworks settings preset <name>` | `peaceful`, `calm`, `normal`, `brutal` or `swarm` |
@@ -230,11 +267,14 @@ For operators, all but `/clamorworks lodes`.
 | `/clamorworks forecast send` | the nearest nests send their attack now |
 | `/clamorworks world` | how this world keeps its land, and what has been put into it |
 | `/clamorworks din` | the Din here, how awake the Skarn are, the nearest nest, and what the swarm costs the server |
+| `/clamorworks seam` | in the Nether: where the nearest Mother Seam lies and how it is doing |
+| `/clamorworks demo choir` | a test: a Howler against a pack, Stone Guards against another, and a Colossus that is brought down in about two minutes |
+| `/clamorworks demo seam` | a test: has the nearest Mother Seam of the Nether grow, and says whether its hall is as it should be. Builds nothing where you stand |
 
 ## Known gaps
 
 - This is a first alpha. It is tested by short automatic runs. Nobody has played a whole game yet.
-- Skarn walk past a train on their way to the works; they don't hunt trains on purpose.
+- Skarn on their way to the works bite cars that stand or creep near them; they don't hunt trains on purpose.
 - Busy, unplanned railways can jam. Signals keep trains from ever hitting each other, not from waiting on each other.
 - The balance of research, waves and noise comes from calculation and short test runs, not from long play.
 - Both loaders are played by automatic runs, in a game window and on a server. Fabric's run in the window takes fewer pictures than NeoForge's.
@@ -250,6 +290,8 @@ For operators, all but `/clamorworks lodes`.
 - [docs/SPEC.md](docs/SPEC.md) and [docs/SPEC2.md](docs/SPEC2.md) are the blueprints: content, model format, code layout.
 - `python3 tools/gen/build_all.py` writes every generated asset and data file (Pillow and a JDK needed). Recipes come from
   `core/Recipes.java` and the books in `core/book`; names and tips from `tools/gen/data.py` and `tools/gen/names`.
+- Sounds are made by `python3 tools/gen/sounds.py` (numpy, scipy, ffmpeg), nothing is recorded, and measured by `tools/gen/check_sounds.py`. Which there are and how
+  to play them: [docs/art/sound.md](docs/art/sound.md).
 - Some worlds are 32,768 blocks high and keep their land in cubes, or have the Nether under the Overworld. So ask `world/Lands` for heights,
   `world/Chunks` for blocks and block entities out of a chunk, and `world/Spot` for positions as numbers, never a chunk itself. `TallChecks`
   looks for that.

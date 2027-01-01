@@ -12,6 +12,7 @@ import io.github.pirut.clamorworks.gear.WagonGun;
 import io.github.pirut.clamorworks.rail.RailWorld;
 import io.github.pirut.clamorworks.skarn.SkarnEntity;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
+import io.github.pirut.clamorworks.world.Chunks;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.damagesource.DamageSource;
@@ -27,11 +28,12 @@ import net.minecraft.world.phys.Vec3;
 /**
  * Two loops of the game's own rails that cross each other twice, with two stations each and signals before and after the crossings. One
  * train brings iron from barrel to barrel, loaded and unloaded by arms; the other brings oil from a well to the tanks. Round both of them goes a third
- * line, most of it high-speed rail: the same short train shows what either kind is good for. A gun wagon is its second car, and out beyond the far side
- * some Skarn come up to be shot at from it in passing.
+ * line, most of it high-speed rail: the same short train shows what either kind is good for. A gun wagon is its second car, and on a
+ * piece of floor outside on the right some Skarn come up to be shot at from it in passing.
  */
 final class TrainPart extends Tracks {
     private static final String YARD = "Iron Yard", WORKS = "Works", WELL = "Oil Well", TANKS = "Tanks", GATE = "Gate", LOOKOUT = "Lookout";
+    private static final int SKARN_X = 42, SKARN_Z = 26;
 
     private BlockPos tanks;
     private BlockPos[] unloaded;
@@ -58,6 +60,8 @@ final class TrainPart extends Tracks {
     @Override
     protected void build() {
         clearTrains(site.at(0, 0, 22), 45);
+        // Out of reach of every turret of the other parts
+        floor(35, 48, 18, 34, 9);
         floor(-34, 34, -2, 50, 9);
         powerhouse("trains", -24, 8);
         pylon(-15, 13);
@@ -132,35 +136,36 @@ final class TrainPart extends Tracks {
         RailWorld.gun(net().train(trips.get(2).id).cars().get(1)).insert(ModItems.stack("hard_clip", 40), false);
     }
 
-    /** More Skarn beyond the far side, for when the train is on its way there. */
+    /** More Skarn on the right, for when the train is on its way there. */
     @Override
     public void again() {
         more = true;
     }
 
-    /** They come up as it leaves the Lookout, and what is left of them is gone before it would get to the rails. */
+    /** They come up as it runs along the far side, two seconds before it is there. What two rounds leave over goes away again. */
     private void skarn(Train t) {
         WagonGun gun = RailWorld.gun(t.cars().get(t.cars().size() - 1));
         long now = gun == null ? 0 : gun.shots();
         if (bolts > now && t.speed() > 0.3) firedMoving += (int) (bolts - now);
         bolts = now;
         long time = level.getGameTime();
-        if (more && there() && t.speed() > 0.5 && trips.get(2).last != null && trips.get(2).last.name.equals(LOOKOUT)) {
+        RailGraph.Cell front = t.stepCell(t.noseStep());
+        if (more && there() && Chunks.there(level, site.at(SKARN_X, 0, SKARN_Z), 8) && new BlockPos(front.x, front.y, front.z).closerThan(site.at(-12, 0, 49), 5)) {
             more = false;
             came = time;
-            sent += SkarnWorld.spawn(level, site.at(6, 0, 62), site.at(6, 0, 56), new Waking.Wave(6, 0, 0, 0, 0), 4);
+            sent += SkarnWorld.spawn(level, site.at(SKARN_X, 0, SKARN_Z), site.at(SKARN_X - 3, 0, SKARN_Z), new Waking.Wave(6, 0, 0, 0, 0), 3);
         }
-        if (came > 0 && time > came + 1200) {
+        if (came > 0 && time > came + 900) {
             came = 0;
             // Once more with the next round if it got none
             more = firedMoving == 0 && sent < 30;
-            for (SkarnEntity e : level.getEntitiesOfClass(SkarnEntity.class, new AABB(site.at(6, 0, 60)).inflate(40, 20, 40))) e.discard();
+            for (SkarnEntity e : level.getEntitiesOfClass(SkarnEntity.class, new AABB(site.at(SKARN_X, 0, SKARN_Z)).inflate(30, 12, 30))) e.discard();
         }
     }
 
     @Override
     protected void died(LivingEntity entity, DamageSource source) {
-        if (entity instanceof SkarnEntity && entity.level() == level && entity.distanceToSqr(Vec3.atCenterOf(site.at(6, 0, 58))) < 40 * 40) killed++;
+        if (entity instanceof SkarnEntity && entity.level() == level && entity.distanceToSqr(Vec3.atCenterOf(site.at(SKARN_X, 0, SKARN_Z))) < 30 * 30) killed++;
     }
 
     @Override

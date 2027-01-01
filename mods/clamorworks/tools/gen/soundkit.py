@@ -145,7 +145,7 @@ def metal(r, sec, f, ring=0.2, bright=0.6, ratios=PLATE, hit=0.5, detune=0.012):
     """Struck iron: f its lowest partial, ring how long that sounds, bright how strong and long the high ones are, hit the knock itself."""
     k = np.arange(len(ratios))
     fr = f * np.array(ratios)
-    amps = bright ** (k * 0.55) * r.uniform(0.55, 1, len(k))
+    amps = bright ** (k * 0.34) * r.uniform(0.5, 1, len(k))
     taus = ring * (0.35 + 0.65 * bright) ** (k * 0.5) + 0.004
     x = unit(partials(sec, fr, amps, taus, r, detune))
     c = hiss(r, min(sec, 0.03), max(300, f), min(14000, f * 14)) * decay(min(sec, 0.03), 0.004, 0.0003)
@@ -381,7 +381,7 @@ def click(x):
     return max(there / (np.percentile(bend, 99.8) + 1e-9), step)
 
 
-def encode_loop(x, path, tries=10):
+def encode_loop(x, path, tries=6):
     """The codec is a little off at both ends of a file. A loop has no beginning, so it is cut open where that shows least."""
     w = n(0.03)
     power = np.convolve(np.concatenate([x[-w:] ** 2, x ** 2, x[:w] ** 2]), np.ones(2 * w + 1) / (2 * w + 1), 'valid')
@@ -391,7 +391,8 @@ def encode_loop(x, path, tries=10):
         s = part[np.argmin(power[part] / power.mean() + 3 * bend[part] / np.abs(x).max())]
         encode(np.roll(x, -s), path)
         best = min(best, (click(decode(path)), int(s)))
-    encode(np.roll(x, -best[1]), path)
+        if best[0] < 0.5: break
+    if best[1] != s: encode(np.roll(x, -best[1]), path)
 
 
 def encode(x, path, rate='40k'):

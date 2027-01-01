@@ -63,6 +63,8 @@ public final class Ways {
         NETHER_GROUND, NETHER_DEEP,
         /** Skarn nests themselves, and what they and the Skarn leave behind. */
         NEST, SKARN,
+        /** The great nest deep in the Nether, and what its Colossus leaves behind. */
+        SEAM, COLOSSUS,
         /** Made by a recipe too, but the bell also gives some. */
         BELL,
         CREATIVE
@@ -147,6 +149,8 @@ public final class Ways {
         SOURCES.put(NS + "geode", Source.NEST);
         SOURCES.put(NS + "skarn_shard", Source.SKARN);
         SOURCES.put(NS + "star_card", Source.BELL);
+        SOURCES.put(NS + "mother_seam", Source.SEAM);
+        SOURCES.put(NS + "seam_heart", Source.COLOSSUS);
 
         for (MachineSpec m : MachineSpec.values()) if (m.fuel()) BURNERS.add(NS + m.id());
         Collections.addAll(BURNERS, NS + "burner_arm", NS + "engine", MC + "furnace", MC + "blast_furnace", MC + "smoker");
@@ -156,10 +160,13 @@ public final class Ways {
         for (Gun gun : Gun.values()) for (Gun.Load l : gun.loads) {
             use(l.item(), Role.AMMO, gun.id);
             // Whatever a rifle fires, the crossbow turret does too; shells and flasks also go into the crawler
-            if (gun == Gun.REPEATER) use(l.item(), Role.AMMO, "bolt_turret");
+            if (gun == Gun.REPEATER) use(l.item(), Role.AMMO, "bolt_turret", "gun_wagon", "skyship");
             if (gun == Gun.LAUNCHER || gun == Gun.LANCE) use(l.item(), Role.AMMO, "crawler");
         }
         use("long_shell", Role.AMMO, "long_gun", "gun_car");
+        // Dropped from above, and what keeps it up there
+        for (String charge : "blast_charge slow_charge swarm_charge ember_shell".split(" ")) use(charge, Role.AMMO, "skyship");
+        for (String hot : "drum_lava ember_cell bright_cell".split(" ")) use(hot, Role.FEEDS, "skyship");
         String[] plated = Arrays.stream(MachineSpec.values()).filter(m -> m.plates() > 0).map(MachineSpec::id).toArray(String[]::new);
         for (String plate : Plate.ids()) use(plate, Role.PLATE, plated);
         for (Plug p : Plug.values()) if (ours.contains(NS + p.id)) use(p.id, Role.PLUG, MC + "iron_helmet", MC + "iron_chestplate", MC + "iron_leggings", MC + "iron_boots");

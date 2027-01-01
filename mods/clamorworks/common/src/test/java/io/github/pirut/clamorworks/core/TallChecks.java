@@ -148,7 +148,10 @@ final class TallChecks {
             {"Cubic", "public static @Nullable CubicDimension dimension\\(ResourceKey<Level> \\w+\\)"},
             {"CubicDimension", "public SkylightPolicy skylight\\(\\)"},
             {"CubicDimension", "public int\\[] spawnBands\\(\\)"},
-            {"SkylightPolicy", "record SkylightPolicy\\(int skyMinY, int skyMaxY, int skyTopMaxY\\)"}};
+            {"SkylightPolicy", "record SkylightPolicy\\(int skyMinY, int skyMaxY, int skyTopMaxY\\)"},
+            {"portal/PortalIndex", "public static PortalIndex of\\(ServerLevel \\w+\\)"},
+            {"portal/PortalIndex", "public BlockPos nearest\\(BlockPos \\w+, int \\w+\\)"},
+            {"portal/PortalIndex", "public BlockPos linked\\(BlockPos \\w+\\)"}};
 
     static void engine() {
         for (String at : new String[] {"../chunks3", "../../chunks3", "../../../chunks3", "mods/chunks3"}) {

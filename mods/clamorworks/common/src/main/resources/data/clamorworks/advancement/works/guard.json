@@ -1,0 +1,30 @@
+{
+  "parent": "clamorworks:works/colossus",
+  "display": {
+    "icon": {
+      "id": "clamorworks:tuned_ram"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.guard.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.guard.description"
+    },
+    "frame": "goal"
+  },
+  "criteria": {
+    "has": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": [
+              "clamorworks:tuned_ram",
+              "clamorworks:tuned_monolith"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

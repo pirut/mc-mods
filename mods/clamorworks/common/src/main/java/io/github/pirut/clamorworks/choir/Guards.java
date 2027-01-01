@@ -37,6 +37,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageSource;
@@ -170,7 +171,9 @@ public final class Guards extends SavedData {
         }
 
         private void appear(ServerLevel level) {
-            SkarnEntity e = SkarnEntity.create(level, kind(), GRADE, false, x, y, z, yaw);
+            // As wild ones have none on Peaceful, so these rest as numbers until they are needed
+            if (level.getDifficulty() == Difficulty.PEACEFUL) return;
+            SkarnEntity e = SkarnEntity.create(level, kind(), GRADE, x, y, z, yaw);
             if (e == null) return;
             e.tune(true);
             e.mind = this;

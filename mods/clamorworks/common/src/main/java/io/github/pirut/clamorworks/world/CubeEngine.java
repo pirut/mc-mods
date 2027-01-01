@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
@@ -45,6 +46,9 @@ final class CubeEngine implements CubeLand {
     /** Only Chunks3 has levels that are made of several lands. */
     @Nullable
     private final MethodHandle dimension, sky, low, high, bands;
+    /** Nor does Earth Platform let others see its list of portals. */
+    @Nullable
+    private final MethodHandle portals, linked, nearest;
 
     private CubeEngine(String name, String home) throws ReflectiveOperationException {
         this.name = name;
@@ -62,6 +66,10 @@ final class CubeEngine implements CubeLand {
         known = column(look, made, "surfaceYIfKnown");
         water = column(look, made, "waterY");
         keep = as(look.findVirtual(server, "keepFor", MethodType.methodType(void.class, Object.class, int.class, long[].class)), void.class, Object.class, Object.class, int.class, long[].class);
+        Class<?> index = maybe(home + "portal.PortalIndex");
+        portals = index == null ? null : as(look.findStatic(index, "of", MethodType.methodType(index, ServerLevel.class)), Object.class, ServerLevel.class);
+        linked = index == null ? null : as(look.findVirtual(index, "linked", MethodType.methodType(BlockPos.class, BlockPos.class)), BlockPos.class, Object.class, BlockPos.class);
+        nearest = index == null ? null : as(look.findVirtual(index, "nearest", MethodType.methodType(BlockPos.class, BlockPos.class, int.class)), BlockPos.class, Object.class, BlockPos.class, int.class);
         Class<?> all = maybe(home + "Cubic"), kind = maybe(home + "CubicDimension"), policy = maybe(home + "SkylightPolicy");
         if (all == null || kind == null || policy == null) {
             top = dimension = sky = low = high = bands = null;
@@ -192,6 +200,28 @@ final class CubeEngine implements CubeLand {
             int n = 0;
             for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) for (int z = z0; z <= z1; z++) keys[n++] = (long) pack.invokeExact(x, y, z);
             keep.invokeExact(there, holder, ticks, keys);
+        } catch (Throwable t) {
+            throw broken(t);
+        }
+    }
+
+    @Override
+    @Nullable
+    public BlockPos linked(ServerLevel level, BlockPos corner) {
+        if (linked == null || cubes(level) == null) return null;
+        try {
+            return (BlockPos) linked.invokeExact((Object) portals.invokeExact(level), corner);
+        } catch (Throwable t) {
+            throw broken(t);
+        }
+    }
+
+    @Override
+    @Nullable
+    public BlockPos portal(ServerLevel level, BlockPos near, int reach) {
+        if (nearest == null || cubes(level) == null) return null;
+        try {
+            return (BlockPos) nearest.invokeExact((Object) portals.invokeExact(level), near, reach);
         } catch (Throwable t) {
             throw broken(t);
         }

@@ -21,7 +21,9 @@ final class Solid {
     final boolean fluid;
     /** Earth and rock as the world makes it, and what grows on it. */
     final boolean ground, plant;
-    /** Earth, sand and trees: nothing is left of them when they are broken. */
+    /** As the world made it, above and in the Nether: rock that they climb, where there are cliffs. */
+    final boolean grown;
+    /** Earth, sand, netherrack and trees: nothing is left of them when they are broken. */
     final boolean loose;
     /** Something players built with this mod. Fillers count; whose they are is for {@link BlockWounds#isWorks} to say. */
     final boolean works;
@@ -52,7 +54,8 @@ final class Solid {
         works = !(b instanceof LodeBlock || b instanceof SeepBlock || b instanceof GeodeBlock)
                 && BuiltInRegistries.BLOCK.getKey(b).getNamespace().equals(Clamorworks.MOD_ID);
         toughness = b instanceof GeodeBlock || b instanceof LodeBlock || b instanceof SeepBlock || state.isAir() ? -1 : toughness(state, b);
-        loose = plant || ground && toughness < 14;
+        grown = ground || Ground.isNether(state);
+        loose = plant || grown && toughness < 14;
     }
 
     /**

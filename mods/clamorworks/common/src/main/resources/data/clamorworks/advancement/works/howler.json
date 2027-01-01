@@ -1,0 +1,28 @@
+{
+  "parent": "clamorworks:works/wave",
+  "display": {
+    "icon": {
+      "id": "clamorworks:howler"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.howler.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.howler.description"
+    },
+    "frame": "goal"
+  },
+  "criteria": {
+    "placed": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:block_state_property",
+            "block": "clamorworks:howler"
+          }
+        ]
+      }
+    }
+  }
+}

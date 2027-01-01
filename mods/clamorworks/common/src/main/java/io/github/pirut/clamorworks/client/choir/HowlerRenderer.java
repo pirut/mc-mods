@@ -54,7 +54,7 @@ public final class HowlerRenderer implements BlockEntityRenderer<HowlerBlockEnti
         for (int i = 0; i < HOOPS; i++) {
             float t = (seconds - i * BEHIND) / FLIGHT;
             if (t <= 0 || t >= 1) continue;
-            double far = 1 + (Howl.RANGE - 1) * t, half = 0.5 + far * Math.tan(Math.toRadians(Howl.HALF)) * 0.62;
+            double far = 1.25 + (Howl.RANGE - 1.25) * t, half = 0.5 + far * Math.tan(Math.toRadians(Howl.HALF)) * 0.62;
             Hoops.hoop(ps, buf, from.add(way.scale(far)), way, half, 0.1 + 0.22 * t, Hoops.COPPER, Mth.square(1 - t) * (0.75f - 0.1f * i));
         }
     }

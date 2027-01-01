@@ -25,7 +25,7 @@ public class SkarnEggItem extends Item {
         if (!(context.getLevel() instanceof ServerLevel level)) return InteractionResult.SUCCESS;
         BlockPos clicked = context.getClickedPos();
         BlockPos at = level.getBlockState(clicked).getCollisionShape(level, clicked).isEmpty() ? clicked : clicked.relative(context.getClickedFace());
-        SkarnEntity e = SkarnEntity.create(level, kind, SkarnWorld.of(level).grade(), at.getX() + 0.5, at.getY(), at.getZ() + 0.5,
+        SkarnEntity e = SkarnEntity.create(level, kind, SkarnWorld.at(level, at).grade(), at.getX() + 0.5, at.getY(), at.getZ() + 0.5,
                 level.random.nextFloat() * 360);
         if (e == null) return InteractionResult.FAIL;
         e.setPersistenceRequired();

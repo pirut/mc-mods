@@ -219,7 +219,11 @@ public class CarEntity extends Entity implements Looked, Hurtable {
     /** What a car under way sounds like: wheels, the rush at speed, brakes, and the joints of the rails in time with how far it has gone. */
     private void hum(TrainView view, double by) {
         if (health() < 0.3f) Hum.entity(this, Sounds.TRAIN_BURN, 1, 1 - 2 * health());
-        if (by < 0.01) return;
+        boolean goes = by > 0.01;
+        // Steam as it sets off, and a little of it when it has come to a stop
+        if (kind() == CarKind.ENGINE && goes != going && tickCount > 40 && (hot() || !goes)) Sounds.TRAIN_STEAM.from(this, goes ? 1 : 0.5f, goes ? 1 : 1.2f);
+        going = goes;
+        if (!goes) return;
         float pace = (float) Math.min(1, by / 0.9), fast = (float) Mth.clamp((by - 0.8) / 1.2, 0, 1);
         Hum.entity(this, Sounds.TRAIN_ROLL, 0.7f + 0.4f * pace, pace * (1 - 0.6f * fast));
         if (fast > 0) Hum.entity(this, Sounds.TRAIN_RUSH, 0.75f + 0.4f * fast, fast);
@@ -232,8 +236,9 @@ public class CarEntity extends Entity implements Looked, Hurtable {
         Hum.tap(level(), blockPosition(), Sounds.TRAIN_CLACK, 0.5f + 0.5f * pace, 0.9f + 0.2f * fast + 0.06f * random.nextFloat());
     }
 
-    /** Blocks since its wheels went over a joint. */
+    /** Client: blocks since its wheels went over a joint, and whether it was under way a tick ago. */
     private double joint;
+    private boolean going;
 
     /** Badly hurt: it smokes, and throws a spark now and then. */
     private void burn() {

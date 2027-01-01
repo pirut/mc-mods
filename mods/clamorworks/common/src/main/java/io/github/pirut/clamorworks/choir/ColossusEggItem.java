@@ -24,9 +24,8 @@ public final class ColossusEggItem extends TipItem {
 
     /** Puts one down. Null if that isn't possible. */
     static Colossus put(ServerLevel level, BlockPos at, Giant.Move as) {
-        Colossus c = ChoirContent.COLOSSUS.get().create(level);
+        Colossus c = Colossus.make(level, at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
         if (c == null) return null;
-        c.moveTo(at.getX() + 0.5, at.getY(), at.getZ() + 0.5, level.random.nextFloat() * 360, 0);
         c.as(1, 1, 1);
         if (!level.addFreshEntity(c)) return null;
         c.begin(as);

@@ -14,6 +14,7 @@ import io.github.pirut.clamorworks.skarn.Din;
 import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.Lands;
 import io.github.pirut.clamorworks.world.Nether;
+import io.github.pirut.clamorworks.world.Sounds;
 import io.github.pirut.clamorworks.world.Works;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -301,6 +302,7 @@ final class RecipeWork extends Work {
         }
         give();
         extra();
+        if (m.spec().category() == Category.ECHO && m.getLevel() != null) Sounds.ECHO_RING.at(m.getLevel(), m.getBlockPos());
         m.setChanged();
     }
 

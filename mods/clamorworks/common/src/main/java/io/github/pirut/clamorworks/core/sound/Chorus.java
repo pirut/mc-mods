@@ -78,7 +78,12 @@ public final class Chorus<K> {
 
     private final Map<K, Kind> kinds = new HashMap<>();
     private final List<Voice<K>> voices = new ArrayList<>();
-    private int clock;
+    private int clock, most = MOST;
+
+    /** Fewer voices than {@link #MOST}. */
+    public void most(int n) {
+        most = Math.max(1, Math.min(MOST, n));
+    }
 
     /**
      * Something sounds just now.
@@ -159,9 +164,9 @@ public final class Chorus<K> {
         }
         fields.sort((a, b) -> Double.compare(b.rank(), a.rank()));
         double all = 0;
-        for (int i = 0; i < Math.min(MOST, fields.size()); i++) all += fields.get(i).gain() * fields.get(i).gain();
+        for (int i = 0; i < Math.min(most, fields.size()); i++) all += fields.get(i).gain() * fields.get(i).gain();
         double turned = all > PLENTY ? Math.sqrt(PLENTY / all) : 1;
-        for (int i = 0; i < Math.min(MOST, fields.size()); i++) {
+        for (int i = 0; i < Math.min(most, fields.size()); i++) {
             Field<K> f = fields.get(i);
             Voice<K> v = f.voice;
             if (v == null) {

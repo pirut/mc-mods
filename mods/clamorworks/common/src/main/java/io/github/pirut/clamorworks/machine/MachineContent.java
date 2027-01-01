@@ -62,10 +62,24 @@ public final class MachineContent {
             })
             .build());
 
-    /** Every item of the mod, a system at a time, in the order of the creative tab and of the handbook (client.screen.Handbook names the groups). */
+    /** The items of one system, and what the handbook calls them. */
+    public record Group(Component name, List<? extends Reg<? extends Item>> items) {}
+
+    /** Every item of the mod, a system at a time, in the order of the creative tab and of the handbook. */
+    public static List<Group> catalogue() {
+        return List.of(new Group(Txt.of("group.belts", "Belts, arms, pipes and power poles"), LogisticsContent.ITEMS), new Group(Txt.of("group.machines", "Machines"), ITEMS),
+                new Group(Txt.of("group.land", "The land, Skarn and turrets"), SkarnContent.ITEMS), new Group(Txt.of("group.trains", "Trains"), RailContent.ITEMS),
+                new Group(Txt.of("group.drones", "Drones and plans"), DroneContent.ITEMS), new Group(Txt.of("group.logic", "Signals and numbers"), LogicContent.ITEMS),
+                new Group(Txt.of("group.gear", "Weapons, armour plug-ins and vehicles"), GearContent.ITEMS), new Group(Txt.of("group.heavy", "Heavy industry"), HeatContent.ITEMS),
+                new Group(Txt.of("group.nether", "The Nether"), NetherContent.ITEMS), new Group(Txt.of("group.choir", "The Colossus, and Skarn on your side"), ChoirContent.ITEMS),
+                new Group(Txt.of("group.parts", "Tools, parts and punch cards"), ModItems.ITEMS));
+    }
+
+    /** The same without the names. */
     public static List<List<? extends Reg<? extends Item>>> groups() {
-        return List.of(LogisticsContent.ITEMS, ITEMS, SkarnContent.ITEMS, RailContent.ITEMS, DroneContent.ITEMS, LogicContent.ITEMS, GearContent.ITEMS,
-                HeatContent.ITEMS, NetherContent.ITEMS, ChoirContent.ITEMS, ModItems.ITEMS);
+        List<List<? extends Reg<? extends Item>>> out = new ArrayList<>();
+        for (Group g : catalogue()) out.add(g.items());
+        return out;
     }
 
     /** Loading the class declares the content; this adds the messages and server hooks. */

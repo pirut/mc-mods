@@ -32,7 +32,10 @@ PORT, RCON_PORT = 25599, 25598
 START_LIMIT_S, STOP_LIMIT_S, WORKS_LIMIT_S, RECIPES_LIMIT_S = 900, 120, 420, 420
 OTHERS_LIMIT_S = 150
 TEAMS_LIMIT_S = 120
-PARTS = ('factory', 'logic', 'heat', 'trains', 'drones', 'gear', 'express', 'nether')
+# For the gates a minute may pass until the land in the Nether is let go; the train goes there and back
+GATES_LIMIT_S, CROSSING_LIMIT_S = 150, 240
+CHOIR_LIMIT_S, SEAM_LIMIT_S = 240, 300
+PARTS = ('factory', 'logic', 'heat', 'trains', 'drones', 'gear', 'express', 'nether', 'gates')
 # What the swarm may take of a server tick on average, in milliseconds, with this many Skarn
 SWARM, SWARM_LIMIT_MS = 800, 12.0
 # The world of the demo and that of the vault; the lodes near the spawn are looked for in both
@@ -103,12 +106,12 @@ def prepare(seed, again):
 
 
 def demo(rcon, proc, problems):
-    """Everything side by side, high above the terrain so nothing is cut: it lies north of the spot, x -117..108, z -202..-2."""
+    """Everything side by side, high above the terrain so nothing is cut: it lies north of the spot, x -117..118, z -202..-2."""
     # Several calls: one may cover 256 chunks at most
     rcon.cmd('forceload add -112 -96 63 15')
     rcon.cmd('forceload add -112 -224 63 -97')
-    # The nether part lies to the right of it, x 54..108, z -56..-28
-    rcon.cmd('forceload add 64 -80 127 -17')
+    # The nether part lies to the right of the trains, x 64..118, z -130..-102, and the gates behind that, x 62..114, z -174..-142
+    rcon.cmd('forceload add 64 -192 127 -97')
     time.sleep(30)
     # Whoever is left of the first wave, and what lives here, would be counted with the swarm
     rcon.cmd('kill @e[type=!player]')
@@ -255,6 +258,25 @@ def teams(rcon, proc, problems):
         if BAD.search(answer) or expected not in answer: problems.append(f'{command}: {answer}')
 
 
+def below(rcon, proc, problems):
+    """Into the real Nether and back, above all the others: a boat with a pig and a cow on a lead through two Echo Gates, then a train with its
+    cargo through a portal. One after the other, as the gates wait until nobody keeps the land there loaded, and far enough apart."""
+    for part, x, seconds in (('gates_nether', -80, GATES_LIMIT_S), ('trains_nether', 0, CROSSING_LIMIT_S)):
+        answer = rcon.cmd(f'execute positioned {x} 265 0 rotated 180 0 run clamorworks demo {part}')
+        if BAD.search(answer) or 'could not be built' in answer: problems.append(f'demo {part}: {answer}')
+        answer = works(rcon, proc, f'clamorworks demo check {part}', seconds)
+        if 'works=true' not in answer: problems.append(f'the {part} part is not as it should be: {answer}')
+
+
+def choir(rcon, proc, problems):
+    """A Howler and a pack, Stone Guards and another, a Mother Seam and its Colossus. Higher than all the others and after them: he wrecks what
+    stands near. On land that only counts as nether, x -32..32, z -104..-2."""
+    answer = rcon.cmd('execute positioned 0 290 0 rotated 180 0 run clamorworks demo choir')
+    if BAD.search(answer) or 'could not be built' in answer: problems.append(f'demo choir: {answer}')
+    answer = works(rcon, proc, 'clamorworks demo check choir', CHOIR_LIMIT_S)
+    if 'works=true' not in answer: problems.append(f'the choir part is not as it should be: {answer}')
+
+
 def everything(rcon, proc, problems, lines):
     settings(rcon, problems)
     lodes(rcon, SEED, problems)
@@ -268,6 +290,8 @@ def everything(rcon, proc, problems, lines):
     recipes(rcon, proc, problems, lines)
     others(rcon, proc, problems)
     teams(rcon, proc, problems)
+    below(rcon, proc, problems)
+    choir(rcon, proc, problems)
 
 
 def works(rcon, proc, command, seconds):
@@ -282,10 +306,20 @@ def works(rcon, proc, command, seconds):
 VAULT = 'execute positioned 0 200 0 rotated 180 0 run clamorworks demo'
 
 
+def seam(rcon, proc, problems):
+    """Has the nearest Mother Seam of the real Nether grow, and looks at its hall. In this world, as its seed differs by loader: two kinds of land."""
+    answer = rcon.cmd('execute positioned 0 200 0 run clamorworks demo seam')
+    if BAD.search(answer) or 'could not be built' in answer: problems.append(f'demo seam: {answer}')
+    answer = works(rcon, proc, 'clamorworks demo check seam', SEAM_LIMIT_S)
+    if 'works=true' not in answer: problems.append(f'seed {VAULT_SEED}: the hall of the Mother Seam is not as it should be: {answer}')
+
+
 def fill_vault(rcon, proc, problems, lines):
     """Builds the vault and sees that all is there, twice. The server stops while drones, arms and belts are at it."""
     lodes(rcon, VAULT_SEED, problems)
     growth(rcon, VAULT_SEED, problems)
+    # Before the vault, which has to be stopped while it is busy
+    seam(rcon, proc, problems)
     rcon.cmd('forceload add -48 -96 47 15')
     time.sleep(10)
     answer = rcon.cmd(f'{VAULT} vault')

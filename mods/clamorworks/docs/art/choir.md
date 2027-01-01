@@ -34,6 +34,10 @@ Blockstate `facing` as the other turrets; item model = the whole thing.
 Anims: `idle` 3.0 loop (the bellows breathes); `drink` 1.5 loop (two square hoops travel **into** the mouth and are gone); `fire` 1.2 once, **hit 0.15** (bellows slams shut, horn jolts back 3 px, hoops burst **out**).
 The cone of the shout is drawn by code.
 
+**Done** (tools/gen/gear.py). Same foot and yoke as the crossbow and the lens turret. Mouth 22 px square with its rim, its middle (`mouth`) 1.25 blocks ahead of the block's middle and 1.44 up; the back board of the full bellows is 1.25 behind,
+the handle 1.4. It sticks out 3 px to each side. The glasses (`charge`) stand on both sides of the horn. `hoop1`, `hoop2` are the travelling hoops. `fire`: the breath in is 0.0 to 0.1, the blow at 0.15, the horn is still at 0.8.
+Inside 1.25 ahead and 0.7 to either side nothing else should stand, or the mouth cuts into it when it turns.
+
 ## 2. `colossus` (Colossus): art-skarn
 Not a big Monolith: **a piece of the Nether's floor that stood up.** Blackstone and basalt like the Cinder Skarn, lava deep in the joints. 192 px high, shoulders about 96 px wide, 48 deep, hitbox 4.8 wide and 11.5 high.
 Two legs like bridge piers. A trunk that is one cracked slab, split from top to bottom by a **seam** that glows from inside: its weak place, in front, plain to see. No neck: the head sits low between the shoulders, small, two eye slots and a jaw
@@ -92,11 +96,23 @@ back. 5x5 footprint (-32..48), up to 5 high. Draw what the chunk can't bake in t
 
 Anims: `idle` 4.0 loop (two beats and a pause), `hurt` 0.6 once, `shut` 1.5 once (stays shut at its end), `open` 1.5 once.
 
+**Done.** A stone egg as large as a house, split open: two shells of blackstone and basalt with crystal teeth, and between them the heart, held by one crystal from below and one from above. 558 quads, 27 of them baked in the chunk.
+`blockstates/mother_seam.json` lists `facing` only, which covers every `grade` and `shut`.
+- Heart's middle: 0 / 2.1 / 0.2 (right / up / ahead of the middle of its 5x5), 1.25 blocks across. The slit is 1.6 wide and opens to the front, from 0.9 up to the top, 4.9 high. Steps in front reach the edge of the 5x5.
+- `shut`: the shells slide together until 1.05 (a good moment for the thud); `open` is the same backwards, done at 1.4. Three rings of light run out through the mound at every beat (`pulse1..3`), at 0.42 and 0.92 s of `idle`.
+- More bones: `ties`, `den`, `vein_l`, `vein_r`, `pulse1..3`, `eyes1..3` (young nests on its back), `crystal1..4`; `smoke1`, `smoke2` without quads. `idle` runs while it is open only: play `shut` and hold its end.
+- `cw_models/seam_heart.json`: the heart lying there, torn out, for the moment after the fall. Stands on y=0, 1 block. Bones `crust`, `heart`, `at_heart` (0 / 0.44 / 0); `idle` 1.6 loop, two beats at 0.2 and 0.5.
+
 ## 4. Stone Guards: `guard_ram`, `guard_monolith`, art-skarn
 Skarn of your own, woken by a fork instead of by noise. **The bones, anims, lengths, hit times, strides, sizes and hitboxes of `skarn_ram` and `skarn_monolith`**, one look, no grades. Nobody may take one for an enemy, at night, in a fight, at 30 blocks:
 plain grey stone bricks and smooth stone with **teal seams and eyes** (`2fb5ab`, g=1), a copper collar with a small tuning fork on the neck, and a flat copper plate on the chest. Far ones too: `guard_ram_far`, `guard_monolith_far`.
 One more bone on the near ones, `cracks`: dark splits and missing corners, drawn over the rest. **Code** shows it below half health.
 One more loop, `rest` 4.0: on guard. The Ram lies down with its head up, the Monolith stands with its fists together.
+
+**Done** (the same builders as the Skarn's, in skarn.py, so a change to a Ram changes both). Bones, anims, lengths, hit times and strides are those of `skarn_ram` and `skarn_monolith`, plus `rest` and `cracks`; one look, give any grade.
+Dressed grey stone with turquoise seams, copper collar, gold bell, and **a copper tuning fork as tall as a man on the back with two lit tips**: that is what tells them apart at 30 blocks and at night, so the far models have it too.
+With the fork a Ram is 2.8 blocks high, a Monolith 5.5; leave the hitboxes as they are. Near 250 and 280 quads, far 28 and 34 (`cracks` and `rest` only on the near ones: let a resting guard keep `idle` when far).
+`rest` of the Ram is 0.4 blocks lower than `idle`: blend over about 0.3 s. They have `hang` too, which you won't need.
 
 ## 5. `tuner` (Tuning Stand) **machine**: size [3,3,3], art-machines
 Plainly a place where a stone beast is put together: **two thick iron prongs of a giant fork stand left and right of a round blackstone slab, and on the slab lies the half-made creature.** In the plinth in front, behind a small iron

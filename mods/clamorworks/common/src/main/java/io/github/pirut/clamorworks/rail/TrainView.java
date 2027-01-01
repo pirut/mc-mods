@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.RegistryAccess;
@@ -27,6 +28,9 @@ public final class TrainView extends Course {
     private static final double B = RailGraph.BLOCK;
     /** Counts client ticks, so a train moves once a tick whichever of its cars asks first. */
     private static long clock;
+    /** Set by the client: the world it is in. */
+    public static Supplier<Object> where = () -> null;
+    private static Object seen;
 
     // Steps of track, oldest first: where, which way as Course has it, whether in this world, and where on the train's way each begins
     private final List<BlockPos> cells = new ArrayList<>();
@@ -51,12 +55,16 @@ public final class TrainView extends Course {
 
     /** For the client: the end of every client tick. */
     public static void tick() {
+        arrive();
         clock++;
         if (clock % 200 == 0) ALL.values().removeIf(v -> clock - v.heard > 1200);
     }
 
-    /** For the client: another world. */
-    public static void forget() {
+    /** In another world nothing is known yet. Asked before each message too: the first ones come before the first tick there. */
+    private static void arrive() {
+        Object now = where.get();
+        if (now == seen) return;
+        seen = now;
         ALL.clear();
     }
 
@@ -105,6 +113,7 @@ public final class TrainView extends Course {
     }
 
     static void read(CompoundTag tag) {
+        arrive();
         int id = tag.getInt("i");
         if (tag.getBoolean("gone")) {
             ALL.remove(id);

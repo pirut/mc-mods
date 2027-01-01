@@ -29,6 +29,10 @@ final class Shout {
     /** What a Howler hears in front of it. {@code aim} degrees as {@link #angle} has them, NaN for nobody. */
     record Crowd(double aim, double pitch, int bodies, int shards, double nearest) {
         static final Crowd NOBODY = new Crowd(Double.NaN, 0, 0, 0, Double.MAX_VALUE);
+
+        boolean any() {
+            return bodies + shards > 0;
+        }
     }
 
     /** Somebody who is being thrown. */
@@ -79,9 +83,26 @@ final class Shout {
             flat += FAR[i] + 0.5;
         }
         for (int i = 0; i < n; i++) NEAR[i] = null;
-        if (bodies == 0) return Crowd.NOBODY;
         int shards = 0;
-        for (Entity s : shards(level, from, range)) if (Howl.apart(angle(s.getX() - from.x, s.getZ() - from.z), aim) <= Howl.HALF) shards++;
+        List<Entity> flying = shards(level, from, range);
+        if (bodies == 0) {
+            // Nobody in reach, but what they throw is
+            if (flying.size() < 3) return Crowd.NOBODY;
+            for (int i = 0; i < Math.min(flying.size(), FAR.length); i++) {
+                ANGLES[i] = angle(flying.get(i).getX() - from.x, flying.get(i).getZ() - from.z);
+                FAR[i] = Math.hypot(flying.get(i).getX() - from.x, flying.get(i).getZ() - from.z);
+            }
+            aim = Howl.aim(ANGLES, FAR, Math.min(flying.size(), FAR.length));
+        }
+        for (Entity s : flying) {
+            double dx = s.getX() - from.x, dz = s.getZ() - from.z;
+            if (Howl.apart(angle(dx, dz), aim) > Howl.HALF) continue;
+            shards++;
+            if (bodies > 0) continue;
+            rise += s.getY() - from.y;
+            flat += Math.hypot(dx, dz) + 0.5;
+        }
+        if (bodies + shards == 0) return Crowd.NOBODY;
         return new Crowd(aim, Mth.clamp(Math.toDegrees(Math.atan2(rise, flat)), -30, 35), bodies, shards, nearest);
     }
 

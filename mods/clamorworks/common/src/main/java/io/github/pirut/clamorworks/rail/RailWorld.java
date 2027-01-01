@@ -95,6 +95,14 @@ public final class RailWorld {
         if (queued.add(Spot.key(pos))) fresh.add(pos.immutable());
     }
 
+    /** No track is wanted: what was still to be looked at is not any more. */
+    void idle() {
+        fresh.clear();
+        queued.clear();
+        known = new long[0];
+        at = 0;
+    }
+
     /** A few of the rails that are known, and all that are new. */
     void scan() {
         if (at >= known.length && net.graph.size() > 0) {
@@ -231,6 +239,7 @@ public final class RailWorld {
         SignalBlock.Lamp want = SignalBlock.Lamp.of(s.light);
         if (state.getValue(SignalBlock.LIGHT) == want) return;
         level.setBlock(p, state.setValue(SignalBlock.LIGHT, want), Block.UPDATE_CLIENTS);
+        Sounds.RAIL_SIGNAL.at(level, p);
         level.updateNeighbourForOutputSignal(p, state.getBlock());
     }
 

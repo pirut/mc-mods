@@ -47,6 +47,7 @@ Feet stand on the height the rails lie on. The grip fits the rims of `cargo_car`
 
 ## Textures: one sheet a grade
 `textures/block/skarn_sheet_g0..g3`, `skarn_cinder_sheet`, `ward_sheet`, `gear_sheet`: 256 x 256, made of 16 x 16 cells, in place of 1131 small files. `cinder_rock` is a particle tile. tools/mock/build.py cuts sheets for itself.
+The later sets have sheets of their own: `skarn_guard_sheet`, `skarn_colossus_sheet*` (Colossus and Mother Seam, 10), `skyship_sheet*` (6). In those a face may span many cells.
 
 ## Spire: `spire`, `spire_far`, `spire_shard`
 A leaning tower of living rock with a face, a long crystal shard loaded over its head like a spear and spare shards standing behind it. Centred on x=8, z=8, y=0 is the ground, front north, graded

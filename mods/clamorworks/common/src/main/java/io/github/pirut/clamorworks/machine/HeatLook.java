@@ -65,7 +65,7 @@ final class HeatLook {
                     : Txt.of("look.now.power_enough", "Making %s of %s power: all that is wanted", power(m), full(m));
             case LAVA -> arg == Work.SHORT ? Txt.of("look.now.lava_short", "Making %s of %s power. With more lava it would make more", power(m), full(m))
                     : Txt.of("look.now.power_enough", "Making %s of %s power: all that is wanted", power(m), full(m));
-            case DYNAMO -> arg > 0 ? Txt.of("look.now.dynamo_shared", "Making %s power from %s noise, shared with %s other dynamos close by", power(m), m.work().dial(0), arg)
+            case DYNAMO -> arg > 0 ? Txt.of("look.now.dynamo_shared", "Making %s power from %s noise, shared with %s more close by", power(m), m.work().dial(0), arg)
                     : Txt.of("look.now.dynamo", "Making %s power from %s noise", power(m), m.work().dial(0));
             case HUSH -> Txt.of("look.now.hush", "Swallowing %s noise a second", m.work().count());
             // While it works by what it hears, that is what matters most about it

@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.gear;
 
+import io.github.pirut.clamorworks.choir.SeamWorld;
 import io.github.pirut.clamorworks.core.gear.Blast;
 import io.github.pirut.clamorworks.core.gear.Blips;
 import io.github.pirut.clamorworks.machine.TechState;
@@ -184,6 +185,9 @@ public final class LongGunCore {
             order = null;
         }
         if (mode == Mode.HOLD) return;
+        // The giant of the Nether, if he is up: nothing is worth a shell more
+        target = SeamWorld.aim(level, mount.pivot(), NEAR, reach);
+        if (target != null) return;
         if (mode == Mode.ALL) {
             // A crowd on its way here is more urgent than a nest that sleeps
             target = crowd(level);

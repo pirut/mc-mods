@@ -45,6 +45,25 @@ final class Ground {
         return level instanceof Level l ? Lands.bottom(l) : level.getMinBuildHeight();
     }
 
+    /**
+     * In caves: the floor of a column that is nearest to a height, with {@code room} free blocks over it; its topmost block, which is of the Nether's own
+     * rock, or {@link #NONE}.
+     */
+    static int cave(WorldGenLevel level, int x, int z, int near, int reach, int room) {
+        BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+        for (int i = 0; i <= 2 * reach; i++) {
+            int y = near + ((i & 1) == 0 ? i / 2 : -(i + 1) / 2);
+            if (y <= low(level) + 2 || y + room >= high(level) || !level.getBlockState(at.set(x, y + 1, z)).canBeReplaced() || !isNether(level.getBlockState(at.set(x, y, z)))) continue;
+            boolean free = true;
+            for (int up = 1; up <= room && free; up++) {
+                BlockState s = level.getBlockState(at.set(x, y + up, z));
+                free = s.getFluidState().isEmpty() && (s.isAir() || s.canBeReplaced());
+            }
+            if (free) return y;
+        }
+        return NONE;
+    }
+
     /** The first height above all blocks. */
     static int high(WorldGenLevel level) {
         return level instanceof Level l ? Lands.top(l) : level.getMaxBuildHeight();
@@ -54,6 +73,12 @@ final class Ground {
         return s.is(BlockTags.DIRT) || s.is(BlockTags.SAND) || s.is(BlockTags.BASE_STONE_OVERWORLD) || s.is(BlockTags.TERRACOTTA)
                 || s.is(Blocks.GRAVEL) || s.is(Blocks.CLAY) || s.is(Blocks.SNOW_BLOCK) || s.is(Blocks.CALCITE) || s.is(Blocks.SANDSTONE)
                 || s.is(Blocks.RED_SANDSTONE) || s.is(Blocks.PACKED_ICE) || s.is(Blocks.STONE) || s.is(Blocks.COBBLESTONE);
+    }
+
+    /** What the Nether is made of, as the world makes it. */
+    static boolean isNether(BlockState s) {
+        return s.is(BlockTags.BASE_STONE_NETHER) || s.is(BlockTags.NYLIUM) || s.is(Blocks.SOUL_SAND) || s.is(Blocks.SOUL_SOIL) || s.is(Blocks.MAGMA_BLOCK) || s.is(Blocks.GRAVEL)
+                || s.is(Blocks.NETHER_QUARTZ_ORE) || s.is(Blocks.NETHER_GOLD_ORE) || s.is(Blocks.ANCIENT_DEBRIS) || s.is(Blocks.GLOWSTONE) || s.is(Blocks.BONE_BLOCK);
     }
 
     /** Air, water, lava, and what grows: nothing that anybody could stand on. */
@@ -71,10 +96,14 @@ final class Ground {
      * of a few blocks.
      */
     static void prop(WorldGenLevel level, BlockPos pos) {
+        prop(level, pos, Blocks.STONE.defaultBlockState());
+    }
+
+    static void prop(WorldGenLevel level, BlockPos pos, BlockState rock) {
         int deep = 1, low = low(level);
         while (deep < DEEP && pos.getY() - deep > low && isOpen(level.getBlockState(pos.below(deep)))) deep++;
         if (deep == DEEP) deep = BRIDGE + 1;
-        for (int i = 1; i < deep; i++) level.setBlock(pos.below(i), Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+        for (int i = 1; i < deep; i++) level.setBlock(pos.below(i), rock, Block.UPDATE_CLIENTS);
     }
 
     private static final int DEEP = 48, BRIDGE = 3;

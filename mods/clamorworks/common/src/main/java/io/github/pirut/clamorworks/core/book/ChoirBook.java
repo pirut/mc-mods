@@ -19,8 +19,8 @@ public final class ChoirBook implements Book {
 
         // One heart for the stand. What it wakes is made of what the wild ones leave behind.
         r.craft("tuner", "ours_now", 1500, "1 seam_heart, 1 tuning_mast, 24 echo_crystal, 16 blackstone, 6 logic_core, 4 netherite_ingot", "1 tuner");
-        r.tune("tuned_ram", "ours_now", 900, "16 skarn_shard, 4 echo_crystal, 1 logic_core", "1 tuned_ram");
-        r.tune("tuned_monolith", "ours_now", 3000, "64 skarn_shard, 16 echo_crystal, 2 frame", "1 tuned_monolith");
+        r.tune("tuned_ram", "ours_now", 400, "16 skarn_shard, 4 echo_crystal, 1 logic_core", "1 tuned_ram");
+        r.tune("tuned_monolith", "ours_now", 900, "64 skarn_shard, 16 echo_crystal, 2 frame", "1 tuned_monolith");
     }
 
     @Override

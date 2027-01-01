@@ -1,5 +1,7 @@
 package io.github.pirut.clamorworks.core;
 
+import io.github.pirut.clamorworks.core.echo.Echo;
+import io.github.pirut.clamorworks.core.book.NetherBook;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -31,12 +33,14 @@ final class PaceChecks {
     /** One ore or cobblestone by hand, one craft at the table and the walk to it, one belt, arm, pole or pipe laid. */
     private static final double DIG = 1.4, CRAFT = 0.3, TABLE = 4, LAY = 0.9;
     /** A new kind of product: thinking up the line, and its belts to and from the rest. */
+    /** Seconds of the hand-crafting queue that one still waits for, rather than walk to the table. */
+    private static final double LONG_QUEUE = 40;
     private static final double NEW_DRILLS = 45, NEW_LINE = 120, NEW_CHEMISTRY = 300;
     private static final int TRUNK = 30;
     /** Putting down one machine and seeing that it runs. */
     private static final Map<String, Double> PLACE = Map.ofEntries(Map.entry("burner_drill", 12.0), Map.entry("bore", 18.0), Map.entry("furnace", 6.0), Map.entry("arc_kiln", 10.0),
             Map.entry("fabricator", 18.0), Map.entry("mixer", 40.0), Map.entry("still", 50.0), Map.entry("intake_pump", 20.0), Map.entry("seep_jack", 45.0),
-            Map.entry("boiler", 20.0), Map.entry("steam_engine", 20.0), Map.entry("reckoner", 12.0), Map.entry("bolt_turret", 10.0));
+            Map.entry("boiler", 20.0), Map.entry("steam_engine", 20.0), Map.entry("reckoner", 12.0), Map.entry("bolt_turret", 10.0), Map.entry("echo_chamber", 30.0));
     /** Seconds the machines run at a time: they needn't be looked at every second. */
     private static final int STEP = 3;
     /** An attack: getting there, and mending afterwards. */
@@ -56,7 +60,7 @@ final class PaceChecks {
 
     private static final List<Trip> TRIPS = List.of(
             new Trip("down into the caves", 25, 20, Map.of("redstone", 110, "raw_gold", 28, "lapis_lazuli", 26, "diamond", 8, "amethyst_shard", 8)),
-            new Trip("the Nether", 45, 25, Map.of("blaze_rod", 16, "magma_block", 48, "quartz", 64, "glowstone_dust", 48, "magma_cream", 6)),
+            new Trip("the Nether", 45, 25, Map.of("blaze_rod", 16, "magma_block", 48, "quartz", 64, "glowstone_dust", 48, "magma_cream", 6, "blackstone", 64, "nether_bricks", 64)),
             new Trip("obsidian at a lava lake", 12, 8, Map.of("obsidian", 36)),
             new Trip("breaking nests", 12, 10, Map.of("skarn_shard", 70)),
             new Trip("a drill on an ember lode", 35, 8, Map.of("raw_ember", 400)),
@@ -71,10 +75,10 @@ final class PaceChecks {
             new Stage("a line of brass cards", "opening_bars", "brass_card 30, cog 30, relay 8, wire_coil 24, stone_belt 20, swing_arm 3, line_post 3, bolt_clip 4", 4, "", 0,
                     "honest_patina millstones soft_walls under_the_boards spare_elbow hard_points open_books paper_works bolt_by_bolt"),
             new Stage("steel", "carbon_bath", "steel_ingot 16, pipe 12", 3, "", 0, ""),
-            new Stage("green cards", "honest_patina", "verdigris_card 30", 5, "", 0, "turning_force heavy_type iron_road long_wires red_and_green scattershot"),
+            new Stage("green cards", "honest_patina", "verdigris_card 30", 5, "", 0, "turning_force heavy_type iron_road long_wires red_and_green scattershot riding_shotgun"),
             new Stage("iron cards", "heavy_type", "iron_card 30, motor 4, hard_clip 4", 7, "", 0,
                     "black_water second_shift iron_stride steady_hands bell_wire white_heat stirring_rods four_wheels harder_teeth sun_and_wheel"),
-            new Stage("a first train", "iron_road", "", 5, "1 engine, 3 cargo_car, 2 station_post, 260 rail", 14, ""),
+            new Stage("a first train", "iron_road", "", 5, "1 engine, 3 cargo_car, 1 gun_wagon, 2 station_post, 260 rail", 14, ""),
             new Stage("oil", "black_water", "tar 30", 5, "", 8, "tar_press sour_bath burning_oil whirligigs rolling_barrels second_thoughts"),
             new Stage("chemistry", "stirring_rods", "resin 30, sulfur 20", 6, "", 0, "extra_hands sparks_in_the_lining spun_wool black_powder bottled_thunder"),
             new Stage("tar cards", "tar_press", "tar_card 24, motor 20", 10, "", 0, "counting_house good_bones second_cut tail_wind throwing_weight stone_plates volt_press"),
@@ -87,9 +91,41 @@ final class PaceChecks {
             new Stage("castings", "bell_metal", "bell_cast 2", 10, "", 0, ""),
             new Stage("the great bell", "the_great_bell", "", 10, "1 great_bell, 60 bell_cast", 6, ""));
 
+    /**
+     * The same game with the Nether in it: the way in while the volt cards run, a foothold once the reactor has sent somebody there for blaze rods anyway, and
+     * its best things before the bell.
+     */
+    private static final List<Stage> BEYOND = new ArrayList<>();
+
+    static {
+        for (Stage s : GAME) {
+            BEYOND.add(!s.name.equals("volt cards") ? !s.name.equals("star cards") ? s
+                    : new Stage(s.name, s.after, s.targets + ", diamond_clip 4", s.desks, s.build, s.minutes, "diamond_points " + s.research + " old_bones heavy_words shout_back fourth_shift black_belts here_and_there down_to_the_floor")
+                    : new Stage(s.name, s.after, s.targets, s.desks, s.build, s.minutes, s.research + " hot_wind singing_glass echo_press"));
+            if (s.name.equals("an ember reactor")) {
+                BEYOND.add(new Stage("a foothold in the Nether", "singing_glass", "echo_crystal 12", 10, "", 30, ""));
+                BEYOND.add(new Stage("echo cards", "echo_press", "echo_card 12", 12, "", 0, "through_the_fire word_from_below a_good_listener black_glass bottled_blaze the_quiet_machine crystal_garden"));
+                BEYOND.add(new Stage("trains through the fire", "through_the_fire", "", 12, "1 engine, 3 cargo_car, 2 gun_wagon, 2 station_post, 160 rail", 14, ""));
+                BEYOND.add(new Stage("quiet at home", "the_quiet_machine", "", 12, "3 hush_post", 5, ""));
+            }
+            if (s.name.equals("star cards")) {
+                BEYOND.add(new Stage("ancient lodes", "old_bones", "netherite_scrap 3", 14, "", 10, ""));
+                BEYOND.add(new Stage("the black metal", "here_and_there", "", 14, "2 howler, 2 echo_gate, 1 netherite_fabricator", 15, ""));
+                BEYOND.add(new Stage("a deep drill", "down_to_the_floor", "", 14, "1 deep_drill", 10, ""));
+            }
+        }
+    }
+
     /** Which of several recipes a player takes. */
-    private static final Map<String, String> PREFER = Map.of("tar", "plain_cut", "~VAPOR", "plain_cut", "coal", "", "redstone", "red_salt", "raw_gold", "", "gold_ingot", "gold_rinse", "star_card", "star_card",
-            "white_wool", "spun_wool", "iron_belt", "iron_belt", "motor", "motor");
+    private static final Map<String, String> PREFER = new HashMap<>(Map.of("tar", "plain_cut", "~VAPOR", "plain_cut", "coal", "", "redstone", "red_salt", "raw_gold", "", "gold_ingot", "gold_rinse", "star_card", "star_card",
+            "white_wool", "spun_wool", "iron_belt", "iron_belt", "motor", "motor"));
+
+    static {
+        // Dug in the Nether, whatever else there is
+        for (String dug : new String[] {"quartz", "glowstone_dust", "netherite_scrap", "cobblestone", "raw_iron", "raw_copper", "lapis_lazuli"}) PREFER.put(dug, "");
+        PREFER.put("echo_crystal", "echo_crystal");
+        PREFER.put("diamond", "pressed_diamond");
+    }
 
     // ---- one game
 
@@ -101,14 +137,16 @@ final class PaceChecks {
         final Map<String, Double> in = new LinkedHashMap<>(), out = new LinkedHashMap<>();
         int built;
         double use;
+        /** It stands in the Nether: what it makes noise for is another people of Skarn. */
+        boolean nether;
     }
 
     private static final class Job {
         final String what;
         final Stage stage;
-        /** Still to be got; seconds in a spare fabricator or furnace; seconds by hand. */
+        /** Still to be got; seconds in a spare fabricator or furnace; seconds by hand; seconds in the queue of things made in one's pockets, which goes on beside. */
         final Map<String, Double> lacks = new LinkedHashMap<>();
-        double shop, hands;
+        double shop, hands, queue;
         boolean open;
         /** Seconds it has held everything up for want of something the works make too slowly. */
         int held;
@@ -120,9 +158,10 @@ final class PaceChecks {
         }
     }
 
-    private record Hit(double at, double level, Waking.Wave wave, double need, double bare, int have, double clips) {}
+    private record Hit(double at, double level, Waking.Wave wave, double need, double bare, int have, double clips, boolean nether) {}
 
     private static final class Game {
+        final List<Stage> plan;
         final Map<String, Double> store = new HashMap<>(), target = new LinkedHashMap<>();
         final Map<String, Way> ways = new LinkedHashMap<>();
         final Research research = new Research();
@@ -148,14 +187,30 @@ final class PaceChecks {
         String byHand;
         final Map<String, Double> chores = new TreeMap<>(), short_ = new TreeMap<>(), spilt = new TreeMap<>();
         final Random random;
+        /** The works in the Nether: their noise, the nests there, how awake they are, and how fast the echo makes a chamber. */
+        final DinField hot = new DinField(true);
+        final Waking cinder = new Waking();
+        final List<int[]> hotNests = new ArrayList<>();
+        final List<double[]> echoes = new ArrayList<>();
+        double echo = Echo.SLOWEST, hotNoise, hotFill, hotTruce, hotTurrets, carried;
+        /** Hush posts at home, and the crystals they have eaten. */
+        double hush, eaten;
+        /** A train goes through the portal: nobody has to carry things across any more. */
+        boolean crossing;
 
-        Game(long seed) {
+        Game(long seed, List<Stage> plan) {
+            this.plan = plan;
             random = new Random(seed);
             for (int x = -40; x < 40; x++) for (int z = -40; z < 40; z++) din.soak(x, z, LAND * random.nextDouble());
             // As the world lays them: a field in three of four squares of 18 chunks, none within 294 blocks of spawn
             for (int x = -3; x < 3; x++) for (int z = -3; z < 3; z++) {
                 int cx = x * 18 + 4 + random.nextInt(10), cz = z * 18 + 4 + random.nextInt(10);
                 if (random.nextDouble() < 0.75 && Math.hypot(cx, cz) * 16 > 294) nests.add(new int[] {cx, cz});
+            }
+            // There they live close to the lodes, and nobody has kept them off
+            for (int x = -2; x < 2; x++) for (int z = -2; z < 2; z++) {
+                int cx = x * 18 + 4 + random.nextInt(10), cz = z * 18 + 4 + random.nextInt(10);
+                if (random.nextDouble() < 0.75) hotNests.add(new int[] {cx, cz});
             }
         }
 
@@ -172,7 +227,8 @@ final class PaceChecks {
         /** The best way known now of making something that is worth a line of machines; null if there is none. */
         Way way(String item) {
             boolean power = engines > 0 || stage > 0;
-            if (Set.of("raw_iron", "raw_copper", "coal", "cobblestone").contains(item)) {
+            boolean hotOre = Set.of("quartz", "glowstone_dust").contains(item) && research.has("singing_glass") || item.equals("netherite_scrap") && research.has("old_bones");
+            if (Set.of("raw_iron", "raw_copper", "coal", "cobblestone").contains(item) || hotOre) {
                 MachineSpec drill = research.has("deeper_bite") && power ? MachineSpec.BORE : MachineSpec.BURNER_DRILL;
                 Way w = new Way();
                 w.id = item + " in a " + drill.id();
@@ -182,6 +238,8 @@ final class PaceChecks {
                 w.din = drill.din();
                 if (drill.fuel()) w.in.put("coal", 1 / 1600.0 * 20 / w.pace);
                 w.out.put(item, 1 + research.bonus(TechTree.BORE_YIELD));
+                w.nether = hotOre;
+                if (item.equals("netherite_scrap")) w.pace /= Echo.ANCIENT_TOIL;
                 return w;
             }
             if (item.equals("~WATER")) return source(item, MachineSpec.INTAKE_PUMP, Map.of());
@@ -194,8 +252,10 @@ final class PaceChecks {
                 case SMELT -> research.has("white_heat") ? MachineSpec.ARC_KILN : null;
                 case CRAFT -> research.has("third_shift") ? MachineSpec.DIAMOND_FABRICATOR : research.has("second_shift") ? MachineSpec.IRON_FABRICATOR : MachineSpec.STONE_FABRICATOR;
                 case CHEM -> MachineSpec.MIXER;
+                case ECHO -> MachineSpec.ECHO_CHAMBER;
                 default -> MachineSpec.STILL;
             };
+            w.nether = r.category() == Category.ECHO;
             w.machine = spec == null ? "furnace" : spec.id();
             w.id = r.id() + " in a " + w.machine;
             w.pace = spec == null ? 0.1 : 20 * spec.speed() / r.ticks();
@@ -325,11 +385,21 @@ final class PaceChecks {
                 j.done = () -> desks = Math.max(desks, s.desks);
                 out.add(j);
             }
+            if (s.name.contains("foothold")) {
+                // Nobody sets up a drill there before there is something to hide behind
+                Job j = job(s, "the first turrets in the Nether", Map.of("bolt_turret", 6.0, clip(), 24.0), 6 * PLACE.get("bolt_turret"));
+                j.done = () -> hotTurrets += 6;
+                out.add(0, j);
+            }
             if (!s.build.isEmpty()) {
                 Map<String, Double> bill = new LinkedHashMap<>();
                 for (String b : s.build.split(", ")) bill.put(b.split(" ")[1], Double.parseDouble(b.split(" ")[0]));
                 Job j = job(s, s.name, bill, s.minutes * 60);
-                j.done = () -> reached.putIfAbsent(s.name, time);
+                j.done = () -> {
+                    reached.putIfAbsent(s.name, time);
+                    if (s.name.equals("trains through the fire")) crossing = true;
+                    if (s.build.contains("hush_post")) hush += 3;
+                };
                 out.add(j);
             } else if (s.minutes > 0) {
                 out.add(0, job(s, "looking round for " + s.name, Map.of(), s.minutes * 60));
@@ -415,14 +485,17 @@ final class PaceChecks {
                 for (Ing i : own.out()) if (bare(i.item()).equals(item)) makes = i.count();
                 double goes = Math.ceil(n / makes);
                 put(item, goes * makes - n);
-                MachineSpec spec = own.category() == Category.CHEM ? MachineSpec.MIXER : own.category() == Category.REFINE ? MachineSpec.STILL
+                MachineSpec spec = own.category() == Category.CHEM ? MachineSpec.MIXER : own.category() == Category.REFINE ? MachineSpec.STILL : own.category() == Category.ECHO ? MachineSpec.ECHO_CHAMBER
                         : research.has("second_shift") ? MachineSpec.IRON_FABRICATOR : MachineSpec.STONE_FABRICATOR;
                 if (own.category() == Category.SMELT) {
                     // A row of eight furnaces
                     j.shop += goes * 10 / 8;
                     take(j, "coal", goes / 8, deep + 1);
                 } else if (Recipes.hand().contains(own)) {
-                    j.hands += TABLE + goes * CRAFT;
+                    // A click, and the pockets do it, at the pace of a stone fabricator; for a big pile the crafting table is quicker
+                    double queue = goes * own.ticks() / 20 / MachineSpec.STONE_FABRICATOR.speed();
+                    j.hands += queue <= LONG_QUEUE ? 1 : TABLE + goes * CRAFT;
+                    if (queue <= LONG_QUEUE) j.queue += queue;
                 } else {
                     j.shop += goes * own.ticks() / 20 / spec.speed();
                     j.hands += 6;
@@ -466,10 +539,10 @@ final class PaceChecks {
         /** Plays until the bell is rung. */
         void play() {
             time = START;
-            while (!reached.containsKey("the great bell") && time < 120 * 3600) {
-                if (jobs.isEmpty() && stage + 1 < GAME.size()) {
+            while (!reached.containsKey(plan.get(plan.size() - 1).name) && time < 120 * 3600) {
+                if (jobs.isEmpty() && stage + 1 < plan.size()) {
                     Stage next = null;
-                    for (int i = stage + 1; next == null && i < GAME.size(); i++) next = GAME.get(i);
+                    for (int i = stage + 1; next == null && i < plan.size(); i++) next = plan.get(i);
                     if (next.after == null || research.has(next.after)) {
                         stage++;
                         began.put(next.name, time);
@@ -483,7 +556,10 @@ final class PaceChecks {
                     run();
                     study();
                 }
-                if ((int) time % 10 == 0) listen();
+                if ((int) time % 10 == 0) {
+                    listen();
+                    echo();
+                }
                 time++;
             }
         }
@@ -512,7 +588,7 @@ final class PaceChecks {
 
         /** The player: gets things together for the next few jobs, and does the first that is ready. */
         private void work() {
-            double[] sum = spent.computeIfAbsent(stage < 0 ? "start" : GAME.get(stage).name, k -> new double[3]);
+            double[] sum = spent.computeIfAbsent(stage < 0 ? "start" : plan.get(stage).name, k -> new double[3]);
             if (busy > 0) {
                 busy--;
                 sum[0]++;
@@ -536,6 +612,7 @@ final class PaceChecks {
                     else e.setValue(e.getValue() - got);
                 }
                 j.shop -= seen == 1 ? 2 : 0;
+                if (j.queue > 0 && seen == 1) j.queue--;
                 if (now == null && j.hands > 0) now = j;
             }
             if (now != null) {
@@ -562,7 +639,7 @@ final class PaceChecks {
             }
             for (Iterator<Job> i = jobs.iterator(); i.hasNext(); ) {
                 Job j = i.next();
-                if (!j.open || j.hands > 0 || j.shop > 0 || !j.lacks.isEmpty()) continue;
+                if (!j.open || j.hands > 0 || j.shop > 0 || j.queue > 0 || !j.lacks.isEmpty()) continue;
                 i.remove();
                 j.done.run();
                 break;
@@ -585,7 +662,7 @@ final class PaceChecks {
                 for (String o : w.out.keySet()) full &= have(o) >= cap(o);
                 if (full) continue;
                 w.use = w.power > 0 ? sat : 1;
-                for (Map.Entry<String, Double> i : w.in.entrySet()) wanted.merge(i.getKey(), i.getValue() * w.pace * w.built * w.use * STEP, Double::sum);
+                for (Map.Entry<String, Double> i : w.in.entrySet()) wanted.merge(i.getKey(), i.getValue() * w.pace * w.built * w.use * STEP * (w.machine.equals("echo_chamber") ? echo : 1), Double::sum);
             }
             // What no machine makes the player brings by the stack
             for (Map.Entry<String, Double> e : wanted.entrySet()) {
@@ -602,6 +679,15 @@ final class PaceChecks {
                 chores.merge(e.getKey(), 64 * near + 10, Double::sum);
             }
             double draw = desks * 8 * (research.current != null ? 1 : 0) + arms * 0.4, noise = arms * 0.02;
+            hotNoise = 0;
+            boolean there = false;
+            for (Way w : ways.values()) there |= w.nether && w.built > 0;
+            // Crystals one way, cores and frames the other, until a train does it
+            if (there && !crossing && (carried += STEP) > 1800) {
+                carried = 0;
+                busy += 300;
+                chores.merge("carrying through the portal", 300.0, Double::sum);
+            }
             for (Way w : ways.values()) {
                 if (w.use == 0) continue;
                 double share = 1;
@@ -610,7 +696,7 @@ final class PaceChecks {
             }
             for (Way w : ways.values()) {
                 if (w.use == 0) continue;
-                double goes = w.pace * w.built * w.use * STEP;
+                double goes = w.pace * w.built * w.use * STEP * (w.machine.equals("echo_chamber") ? echo : 1);
                 w.in.forEach((i, n) -> put(i, -n * goes));
                 w.out.forEach((o, n) -> {
                     if (have(o) < cap(o) * 1.5) put(o, n * goes);
@@ -618,7 +704,8 @@ final class PaceChecks {
                     if (w.machine.equals("bore") || w.machine.equals("burner_drill")) dug.merge(o, goes, Double::sum);
                 });
                 draw += w.power * w.built * (sat > 0 ? w.use / sat : 1);
-                noise += w.din * w.built * w.use;
+                if (w.nether) hotNoise += w.din * w.built * w.use;
+                else noise += w.din * w.built * w.use;
                 made += goes;
             }
             // The engines
@@ -643,6 +730,8 @@ final class PaceChecks {
             double units = desks * sat * 20 / t.ticks() * STEP;
             for (Map.Entry<String, Integer> c : t.cards().entrySet()) units = Math.min(units, have(bare(c.getKey())) / c.getValue());
             if (units <= 0) return;
+            // Waiting for the first card of a new kind isn't thinking
+            if (research.progress == 0) began.put(t.id(), time);
             for (Map.Entry<String, Integer> c : t.cards().entrySet()) put(bare(c.getKey()), -units * c.getValue());
             if (research.work(units)) finished.put(t.id(), time);
         }
@@ -670,6 +759,14 @@ final class PaceChecks {
             for (int k = 0; k < SOUNDS; k++) {
                 for (int i = 1; i < 5; i++) din.add(GROUNDS[i][0], GROUNDS[i][1], dig * 20 / 4);
                 for (int i = 0; i < chunks; i++) din.add(i % side - side / 2, i / side - side / 2, (loudest - dig) * 20 / chunks);
+                for (int i = 0; i < hush && have("echo_crystal") > 5; i++) {
+                    double left = MachineSpec.HUSH_POST.speed();
+                    for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) left -= din.absorb(x, z, left);
+                    // One second in four is reckoned with, but all ten are paid for
+                    double ate = (MachineSpec.HUSH_POST.speed() - left) * 10 / SOUNDS / Echo.DIN_PER_CRYSTAL;
+                    put("echo_crystal", -ate);
+                    eaten += ate;
+                }
                 din.step();
                 for (int i = 0; i < loud.length; i++) {
                     int[] n = nests.get(i);
@@ -703,20 +800,72 @@ final class PaceChecks {
             fill = 0;
             truce = waking.pause(seed) / 20.0;
             double need = turretsFor(w);
-            hits.add(new Hit(time, waking.level, w, need, turretsFor(w, 3), (int) guns(), health(w) / bolt() / 80 * 1.3));
-            busy += ATTACK;
+            hits.add(new Hit(time, waking.level, w, need, turretsFor(w, 3), (int) guns(), health(w) / bolt() / 80 * 1.3, false));
+            busy += holds(guns(), need);
             String clip = clip();
             put(clip, -Math.min(have(clip), health(w) / bolt() / 80 * 1.3));
             put("skarn_shard", w.chippers() / 7.0 + w.rams() * 2.5 + w.lobbers() * 2.5 + w.monoliths() * 8);
         }
 
+        /** Whether the works turn out diamond clips. */
+        private boolean cut() {
+            return research.has("diamond_points") && lined("diamond_clip") && have("diamond_clip") > 20;
+        }
+
+        /** The same ten seconds in the Nether, where it echoes: that drives the chambers, and wakes the Cinder Skarn. */
+        private void echo() {
+            if (hotNoise <= 0 && hot.size() == 0) return;
+            for (int i = 0; i < 10; i++) {
+                hot.add(0, 0, hotNoise * 20 / 2);
+                hot.add(1, 0, hotNoise * 20 / 2);
+                hot.step();
+            }
+            echo = Echo.pace(Math.max(hot.at(0, 0), hot.at(1, 0)), true) * (1 + research.bonus(NetherBook.ECHO));
+            if ((int) time % 1800 == 0) echoes.add(new double[] {time, hot.at(0, 0), echo});
+            cinder.timePassed(200);
+            hotTruce -= 10;
+            double full = cinder.fill(), most = 0;
+            for (int[] n : hotNests) {
+                double loud = hot.at(n[0], n[1]) + (Math.hypot(n[0], n[1]) < 30 ? hot.rumble(n[0], n[1]) : 0);
+                // They have only known these works for so long, but the world is as old as it is
+                if (loud < Waking.wakesAt(time * 20)) continue;
+                most = Math.max(most, Waking.feels(loud));
+                hotFill += Waking.fills(Waking.feels(loud)) * 10;
+            }
+            cinder.stir(most, 10);
+            double want = Math.min(120, Math.ceil(turretsFor(Waking.wave(Math.min(1, cinder.level + 0.04), cinder.fill(), 1)) * 1.25));
+            int more = (int) (want - hotTurrets);
+            boolean coming = false;
+            for (Job j : jobs) coming |= j.what.endsWith("turrets in the Nether");
+            if (more >= 2 && !coming && hotNoise > 0) {
+                Job j = job(plan.get(stage), more + " turrets in the Nether", Map.of("bolt_turret", (double) more, clip(), 2.0 * more, "stone_belt", 3.0 * more, "swing_arm", (double) more), more * (PLACE.get("bolt_turret") + 4 * LAY));
+                j.done = () -> hotTurrets += more;
+                jobs.add(0, j);
+            }
+            if (hotFill < full || hotTruce > 0) return;
+            long seed = random.nextLong();
+            Waking.Wave w = cinder.wave(hotFill, seed);
+            hotFill = 0;
+            hotTruce = cinder.pause(seed) / 20.0;
+            hits.add(new Hit(time, cinder.level, w, turretsFor(w), turretsFor(w, 3), (int) hotTurrets, health(w) / bolt() / 80 * 1.3, true));
+            busy += holds(hotTurrets, turretsFor(w));
+            put(clip(), -Math.min(have(clip()), health(w) / bolt() / 80 * 1.3));
+            put("skarn_shard", w.chippers() / 7.0 + w.rams() * 2.5 + w.lobbers() * 2.5 + w.monoliths() * 8);
+        }
+
+        /** Seconds an attack costs: somebody has to go and mend, unless there are half as many turrets again as it takes and drones that put things back. */
+        private double holds(double guns, double need) {
+            return guns >= need * 1.5 && reached.containsKey("drones") ? ATTACK / 4 : ATTACK;
+        }
+
         private String clip() {
+            if (cut()) return "diamond_clip";
             return research.has("hard_points") ? first("iron_clip", "hard_clip") : first("stone_clip", "bolt_clip");
         }
 
         /** Damage of one bolt, with research. */
         double bolt() {
-            return (research.has("hard_points") ? 6 : 3) * (1 + research.bonus(TechTree.TURRET_DAMAGE));
+            return (cut() ? 10 : research.has("hard_points") ? 6 : 3) * (1 + research.bonus(TechTree.TURRET_DAMAGE));
         }
 
         /**
@@ -744,12 +893,12 @@ final class PaceChecks {
             int more = (int) (want - guns());
             if (more < 2) return;
             if (research.has("burning_oil") && turrets >= 12 && flames < 8 && more > 5) {
-                Job f = job(GAME.get(stage), "2 flame turrets", Map.of("flame_turret", 2.0, "pipe", 30.0), 2 * 60);
+                Job f = job(plan.get(stage), "2 flame turrets", Map.of("flame_turret", 2.0, "pipe", 30.0), 2 * 60);
                 f.done = () -> flames += 2;
                 jobs.add(0, f);
                 return;
             }
-            Job j = job(GAME.get(stage), more + " turrets", Map.of("bolt_turret", (double) more, clip(), 2.0 * more, "stone_belt", 3.0 * more, "swing_arm", (double) more), more * (PLACE.get("bolt_turret") + 4 * LAY));
+            Job j = job(plan.get(stage), more + " turrets", Map.of("bolt_turret", (double) more, clip(), 2.0 * more, "stone_belt", 3.0 * more, "swing_arm", (double) more), more * (PLACE.get("bolt_turret") + 4 * LAY));
             j.done = () -> turrets += more;
             jobs.add(0, j);
         }
@@ -776,12 +925,22 @@ final class PaceChecks {
 
     // ---- what is printed and checked
 
+    /** To the bell without more of the Nether than the reactor takes, and with all it has before the Colossus. */
     static void game() {
-        Game g = new Game(3);
+        Game plain = play(GAME, 30, 45);
+        // Ten hours more of noise, and no beams, howlers or netherite clips reckoned with
+        Game hot = play(BEYOND, 40, 60);
+        nether(plain, hot);
+        byHand();
+    }
+
+    /** @param longest hours until the bell. @param turrets crossbow turrets that an attack may take at most */
+    private static Game play(List<Stage> plan, double longest, int turrets) {
+        Game g = new Game(3, plan);
         g.play();
         StringBuilder out = new StringBuilder();
         out.append("      one player who never dawdles         begun   done  by hand  waiting for things  for research\n");
-        for (Stage s : GAME) {
+        for (Stage s : plan) {
             double[] t = g.spent.getOrDefault(s.name, new double[3]);
             out.append(String.format("      %-34s  %6s %6s  %5.0f m  %16.0f m  %10.0f m%n", s.name, g.began.containsKey(s.name) ? clock(g.began.get(s.name)) : "-",
                     g.reached.containsKey(s.name) ? clock(g.reached.get(s.name)) : "-", t[0] / 60, t[1] / 60, t[2] / 60));
@@ -793,20 +952,25 @@ final class PaceChecks {
         for (Map.Entry<String, Double> e : g.finished.entrySet()) out.append(String.format(" %s %.0f", e.getKey(), (e.getValue() - g.began.get(e.getKey())) / 60));
         out.append("\n      noise a second (at the loudest nest):");
         for (double[] n : g.noises) if (n[0] % 3600 == 0) out.append(String.format(" %s %.0f (%.1f)", clock(n[0]), n[1], n[2]));
+        if (g.research.has("diamond_points")) out.append(String.format("%n      diamond clips in store: %.0f; echo crystals eaten by hush posts: %.0f; carried through the portal by hand for %.0f minutes", g.have("diamond_clip"), g.eaten, g.chores.getOrDefault("carrying through the portal", 0.0) / 60));
+        if (!g.echoes.isEmpty()) {
+            out.append("\n      noise in the Nether works and the pace of an echo chamber:");
+            for (double[] e : g.echoes) if (e[0] % 3600 == 0) out.append(String.format(" %s %.0f x%.1f", clock(e[0]), e[1], e[2]));
+        }
         out.append("\n      ").append(g.hits.size()).append(" attacks:\n");
         for (int i = 0; i < g.hits.size(); i++) {
             Hit h = g.hits.get(i);
-            if (i > 0 && i < g.hits.size() - 1 && i % 8 != 0 && h.wave.grade() == g.hits.get(i - 1).wave.grade()) continue;
-            out.append(String.format("        %s: %d Skarn of grade %d, awake %.2f: takes %.0f turrets and %.0f clips, %.0f without any research; there are %d%n", clock(h.at), h.wave.size(),
-                    h.wave.grade() + 1, h.level, h.need, Math.ceil(h.clips), h.bare, h.have));
+            if (i > 0 && i < g.hits.size() - 1 && i % 8 != 0 && (h.nether || h.wave.grade() == g.hits.get(i - 1).wave.grade())) continue;
+            out.append(String.format("        %s: %d Skarn of grade %d, awake %.2f: takes %.0f turrets and %.0f clips, %.0f without any research; there are %d%s%n", clock(h.at), h.wave.size(),
+                    h.wave.grade() + 1, h.level, h.need, Math.ceil(h.clips), h.bare, h.have, h.nether ? ", in the Nether" : ""));
         }
         System.out.print(out);
 
         List<String> wrong = new ArrayList<>(g.wrong);
         if (!g.reached.containsKey("the great bell")) wrong.add("the bell is never reached");
         double end = g.reached.getOrDefault("the great bell", 0.0) / 3600;
-        if (end < 10 || end > 30) wrong.add(String.format("the whole game takes %.1f hours, not 10 to 30: see TechTree.PACE", end));
-        for (Stage s : GAME) {
+        if (end < 10 || end > longest) wrong.add(String.format("the whole game takes %.1f hours, not 10 to %.0f: see TechTree.PACE", end, longest));
+        for (Stage s : plan) {
             if (!g.reached.containsKey(s.name)) continue;
             double m = (g.reached.get(s.name) - g.began.get(s.name)) / 60;
             if (m < 5) wrong.add(s.name + " is over at once: " + Math.round(m) + " minutes");
@@ -816,15 +980,73 @@ final class PaceChecks {
             if (at - g.began.get(t) > 90 * 60) wrong.add("finding out about " + t + " takes " + Math.round((at - g.began.get(t)) / 60) + " minutes");
         });
         // Attacks: not before one can have turrets, but not never either; and research has an answer before it is needed
+        for (Hit h : g.hits) if (h.at > 5 * 3600 && h.have < h.need) wrong.add(String.format("at %s there are %d turrets and it takes %.0f%s", clock(h.at), h.have, h.need, h.nether ? ", in the Nether" : ""));
         if (g.hits.isEmpty()) wrong.add("nobody ever attacks");
         else if (g.hits.get(0).at < 2 * 3600 || g.hits.get(0).at > 8 * 3600) wrong.add("the first attack comes at " + clock(g.hits.get(0).at) + ", not between 2 and 8 hours");
         for (Hit h : g.hits) {
-            if (h.need > 45) wrong.add(String.format("at %s it takes %.0f turrets to hold %s", clock(h.at), h.need, h.wave));
+            if (h.need > turrets) wrong.add(String.format("at %s it takes %.0f turrets to hold %s", clock(h.at), h.need, h.wave));
             if (h.wave.grade() >= 1 && g.finished.getOrDefault("hard_points", 1e9) > h.at - 3600) wrong.add("grade 2 comes at " + clock(h.at) + ", less than an hour after better clips");
             if (h.wave.grade() >= 2 && g.finished.getOrDefault("burning_oil", 1e9) > h.at - 3600) wrong.add("grade 3 comes at " + clock(h.at) + ", less than an hour after the flame turret");
         }
-        Check.count += GAME.size() + g.finished.size() + g.hits.size();
+        Check.count += plan.size() + g.finished.size() + g.hits.size();
         if (!wrong.isEmpty()) throw new AssertionError(wrong.size() + " wrong with the pace:\n  - " + String.join("\n  - ", wrong.subList(0, Math.min(30, wrong.size()))));
+        return g;
+    }
+
+    /** The Nether opens when somebody has to go there anyway, leads somewhere within an evening, and what it gives is worth more than the same work at home. */
+    private static void nether(Game plain, Game hot) {
+        List<String> wrong = new ArrayList<>();
+        double rods = hot.began.get("an ember reactor"), foot = hot.reached.getOrDefault("a foothold in the Nether", 1e9), cards = hot.reached.getOrDefault("echo cards", 1e9);
+        double train = hot.reached.getOrDefault("trains through the fire", 1e9), metal = hot.reached.getOrDefault("the black metal", 1e9), bell = hot.reached.get("the great bell");
+        double echo = hot.echoes.isEmpty() ? 0 : hot.echoes.get(hot.echoes.size() - 1)[2];
+        System.out.printf("      the Nether: blaze rods are wanted at %s, a foothold stands at %s, echo cards come at %s, trains cross at %s, the black metal at %s; the bell at %s instead of %s%n", clock(rods),
+                clock(foot), clock(cards), clock(train), clock(metal), clock(bell), clock(plain.reached.get("the great bell")));
+        for (String t : new String[] {"hot_wind", "singing_glass"}) {
+            double at = hot.finished.getOrDefault(t, 1e9);
+            if (Math.abs(at - rods) > 3.5 * 3600) wrong.add(t + " is known at " + clock(at) + ", and the reactor wants blaze rods at " + clock(rods));
+        }
+        if (cards - foot > 3 * 3600) wrong.add("from the foothold to echo cards it takes " + clock(cards - foot));
+        if (metal - cards > 8 * 3600) wrong.add("from echo cards to the black metal it takes " + clock(metal - cards));
+        if (echo < 0.8 || echo > 4) wrong.add("an echo chamber in such works goes at " + echo);
+        // What it gives against the same from home
+        double trip = 16 / (25 * 60.0), bottled = 20.0 / Recipes.byId("bottled_blaze").ticks() * echo;
+        if (bottled < trip * 4) wrong.add(String.format("a chamber makes %.3f blaze rods a second, a player who fetches them %.3f", bottled, trip));
+        Recipe crystal = Recipes.byId("echo_crystal"), garden = Recipes.byId("crystal_garden");
+        double each = crystal.in().stream().mapToInt(Ing::count).sum() / (double) crystal.out().get(0).count(), later = garden.in().stream().mapToInt(Ing::count).sum() / (double) garden.out().get(0).count();
+        if (later > each * 0.75) wrong.add("the crystal garden saves too little: " + later + " for a crystal instead of " + each);
+        if (MachineSpec.LAVA_ENGINE.powerMake() < 2 * MachineSpec.STEAM_ENGINE.powerMake()) wrong.add("a lava engine isn't worth a trip");
+        // For one more hour of crystals a hush post should take away at least the noise of a good third of the works
+        double swallowed = MachineSpec.HUSH_POST.speed(), crystals = swallowed * 60 / Echo.DIN_PER_CRYSTAL;
+        if (crystals > 2.5) wrong.add(String.format("a hush post eats %.1f crystals a minute", crystals));
+        double deep = Recipes.byId("deep_iron").out().get(0).count() * 1200.0 / Recipes.byId("deep_iron").ticks(), bore = 1200 * MachineSpec.BORE.speed() / MachineSpec.DRILL_TICKS;
+        if (deep < 1.5 * bore) wrong.add(String.format("a deep drill brings up %.0f iron a minute, a bore %.0f", deep, bore));
+        Check.count += 12;
+        if (!wrong.isEmpty()) throw new AssertionError(wrong.size() + " wrong with the Nether's pace:\n  - " + String.join("\n  - ", wrong));
+    }
+
+    /** The pockets' queue is for odds and ends: whoever made the cards with it would sit there for days. */
+    private static void byHand() {
+        Map<String, Double> cards = new HashMap<>();
+        for (Stage s : GAME) for (String t : s.research.isEmpty() ? new String[0] : s.research.split(" ")) {
+            Tech tech = TechTree.byId(t);
+            tech.cards().forEach((c, n) -> cards.merge(bare(c), (double) n * tech.units(), Double::sum));
+        }
+        double hours = 0;
+        for (String c : new String[] {"brass_card", "verdigris_card", "iron_card"}) hours += cards.get(c) * seconds(c) / 3600;
+        double brass = 60 / seconds("brass_card");
+        System.out.printf("      by hand: a brass card every %.0f seconds, %.0f hours for the first three kinds of cards%n", seconds("brass_card"), hours);
+        Check.that(hours > 30, "the first three kinds of cards could be made in one's pockets, in " + hours + " hours");
+        Check.that(brass < 12, "a player alone makes " + brass + " brass cards a minute, as good as a line of machines");
+        Check.that(seconds("burner_arm") < 30 && seconds("stone_belt") < 30, "small things are quick to make: " + seconds("burner_arm") + " and " + seconds("stone_belt"));
+    }
+
+    /** In the pockets' queue, with all parts that are missing; ingots, glass and the like are there. */
+    private static double seconds(String item) {
+        Recipe r = Recipes.all().stream().filter(x -> x.category() == Category.CRAFT && x.out().get(0).item().equals("clamorworks:" + item)).findFirst().orElse(null);
+        if (r == null) return 0;
+        double sum = r.ticks() / 20.0 / MachineSpec.STONE_FABRICATOR.speed();
+        for (Ing i : r.in()) if (i.item().startsWith("clamorworks:")) sum += i.count() * seconds(bare(i.item()));
+        return sum / r.out().get(0).count();
     }
 
     private static String list(Map<String, Double> m) {
@@ -844,6 +1066,8 @@ final class PaceChecks {
             plug_spring plug_sun plug_zapper pump pylon reckoner repair_kit scatter_gun scatter_shell seep_jack sensor slow_charge spanner station_post
             still stone_dive stone_divider store_tag sunplate swarm_charge swivel_mount takedown_marker tank tank_car tuning_mast turbine upgrade_marker
             walker yellow_cable
+            crystal_clapper deep_drill drum_lava echo_chamber echo_gate echo_relay gun_wagon howler hush_post lode_ancient lode_glow lode_quartz netherite_belt
+            netherite_clip netherite_dive netherite_divider netherite_fabricator plug_cinder plug_echo skyship tuned_monolith tuned_ram tuner
             """.trim().split("\\s+"));
 
     /** Vanilla things that take a trip: none for what is open from the start, never the End, and a list of what sends one where, and for what. */

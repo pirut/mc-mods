@@ -73,7 +73,7 @@ public class SkarnRam extends SkarnEntity {
             breakBlock(level, BlockPos.containing(Vec3.atCenterOf(block).add(-ahead.z, 0, ahead.x)), 0.5);
             breakBlock(level, BlockPos.containing(Vec3.atCenterOf(block).add(ahead.z, 0, -ahead.x)), 0.5);
         }
-        voice().land().from(this, 1, getVoicePitch());
+        thud();
         chips(5);
     }
 }

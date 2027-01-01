@@ -35,7 +35,7 @@ public final class HowlerBlockEntity extends DefenceBlockEntity implements Power
     private Shout.Crowd crowd = Shout.Crowd.NOBODY;
     /** Ticks there has been anybody at all in front of it. */
     private int waited;
-    private int shownBreath;
+    private int shownBreath, shouts;
     private float wantYaw, wantPitch;
     private boolean aims;
 
@@ -94,11 +94,11 @@ public final class HowlerBlockEntity extends DefenceBlockEntity implements Power
         // An empty one needn't look: that is the dear part
         if (!on || breath < 0.7) {
             crowd = Shout.Crowd.NOBODY;
-        } else if (age % (crowd.bodies() > 0 ? 5 : 12) == 0) {
+        } else if (age % (crowd.any() ? 5 : 12) == 0) {
             crowd = Shout.listen(level, pivot(), Howl.RANGE);
         }
         waited = crowd.bodies() > 0 ? waited + 1 : 0;
-        if (crowd.bodies() == 0) {
+        if (!crowd.any()) {
             aims(false);
             return;
         }
@@ -127,6 +127,7 @@ public final class HowlerBlockEntity extends DefenceBlockEntity implements Power
 
     private void shout(ServerLevel level) {
         breath = 0;
+        shouts++;
         waited = 0;
         crowd = Shout.Crowd.NOBODY;
         shout.out(level, pivot(), way(), Howl.RANGE, bonus);
@@ -149,6 +150,7 @@ public final class HowlerBlockEntity extends DefenceBlockEntity implements Power
     public Component status() {
         int full = Mth.floor(breath * 100);
         if (breath >= 1) return power <= 0.1 && waited > 0 ? todo(Txt.of("howler.dark", "Full, but it needs power to turn")) : Txt.of("howler.full", "Full. Waits for a pack of Skarn");
+        if (level != null && Deafened.at(level, worldPosition)) return todo(Txt.of("howler.deaf", "%s%% full. Deafened by a roar, for some seconds", full));
         if (!allowed()) return Txt.of("howler.held", "%s%% full. Held by its signal cable", full);
         if (power <= 0.1) return todo(Txt.of("howler.no_power", "%s%% full. Needs power to listen", full));
         if (loud < Howl.LEAST) return todo(Txt.of("howler.quiet", "%s%% full. Too quiet here: noise %s, and it needs %s", full, Mth.floor(loud), Mth.ceil(Howl.LEAST)));
@@ -168,6 +170,11 @@ public final class HowlerBlockEntity extends DefenceBlockEntity implements Power
 
     public double breath() {
         return breath;
+    }
+
+    /** How often it has shouted since its land was loaded. */
+    public int shouts() {
+        return shouts;
     }
 
     // ------------------------------------------------------------------ client

@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.gear;
 
 // For the rail agent: this is the whole gun of a Gun Wagon. The car needs: a WagonGun in its box (server) and one in its entity (client), a Mount for each, and the entity to implement WagonGun.Seat.
 
+import io.github.pirut.clamorworks.choir.Deafened;
 import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.clamorworks.core.gear.Gun;
 import io.github.pirut.clamorworks.core.gear.Trigger;
@@ -175,8 +176,10 @@ public final class WagonGun implements ItemPort {
             pulls = false;
             mount.stale();
         }
-        if (hand && creature != null) creature(null);
-        if (!hand) {
+        // After a Colossus has roared it finds nothing by itself for some seconds, like every turret
+        boolean deaf = !hand && Deafened.here(level, at);
+        if ((hand || deaf) && creature != null) creature(null);
+        if (!hand && !deaf) {
             double range = bow.next().range;
             if (creature != null && (!creature.isAlive() || creature.distanceToSqr(at) > (range + 3) * (range + 3))) lookIn = 0;
             if (--lookIn <= 0) {

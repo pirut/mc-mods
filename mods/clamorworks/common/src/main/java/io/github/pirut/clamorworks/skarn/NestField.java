@@ -42,6 +42,8 @@ final class NestField {
     /** The place of a spire. Once there it stays, whatever becomes of the geodes round it. */
     static final class Post {
         final int x, z;
+        /** In the Nether, about its height. */
+        int y;
         /** Damage it has taken; the time at which one that fell is back, 0 if it stands. */
         float worn;
         long back;
@@ -189,9 +191,14 @@ final class NestField {
 
     private void raise(ServerLevel level, Swarm swarm, double waking, Post p, long now) {
         if (!Chunks.alive(level, p.x, centre.getY(), p.z)) return;
-        int top = Lands.surface(level, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, p.x, p.z, centre.getY()) - 1;
-        boolean wet = !level.getBlockState(new BlockPos(p.x, top, p.z)).getFluidState().isEmpty();
-        SkarnEntity e = wet ? null : swarm.placeAt(SkarnKind.SPIRE, Waking.grade(waking), p.x + 0.5, p.z + 0.5, Integer.MIN_VALUE, true);
+        SkarnEntity e;
+        if (swarm.cinder()) {
+            e = swarm.land.floor(p.x, p.z, p.y, 8, SkarnKind.SPIRE.height, false) == Land.WALL ? null : swarm.placeAt(SkarnKind.SPIRE, Waking.grade(waking), p.x + 0.5, p.z + 0.5, p.y, true);
+        } else {
+            int top = Lands.surface(level, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, p.x, p.z, centre.getY()) - 1;
+            boolean wet = !level.getBlockState(new BlockPos(p.x, top, p.z)).getFluidState().isEmpty();
+            e = wet ? null : swarm.placeAt(SkarnKind.SPIRE, Waking.grade(waking), p.x + 0.5, p.z + 0.5, Integer.MIN_VALUE, true);
+        }
         if (!(e instanceof SkarnSpire s)) {
             // Nothing to stand on
             p.back = now + REGROWS;
@@ -218,14 +225,17 @@ final class NestField {
             boolean free = true;
             for (BlockPos o : geodes) free &= Math.max(Math.abs(o.getX() - x), Math.abs(o.getZ() - z)) >= 4;
             for (Post o : posts) free &= Math.hypot(o.x - x, o.z - z) >= 9;
-            if (free) return new Post(x, z);
+            if (!free) continue;
+            Post p = new Post(x, z);
+            p.y = g.getY();
+            return p;
         }
         return null;
     }
 
     /** Where its spires stand. */
     void forEachSpire(Consumer<BlockPos> out) {
-        for (Post p : posts) if (p.back == 0) out.accept(new BlockPos(p.x, p.body == null ? centre.getY() : p.body.getBlockY(), p.z));
+        for (Post p : posts) if (p.back == 0) out.accept(new BlockPos(p.x, p.body != null ? p.body.getBlockY() : p.y != 0 ? p.y : centre.getY(), p.z));
     }
 
     /** A shell falls here from far off. Those nobody stands near take it as numbers. Returns whether it hit any. */
@@ -257,7 +267,7 @@ final class NestField {
             // The big ones have the first berths
             SkarnKind kind = i < guard.monoliths() ? SkarnKind.MONOLITH : i < guard.monoliths() + guard.rams() ? SkarnKind.RAM
                     : i < guard.size() - guard.chippers() ? SkarnKind.LOBBER : SkarnKind.CHIPPER;
-            e = swarm.placeAt(kind, guard.grade(), x, z, Integer.MIN_VALUE, true);
+            e = swarm.placeAt(kind, guard.grade(), x, z, swarm.cinder() ? g.getY() : Integer.MIN_VALUE, true);
             if (e == null) continue;
             e.nest = this;
             e.berth = i;
@@ -354,6 +364,7 @@ final class NestField {
             CompoundTag s = new CompoundTag();
             s.putInt("x", p.x);
             s.putInt("z", p.z);
+            s.putInt("y", p.y);
             if (p.worn > 0) s.putFloat("worn", p.worn);
             if (p.back != 0) s.putLong("back", p.back);
             if (p.fresh) s.putBoolean("fresh", true);
@@ -377,6 +388,7 @@ final class NestField {
         for (int i = 0; i < spires.size(); i++) {
             CompoundTag s = spires.getCompound(i);
             Post p = new Post(s.getInt("x"), s.getInt("z"));
+            p.y = s.getInt("y");
             p.worn = s.getFloat("worn");
             p.back = s.getLong("back");
             p.fresh = s.getBoolean("fresh");

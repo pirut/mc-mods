@@ -56,6 +56,14 @@ The head of the Crossbow Turret on a low swivel, the same as on the Gun Wagon, s
 
 anims: `fire` 0.5 s and `idle` 3.0 s, as on `gun_wagon`.
 
+**Done** (tools/gen/skyship.py, called by gear.py). All pivots, the deck at y 12 and the free spots as asked. What is different or more:
+- The plates of `mount_l`, `mount_r` are **rings**, 16 across with a hole of 10, and so is the gun's own foot: that is how it points straight down through them.
+- The charges hang in an open bay in the ship's bottom (y 1..7), not below the keel, so that nothing sinks into the ground when it stands on it. Six places: two amidships (`charges_1`), two before and two behind them (`charges_2`).
+- `torn` has two loose flaps of its own (`flap`, `flap2`, children of `torn`): they go and come with it if hiding a bone hides its children; otherwise hide them too. `hurt` and `hurt_2` have small children `hurt_*` (boards torn loose), the same way.
+- `smoke1` (no quads) at [8,72,8]: top of the burner, for a little smoke. `lamp1`, `lamp2` hang under `lamps` and swing. `rope1..8`, `stay1..4` hang under `ropes`.
+- The bulwark is open from z -2 to 18 on both sides (rail at y 17 there), so the gunners see out and down. Tail fins reach y 146 and z 110, the rudder z 107, the bow lantern z -71.
+- `skyship_far`: same bones and `idle`, about a third of the faces; take it from about 60 blocks.
+
 **Icons** `skyship` (three-quarter view: balloon and boat), `plug_cinder` (the plug-in plate with an iron boot standing on lava; `plug_echo` is done).
 
 ## 1. Held weapons: vanilla item models `models/item/<id>.json`

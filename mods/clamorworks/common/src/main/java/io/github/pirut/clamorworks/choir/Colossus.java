@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.core.choir.Giant;
 import io.github.pirut.clamorworks.core.choir.Hide;
 import io.github.pirut.clamorworks.core.settings.AllSettings;
 import io.github.pirut.clamorworks.gear.LongGunBlockEntity;
+import io.github.pirut.clamorworks.gear.Vehicle;
 import io.github.pirut.clamorworks.skarn.SkarnEntity;
 import io.github.pirut.clamorworks.skarn.SkarnKind;
 import io.github.pirut.clamorworks.skarn.SkarnLoner;
@@ -55,8 +56,8 @@ import net.minecraft.world.phys.Vec3;
 public class Colossus extends SkarnLoner {
     private static final EntityDataAccessor<Integer> MOVE = SynchedEntityData.defineId(Colossus.class, EntityDataSerializers.INT),
             PHASE = SynchedEntityData.defineId(Colossus.class, EntityDataSerializers.INT), LOOKS = SynchedEntityData.defineId(Colossus.class, EntityDataSerializers.INT);
-    /** Blocks: who is after it, who sees its bar, how far it sees turrets, and how far from its seam it goes: farther for long guns. */
-    private static final double SEES = 72, BAR = 96, TURRETS = 40, LEASH = 130, FAR_LEASH = 240;
+    /** Blocks: whom it sees, and whom it finds when they shoot at it from farther away; who sees its bar, how far it sees turrets, and how far from its seam it goes: farther for long guns. */
+    private static final double SEES = 72, SEES_FAR = 150, BAR = 96, TURRETS = 40, LEASH = 130, FAR_LEASH = 240;
     /** Ticks without anybody after which it goes back into the ground. */
     private static final int BORED = 600;
     private static final double STEP = 1.05, TALL_STEP = 3.05, HALF = SkarnKind.COLOSSUS.width * 0.5, TALL = SkarnKind.COLOSSUS.height;
@@ -76,10 +77,14 @@ public class Colossus extends SkarnLoner {
     /** The turret or gun it goes for while nobody else is near. */
     @Nullable
     private BlockPos prey;
+    /** Somebody far away shoots at it: until then it looks that far. */
+    private long farUntil;
     private long shelledUntil, hurtAt, soughtFar = Long.MIN_VALUE / 2;
     private int bored, guards;
     /** It doesn't get up again where it sinks: nobody is there any more. */
     private boolean leaves;
+    /** It has sunk: it may get up somewhere else. Otherwise it stays where it was put. */
+    private boolean sank;
 
     private double fall, nearest = Double.MAX_VALUE;
     private int noNearer;
@@ -114,6 +119,12 @@ public class Colossus extends SkarnLoner {
         builder.define(LOOKS, -1);
     }
 
+    /** Makes one, ready to add to the level. He is one of the Cinder Skarn: fire does nothing to him, and light twice as much. */
+    @Nullable
+    static Colossus make(ServerLevel level, double x, double y, double z) {
+        return SkarnEntity.create(level, SkarnKind.COLOSSUS, 3, true, x, y, z, level.random.nextFloat() * 360) instanceof Colossus c ? c : null;
+    }
+
     private static double strength() {
         return AllSettings.COLOSSUS.number();
     }
@@ -137,6 +148,7 @@ public class Colossus extends SkarnLoner {
             hide.part(giant.phase());
             if (giant.phase() != entityData.get(PHASE)) entityData.set(PHASE, giant.phase());
             began(level);
+            if (isRemoved()) return;
         }
         act(level, now);
         for (int i = rings.size() - 1; i >= 0; i--) if (ring(level, rings.get(i), now)) rings.remove(i);
@@ -168,7 +180,7 @@ public class Colossus extends SkarnLoner {
     /** Whom it is after. People first; with nobody near, whatever shoots at it. */
     private void look(ServerLevel level, long now) {
         ServerPlayer best = null;
-        double bestD = SEES * SEES;
+        double bestD = Mth.square(now < farUntil ? SEES_FAR : SEES);
         for (ServerPlayer p : people(level)) {
             // Who is as high or as low as itself is nearer to it than the map says
             double dy = (p.getY() - getY()) * 1.5, d = Mth.square(p.getX() - getX()) + dy * dy + Mth.square(p.getZ() - getZ());
@@ -388,13 +400,17 @@ public class Colossus extends SkarnLoner {
                 SkarnWorld.at(level, blockPosition()).rouse(blockPosition(), 30 + 28 * ++guards, foe);
                 throwing.clear();
             }
-            case SINK -> Sounds.COLOSSUS_SINK.from(this);
+            case SINK -> {
+                sank = true;
+                Sounds.COLOSSUS_SINK.from(this);
+            }
             case GATHER -> {
                 if (leaves) {
                     discard();
                     return;
                 }
-                elsewhere(level);
+                if (sank) elsewhere(level);
+                sank = false;
                 Sounds.COLOSSUS_GATHER.from(this);
             }
             case RISE -> Sounds.COLOSSUS_RISE.from(this);
@@ -428,9 +444,12 @@ public class Colossus extends SkarnLoner {
 
     /** Whom its blows may hit: people, tuned ones, animals, golems, and vehicles and cars with whoever is in them. Never its own kind. */
     private List<Entity> within(ServerLevel level, double radius, double down, double up) {
-        return level.getEntities(this, new AABB(getX() - radius, getY() - down, getZ() - radius, getX() + radius, getY() + up, getZ() + radius),
-                e -> e instanceof SkarnEntity s ? s.tuned() : e instanceof LivingEntity l ? l.isAlive() && !e.isSpectator() && !(e instanceof ArmorStand)
-                        : e instanceof Hurtable h ? h.intact() : e instanceof io.github.pirut.clamorworks.gear.Vehicle);
+        return level.getEntities(this, new AABB(getX() - radius, getY() - down, getZ() - radius, getX() + radius, getY() + up, getZ() + radius), Colossus::fair);
+    }
+
+    private static boolean fair(Entity e) {
+        return e instanceof SkarnEntity s ? s.tuned() && s.isAlive() : e instanceof LivingEntity l ? l.isAlive() && !e.isSpectator() && !(e instanceof ArmorStand)
+                : e instanceof Hurtable h ? h.intact() : e instanceof Vehicle;
     }
 
     /** One of its blows at somebody. */
@@ -537,7 +556,8 @@ public class Colossus extends SkarnLoner {
         double[] off = new double[2];
         giant.spot(t.round, off);
         double x = to.x + off[0], z = to.z + off[1], y = Terrain.floor(level, Mth.floor(x), Mth.floor(z), to.y, 2, 24);
-        if (Double.isNaN(y) || Double.isInfinite(y)) y = to.y;
+        // In the air, on wings or in a ship, one is no safer: it bursts up there
+        if (Double.isNaN(y) || Double.isInfinite(y) || to.y - y > 5) y = to.y;
         // Under a roof it comes out of that; under one right over somebody's head it goes through it
         int room = Terrain.room(level, Mth.floor(x), Mth.floor(y + 0.1), Mth.floor(z), Giant.PIPE_HIGH);
         level.addFreshEntity(new FallingPipe(level, this, on((t.pipe - 3) * 0.55, 9.5, 3.9), new Vec3(x, y, z), room < 7 ? Giant.PIPE_HIGH : room));
@@ -545,7 +565,7 @@ public class Colossus extends SkarnLoner {
 
     void pipeLands(ServerLevel level, Vec3 at, double force) {
         AABB box = AABB.ofSize(at.add(0, 1, 0), Giant.PIPE_WIDE * 2 + 1, 5, Giant.PIPE_WIDE * 2 + 1);
-        for (Entity e : level.getEntities(this, box, e -> e instanceof SkarnEntity s ? s.tuned() : e instanceof LivingEntity && !(e instanceof ArmorStand) || e instanceof Hurtable)) {
+        for (Entity e : level.getEntities(this, box, Colossus::fair)) {
             double d = Math.hypot(e.getX() - at.x, e.getZ() - at.z) - e.getBbWidth() * 0.5;
             if (d > Giant.PIPE_WIDE) continue;
             blow(level, e, Giant.HURT_PIPE * force * (d <= Giant.PIPE_WIDE / 2 ? 1 : 0.5), e.position().subtract(at).multiply(1, 0, 1).normalize().scale(0.4), 0.3, true);
@@ -624,7 +644,10 @@ public class Colossus extends SkarnLoner {
         if (took <= 0) return false;
         long now = level.getGameTime();
         hurtAt = now;
-        if (by instanceof Player p) parts.computeIfAbsent(p.getUUID(), k -> new SeamWorld.Part()).dealt += took / hide.points();
+        if (by instanceof Player p) {
+            parts.computeIfAbsent(p.getUUID(), k -> new SeamWorld.Part()).dealt += took / hide.points();
+            if (p.distanceToSqr(this) > 60 * 60) farUntil = now + 300;
+        }
         else if (foe == null || foe.distanceToSqr(this) > 48 * 48) shelledUntil = now + 600;
         setHealth((float) Math.max(hide.health() > 0 ? 1 : 0, getMaxHealth() * hide.health()));
         if (hurtTime == 0) {
@@ -670,6 +693,15 @@ public class Colossus extends SkarnLoner {
     public void remove(Entity.RemovalReason reason) {
         bar.removeAllPlayers();
         super.remove(reason);
+    }
+
+    /** Where it will be in so many ticks if it goes on like this, for guns whose shells take their time; null while it can't be hurt. */
+    @Nullable
+    Vec3 soon(double ticks) {
+        if (isDeadOrDying() || isRemoved() || giant.move() == Giant.Move.RISE || giant.move() == Giant.Move.SINK) return null;
+        Vec3 to = goal();
+        double go = giant.move() != Giant.Move.WALK || to == null ? 0 : Math.min(giant.pace() * ticks, Math.max(0, flat(to) - HALF - 1.5));
+        return position().add(ahead().scale(go));
     }
 
     public int phase() {

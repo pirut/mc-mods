@@ -723,7 +723,9 @@ public final class Ghosts extends SavedData {
         boolean did = BlockWork.swap(level, m.pos, m.to, out);
         Order o = did ? orders.get(m.paste) : null;
         if (o != null) o.changed.put(m.pos, m.was);
-        if (did) Whose.built(level, m.pos, hand != null ? hand : m.by);
+        UUID who = hand != null ? hand : m.by;
+        // In nobody's name: then it stays whose it was
+        if (did && who != null) Whose.built(level, m.pos, who);
         done(m);
         return did;
     }

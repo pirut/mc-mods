@@ -83,7 +83,7 @@ public class BoltTurretBlockEntity extends TurretBlockEntity implements ItemPort
 
     @Override
     protected void work(ServerLevel level, boolean onTarget) {
-        if (!able() && (level.getGameTime() + worldPosition.hashCode()) % 100 == 0 && SkarnWorld.of(level).swarm().marching() > 0) {
+        if (!able() && (level.getGameTime() + worldPosition.hashCode()) % 100 == 0 && SkarnWorld.at(level, worldPosition).swarm().marching() > 0) {
             Works.alert(level, worldPosition, Works.Alert.NO_AMMO, getBlockState().getBlock().getName());
         }
         bow.tick(level, onTarget, this);

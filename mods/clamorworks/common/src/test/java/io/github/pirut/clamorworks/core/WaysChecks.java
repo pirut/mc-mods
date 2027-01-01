@@ -8,7 +8,7 @@ import java.util.Set;
 /** The handbook's lookup: nothing of ours may be without a word on where it comes from. */
 final class WaysChecks {
     /** Ours that no recipe names, as they are registered with the land and the Skarn. */
-    private static final String LAND = "lode_iron lode_copper lode_coal lode_stone lode_ember seep geode skarn_chipper_egg skarn_ram_egg skarn_lobber_egg skarn_monolith_egg";
+    private static final String LAND = "lode_iron lode_copper lode_coal lode_stone lode_ember seep geode skarn_chipper_egg skarn_ram_egg skarn_lobber_egg skarn_monolith_egg mother_seam colossus_egg";
 
     static void ways() {
         List<String> wrong = new ArrayList<>();

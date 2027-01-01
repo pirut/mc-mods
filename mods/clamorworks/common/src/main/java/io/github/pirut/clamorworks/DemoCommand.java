@@ -7,6 +7,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import io.github.pirut.clamorworks.core.Growth;
 import io.github.pirut.clamorworks.core.Tech;
 import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.choir.SeamWorld;
 import io.github.pirut.clamorworks.core.Waking;
 import io.github.pirut.clamorworks.demo.DemoTech;
 import io.github.pirut.clamorworks.demo.Demos;
@@ -90,6 +91,7 @@ public final class DemoCommand {
                         .then(operator("send").executes(c -> hurry(c.getSource()))))
                 .then(SettingsCommand.under(operator("settings")))
                 .then(operator("world").executes(c -> world(c.getSource())))
+                .then(operator("seam").executes(c -> seam(c.getSource())))
                 .then(operator("din").executes(c -> din(c.getSource()))));
     }
 
@@ -300,6 +302,14 @@ public final class DemoCommand {
         int sent = SkarnWorld.at(source.getLevel(), BlockPos.containing(source.getPosition())).hurry(BlockPos.containing(source.getPosition()));
         source.sendSuccess(() -> Component.literal("sent=" + sent), true);
         return sent;
+    }
+
+    /** Where the nearest Mother Seam lies or will lie, and how it is doing. */
+    private static int seam(CommandSourceStack source) {
+        String line = SeamWorld.describe(source.getLevel(), BlockPos.containing(source.getPosition()));
+        Clamorworks.LOG.info("Mother Seam: {}", line);
+        source.sendSuccess(() -> Component.literal(line), false);
+        return 1;
     }
 
     private static int din(CommandSourceStack source) {

@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.nether;
 
 import com.mojang.serialization.MapCodec;
+import io.github.pirut.clamorworks.world.Hum;
 import io.github.pirut.clamorworks.world.Sounds;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -146,7 +147,12 @@ public final class RelayBlock extends BaseEntityBlock {
     @Nullable
     @Override
     public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
-        return level.isClientSide ? null : createTickerHelper(type, NetherContent.ECHO_RELAY_ENTITY.get(), (l, p, s, relay) -> relay.tick((ServerLevel) l));
+        if (level.isClientSide) {
+            return createTickerHelper(type, NetherContent.ECHO_RELAY_ENTITY.get(), (l, p, s, relay) -> {
+                if ((l.getGameTime() & 7) == 0 && s.getValue(LINK) == Link.ON) Hum.block(l, p, Sounds.machine("echo_relay"), 1, 0.9f);
+            });
+        }
+        return createTickerHelper(type, NetherContent.ECHO_RELAY_ENTITY.get(), (l, p, s, relay) -> relay.tick((ServerLevel) l));
     }
 
     @Override
