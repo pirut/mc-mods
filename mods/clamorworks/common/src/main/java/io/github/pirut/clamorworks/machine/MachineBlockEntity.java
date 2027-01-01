@@ -237,7 +237,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
 
     /** Ticks a stack's item burns; 0 if it doesn't. */
     @SuppressWarnings("deprecation")
-    static int fuelTicks(ItemStack stack) {
+    public static int fuelTicks(ItemStack stack) {
         return stack.isEmpty() ? 0 : AbstractFurnaceBlockEntity.getFuel().getOrDefault(stack.getItem(), HeatContent.burns(stack));
     }
 

@@ -30,7 +30,7 @@ public final class Demos {
     static {
         KINDS.put(FACTORY, new Kind(FactoryPart::new, 0, 0));
         KINDS.put("logic", new Kind(LogicPart::new, -70, 0));
-        KINDS.put("heat", new Kind(HeatPart::new, -78, 24));
+        KINDS.put("heat", new Kind(HeatPart::new, -88, 24));
         KINDS.put("trains", new Kind(TrainPart::new, 0, 80));
         KINDS.put("drones", new Kind(DronePart::new, -76, 80));
         KINDS.put("gear", new Kind(GearPart::new, 0, 124));
@@ -70,10 +70,16 @@ public final class Demos {
 
     /** Builds every part, the factory in front of the spot and the others to its left and behind it. */
     public static List<Built> buildAll(ServerLevel level, BlockPos at, Direction ahead) {
-        Site middle = new Site(level, at.relative(ahead, 4).immutable(), ahead);
         List<Built> out = new ArrayList<>();
-        KINDS.forEach((id, kind) -> out.add(build(id, middle.shifted(kind.x, kind.z))));
+        for (String id : KINDS.keySet()) out.add(buildBeside(id, level, at, ahead));
         return out;
+    }
+
+    /** Builds one part in its place beside a factory in front of a spot, whether that is there or not. */
+    public static Built buildBeside(String id, ServerLevel level, BlockPos at, Direction ahead) {
+        Site middle = new Site(level, at.relative(ahead, 4).immutable(), ahead);
+        Kind kind = KINDS.get(id);
+        return build(id, kind == null ? middle : middle.shifted(kind.x, kind.z));
     }
 
     private static Built build(String id, Site site) {

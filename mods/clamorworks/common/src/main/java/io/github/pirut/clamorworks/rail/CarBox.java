@@ -3,7 +3,7 @@ package io.github.pirut.clamorworks.rail;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.rail.Car;
 import io.github.pirut.clamorworks.core.rail.CarKind;
-import io.github.pirut.clamorworks.machine.MachineBlockEntity;
+import io.github.pirut.clamorworks.heat.HeatContent;
 import io.github.pirut.clamorworks.world.ItemPort;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
@@ -13,6 +13,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 
 /** What is in a car, and how whole it is. Kept with the train, not with the entity one sees, so it is there when nobody is near. */
 final class CarBox {
@@ -43,7 +44,7 @@ final class CarBox {
 
             @Override
             public boolean canPlaceItem(int slot, ItemStack stack) {
-                return car.kind != CarKind.ENGINE || MachineBlockEntity.fuelTicks(stack) > 0;
+                return car.kind != CarKind.ENGINE || fuel(stack) > 0;
             }
         };
         car.box = this;
@@ -51,6 +52,11 @@ final class CarBox {
 
     static CarBox of(Car car) {
         return car.box instanceof CarBox box ? box : new CarBox(car);
+    }
+
+    /** How many ticks a piece burns in a furnace; 0 if it doesn't. */
+    static int fuel(ItemStack stack) {
+        return stack.isEmpty() ? 0 : AbstractFurnaceBlockEntity.getFuel().getOrDefault(stack.getItem(), HeatContent.burns(stack));
     }
 
     static int slots(CarKind kind) {
@@ -103,7 +109,7 @@ final class CarBox {
             if (max <= 0) return ItemStack.EMPTY;
             for (int i = 0; i < box.getContainerSize(); i++) {
                 ItemStack have = box.getItem(i);
-                if (have.isEmpty() || !want.test(have) || keep && MachineBlockEntity.fuelTicks(have) > 0) continue;
+                if (have.isEmpty() || !want.test(have) || keep && fuel(have) > 0) continue;
                 int n = Math.min(max, have.getCount());
                 if (simulate) return have.copyWithCount(n);
                 ItemStack got = box.removeItem(i, n);

@@ -69,7 +69,7 @@ final class FactoryPart extends Part {
         research();
     }
 
-    /** One closed loop of each tier, full of items: a dive in front, a bridge behind, four curves. */
+    /** One closed loop of each tier, full of items: a dive in front, a bridge behind, four curves, a side road. */
     private void loops() {
         loop("stone", -28, 4, "minecraft:iron_ingot", "minecraft:copper_ingot");
         loop("iron", -7, 6, "cog", "wire_coil");
@@ -82,6 +82,8 @@ final class FactoryPart extends Part {
         int in = x + (13 - reach) / 2;
         dive(tier, in, 6, in + reach + 1, 6, RIGHT);
         bridge(tier, x + 10, 11, x + 4, LEFT);
+        // And one that comes in from the side
+        belt(tier, false, x + 12, 13, x + 12, 12);
         List<BlockPos> ring = List.copyOf(belts.subList(from, belts.size()));
         later(5, () -> {
             for (BlockPos p : ring) {
