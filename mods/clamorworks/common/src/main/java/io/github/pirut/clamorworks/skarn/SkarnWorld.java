@@ -194,6 +194,11 @@ public final class SkarnWorld extends SavedData {
         return trial != null ? trial : DinData.of(level);
     }
 
+    /** Where the world starts: where its first ore lies, whatever spawn point has been set since. */
+    public static BlockPos start(ServerLevel level) {
+        return Home.start(level);
+    }
+
     /** Whether the Skarn may do anything at all here. */
     public boolean asleep() {
         return !SkarnConfig.skarn() || level.getDifficulty() == Difficulty.PEACEFUL || level.getGameTime() < hushUntil;
