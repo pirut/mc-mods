@@ -154,8 +154,18 @@ class World {
         this.quad(tex[q[0]], pts, n, inst.slot[i], q[1]);
       }
     });
+    const icons = o.hang ?? HANG[id] ?? ['cog', 'cog'];
+    for (const [i, k] of m.hang) this.icon(icons[k], m.bones[i].pivot, inst.slot[i], k ? 0 : 1);
     this.insts.push(inst); return inst;
   }
+  /** An item picture, 8 px across, flat and facing north round a bone's pivot. `thick` px deep, like a dropped item. */
+  icon(item, [x, y, z], bone, thick) {
+    const l = itemLayer(item), sheets = thick ? [-.5, 0, .5] : [-.25]; // on a sign it lies a quarter pixel in front of the plate
+    for (const d of sheets) this.quad(l, [[x + 4, y - 4, z + d, 0, 16], [x - 4, y - 4, z + d, 16, 16], [x - 4, y + 4, z + d, 16, 0], [x + 4, y + 4, z + d, 0, 0]], [0, 0, -1], bone);
+  }
+  /** Shows or hides what hangs on a machine's `item` bones, and fills its `charge` bones (0..1). */
+  static show(inst, on) { for (const [i, k] of inst.m.hang) if (!k) inst.pose.code.fill(on ? 1 : 0, i * 3, i * 3 + 3); }
+  static charge(inst, f) { for (const i of inst.m.charge) inst.pose.code[i * 3 + 1] = Math.max(.001, f); }
   light(x, y, z, r, col) { const l = { p: [x, y, z], r, col, k: 1 }; this.lights.push(l); return l; }
   /** A wire that hangs between two points: two crossed ribbons, 1 px wide. */
   wire(a, b, sag = .5, tex = 'mock_wire') {

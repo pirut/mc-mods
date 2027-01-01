@@ -58,12 +58,13 @@ public final class DinScreen extends Screen {
         g.pose().translate(left, top, 0);
         Ui.text(g, title, 8, 7, Theme.LABEL);
         Ui.sunken(g, MAP_X - 1, MAP_Y - 1, CELLS * CELL + 2, CELLS * CELL + 2, LAND[0]);
+        DinMap map = SkarnClient.dinMap();
+        float wakes = map == null ? 40 : map.wakesAt();
         for (int i = 0; i < KEY.length; i++) {
             Ui.sunken(g, 148, 25 + 16 * i, 10, 10, LAND[0]);
-            mark(g, 149, 26 + 16 * i, KEY[i]);
+            mark(g, 149, 26 + 16 * i, KEY[i], wakes);
             Ui.text(g, String.valueOf(KEY[i]), 160, 27 + 16 * i, Theme.LABEL);
         }
-        DinMap map = SkarnClient.dinMap();
         if (map != null) map(g, map, player);
         g.pose().popPose();
     }
@@ -77,7 +78,7 @@ public final class DinScreen extends Screen {
                 for (int x = 0; x < CELLS; x++) {
                     int dx = x - HALF + px, dz = z - HALF + pz, sx = MAP_X + CELL * x, sy = MAP_Y + CELL * z;
                     ground(g, sx, sy, map.is(dx, dz, DinMap.WATER) ? WATER : map.is(dx, dz, DinMap.SOFT) ? SOFT : LAND, map.centreX() + dx, map.centreZ() + dz);
-                    mark(g, sx, sy, map.at(dx, dz));
+                    mark(g, sx, sy, map.at(dx, dz), map.wakesAt());
                 }
             }
         });
@@ -125,11 +126,14 @@ public final class DinScreen extends Screen {
     }
 
     /** One block in the middle of an 8 x 8 cell, hot where the Skarn wake. */
-    private static void mark(GuiGraphics g, int x, int y, double din) {
-        if (din >= 40) Ui.raised(g, x, y, 8, 8, Theme.FIRE, Theme.FIRE_CORE, Theme.FIRE_RIM);
-        else if (din >= 15) Ui.raised(g, x + 1, y + 1, 6, 6, Theme.COPPER, Theme.COPPER_LIGHT, Theme.COPPER_DARK);
-        else if (din >= 5) Ui.raised(g, x + 2, y + 2, 4, 4, Theme.COPPER, Theme.COPPER_LIGHT, Theme.COPPER_DARK);
-        else if (din >= 1) Ui.fill(g, x + 3, y + 3, 2, 2, Theme.COPPER_DARK);
+    private static void mark(GuiGraphics g, int x, int y, double din, double wakes) {
+        int size = din >= 40 ? 8 : din >= 15 ? 6 : din >= 5 ? 4 : din >= 1 ? 2 : 0, in = 4 - size / 2;
+        boolean hot = din >= wakes;
+        if (size == 2) Ui.fill(g, x + in, y + in, 2, 2, hot ? Theme.FIRE : Theme.COPPER_DARK);
+        else if (size > 2) {
+            Ui.raised(g, x + in, y + in, size, size, hot ? Theme.FIRE : Theme.COPPER, hot ? Theme.FIRE_CORE : Theme.COPPER_LIGHT,
+                    hot ? Theme.FIRE_RIM : Theme.COPPER_DARK);
+        }
     }
 
     /** A stone with two eyes, in the grade's colours. */

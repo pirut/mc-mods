@@ -115,6 +115,16 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
         return work.recipe();
     }
 
+    /** One of what it makes, or EMPTY: for the sign on its front, on either side. */
+    public ItemStack product() {
+        return work.product();
+    }
+
+    /** One of what it is working on, or EMPTY: to be seen in the machine, on either side. */
+    public ItemStack workpiece() {
+        return work.workpiece();
+    }
+
     // ------------------------------------------------------------------ ticking
 
     static void serverTick(Level level, BlockPos pos, BlockState state, MachineBlockEntity m) {
@@ -545,7 +555,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     private void sync(ServerLevel level) {
         int r = (int) Math.round(rate * 16);
         Tank w = work.window();
-        int win = w == null ? 0 : 1 + w.fluid.ordinal() * 8 + Math.round(w.level() * 4);
+        int win = w == null ? 0 : 1 + w.fluid.ordinal() * 16 + Math.round(w.level() * 8);
         boolean flip = (r > 0) != (sentRate > 0);
         if (!changed && !flip && Math.abs(r - sentRate) < 2 && win == sentWindow) return;
         // Machines flicker between "waiting" and "working" as items trickle in: don't tell of every blink

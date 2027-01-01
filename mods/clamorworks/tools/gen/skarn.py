@@ -73,6 +73,7 @@ RAMPS = {
     'green': ['35635a', '4f8f78', '6fb093', '93cbae'], 'planks': ['281a10', '3d2a18', '553b22', '6f4f2f', '86643d', 'a07c4e'],
     'lamp': ['8a3d14', 'c8641e', 'f09a32', 'ffd070', 'fff2c0'], 'void': ['0c0b10', '15141a', '201f27'],
     'bed': ['47463f', '5b5b54', '6e6f67', '80817a', '93938a', 'a8a79c'], 'oil': ['07070b', '101017', '1b1b26', '2b2c3d', '4a4d68', '8a8fb5'],
+    'red': ['5e1416', '9c2320', 'd03a2c'], 'glass': ['1d4453', '2f6f86', '57a5b8', '8fd2da', 'c4f0ee', 'ffffff'], 'string': ['8a8471', 'c3bda4', 'e8e2cb'],
     'o_iron': ['54302c', '8b5345', 'b97c62', 'd9a384', 'f4d3b6'], 'o_copper': ['5a2a1c', '9c4b2d', 'cf7040', 'f0a066', 'ffd09a'],
     'o_coal': ['0c0c12', '1b1c24', '2d2f39', '484c57', '7a808b'], 'o_stone': ['6a675e', '94917f', 'b9b6a3', 'd8d5c4', 'f1efe3'],
 }
@@ -223,6 +224,11 @@ def m_planks(w, h, v):
 
 
 def m_planks_up(w, h, v): return [list(r) for r in zip(*m_planks(h, w, v))]
+def m_pale(w, h, v): return toned('rock', edges([[max(3, k) for k in row] for row in crop(GRIT, w, h, v, 1)]))
+def m_string(w, h, v): return [[f'string:{2 if (x + y) % 4 else 1}' for x in range(w)] for y in range(h)]
+def m_fletch(w, h, v): return [[f'red:{2 if (x + y) % 3 else 1}' for x in range(w)] for y in range(h)]
+def m_shaft(w, h, v): return [[f'planks:{5 if (x if w < h else y) == 0 else 4}' for x in range(w)] for y in range(h)]
+def m_limb(w, h, v): return toned('planks', edges(crop(SHEET, w, h, v, 1), frame=True))
 def m_void(w, h, v): return [[f'void:{0 if y < 2 or x < 1 else 1 if (x * 3 + y * 5) % 7 else 2}' for x in range(w)] for y in range(h)]
 
 
@@ -239,9 +245,10 @@ def m_bore(w, h, v): return [['void:0' if min(x, y, w - 1 - x, h - 1 - y) else f
 MATS = {
     'rock': (m_rock, m_cap, m_under), 'plain': (m_plain, m_cap, m_under), 'strata': (m_strata, m_cap, m_under), 'seam': (m_seam,) * 3, 'crystal': (m_crystal,) * 3,
     'bricks': (m_bricks, m_polished_top, m_deep_under), 'polished': (m_polished, m_polished_top, m_deep_under), 'iron': (m_iron,) * 3, 'copper': (m_copper,) * 3,
-    'planks': (m_planks,) * 3, 'posts': (m_planks_up, m_planks, m_planks), 'void': (m_void,) * 3, 'lamp': (m_lamp,) * 3, 'bore': (m_bore,) * 3,
+    'pale': (m_pale, m_pale, m_under),    'planks': (m_planks,) * 3, 'planks_up': (m_planks_up,) * 3, 'string': (m_string,) * 3, 'fletch': (m_fletch,) * 3, 'shaft': (m_shaft,) * 3, 'limb': (m_limb,) * 3, 'posts': (m_planks_up, m_planks, m_planks), 'void': (m_void,) * 3, 'lamp': (m_lamp,) * 3, 'bore': (m_bore,) * 3,
 }
-GLOWING = {'seam', 'crystal', 'lamp'}
+GLOWING = {'seam', 'crystal', 'lamp'}      # materials drawn full-bright, and the ramps that are
+LIT = {'glow', 'lamp'}
 
 
 def colour(token, grade):
@@ -314,14 +321,62 @@ class Art(Model):
                 for y, row in enumerate(rows):
                     for x, t in enumerate(row):
                         if t != '.' and my + y < h and mx + x < w: px[my + y][mx + x] = f'{ramp}:{t}' if t.isdigit() else {'a': 'glow:0', 'b': 'glow:1', 'c': 'glow:2', 'd': 'glow:3', 'x': 'void:0'}[t]
-            g = 1 if k in GLOWING else 0
-            for y0 in range(0, h, 16):
-                for x0 in range(0, w, 16):
-                    w1, h1 = min(16, w - x0), min(16, h - y0); t, u, t_v = SHEETS.put([row[x0:x0 + w1] for row in px[y0:y0 + h1]])
-                    q = lambda s, r: mix(mix(c[0], c[1], s / w), mix(c[3], c[2], s / w), 1 - r / h); e = .01
-                    p = [q(x0, y0 + h1), q(x0 + w1, y0 + h1), q(x0 + w1, y0), q(x0, y0)]; uv = (u + e, t_v + e, u + w1 - e, t_v + h1 - e)
-                    self._quad(bone, t, n, [(p[0], uv[0], uv[3]), (p[1], uv[2], uv[3]), (p[2], uv[2], uv[1]), (p[3], uv[0], uv[1])], g)
-                    lo, hi = [tuple(fn(k_[i] for k_ in p) for i in range(3)) for fn in (min, max)]; bone.planes.append((f, lo, hi, t, uv, g))
+            self._paint(bone, f, a, b, px, 1 if k in GLOWING else 0)
+
+    def _paint(self, bone, f, a, b, px, g=0):
+        """Lays a painted tone grid on face f of the box a..b, cut into pieces of at most 16 px."""
+        n, c, _ = _face(f, a, b); h, w = len(px), len(px[0])
+        for y0 in range(0, h, 16):
+            for x0 in range(0, w, 16):
+                w1, h1 = min(16, w - x0), min(16, h - y0); t, u, t_v = SHEETS.put([row[x0:x0 + w1] for row in px[y0:y0 + h1]])
+                q = lambda s, r: mix(mix(c[0], c[1], s / w), mix(c[3], c[2], s / w), 1 - r / h); e = .01
+                p = [q(x0, y0 + h1), q(x0 + w1, y0 + h1), q(x0 + w1, y0), q(x0, y0)]; uv = (u + e, t_v + e, u + w1 - e, t_v + h1 - e)
+                self._quad(bone, t, n, [(p[0], uv[0], uv[3]), (p[1], uv[2], uv[3]), (p[2], uv[2], uv[1]), (p[3], uv[0], uv[1])], g)
+                lo, hi = [tuple(fn(k_[i] for k_ in p) for i in range(3)) for fn in (min, max)]; bone.planes.append((f, lo, hi, t, uv, g))
+
+    def picture(self, bone, rows, at, axis='z', thick=2, ramp='rock', legend=None, only=None):
+        """A pixel drawing given thickness, like a held item. rows: tone digits of `ramp`, legend characters, '.' for a hole.
+        at: its low corner. axis 'z': drawn as seen from the front (north); 'x': as seen from the west side, front to the left;
+        'y': as seen from above, front at the top. only: 'front' draws just the face that looks at the viewer."""
+        legend = {**{'a': 'glow:0', 'b': 'glow:1', 'c': 'glow:2', 'd': 'glow:3', 'x': 'void:0'}, **(legend or {})}
+        H, W = len(rows), len(rows[0]); tok = {(x, y): legend.get(t, f'{ramp}:{t}') for y, row in enumerate(rows) for x, t in enumerate(row) if t != '.'}; lit_ = lambda c: tok[c].split(':')[0] in LIT
+        X, Y, Z = at; T = thick
+        def span(x0, y0, x1, y1):      # picture rectangle -> box corners
+            if axis == 'z': return (X + W - x1, Y + H - y1, Z), (X + W - x0, Y + H - y0, Z + T)
+            if axis == 'x': return (X, Y + H - y1, Z + x0), (X + T, Y + H - y0, Z + x1)
+            return (X + x0, Y, Z + y0), (X + x1, Y + T, Z + y1)
+        front, back, left, right, top, bottom = {'z': ('north', 'south', 'east', 'west', 'up', 'down'), 'x': ('west', 'east', 'north', 'south', 'up', 'down'), 'y': ('up', 'down', 'west', 'east', 'north', 'south')}[axis]
+        todo = set(tok)
+        while todo:       # broad faces, merged into rectangles
+            x0, y0 = min(todo, key=lambda c: (c[1], c[0])); g = lit_((x0, y0)); x1, y1 = x0 + 1, y0 + 1; ok = lambda c: c in todo and lit_(c) == g
+            while ok((x1, y0)): x1 += 1
+            while all(ok((x, y1)) for x in range(x0, x1)): y1 += 1
+            todo -= {(x, y) for x in range(x0, x1) for y in range(y0, y1)}; px = [[tok[x, y] for x in range(x0, x1)] for y in range(y0, y1)]; a, b = span(x0, y0, x1, y1)
+            self._paint(bone, front, a, b, px, int(g))
+            if not only: self._paint(bone, back, a, b, [r[::-1] for r in px] if axis != 'y' else px[::-1], int(g))
+        if only: return
+        for f, dx, dy in ((left, -1, 0), (right, 1, 0), (top, 0, -1), (bottom, 0, 1)):       # rims, in runs
+            for c in sorted(tok, key=lambda c: c if dx else c[::-1]):
+                edge = lambda c: c in tok and (c[0] + dx, c[1] + dy) not in tok; step = (0, 1) if dx else (1, 0); prev = (c[0] - step[0], c[1] - step[1])
+                if not edge(c) or (edge(prev) and lit_(prev) == lit_(c)): continue
+                run = [c]
+                while (k := (run[-1][0] + step[0], run[-1][1] + step[1])) and edge(k) and lit_(k) == lit_(c): run.append(k)
+                a, b = span(c[0], c[1], run[-1][0] + 1, run[-1][1] + 1); _, _, (w, h) = _face(f, a, b); w, h = max(1, round(w)), max(1, round(h)); n = len(run); line_ = [tok[k] for k in run]
+                if axis == 'y': px = [line_[::-1] if f in ('north', 'east') else line_] * h
+                elif axis == 'z' and f in ('up', 'down'): px = [line_[::-1]] * h
+                else: px = [[c_] * w for c_ in (line_[::-1] if f == 'down' else line_)]
+                self._paint(bone, f, a, b, [list(r) for r in px], int(lit_(c)))
+
+    def drum(self, bone, c, r, lo, hi, mat, skip='', cut_=None):
+        """A chunky stepped octagon along z: three boxes, no faces in common. c: (x, y) of the axis."""
+        x, y = c; k = cut_ or max(1, round(r * .35))
+        self.box(bone, (x - r, y - r + k, lo), (x + r, y + r - k, hi), mat, skip=skip); self.box(bone, (x - r + k, y + r - k, lo), (x + r - k, y + r, hi), mat, skip=skip + 'd'); self.box(bone, (x - r + k, y - r, lo), (x + r - k, y - r + k, hi), mat, skip=skip + 'u')
+
+    def ride(self, pose, name, on, turn=(0, 0, 0), k=1.):
+        """Carries an unparented limb along with bone `on`, turned a little; k < 1 blends from where the pose has it."""
+        M, o = self.world(pose, on); b = self.at[name]; was = dict(pose.get(name, {'rot': (0, 0, 0), 'pos': (0, 0, 0)}))
+        self.place(pose, name, mm(M, rot(turn)), add(o, mv(M, sub(b.pivot, self.at[on].pivot))))
+        if k < 1: now = pose[name]; pose[name] = {q: mix(tuple(was[q]), tuple(now[q]), max(0., k)) for q in ('rot', 'pos')}
 
     def eyes(self, bone, z, y, xs, rows=('##.', '###'), mat='seam'):
         """Two glowing slots on a north face: xs = their low x; rows drawn for the eye on the viewer's left and mirrored."""
@@ -451,252 +506,209 @@ CRACK = ('0......', '00.....', '.0a....', '..b0...', '...00..', '....0a.', '....
 def socket(w, h): return ['0' * w] * h      # dark stone round an eye
 
 
+def saw(n, teeth):
+    """A saw blade n px across, seen from its side: hooked bright teeth, a worn plate, a dark ring round a glowing hub."""
+    rows = []; R = n / 2
+    for j in range(n):
+        row = ''
+        for i in range(n):
+            x, y = i + .5 - R, j + .5 - R; r = math.hypot(x, y); k = (math.atan2(y, x) / TAU * teeth) % 1; gum = R * .68
+            row += '.' if r > gum + (R * 1.06 - gum) * k ** .8 else 'c' if r < 1.5 else '0' if r < 2.7 else '5' if r > gum - .6 else '1' if r > gum - 1.5 else '4' if x + y < 1 else '3'
+        rows.append(row)
+    return rows
+
+
 def chipper():
-    """A squat block of a head on three stubs, a toothed stone disc spinning on top of it."""
+    """A stone hound. A saw blade turns in the slot of its back."""
     m = Art('skarn_chipper')
-    for i, (x, z) in enumerate(((4, 5), (12, 5), (8, 13))):
-        b = m.bone(f'leg{i + 1}', None, (x, 4.6, z)); m.box(b, (x - 1.98, 2, z - 1.98), (x + 1.98, 3.98, z + 1.98), skip='d'); m.box(b, (x - 3, 0, z - 3), (x + 3, 2, z + 3))
-    body = m.bone('body', None, (8, 5, 8))
-    m.box(m.bone('plinth', body, (8, 5, 8)), (4, 2, 4), (12, 4, 12), 'strata')
-    up = m.bone('crown', body, (8, 8, 8)); m.box(up, (2, 4, 2), (14, 9, 14), 'rock', marks={'north': [(0, 0, ['444433334444']), (0, 1, ['.000....000.', '.0001..1000.', '.1111..1111.'])]})
-    m.eyes(m.bone('eyes', up, (8, 7, 6)), 2, 6, (3, 10))
-    m.box(m.bone('core', up, (8, 9, 8)), (3, 9, 3), (13, 10, 13), 'seam', skip='d')
-    disc = m.bone('disc', body, (8, 10.5, 8)); m.box(disc, (3, 10, 3), (13, 13, 13), 'strata')
-    for i in range(7): m.box(m.bone(f'flake{i + 1}', disc, (8, 11, 8), (0, 360 * i / 7, 0)), (12, 10.02, 6), (17, 12.02, 9), 'plain')
-    m.box(m.bone('cap', disc, (8, 12.2, 8)), (5, 13, 5), (11, 14, 11), 'plain')
+    for i, (x, z) in enumerate(((4.5, 3.5), (11.5, 3.5), (4.5, 13.5), (11.5, 13.5))):
+        b = m.bone(f'leg{i + 1}', None, (x, 5.5, z)); m.box(b, (x - 1.5, 0, z - 2.5), (x + 1.5, 2, z + 1.5), 'strata')
+        if i < 2: m.box(b, (x - 1.48, 2, z - 1.5), (x + 1.48, 5, z + 1.5), 'plain', skip='d')
+        else: m.box(b, (x - 1.5, 2, z - .5), (x + 1.5, 4, z + 1.5), 'plain', skip='du'); m.box(b, (x - 1.5, 4, z - 2.5), (x + 1.5, 8, z + 2.5), 'plain')
+    body = m.bone('body', None, (8, 6, 4))
+    m.box(body, (3, 4, 1), (13, 11, 8), 'rock'); m.box(body, (4, 5, 8), (12, 9, 16), 'strata', skip='n')
+    m.box(m.bone('core', body, (8, 9, 11)), (5, 9, 12), (11, 10, 15), 'seam', skip='dn')
+    m.picture(m.bone('disc', body, (8, 13, 10)), saw(16, 9), (7, 5, 2), 'x', 2)
+    for x in (5, 9): m.box(body, (x, 9, 9), (x + 2, 12, 11), 'strata', skip='d')      # what holds its axle
+    head = m.bone('head', body, (8, 9, 2))
+    m.box(head, (4, 6, -6), (12, 13, 1), 'plain', marks={'north': [(0, 0, ['44433444']), (0, 1, ['00000000', '00033000', '00033000'])]})
+    m.box(head, (6, 6, -10), (10, 9, -6), 'plain', skip='s', marks={'north': [(1, 0, ['00']), (0, 2, ['1111'])], 'up': [(1, 3, ['00'])]}); m.box(head, (6, 5, -9), (10, 6, -4), 'plain')
+    m.eyes(m.bone('eyes', head, (8, 10.5, -6)), -6, 10, (4, 10), ('#.', '##'))
+    for x, rows in ((9, ('4..', '44.', '342', '332')), (4, ('..4', '.44', '243', '233'))): m.picture(head, rows, (x, 13, -2), 'z', 2)
+    m.picture(m.bone('tail', body, (8, 8, 16)), ('....44', '...443', '..443.', '.433..', '333...', '32....'), (7, 7, 15), 'x', 2)
 
     def idle(t):
-        a = TAU * t / 2.4; p = {'body': {'pos': (0, .2 * math.sin(2 * a), 0), 'rot': (2.2 * math.sin(a), 0, 2.2 * math.cos(a))}, 'disc': {'rot': (0, -150 * t, 0)}}
-        p['eyes'] = {'scale': (1, .1 if 1.5 < t < 1.62 else 1, 1)}      # a blink
-        return p
+        a = TAU * t / 2.4; p = {'body': {'pos': (0, .25 * math.sin(a), 0), 'rot': (1.2 * math.sin(a), 0, 0)}, 'disc': {'rot': (-150 * t, 0, 0)}}
+        p['head'] = {'rot': (-3 * math.sin(a + .6), 14 * track(t, (0, 0), (.5, 1), (1.1, 1), (1.5, -1), (2.0, -1), (2.4, 0)), 0)}; p['tail'] = {'rot': (0, 16 * math.sin(2 * a), 0)}
+        p['eyes'] = {'scale': (1, .1 if 1.5 < t < 1.62 else 1, 1)}; return p
     m.motion('idle', 2.4, idle)
 
-    def walk(t):
-        # the weight rolls round from leg to leg like a settling coin; each leg is down for a third of the turn
-        q = t / .6; p = {'disc': {'rot': (0, -600 * t, 0)}}
-        lean = (0., 0.)
-        for i, (name, ph) in enumerate((('leg1', 0), ('leg3', 1 / 3), ('leg2', 2 / 3))):
-            m.step(p, name, q - ph, .34, 6.8, 3.2, 24, kick=10)
-            x, z = m.at[name].pivot[0] - 8, m.at[name].pivot[2] - 8; w = max(0, math.cos(TAU * (q - ph - .17))); lean = (lean[0] + x * w, lean[1] + z * w)
-        bob = math.cos(TAU * 3 * (q - .17))
-        p['body'] = {'rot': (lean[1] * 2.1 - 5, 4 * math.sin(TAU * q), -lean[0] * 2.3), 'pos': (0, .9 - .8 * bob, 0)}
-        p['crown'] = {'rot': (0, 5 * math.sin(TAU * q - .9), 0)}
-        return p
+    def walk(t):      # a bounding run: fore paws, then hind paws
+        q = t / .6; a = TAU * q; p = {'disc': {'rot': (-600 * t, 0, 0)}}
+        for name, ph in (('leg1', 0), ('leg2', .1), ('leg3', .48), ('leg4', .58)): m.step(p, name, q + ph, .34, 6.8, 2.6, 34, kick=10)
+        p['body'] = {'pos': (0, .9 + .8 * math.sin(a + 1), 0), 'rot': (7 * math.sin(a - .6), 0, 0)}
+        p['head'] = {'rot': (-6 * math.sin(a - 1), 0, 0)}; p['tail'] = {'rot': (18 * math.sin(a - 1.6), 0, 0)}; return p
     m.motion('walk', .6, walk, 24, stride=20)
 
-    def attack(t):
-        lean = track(t, (0, 0), (.24, 15), (.42, -33, fall), (.56, -24), (.9, 0)); z = track(t, (0, 0), (.24, 2.2), (.42, -4.5, fall), (.56, -3.6), (.9, 0))
-        y = track(t, (0, 0), (.24, -1.1), (.36, 1.2), (.42, 0), (.9, 0)); buzz = .5 * math.sin(t * 150) * (1 if .4 < t < .62 else 0)
-        spin = -(150 * t + 1500 * track(t, (0, 0), (.2, .0), (.42, .12, fall), (.62, .42, line), (.9, .6, rise)) * 1.6)
-        p = {'body': {'rot': (lean, buzz * 3, ring_out(t, .42, 5, 7, 6)), 'pos': (buzz * .4, y, z)}, 'disc': {'rot': (0, spin, 0)}}
-        fz = track(t, (0, 0), (.3, 0), (.42, -3.4, line), (.6, -3.4), (.8, 0)); hop = 1.6 * (math.sin(math.pi * clamp((t - .3) / .12)) + math.sin(math.pi * clamp((t - .6) / .2)))
-        for i in range(3): m.foot(p, f'leg{i + 1}', clamp((z - fz) * 9, -24, 20) - (16 * track(t, (0, 0), (.33, 0), (.42, 1, fall), (.6, 1), (.75, 0)) if i == 2 else 0), fz, hop * (1.3 if i == 2 else 1))
+    def attack(t):    # gathers itself, then pitches over its fore paws so that the saw comes down in front
+        z = track(t, (0, 0), (.24, 3), (.42, -7, fall), (.58, -6), (.9, 0)); lean = track(t, (0, 0), (.24, 9), (.42, -44, fall), (.58, -38), (.9, 0)); y = track(t, (0, 0), (.24, -1.2), (.42, 1.5, fall), (.58, .8), (.9, 0))
+        buzz = .6 * math.sin(t * 150) if .4 < t < .62 else 0
+        p = {'body': {'rot': (lean, buzz * 3, 0), 'pos': (buzz * .4, y, z)}, 'disc': {'rot': (-(150 * t + 2400 * track(t, (0, 0), (.2, 0), (.42, .12, fall), (.62, .42, line), (.9, .6, rise))), 0, 0)}}
+        p['head'] = {'rot': (track(t, (0, 0), (.24, -6), (.42, 30, fall), (.58, 26), (.9, 0)), 0, 0)}; p['tail'] = {'rot': (track(t, (0, 0), (.24, -10), (.42, 30), (.9, 0)), 0, 0)}
+        fz = track(t, (0, 0), (.28, 0), (.42, -7, line), (.62, -7), (.84, 0)); hop = 2 * math.sin(math.pi * clamp((t - .28) / .14)) + 1.5 * math.sin(math.pi * clamp((t - .62) / .22))
+        for i in range(4): m.foot(p, f'leg{i + 1}', clamp((z - fz) * 7, -28, 24), fz, hop)
+        k = track(t, (0, 0), (.26, 0), (.36, 1), (.58, 1), (.74, 0))
+        for n in ('leg3', 'leg4'): m.ride(p, n, 'body', (track(t, (0, 0), (.3, 0), (.42, -35), (.6, -20), (.8, 0)), 0, 0), k)
         return p
     m.motion('attack', .9, attack, 36, loop=False, hit=.42)
-    fl = [f'flake{i + 1}' for i in range(7)]
-    m.collapse(1.3, ['disc', 'cap', *fl, 'crown', 'plinth', 'leg1', 'leg2', 'leg3'], 7, 5, snuff=('core', 'eyes'), stagger=.3, g=330.,
-               flat={'plinth': (9, 20, 4), 'crown': (6, 15, 8), 'disc': (14, 40, -8), 'leg1': (88, 30, 0), 'leg2': (84, -50, 0), 'leg3': (-90, 20, 0),
-                     **{f: (r_ * 1.5, 360 * i / 7 + r_ * 4, 0) for i, (f, r_) in enumerate(zip(fl, (3, -4, 6, -2, 5, -6, 2)))}})
+    m.collapse(1.3, ['body', 'disc', 'head', 'tail', 'leg1', 'leg2', 'leg3', 'leg4'], 5, 4, snuff=('core', 'eyes'), stagger=.25, g=330.,
+               flat={'body': (4, 12, 9), 'disc': (0, 25, 86), 'head': (-8, -40, 70), 'tail': (0, 60, 88), 'leg1': (86, 30, 0), 'leg2': (84, -50, 0), 'leg3': (-88, 20, 0), 'leg4': (-86, -35, 0)})
     m.save(block_model=False)
 
 
 def ram():
-    """A boulder of a body on four pillars. Under its brow hangs the stone it swings."""
+    """A bull of stone: heavy shoulders, wide horns, and a slab for a forehead."""
     m = Art('skarn_ram', (2, 2, 2))
-    for i, (x, z) in enumerate(((2, 6), (14, 6), (2, 18), (14, 18))):
-        b = m.bone(f'leg{i + 1}', None, (x, 9.5, z)); m.box(b, (x - 3, 3, z - 3), (x + 3, 10, z + 3), skip='d'); m.box(b, (x - 4, 0, z - 4), (x + 4, 3, z + 4))
-    body = m.bone('body', None, (8, 10, 11))
-    m.box(m.bone('hull', body, (8, 11, 12)), (-2, 9, 2), (18, 13, 22), 'strata')
-    chest = m.bone('chest', body, (8, 15, 7)); m.box(chest, (-3, 15, 2), (19, 22, 13), 'rock')
-    m.box(m.bone('core', chest, (8, 14, 12)), (-1, 13, 3), (17, 15, 21), 'seam', skip='ud')
-    m.box(m.bone('rump', body, (8, 15, 17)), (-2, 15, 13), (18, 19, 23), 'rock')
-    for i, (a, b) in enumerate((((0, 16, 19), (16, 18, 25)), ((-3, 19, 13), (19, 21, 21)), ((-5, 22, 1), (21, 24, 14)))): m.box(m.bone(f'plate{i + 1}', body, (8, a[1], b[2])), a, b, 'strata')
-    yoke = m.bone('yoke', body, (8, 20, 3))
-    m.box(yoke, (-4, 18, -9), (20, 26, 2), 'plain', marks={'north': [(3, 2, socket(7, 5)), (14, 2, socket(7, 5)), (3, 1, ['4444333']), (14, 1, ['3334444'])]})
-    m.eyes(m.bone('eyes', yoke, (8, 21, -4)), -9, 20, (0, 11), ('##...', '####.', '#####'))
-    slab = m.bone('slab', yoke, (8, 22.5, -6.1))
-    for x in (1, 11): m.box(slab, (x, 12, -8), (x + 4, 19, -4), 'strata', skip='ud')
-    m.box(slab, (-6, 3, -10), (22, 12, -3), 'plain', marks={'north': [(5, 1, CRACK), (19, 0, ['.0..', '00..', '.00.', '..b0', '...0'])]})
-    plates = ('plate1', 'plate2', 'plate3')
-
-    def rattle(p, t, t0, amp, per=None):
-        for i, n in enumerate(plates):
-            d = (t - t0 - .03 * i) % per if per else t - t0 - .03 * i
-            p[n] = {'rot': (ring_out(d, 0, amp, 7, 9), 0, ring_out(d, .02, amp * .6, 6, 9)), 'pos': (0, abs(ring_out(d, 0, amp * .12, 7, 9)), 0)}
+    for i, (x, z, w) in enumerate(((2, 7, 3), (14, 7, 3), (2, 20, 2.5), (14, 20, 2.5))):
+        b = m.bone(f'leg{i + 1}', None, (x, 9.5, z)); m.box(b, (x - w, 3, z - 3), (x + w, 11, z + 3), 'plain', skip='d'); m.box(b, (x - w, 0, z - 4), (x + w, 3, z + 3), 'strata', marks={'north': [(0, 0, ['111111'])]})
+    body = m.bone('body', None, (8, 11, 12))
+    m.box(body, (-3, 8, 2), (19, 21, 13), 'rock'); m.box(body, (0, 21, 3), (16, 25, 11), 'strata', skip='d')
+    m.box(m.bone('rump', body, (8, 14, 15)), (-1, 9, 15), (17, 19, 24), 'rock')
+    m.box(m.bone('core', body, (8, 14, 14)), (1, 10, 13), (15, 18, 15), 'seam', skip='ns')
+    m.picture(m.bone('tail', body, (8, 17, 24)), ('33....', '.33...', '..33..', '..33..', '..33..', '.2332.', '.1221.', '..11..'), (7, 10, 23), 'x', 2)
+    head = m.bone('head', body, (8, 16, 3))
+    m.box(head, (2, 8, -6), (14, 18, 2), 'plain'); m.box(head, (4, 5, -12), (12, 11, -5), 'plain', marks={'north': [(0, 1, ['.00..00.', '.00..00.', '........', '.000000.'])]})
+    slab = m.bone('slab', head, (8, 17, -8))
+    m.box(slab, (0, 11, -10), (16, 24, -6), 'rock', marks={'north': [(0, 7, ['.444........444.', '0000000..0000000', '0000000..0000000', '0000000..0000000', '.000000..000000.']), (6, 0, CRACK[:6])]})
+    m.eyes(m.bone('eyes', slab, (8, 14, -10)), -10, 12, (1, 10), ('##...', '####.', '#####'))
+    horn = ('.55......', '5554.....', '5554.....', '5554.....', '55554....', '.55554...', '.55555455', '..5555555', '...444444')
+    m.picture(slab, horn, (16, 17, -10), 'z', 3); m.picture(slab, [r[::-1] for r in horn], (-9, 17, -10), 'z', 3)
 
     def idle(t):
-        a = TAU * t / 3.2; p = {'body': {'pos': (0, -.3 + .3 * math.sin(a), 0), 'rot': (.8 * math.sin(a), 0, 0)}, 'slab': {'rot': (4 * math.sin(a - .9), 0, 1.2 * math.sin(a))}}
-        p['eyes'] = {'scale': (1, .1 if 2.2 < t < 2.34 else 1, 1)}
-        for i, n in enumerate(plates): p[n] = {'rot': (.9 * math.sin(a + 1 + i * .8), 0, 0)}
-        return p
+        a = TAU * t / 3.2; p = {'body': {'pos': (0, -.3 + .3 * math.sin(a), 0), 'rot': (.7 * math.sin(a), 0, 0)}, 'head': {'rot': (-4 + 3 * math.sin(a - .8), 9 * math.sin(a), 0)}, 'tail': {'rot': (0, 0, 20 * math.sin(3 * a))}}
+        p['eyes'] = {'scale': (1, .1 if 2.2 < t < 2.34 else 1, 1)}; return p
     m.motion('idle', 3.2, idle)
 
     def walk(t):
         q = t / 1.2; p = {}; a = TAU * q
-        for i, ph in enumerate((0, .5, .5, 0)): m.step(p, f'leg{i + 1}', q + ph + (.04 if i > 1 else 0), .6, 10, 3.4, 24, kick=8)
-        drop = math.cos(2 * a - .7)
-        p['body'] = {'pos': (1. * math.sin(a), -.5 - .8 * drop, 0), 'rot': (2.2 * math.sin(2 * a), 3 * math.sin(a), -3.2 * math.sin(a))}
-        p['slab'] = {'rot': (9 * math.sin(2 * a - 1.9), 0, 3.4 * math.sin(a - .8))}
-        rattle(p, t, .1, 4, .6)
-        return p
+        for i, ph in enumerate((0, .5, .5, 0)): m.step(p, f'leg{i + 1}', q + ph + (.04 if i > 1 else 0), .6, 10, 3.2, 29, kick=8)
+        p['body'] = {'pos': (.8 * math.sin(a), -.4 - .7 * math.cos(2 * a - .7), 0), 'rot': (1.8 * math.sin(2 * a), 2.5 * math.sin(a), -2.6 * math.sin(a))}
+        p['head'] = {'rot': (-5 + 5 * math.sin(2 * a - 1.4), -2.5 * math.sin(a), 2.6 * math.sin(a))}; p['tail'] = {'rot': (0, 0, 14 * math.sin(2 * a))}; return p
     m.motion('walk', 1.2, walk, 30, stride=16.7)
 
-    def attack(t):
-        z = track(t, (0, 0), (.45, 4), (.64, -6.5, fall), (.72, -5), (.85, -5.4), (1.3, 0)); y = track(t, (0, 0), (.45, -1.6), (.64, -.4), (.74, -1.4), (1.3, 0))
-        pitch = track(t, (0, 0), (.45, 7), (.64, -7, fall), (.75, -2), (1.3, 0))
-        swing = track(t, (0, 0), (.45, -27), (.5, -27), (.64, 47, fall), (.84, -9), (1.06, 7), (1.3, 0))
-        p = {'body': {'pos': (0, y, z), 'rot': (pitch + ring_out(t, .64, 2.5, 8, 7), 0, ring_out(t, .64, 2, 6, 6))}, 'slab': {'rot': (swing, 0, 0)}}
-        for i in range(4): m.foot(p, f'leg{i + 1}', math.degrees(math.asin(clamp(z / 9.5, -.8, .8))))
-        rattle(p, t, .64, 12)
+    def attack(t):    # back on its haunches, head up; then head down and through
+        z = track(t, (0, 0), (.45, 5), (.64, -8, fall), (.74, -6), (.9, -6.4), (1.3, 0)); y = track(t, (0, 0), (.45, -1), (.64, 0), (.74, -1), (1.3, 0))
+        p = {'body': {'pos': (0, y, z), 'rot': (track(t, (0, 0), (.45, 6), (.64, -6, fall), (.78, -2), (1.3, 0)) + ring_out(t, .64, 2.5, 8, 7), 0, ring_out(t, .64, 2, 6, 6))}}
+        p['head'] = {'rot': (track(t, (0, 0), (.42, 20), (.5, 20), (.64, -24, fall), (.8, 8), (1, -4), (1.3, 0)), 0, ring_out(t, .64, 3, 7, 6))}; p['tail'] = {'rot': (track(t, (0, 0), (.45, 30), (.64, 60), (1.3, 0)), 0, 0)}
+        for i in range(4): m.foot(p, f'leg{i + 1}', math.degrees(math.asin(clamp(z / 9.5, -.84, .84))))
+        paw = math.sin(math.pi * clamp((t - .12) / .26)); m.ride(p, 'leg2', 'body', (30 * paw, 0, 0), ease(paw * 1.4)) if 0 < paw and t < .4 else None      # one hoof scrapes the ground
         return p
     m.motion('attack', 1.3, attack, 52, loop=False, hit=.64)
-    m.collapse(1.8, ['yoke', 'slab', 'plate3', 'plate2', 'plate1', 'chest', 'rump', 'hull', 'leg1', 'leg2', 'leg3', 'leg4'], 8, 4, snuff=('core', 'eyes'), n=42, g=330.,
-               delay={'slab': 0, 'yoke': .22, 'leg1': .36, 'leg2': .5, 'leg3': .58, 'leg4': .46, 'hull': .5, 'rump': .54, 'chest': .48, 'plate1': .62, 'plate2': .58, 'plate3': .52},
-               flat={'slab': (-86, 6, 0), 'yoke': (-12, 14, 5), 'plate3': (14, -22, 9), 'plate2': (-8, 30, -7), 'plate1': (-16, -15, 5), 'chest': (7, 8, -6), 'rump': (-9, -12, 7),
-                     'hull': (3, 4, 3), 'leg1': (86, 60, 0), 'leg2': (82, -40, 0), 'leg3': (-88, 30, 0), 'leg4': (-85, -70, 0)})
+    m.collapse(1.8, ['body', 'head', 'slab', 'rump', 'tail', 'leg1', 'leg2', 'leg3', 'leg4'], 8, 4, snuff=('core', 'eyes'), n=42, g=330.,
+               delay={'slab': 0, 'head': .18, 'tail': .3, 'leg1': .36, 'leg2': .5, 'leg3': .58, 'leg4': .46, 'body': .5, 'rump': .56},
+               flat={'slab': (80, 8, 0), 'head': (6, 30, 82), 'body': (6, 8, 7), 'rump': (-9, -12, 7), 'tail': (0, 50, 88), 'leg1': (86, 60, 0), 'leg2': (82, -40, 0), 'leg3': (-88, 30, 0), 'leg4': (-85, -70, 0)})
     m.save(block_model=False)
 
 
 def lobber():
-    """A hovering basin with a face, seven stones circling it; now and then one drops in and is flung."""
-    m = Art('skarn_lobber', (2, 2, 2)); Y = 22
-    bowl = m.bone('bowl', None, (8, 15, 8)); m.box(bowl, (2, 12, 2), (14, 15, 14), 'strata')
-    m.box(bowl, (1, 14, 1), (15, 21, 3), 'rock', marks={'north': [(1, 1, socket(5, 4)), (8, 1, socket(5, 4))]}); m.box(bowl, (1, 14, 13), (15, 21, 15), 'rock')
-    for x in (1, 13): m.box(bowl, (x, 14, 3), (x + 2, 21, 13), 'rock', skip='ns')
-    m.eyes(m.bone('eyes', bowl, (8, 17, 4)), 1, 16, (3, 10))
-    m.box(m.bone('core', bowl, (8, 11, 8)), (4, 10, 4), (12, 12, 12), 'seam', skip='u')
-    k1 = m.bone('keel1', bowl, (8, 11, 8)); k2 = m.bone('keel2', k1, (8, 7.2, 8)); m.box(k1, (3, 6, 3), (13, 10, 13), 'rock'); m.box(k2, (5, 3, 5), (11, 6, 11), 'strata')
-    ring = m.bone('ring', None, (8, Y, 8)); R = 14
-    for i, (w, h, l) in enumerate(((5, 5, 6), (4, 4, 5), (6, 5, 5), (4, 5, 6), (5, 4, 4), (5, 6, 5), (4, 4, 6))):
-        s = m.bone(f'stone{i + 1}', ring, (8, Y, 8), (0, 360 * i / 7, 0)); x = 8 + R; m.box(s, (x - w / 2, Y - h / 2, 8 - l / 2), (x + w / 2, Y + h / 2, 8 + l / 2), 'plain', v=i)
-    SP = 2.8   # seconds a stone takes for one round
+    """A hunched thrower: one fist on the ground, the other arm raised behind it, a bowl for a hand with a boulder in it."""
+    m = Art('skarn_lobber', (2, 2, 2)); COCK = 26.; PV = (-3, 15, 5)
+    for side, x in (('l', 3), ('r', 13)): b = m.bone(f'leg_{side}', None, (x, 7, 12)); m.box(b, (x - 3, 0, 8), (x + 3, 3, 15), 'strata'); m.box(b, (x - 2.98, 3, 10), (x + 2.98, 8, 15), 'plain', skip='d')
+    b = m.bone('arm_l', None, (19, 15, 3)); m.box(b, (16, 5, 1), (21, 18, 6), 'plain', skip='d'); m.box(b, (15, 0, -2), (22, 7, 7), 'rock')
+    body = m.bone('body', None, (8, 9, 9)); m.box(body, (0, 7, 1), (16, 19, 12), 'rock'); m.box(body, (2, 5, 9), (14, 15, 17), 'strata'); m.box(body, (3, 19, 4), (13, 22, 12), 'plain', skip='d')
+    head = m.bone('head', body, (8, 12, 2))
+    m.box(head, (2, 8, -8), (14, 16, 1), 'plain', skip='s', marks={'north': [(0, 2, ['00000..00000', '00000..00000', '00000..00000'])]}); m.box(head, (1, 14, -9), (15, 17, -3), 'strata'); m.box(head, (3, 5, -9), (13, 8, -2), 'strata')
+    m.box(m.bone('core', head, (8, 8.5, -6)), (4, 8, -8.5), (12, 9, -4), 'seam', skip='ud')
+    m.eyes(m.bone('eyes', head, (8, 12.5, -8)), -8, 11, (3, 10), ('##.', '###', '.##'))
+    arm = m.bone('bowl', body, PV, (COCK, 0, 0)); x, y, z = PV
+    m.box(arm, (x - 3, y - 4, z - 3), (x + 3, y + 8, z + 3), 'strata'); m.box(arm, (x - 7, y + 8, z - 7), (x + 7, y + 10, z + 7), 'plain')
+    for a, b in (((-7, -7), (7, -5)), ((-7, 5), (7, 7))): m.box(arm, (x + a[0], y + 10, z + a[1]), (x + b[0], y + 13, z + b[1]), 'plain', skip='d')
+    for a in (-7, 5): m.box(arm, (x + a, y + 10, z - 5), (x + a + 2, y + 13, z + 5), 'plain', skip='dns')
+    load = m.bone('load', arm, (x, y + 15, z)); split = {f: [(2, 0, ['0....', '00...', '.00..', '..00.', '..00.', '.00..'])] for f in ('north', 'west', 'east')}
+    m.box(load, (x - 5, y + 12, z - 3), (x + 5, y + 18, z + 3), 'pale', marks={'west': split['west'], 'east': split['east']}); m.box(load, (x - 3, y + 12, z - 5), (x + 3, y + 18, z + 5), 'pale', marks={'north': split['north']}); m.box(load, (x - 3, y + 10, z - 3), (x + 3, y + 20, z + 3), 'pale')
+    ring = m.bone('ring', None, (8, 4, 5)); R = 19
+    for i, k in enumerate((4, 3, 4, 3)): x = 8 + R; m.box(m.bone(f'stone{i + 1}', ring, (8, 4, 5), (0, 90 * i + 45, 0)), (x - k / 2, 4 - k / 2, 5 - k / 2), (x + k / 2, 4 + k / 2, 5 + k / 2), 'plain')
 
-    def orbit(p, t, tilt, rate=1.):
-        p['ring'] = {'rot': tilt}
-        for i in range(7): p[f'stone{i + 1}'] = {'rot': (0, 360 * t / SP * rate, 0), 'pos': (0, .5 * math.sin(TAU * (t / SP * 2 + i * 3 / 7)), 0)}
-
-    def hang(p, a, amp=1.):
-        p['keel1'] = {'rot': (2.5 * amp * math.sin(a - .8), 0, 2.5 * amp * math.cos(a - .8))}; p['keel2'] = {'rot': (5 * amp * math.sin(a - 1.6), 0, 5 * amp * math.cos(a - 1.6)), 'pos': (0, .3 * math.sin(a), 0)}
+    def orbit(p, t, T, lift=0.):
+        p['ring'] = {'pos': (0, lift, 0)}
+        for i in range(4): p[f'stone{i + 1}'] = {'rot': (0, 360 * t / T, 0), 'pos': (0, 1.2 * math.sin(TAU * (t / T * 2 + i / 4)), 0)}
 
     def idle(t):
-        a = TAU * t / SP; p = {'bowl': {'pos': (0, .6 * math.sin(a), 0), 'rot': (1.5 * math.cos(a), 0, 1.5 * math.sin(a))}}
-        orbit(p, t, (11 + 3 * math.sin(a), 0, 15 + 3 * math.cos(a))); hang(p, a); p['eyes'] = {'scale': (1, .1 if 1.7 < t < 1.82 else 1, 1)}; return p
-    m.motion('idle', SP, idle, 28)
+        a = TAU * t / 2.8; p = {'body': {'pos': (0, -.3 + .3 * math.sin(a), 0), 'rot': (1.2 * math.sin(a), 0, 0)}, 'bowl': {'rot': (3 * math.sin(a - .7), 0, 2 * math.cos(a))}, 'head': {'rot': (-2 * math.sin(a), 9 * math.sin(a), 0)}, 'eyes': {'scale': (1, .1 if 1.7 < t < 1.82 else 1, 1)}}
+        orbit(p, t, 2.8); return p
+    m.motion('idle', 2.8, idle, 28)
 
-    def walk(t):
-        a = TAU * t / 1.4; p = {'bowl': {'pos': (.5 * math.sin(a), .8 * math.sin(2 * a), 0), 'rot': (-11 + 2 * math.sin(2 * a), 0, 4 * math.sin(a))}}
-        orbit(p, t * 2, (7 + 3 * math.sin(2 * a - 1), 0, 7 * math.sin(a - .7)), 1)
-        p['keel1'] = {'rot': (-9 + 4 * math.sin(2 * a - 1), 0, 3 * math.sin(a - .8))}; p['keel2'] = {'rot': (-15 + 7 * math.sin(2 * a - 1.8), 0, 5 * math.sin(a - 1.4))}
-        return p
+    def walk(t):      # fist, foot, foot
+        q = t / 1.4; a = TAU * q; p = {}
+        m.step(p, 'arm_l', q, .58, 18.5, 3.5, 34, kick=6); m.step(p, 'leg_l', q + .15, .58, 9, 3, 36, kick=6); m.step(p, 'leg_r', q + .6, .58, 9, 3, 36, kick=6)
+        p['body'] = {'pos': (1 * math.sin(a), -.4 - .7 * math.cos(2 * a - .6), 0), 'rot': (2 * math.sin(2 * a), 5 * math.sin(a), -3 * math.sin(a))}
+        p['bowl'] = {'rot': (5 * math.sin(2 * a - 1.2), 0, 3 * math.sin(a - .8))}; p['head'] = {'rot': (-2 * math.sin(2 * a), -5 * math.sin(a), 2 * math.sin(a))}; orbit(p, t, 1.4); return p
     m.motion('walk', 1.4, walk, 28, stride=32)
 
     L, hit = 1.7, .95
-    def attack(t):
-        a = TAU * t / L; p = {}
-        y = track(t, (0, 0), (.3, 1.2), (.5, 1), (.62, -2.8, rise), (.84, -3.2), (hit, 4.2, fall), (1.15, -1), (1.4, .6), (L, 0))
-        tip = track(t, (0, 0), (.5, 0), (.62, 5, rise), (.84, 21), (hit, -30, fall), (1.15, 9), (1.4, -4), (L, 0))
-        p['bowl'] = {'pos': (0, y, track(t, (0, 0), (.62, 0), (.84, 2.2), (hit, -2.4, fall), (1.3, 0), (L, 0))), 'rot': (tip, 0, ring_out(t, .5, 4, 4, 5))}
-        p['keel1'] = {'rot': (-tip * .5, 0, 0)}; p['keel2'] = {'rot': (-tip * .7 + ring_out(t, hit, 22, 3, 4), 0, 0)}
-        turn = 360 / 7 * 2 * track(t, (0, 0), (.45, .8), (hit, 1.35, line), (L, 2))
-        flare = track(t, (0, 0), (.45, -1.5), (.84, -2.5), (hit, 2.5, fall), (L, 0))   # the ring draws in, then is thrown wide
-        p['ring'] = {'rot': (track(t, (0, 11), (.84, 17), (hit, -12, fall), (1.3, 6), (L, 11)), 0, track(t, (0, 18), (.84, 7), (hit, 12), (L, 18)))}
-        for i in range(1, 8):
-            b = m.at[f'stone{i}']; th = turn + b.rot[1]; d = mv(rot((0, th, 0)), (flare, 0, 0)); p[f'stone{i}'] = {'rot': (0, turn, 0), 'pos': d}
-        # stone 1: lifted over the bowl, dropped in, flung; a new one gathers out of dust in its place
-        home, M1 = m.world(p, 'stone1')[::-1]; c0 = (R, 0, 0); here = add(home, mv(M1, c0)); bm, bo = m.world(p, 'bowl')
-        seat = add(bo, mv(bm, (0, 2.9, 0)))
-        if t < hit:
-            k, over = ease((t - .08) / .3), add(bo, (0, 11, 0))
-            c = mix(here, over, k) if t < .38 else mix(over, seat, fall((t - .38) / .12))
-            M1 = rot((300 * ease(t / .5), 50, 20)) if t < .5 else mm(bm, rot((300, 50, 20)))
-            m.place(p, 'stone1', M1, sub(c, mv(M1, c0)))
-        elif t < 1.12:
-            k = (t - hit) / .17; c = add(seat, (0, 9 * k, -26 * k)); M1 = rot((300 - 400 * k, 50, 20)); m.place(p, 'stone1', M1, sub(c, mv(M1, c0)), p['stone1']['rot'])
-            s = max(.01, 1 - k); p['stone1']['scale'] = (s, s, s); m.place(p, 'stone1', M1, sub(c, mul(mv(M1, c0), s)), p['stone1']['rot'])
-        else:
-            s = max(.01, ease((t - 1.16) / (L - 1.16))); p['stone1']['scale'] = (1, s, s) if s > .01 else (.01, .01, .01)
+    def attack(t):    # winds the arm back, heaves it over, lets go; the next rock gathers in the bowl
+        w = track(t, (0, COCK), (.55, 72), (.78, 75), (hit, -26, fall), (1.02, -62, line), (1.16, -48), (1.3, -54), (L, COCK)); p = {}
+        lean = track(t, (0, 0), (.55, 10), (.78, 11), (hit, -14, fall), (1.1, -10), (L, 0)); yaw = track(t, (0, 0), (.55, -14), (.78, -16), (hit, 12, fall), (1.15, 14), (L, 0)); y = track(t, (0, 0), (.55, -1.4), (.78, -1.6), (hit, .6, fall), (1.15, -1), (L, 0)); z = track(t, (0, 0), (.6, 2.5), (.78, 2.5), (hit, -3, fall), (L, 0))
+        p['body'] = {'rot': (lean + ring_out(t, 1.02, 3, 6, 7), yaw, 0), 'pos': (0, y, z)}; p['bowl'] = {'rot': (w - COCK, 0, 0)}; p['head'] = {'rot': (-lean * .8, -yaw * .8, 0)}
+        m.foot(p, 'arm_l', clamp(z * 3.6, -20, 20))
+        for n in ('leg_l', 'leg_r'): m.foot(p, n, clamp(z * 7, -24, 24))
+        orbit(p, t * 2.8 / 1.7, 2.8, track(t, (0, 0), (.6, -.5), (hit, 3, fall), (L, 0)))
+        s = 1 if t < hit - .001 else OFF if t < 1.34 else max(OFF, ease((t - 1.34) / .3)); p['load'] = {'scale': (s, s, s)}
         return p
     m.motion('attack', L, attack, 68, loop=False, hit=hit)
-    st = [f'stone{i + 1}' for i in range(7)]
-    m.collapse(1.8, [*st, 'bowl', 'keel1', 'keel2'], 5, 3, snuff=('eyes', 'core'), stagger=.6, n=40, g=300., delay={'bowl': .42, 'keel1': .34, 'keel2': .22},
-               flat={'bowl': (18, 20, -14), 'keel1': (160, 20, 8), 'keel2': (88, 40, 0), **{s: (180 * (i % 2) + 6, 360 * i / 7 + 20, 5) for i, s in enumerate(st)}})
+    st = [f'stone{i + 1}' for i in range(4)]
+    m.collapse(1.8, [*st, 'body', 'bowl', 'load', 'head', 'arm_l', 'leg_l', 'leg_r'], 6, 3, snuff=('eyes', 'core'), stagger=.5, n=40, g=300., delay={'load': .1, 'bowl': .2, 'head': .36, 'body': .46, 'arm_l': .4, 'leg_l': .55, 'leg_r': .6},
+               flat={'body': (8, 8, 6), 'bowl': (88, 24, 0), 'load': (20, 40, 8), 'head': (6, -30, 76), 'arm_l': (84, 30, 0), 'leg_l': (86, -50, 0), 'leg_r': (-84, 40, 0), **{s: (180 * (i % 2), 90 * i + 20, 0) for i, s in enumerate(st)}})
     m.save(block_model=False)
 
 
-def aim(d):
-    """Rotation that points a limb hanging along -y at direction d, keeping its x axis level."""
-    l = math.hypot(*d); y = mul(d, -1 / l); x = (1, 0, 0); k = sum(p * q for p, q in zip(x, y)); x = sub(x, mul(y, k)); x = mul(x, 1 / math.hypot(*x))
-    z = (x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0])
-    return tr((x, y, z))
-
-
 def monolith():
-    """A walking stone arch: two towers of legs, a lintel with a face, a split keystone swinging between."""
-    m = Art('skarn_monolith', (4, 5, 2)); HIP, KNEE, ANK = 55., 30., 6.; X = 17
+    """A stone giant: two legs, a face under a heavy brow, arms like pillars, a light in its chest."""
+    m = Art('skarn_monolith', (4, 5, 2)); HIP, SH = 26., 47.
     for side, s in (('l', -1), ('r', 1)):
-        x = 8 + X * s; th = m.bone(f'thigh_{side}', None, (x, HIP, 8)); sh = m.bone(f'shin_{side}', th, (x, KNEE, 8)); ft = m.bone(f'foot_{side}', sh, (x, ANK, 8))
-        m.box(th, (x - 6, 28, 2), (x + 6, 56, 14), 'strata'); m.box(sh, (x - 7, 5, 1), (x + 7, 25, 15), 'rock'); m.box(sh, (x - 8, 25, 0), (x + 8, 31, 16), 'strata')
-        m.box(ft, (x - 9, 0, -3), (x + 9, 6, 17), 'plain')
-    lint = m.bone('lintel', None, (8, HIP + 2, 8))
-    m.box(lint, (-21, 55, -2), (37, 67, 18), 'plain', marks={'north': [(14, 2, socket(12, 7)), (34, 2, socket(12, 7)), (14, 1, ['444444333333']), (34, 1, ['333333444444']), (3, 2, CRACK), (48, 3, CRACK)]})
-    m.eyes(m.bone('eyes', lint, (8, 61, 4)), -2, 59, (-7, 13), ('####......', '#######...', '#########.', '##########'))
-    m.box(m.bone('crest1', lint, (-1, 67, 8)), (-15, 67, 0), (12, 72, 15), 'strata'); m.box(m.bone('crest2', lint, (22, 67, 8)), (14, 67, 2), (32, 70, 15), 'rock')
-    link = m.bone('link', lint, (8, 55, 8)); m.box(link, (5, 48, 5), (11, 56, 11), 'strata')
-    heart = m.bone('heart', link, (8, 49, 8)); m.box(m.bone('core', heart, (8, 40, 8)), (5, 32, 4), (11, 48, 12), 'crystal')
-    for a, b in (((-2, 42), (7, 49)), ((0, 36), (7, 42)), ((3, 30), (7, 36))):
-        k = (49 - b[1]) // 6; m.box(heart, (a[0], a[1], 1 + k), (b[0], b[1], 15 - k), 'plain'); m.box(heart, (16 - b[0], a[1], 1 + k), (16 - a[0], b[1], 15 - k), 'plain')
-    L1, L2 = HIP - KNEE, KNEE - ANK
-
-    def legs(p, feet):
-        """feet: {side: (dx, y, dz, pitch)} from the rest stance. Thigh and shin are solved to reach."""
-        for side, s in (('l', -1), ('r', 1)):
-            dx, y, dz, pitch = feet[side]; M, o = m.world(p, 'lintel'); H = add(o, mv(M, (X * s, -2, 0))); F = rot((pitch, 0, 0))
-            A = (8 + X * s + dx, y - m.low(f'foot_{side}', F), 8 + dz); d = sub(A, H); D = math.hypot(*d); e1 = mul(d, 1 / D)
-            D_ = min(D, L1 + L2 - .05); fw = (0, 0, -1); k = sum(q * r for q, r in zip(fw, e1)); e2 = sub(fw, mul(e1, k)); e2 = mul(e2, 1 / math.hypot(*e2))
-            c = clamp((L1 * L1 + D_ * D_ - L2 * L2) / (2 * L1 * D_), -1, 1); td = add(mul(e1, c), mul(e2, math.sqrt(1 - c * c))); K = add(H, mul(td, L1)); sd = sub(A, K)
-            m.place(p, f'thigh_{side}', aim(td), H); m.place(p, f'shin_{side}', aim(sd), K); m.place(p, f'foot_{side}', F, A)
+        x = 8 + 8 * s; b = m.bone(f'leg_{side}', None, (x, HIP, 8)); m.box(b, (x - 6, 5, 2), (x + 6, 29, 14), 'strata', skip='d'); m.box(b, (x - 7, 0, -3), (x + 7, 6, 16), 'rock')
+    body = m.bone('body', None, (8, HIP, 8))
+    m.box(body, (-5, 24, 1), (21, 34, 15), 'strata'); m.box(body, (-10, 34, -1), (26, 52, 17), 'rock', marks={'north': [(12, 3, socket(12, 13))]})
+    m.box(m.bone('core', body, (8, 42, 0)), (4, 38, -2), (12, 47, 0), 'crystal', skip='s')
+    for side, s in (('l', -1), ('r', 1)):
+        x = 8 + 24 * s; b = m.bone(f'arm_{side}', body, (x, SH, 8)); lo = lambda a, b_: (min(x + a * s, x + b_ * s), max(x + a * s, x + b_ * s))
+        x0, x1 = lo(-6, 6); m.box(b, (x0, 38, 0), (x1, 55, 16), 'strata'); x0, x1 = lo(-5, 5); m.box(b, (x0, 14, 3), (x1, 38, 13), 'rock', skip='u'); x0, x1 = lo(-6, 6); m.box(b, (x0, 2, 0), (x1, 16, 15), 'plain')
+    head = m.bone('head', body, (8, 52, 6))
+    m.box(head, (-3, 50, -6), (19, 62, 12), 'plain', marks={'north': [(1, 0, socket(9, 6)), (12, 0, socket(9, 6)), (4, 7, socket(14, 4))]})
+    m.box(head, (-3, 62, -8), (19, 67, 12), 'strata')
+    m.eyes(m.bone('eyes', head, (8, 59, -6)), -6, 57, (-2, 11), ('####...', '######.', '#######', '.######'))
+    m.box(m.bone('mouth', head, (8, 53, -6)), (2, 52, -6.1), (14, 54, -5), 'seam', skip='sud')
+    m.box(m.bone('crest1', head, (3, 67, 3)), (-3, 67, -5), (8, 72, 8), 'rock', skip='d'); m.box(m.at['crest1'], (10, 67, -2), (18, 70, 10), 'plain', skip='d')
 
     def idle(t):
-        a = TAU * t / 4; p = {'lintel': {'pos': (.5 * math.sin(a), -.7 + .4 * math.sin(2 * a), 0), 'rot': (0, 0, -.7 * math.sin(a))}}
-        p['link'] = {'rot': (3 * math.sin(a), 0, 2.4 * math.cos(a))}; p['heart'] = {'rot': (2 * math.sin(a - .8), 0, 1.6 * math.cos(a - .8))}
-        p['eyes'] = {'scale': (1, .1 if 2.6 < t < 2.8 else 1, 1)}
-        legs(p, {'l': (0, 0, 0, 0), 'r': (0, 0, 0, 0)}); return p
+        a = TAU * t / 4; p = {'body': {'pos': (0, -.6 + .4 * math.sin(a), 0), 'rot': (.8 * math.sin(a), 0, 0)}, 'head': {'rot': (-1.5 * math.sin(a), 9 * math.sin(a), 0)}, 'eyes': {'scale': (1, .1 if 2.6 < t < 2.8 else 1, 1)}}
+        p['arm_l'] = {'rot': (2 * math.sin(a), 0, -1.5 + math.sin(a))}; p['arm_r'] = {'rot': (-2 * math.sin(a), 0, 1.5 - math.sin(a))}; k = 1 + .06 * math.sin(2 * a); p['core'] = {'scale': (k, k, 1)}; return p
     m.motion('idle', 4., idle, 32)
 
     T, duty, TR = 2.4, .62, 21.
     def walk(t):
-        q = t / T; a = TAU * q; feet = {}
-        for side, ph in (('l', 0), ('r', .5)):
-            f = (q + ph) % 1
-            if f < duty: feet[side] = (0, 0, TR * (f / duty - .5), 0)
-            else:
-                k = (f - duty) / (1 - duty); e = ease(k); up = math.sin(math.pi * k ** .75)
-                feet[side] = (0, 5.5 * up, TR * (.5 - e), 9 * math.sin(TAU * k ** .8) * (1 - k))
-        mid = math.sin(a - TAU * (duty / 2 - .25))    # +1 while the left leg stands alone
-        knock = sum(ring_out((t - T * h) % T, 0, 1.3, 4, 5) for h in (0, .5))
-        # like walking a wardrobe: tip the arch onto one leg, turn it about that leg, let it down on the other
-        p = {'lintel': {'pos': (-5.5 * mid, -1.5 + 1.1 * abs(mid) - knock, 0), 'rot': (-2 + 1.2 * math.sin(2 * a), -11 * math.cos(a - TAU * (duty / 2 - .25)), 6.5 * mid)}}
-        p['link'] = {'rot': (10 * math.sin(2 * a - 2.2), 0, 8 * math.sin(a - 1.6))}; p['heart'] = {'rot': (7 * math.sin(2 * a - 3), 0, 6 * math.sin(a - 2.3))}
-        p['crest1'] = {'rot': (0, 0, knock * .9)}; p['crest2'] = {'rot': (0, 0, -knock * .8)}
-        legs(p, feet); return p
+        q = t / T; a = TAU * q; p = {}
+        m.step(p, 'leg_l', q, duty, TR, 6, 24, kick=4); m.step(p, 'leg_r', q + .5, duty, TR, 6, 24, kick=4)
+        mid = math.sin(a - TAU * (duty / 2 - .25)); knock = sum(ring_out((t - T * h) % T, 0, 1.3, 4, 5) for h in (0, .5))      # mid: +1 while the left leg stands alone
+        p['body'] = {'pos': (-2.2 * mid, -1.6 + .8 * abs(mid) - knock, 0), 'rot': (-3 + math.sin(2 * a), -6 * math.cos(a - TAU * (duty / 2 - .25)), 3 * mid)}
+        sw = math.cos(a - .15); p['arm_l'] = {'rot': (-17 * sw, 0, -2)}; p['arm_r'] = {'rot': (17 * sw, 0, 2)}; p['head'] = {'rot': (2, 5 * math.cos(a - TAU * (duty / 2 - .25)), -2 * mid)}; return p
     m.motion('walk', T, walk, 40, stride=round(TR / duty, 1))
 
     L, hit = 2.3, 1.3
-    def attack(t):
-        x = track(t, (0, 0), (.55, -8), (1.1, -10), (hit, -2.5, fall), (1.7, -4), (L, 0)); y = track(t, (0, 0), (.3, -2.5), (.8, -.6), (1.1, -.4), (hit, -6, fall), (1.55, -3.4), (1.9, -2.4), (L, 0))
-        roll = track(t, (0, 0), (.55, 5), (.95, 14), (1.1, 15), (hit, -4, fall), (1.6, 0), (L, 0)); lean = track(t, (0, 0), (.95, 7), (1.1, 8), (hit, -7, fall), (1.7, -3), (L, 0))
-        p = {'lintel': {'pos': (x, y + ring_out(t, hit, 1.6, 5, 5), track(t, (0, 0), (.95, 2.5), (hit, -4, fall), (1.7, -2.5), (L, 0))), 'rot': (lean, track(t, (0, 0), (.95, -7), (hit, 9, fall), (L, 0)), roll)}}
-        ry = track(t, (0, 0), (.45, 0), (.95, 20), (1.1, 21), (hit, 0, fall), (1.75, 0), (1.98, 3), (L, 0)); rz = track(t, (0, 0), (.45, 0), (.95, -9), (1.1, -10), (hit, -15, fall), (1.75, -15), (L, 0))
-        pitch = track(t, (0, 0), (.45, 0), (.95, 16), (1.1, 18), (hit - .05, 0), (L, 0))
-        sway = track(t, (0, 0), (.95, -12), (1.1, -14), (hit + .06, 34, fall), (1.62, -18), (1.95, 9), (L, 0))
-        p['link'] = {'rot': (sway * .6, 0, -roll * .7)}; p['heart'] = {'rot': (sway * .5, 0, -roll * .5)}
-        p['crest1'] = {'rot': (ring_out(t, hit, 5, 5, 4), 0, ring_out(t, hit, 6, 4, 4))}; p['crest2'] = {'rot': (ring_out(t, hit, -6, 4, 4), 0, ring_out(t, hit, -5, 5, 4))}
-        legs(p, {'l': (0, 0, 0, 0), 'r': (0, ry, rz, pitch)}); return p
+    def attack(t):    # both pillars up over its head, then down on the ground before it
+        lean = track(t, (0, 0), (.3, -4), (.9, 9), (1.1, 11), (hit, -30, fall), (1.6, -27), (L, 0)); y = track(t, (0, 0), (.3, -2), (.9, 0), (1.1, 0), (hit, -5, fall), (1.6, -4.5), (L, 0)); p = {}
+        z = track(t, (0, 0), (1.1, 1.5), (hit, -4, fall), (1.6, -3.5), (L, 0)); p['body'] = {'rot': (lean + ring_out(t, hit, 1.6, 6, 5), 0, 0), 'pos': (0, y, z)}; p['head'] = {'rot': (-lean * .55, 0, 0)}
+        m.foot(p, 'leg_l', track(t, (0, 0), (1.1, 2), (hit, 4), (1.6, 4), (L, 0)), 4 * track(t, (0, 0), (.6, 0), (1, 1), (1.7, 1), (L, 0)), 1.5 * math.sin(math.pi * clamp((t - .6) / .4)))
+        m.foot(p, 'leg_r', track(t, (0, 0), (1.1, 6), (hit, -12, fall), (1.7, -12), (L, 0)), track(t, (0, 0), (.95, 0), (1.1, -2), (hit, -9, fall), (1.7, -9), (L, 0)), track(t, (0, 0), (.9, 0), (1.12, 7), (hit, 0, fall), (1.75, 0), (2., 2), (L, 0)))
+        # world angle of the arms; on the ground it is whatever makes the fists just touch
+        M, o = m.world(p, 'body'); sh = add(o, mv(M, sub(m.at['arm_l'].pivot, m.at['body'].pivot)))
+        touch = next((g for g in range(85, 0, -1) if sh[1] + m.low('arm_l', rot((g, 0, 0))) <= 0), 25)
+        w = track(t, (0, 0), (.25, -8), (.9, 158), (1.1, 166), (hit, touch, fall), (1.62, touch), (L, 0))
+        for n, s in (('arm_l', -1), ('arm_r', 1)): p[n] = {'rot': (w - lean * (1 if t > 1.1 else ease(t / 1.1)), 0, 0)}
+        return p
     m.motion('attack', L, attack, 69, loop=False, hit=hit)
-    m.collapse(2.6, ['lintel', 'crest1', 'crest2', 'link', 'heart', 'thigh_l', 'shin_l', 'foot_l', 'thigh_r', 'shin_r', 'foot_r'], 13, 4, snuff=('core', 'eyes'), n=44, stagger=.5, g=330.,
-               delay={'heart': .05, 'link': .1, 'crest1': .3, 'crest2': .22, 'lintel': .5, 'thigh_l': .55, 'thigh_r': .48, 'shin_l': .7, 'shin_r': .62, 'foot_l': .8, 'foot_r': .8},
-               flat={'lintel': (5, 7, 6), 'crest1': (-20, 30, 12), 'crest2': (18, -35, -10), 'link': (84, 30, 0), 'heart': (80, 14, 6), 'thigh_l': (92, 28, 0), 'thigh_r': (-88, 24, 0),
-                     'shin_l': (-84, -30, 4), 'shin_r': (88, -36, 0), 'foot_l': (4, 12, -3), 'foot_r': (-4, -16, 4)})
+    m.collapse(2.6, ['body', 'head', 'crest1', 'arm_l', 'arm_r', 'leg_l', 'leg_r'], 12, 4, snuff=('core', 'eyes', 'mouth'), n=44, g=330., delay={'arm_l': .1, 'arm_r': .24, 'crest1': .3, 'head': .36, 'body': .6, 'leg_l': .72, 'leg_r': .8},
+               flat={'body': (6, 10, 5), 'head': (-8, 26, 78), 'crest1': (-20, 30, 12), 'arm_l': (88, 24, 0), 'arm_r': (-86, -20, 0), 'leg_l': (-88, 20, 0), 'leg_r': (86, -28, 0)})
     m.save(block_model=False)
 
 
@@ -717,87 +729,126 @@ def facing(id): write_json(f'blockstates/{id}.json', {'variants': {f'facing={d}'
 
 
 def geode():
-    """The nest: cracked blocks standing round a growth of crystal that beats."""
+    """The nest: a boulder broken open at the front. Eyes look out of the dark; crystal has burst through the top."""
     m = Art('geode', (3, 2, 3)); base = m.bone('base', baked=True)
-    m.box(base, (-14, 0, -10), (30, 2, 26), 'rock', skip='d'); m.box(base, (-10, 0, -14), (26, 3, 30), 'strata', skip='d'); m.box(base, (-1, 3, -1), (17, 5, 18), 'plain', skip='d')
-    for a, b in (((-13, 2, -12), (-7, 7, -6)), ((23, 2, 21), (29, 6, 28)), ((-12, 2, 20), (-7, 5, 26)), ((23, 2, -11), (28, 5, -7))): m.box(base, a, b, 'rock', skip='d')
-    spec = (((-6, -13, 6, 5), 14, (0, -12, 9, 4), 7, (1, 0, 0)), ((24, -5, 6, 13), 16, (25, -3, 4, 8), 8, (0, 0, 1)), ((7, 23, 14, 6), 13, (8, 24, 8, 4), 6, (-1, 0, 0)),
-            ((-14, 3, 6, 14), 18, (-13, 8, 4, 8), 7, (0, 0, -1)), ((12, -13, 10, 5), 8, (16, -12, 5, 3), 4, (1, 0, 0)))    # (x, z, w, d), height, upper block, height, way in
-    spec = (((-7, -13, 13, 5), *spec[0][1:]),) + spec[1:]; into = []
-    for i, ((x, z, w, d), h, (x2, z2, w2, d2), h2, way) in enumerate(spec):
-        p = m.bone(f'petal{i + 1}', None, (x + w / 2, 3, z + d / 2)); inner = {(1, 0, 0): 'south', (-1, 0, 0): 'north', (0, 0, 1): 'west', (0, 0, -1): 'east'}[way]
-        m.box(p, (x, 3, z), (x + w, 3 + h, z + d), 'rock', skip='d', marks={inner: [(2, 2, CRACK)]}); m.box(p, (x2, 3 + h, z2), (x2 + w2, 3 + h + h2, z2 + d2), 'strata', skip='d'); into.append(way)
-    heart = m.bone('heart', None, (8, 4, 8))
-    for (x, z, w, d, h), (x2, z2, w2, d2, h2) in (((3, 2, 7, 7, 19), (4, 3, 4, 5, 3)), ((9, 8, 6, 6, 13), (10, 10, 4, 3, 2)), ((1, 9, 6, 5, 8), (2, 10, 3, 3, 2)), ((11, 2, 4, 5, 7), (12, 3, 2, 3, 1)), ((5, 14, 4, 3, 5), (6, 14, 2, 2, 1))):
-        m.box(heart, (x, 5, z), (x + w, 5 + h, z + d), 'crystal', skip='d'); m.box(heart, (x2, 5 + h, z2), (x2 + w2, 5 + h + h2, z2 + d2), 'crystal', skip='d')
+    m.box(base, (-15, 0, -12), (31, 2, 30), 'rock', skip='d')
+    cr = lambda x, y: [(x, y, CRACK)]      # a dome in three steps, with an arch of a hole in front
+    m.box(base, (-14, 2, -8), (-2, 11, 25), 'rock', skip='d', marks={'west': cr(4, 1) + cr(19, 2), 'north': cr(2, 1)}); m.box(base, (18, 2, -8), (30, 11, 25), 'rock', skip='d', marks={'east': cr(5, 1), 'north': cr(4, 2)}); m.box(base, (-2, 2, 18), (18, 11, 28), 'rock', skip='dwe')
+    m.box(base, (-11, 11, -6), (0, 19, 22), 'plain', skip='d', marks={'west': cr(12, 1)}); m.box(base, (16, 11, -6), (27, 19, 22), 'plain', skip='d', marks={'east': cr(8, 0), 'north': cr(2, 1)}); m.box(base, (0, 11, 18), (16, 19, 24), 'plain', skip='dwe')
+    m.box(base, (-8, 19, -5), (24, 24, 20), 'rock', marks={'north': cr(3, 0) + [(20, 0, CRACK[:5])]}); m.box(base, (-2, 2, -1), (18, 19, 0), 'void', skip='duswe')
+    for a, b in (((-15, 2, -11), (-9, 5, -8.5)), ((23, 2, -12), (29, 4, -8.5))): m.box(base, a, (b[0], b[1], round(b[2])), 'plain', skip='d')
+    lid = []
+    for i, (a, b, piv) in enumerate((((-9, 24, -6), (1, 29, 1), (-4, 24, 0)), ((14, 24, -6), (25, 31, 0), (20, 24, -2)), ((-9, 24, 11), (-3, 32, 21), (-6, 24, 16)), ((18, 24, 10), (25, 28, 21), (21, 24, 15)))):
+        p = m.bone(f'petal{i + 1}', None, piv); lid.append(p.name); m.box(p, a, b, 'plain', skip='d')      # broken shell standing round the split top
+    for i, (x, y, w, rows) in enumerate(((2, 7, 12, ('##..', '####', '####')), (8, 14, 6, ('##', '##')), (-1, 3, 6, ('##', '##')))):
+        m.eyes(m.bone(f'eyes{i + 1}', None, (x + w / 2, y + len(rows) / 2, -1)), -1, y, (x, x + w - len(rows[0])), rows)
+    heart = m.bone('heart', None, (8, 24, 8))
+    for x, z, w, d, h in ((4, 5, 7, 7, 12), (11, 9, 5, 5, 8), (0, 9, 4, 5, 6), (9, 2, 4, 3, 5)): m.box(heart, (x, 24, z), (x + w, 24 + h, z + d), 'crystal', skip='d'); m.box(heart, (x + 1, 24 + h, z + 1), (x + w - 1, 26 + h, z + d - 1), 'crystal', skip='d')
+    shoot = m.bone('shoots', None, (8, 2, -8))
+    for x, z, w, h in ((-8, -11, 3, 6), (-12, -12, 3, 9), (19, -11, 3, 5)): m.box(shoot, (x, 2, z), (x + w, 2 + h, z + w), 'crystal', skip='d')
 
     def beat(t, T=1.6, lag=0.):   # lub-dub
         t = (t - lag) % T; return math.exp(-((t - .18) / .07) ** 2) + .6 * math.exp(-((t - .46) / .09) ** 2)
-    def idle(t): k = beat(t); return {'heart': {'scale': (1 + .1 * k, 1 + .05 * k, 1 + .1 * k)}}
-    m.motion('idle', 1.6, idle, 32)
-    def hurt(t):   # the blocks clench round the crystal, then shudder open
+    def idle(t):      # the light beats twice a round; each pair of eyes blinks and shifts in its own time
+        k = beat(t); p = {'heart': {'scale': (1 + .07 * k, 1 + .05 * k, 1 + .07 * k)}, 'shoots': {'scale': (1, 1 + .06 * k, 1)}}
+        for i, (b, dx) in enumerate(((1.1, 1), (2.3, 1), (.4, 1))): p[f'eyes{i + 1}'] = {'scale': (1, .1 if b < t < b + .14 else 1, 1), 'pos': (dx * track(t, (0, 0), (.3 + .5 * i, 0), (.45 + .5 * i, 1), (1.9 + .3 * i, 1), (2.05 + .3 * i, 0)), 0, 0)}
+        return p
+    m.motion('idle', 3.2, idle, 64)
+    def hurt(t):      # the lid jumps, the eyes shrink back
         p = {}
-        for i, way in enumerate(into): a = track(t, (0, 0), (.09, 9, rise), (.2, 8), (.6, 0)) + ring_out(t, .1, 4, 8 + i * .4, 5); p[f'petal{i + 1}'] = {'rot': mul(way, a)}
-        s = track(t, (0, 1), (.08, .8, rise), (.25, 1.08), (.6, 1)); p['heart'] = {'scale': (s, track(t, (0, 1), (.08, .9, rise), (.25, 1.04), (.6, 1)), s), 'rot': (0, ring_out(t, 0, 9, 6, 5), 0)}
+        for i, n in enumerate(lid): p[n] = {'rot': (ring_out(t, .01 * i, 7, 7 + i, 6), 0, ring_out(t, .02 * i, 5, 8, 6)), 'pos': (0, 1.5 * abs(ring_out(t, 0, 1.4, 6, 6)), 0)}
+        s = track(t, (0, 1), (.08, .84, rise), (.25, 1.06), (.6, 1)); p['heart'] = {'scale': (s, track(t, (0, 1), (.08, .9, rise), (.25, 1.04), (.6, 1)), s)}
+        for i in range(3): p[f'eyes{i + 1}'] = {'scale': (1, track(t, (0, 1), (.06, .1, rise), (.2, .1), (.4, 1)), 1)}
         return p
     m.motion('hurt', .6, hurt, 30, loop=False)
     m.save(block_model=False)
     els, texs = m._elements([base])
-    for g in range(4):       # the still base, one block model a grade
+    for g in range(4):       # the still boulder, one block model a grade
         write_json(f'models/block/geode_g{g}.json', {'parent': 'block/block', 'ambientocclusion': False, 'textures': {k: t.replace('_g0', f'_g{g}') for k, t in {'particle': 'clamorworks:block/skarn_rock_g0', **texs}.items()}, 'elements': els}, compact=True)
     write_json('blockstates/geode.json', {'variants': {f'facing={d},grade={g}': {'model': f'clamorworks:block/geode_g{g}', **({'y': y} if y else {})} for d, y in TURN for g in range(4)}})
     m.save_item()
 
 
 # ------------------------------------------------------------------ turrets and the bell: deep stone, iron, copper, planks
+def stand(m):
+    """The stone foot both turrets share, with the mark of a target on its front."""
+    b = m.bone('base', baked=True); m.box(b, (0, 0, 0), (16, 3, 16), 'polished', skip='d'); m.box(b, (2, 3, 2), (14, 11, 14), 'bricks', skip='ud'); m.box(b, (1, 11, 1), (15, 14, 15), 'polished')
+    m.picture(b, ('.444444.', '45555553', '45222253', '45255253', '45255253', '45222253', '45555553', '.333333.'), (4, 3, 1), 'z', 1, 'iron', {'2': 'copper:2'})
+    return b
+
+
+def arrow(m, name, parent, x, y, z):
+    """A big crossbow bolt along z, tip first: iron head, pale shaft, red fletching. x, y: its axis; z: its tip."""
+    b = m.bone(name, parent, (x, y, z + 10))
+    m.picture(b, ('.55.', '.54.', '5443', '3..2'), (x - 2, y - 1, z), 'y', 2, 'iron')
+    m.box(b, (x - 1, y - 1, z + 3), (x + 1, y + 1, z + 20), 'shaft', skip='n')
+    for a, c in (((x - 2, y - .5), (x - 1, y + .5)), ((x + 1, y - .5), (x + 2, y + .5)), ((x - .5, y + 1), (x + .5, y + 2))): m.box(b, (*a, z + 15), (*c, z + 20), 'fletch')
+    return b
+
+
 def bolt_turret():
-    """Five square copper pipes in a stone head. They speak one after another and kick back."""
-    m = Art('bolt_turret', (1, 2, 1)); b = m.bone('base', baked=True)
-    m.box(b, (0, 0, 0), (16, 3, 16), 'polished', skip='d'); m.box(b, (2, 3, 2), (14, 12, 14), 'bricks', skip='ud'); m.box(b, (1, 12, 1), (15, 15, 15), 'polished'); m.box(b, (5, 5, 1), (11, 9, 2), 'copper', skip='s')
-    yaw = m.bone('yaw', None, (8, 18, 8)); m.box(yaw, (4, 15, 4), (12, 19, 12), 'iron', skip='ud')
-    pitch = m.bone('pitch', yaw, (8, 25, 8)); chest = m.bone('chest', pitch, (8, 25, 10))
-    m.box(chest, (1, 19, 2), (15, 29, 13), 'polished', marks={'north': [(1, 5, ['00', '00', '00', '00']), (11, 5, ['00', '00', '00', '00'])]})
-    for x in (0, 14): m.box(chest, (x, 20, 3), (x + 2, 28, 12), 'iron')
-    m.box(chest, (0, 29, 0), (16, 31, 15), 'polished')
-    m.box(m.bone('bellows', chest, (8, 23, 13)), (3, 20, 13), (13, 28, 16), 'planks', skip='n')
-    at = ((10, 24), (4, 20), (6, 24), (8, 20), (2, 24))
-    for i, (x, y) in enumerate(at): m.box(m.bone(f'tube{i + 1}', pitch, (x + 2, y + 2, 6)), (x, y, -3), (x + 4, y + 4, 7), 'copper', skip='s', faces={'north': 'bore'})
-    sl = m.bone('slit', chest, (8, 22, 8))
-    for x in (2, 12): m.box(sl, (x, 21, 1.95), (x + 2, 23, 2.5), 'lamp', skip='sweud')
+    """A big crossbow on a swivel: the bow across the front, a bolt on the rail, four more in the rack above it."""
+    m = Art('bolt_turret', (1, 2, 1)); stand(m)
+    yaw = m.bone('yaw', None, (8, 18, 8)); m.box(yaw, (3, 14, 3), (13, 16, 13), 'iron')
+    for x in (3, 11): m.box(yaw, (x, 16, 6), (x + 2, 25, 11), 'iron', skip='d')
+    pitch = m.bone('pitch', yaw, (8, 25, 8)); bow = m.bone('bow', pitch, (8, 22, 9))
+    m.box(bow, (6, 20, -6), (10, 24, 20), 'planks', faces={'up': 'planks_up'}); m.box(bow, (6, 14, 15), (10, 20, 18), 'planks', skip='u')        # stock and grip
+    # the bow: stepped limbs that sweep back and a little up towards their tips
+    m.box(bow, (4, 19, -9), (12, 24, -6), 'iron')
+    steps = ((4, 0, 0), (4, 1, 1), (3, 3, 2), (3, 5, 4), (2, 8, 6)); tips = {}
+    for s in (-1, 1):
+        x = 8 + 4 * s
+        for w, back, up in steps: x1 = x + w * s; m.box(bow, (min(x, x1), 19 + up, -9 + back), (max(x, x1), 23 + up, -6 + back), 'copper' if w == 2 else 'limb'); x = x1
+        tips[s] = (x - s, 29.5, .5)
+    rest = {}; NOCK = (8, 25.5, 11); LOOSE = (8, 27.5, .5); LEN = 20
+    def along(d, s):       # turns a bar lying along the x axis (towards the middle) onto d
+        l = math.hypot(*d); u = mul(d, -s / l); return (0, math.degrees(math.asin(clamp(-u[2], -1, 1))), math.degrees(math.atan2(u[1], u[0]))), l / LEN
+    for s in (-1, 1): x, y, z = tips[s]; m.box(m.bone(f'string{(s + 3) // 2}', bow, tips[s]), (min(x, x - LEN * s), y - .5, z - .5), (max(x, x - LEN * s), y + .5, z + .5), 'string')
+    at = ((8, 25), (-.5, 31), (5, 31), (11, 31), (16.5, 31)); R0 = -15
+    for z in (-2, 9):       # the rack: two bars with pegs, on iron legs
+        m.box(bow, (-3, 28, z), (19, 30, z + 2), 'limb')
+        for x in (4, 10): m.box(bow, (x, 22, z), (x + 2, 28, z + 2), 'iron', skip='ud')
+    for i, (x, y) in enumerate(at): arrow(m, f'bolt{i + 1}', bow, x, y, R0 if i == 0 else -9)
+    for i in range(5): m.bone(f'tube{i + 1}', bow, (8, 25, -7))        # no quads: where the game starts bolt i's streak
+    def string(p, k):       # k = 1 drawn, 0 loosed
+        for s in (-1, 1): r, l = along(sub(mix(LOOSE, NOCK, k), tips[s]), s); p[f'string{(s + 3) // 2}'] = {'rot': r, 'scale': (l, 1, 1)}
     seq = (0, .07, .14, .21, .28)
     def fire(t):
         p = {}; kick = 0
         for i, t0 in enumerate(seq):
-            s = t - t0; z = track(s, (0, 0), (.025, 3, rise), (.06, 3), (.2, 0)) if s > 0 else 0; p[f'tube{i + 1}'] = {'pos': (0, 0, z)}; kick += z
-        p['chest'] = {'pos': (0, 0, kick * .09), 'rot': (kick * .3, 0, 0)}; p['bellows'] = {'scale': (1, 1, track(t, (0, 1), (.3, .4, line), (.5, 1)))}; p['slit'] = {'scale': lit(t < .42)}
-        return p
-    m.motion('fire', .5, fire, 40, loop=False, shots=list(seq))
-    m.motion('idle', 3., lambda t: {'slit': {'scale': lit(False)}, 'bellows': {'scale': (1, 1, .9 + .1 * math.cos(TAU * t / 3))}}, 12)
-    m.save(particle='ward_bricks'); facing(m.id); sl.planes = []; m.save_item()
+            s = t - t0; x, y = at[i]; home = (0, 0, 0); rail = (8 - x, 25 - y, R0 + 9 if i else 0); n = f'bolt{i + 1}'
+            if s < -.045: p[n] = {'pos': home}
+            elif s <= 0: p[n] = {'pos': mix(home, rail, ease((s + .045) / .045))}
+            elif s < .03: p[n] = {'pos': add(rail, (0, 0, -24 * s / .03)), 'scale': (1, 1, 1)}
+            else: k = max(OFF, clamp((t - .36 - i * .015) / .07)); p[n] = {'pos': (0, 4 * (1 - k), 0), 'scale': (k, k, k)}      # the rack fills again
+            if s > 0: kick += track(s, (0, 0), (.02, 1, rise), (.16, 0))
+        s = t - max((t0 for t0 in seq if t0 <= t), default=0); string(p, track(s, (0, 1), (.012, 0), (.028, 0), (.062, 1)) if t < .33 else 1)
+        p['bow'] = {'pos': (0, 0, 1.4 * kick), 'rot': (1.6 * kick, 0, 0)}; return p
+    m.motion('fire', .5, fire, 100, loop=False, shots=list(seq))
+    def idle(t): p = {}; string(p, 1); p['bow'] = {'rot': (.5 * math.sin(TAU * t / 3), 0, 0)}; return p
+    m.motion('idle', 3., idle, 12)
+    m.save(particle='ward_bricks'); facing(m.id)
+    for n in ('string1', 'string2'): m.at[n].planes = []      # turned parts have no place in an item model
+    m.save_item()
 
 
 def lens_turret():
-    """A stone post with one eye. The eye pushes out in three steps and burns."""
-    m = Art('lens_turret', (1, 2, 1)); b = m.bone('base', baked=True); C = 23.2
-    m.box(b, (1, 0, 1), (15, 3, 15), 'polished', skip='d'); m.box(b, (3, 3, 3), (13, 13, 13), 'bricks', skip='ud'); m.box(b, (2, 13, 2), (14, 15, 14), 'polished'); m.box(b, (5, 6, 2), (11, 10, 3), 'copper', skip='s')
-    yaw = m.bone('yaw', None, (8, 15.5, 8)); m.box(yaw, (5, 15, 5), (11, 17, 11), 'iron', skip='ud')
-    m.box(yaw, (1, 16, 3), (15, 18, 10), 'copper'); m.box(yaw, (1, 28, 3), (15, 30, 10), 'copper')
-    for x in (1, 13): m.box(yaw, (x, 18, 3), (x + 2, 28, 10), 'copper', skip='ud')
-    m.box(yaw, (1, 16, 10), (15, 30, 14), 'polished', faces={'north': 'void'}); m.box(yaw, (2, 30, 3), (14, 32, 13), 'polished')
-    pitch = m.bone('pitch', yaw, (8, C, 8))
-    for i, (r, z, k) in enumerate(((5, 4, 'iron'), (4, 3, 'copper'), (3, 2, 'iron'))):
-        l = m.bone(f'lens{i + 1}', pitch, (8, 23, z)); m.box(l, (8 - r, 23 - r, z), (8 + r, 23 + r, 10), k, skip='s', marks={'north': [(1, 1, ['xxxx', 'x1xx', 'xxxx', 'xxxx'])]} if i == 2 else None)
-        g = r if i < 2 else 2; m.box(m.bone(f'glow{i + 1}', l, (8, 23, z + 3)), (8 - g, 23 - g, z - .05), (8 + g, 23 + g, z + .4), 'lamp', skip='sweud')
-    dark = {f'glow{i}': {'scale': lit(False)} for i in (1, 2)}
-    m.motion('idle', 4., lambda t: {**dark, 'glow3': {'scale': (1, .5, 1)}}, 4)
-    def fire(t):
-        p = {}
-        for i in range(3): s = .5 + .5 * math.sin(TAU * (t - .12 * i)); p[f'lens{i + 1}'] = {'pos': (0, 0, -(1.5, 3.5, 5.5)[i] - .5 * s)}
-        return p
-    m.motion('fire', 1., fire, 16)
-    m.save(particle='ward_bricks'); facing(m.id)
-    for i in (1, 2): m.at[f'glow{i}'].planes = []
-    m.save_item()
+    """A spyglass the size of a cannon: three copper drums, the widest in front with a fat lens in it."""
+    m = Art('lens_turret', (1, 2, 1)); stand(m); C = (8, 23)
+    yaw = m.bone('yaw', None, (8, 15.5, 8)); m.box(yaw, (3, 14, 3), (13, 16, 13), 'iron')
+    for x in (0, 14): m.box(yaw, (x, 14, 5), (x + 2, 26, 11), 'iron')
+    for x in (2, 13): m.box(yaw, (x, 14, 6), (x + 1, 16, 10), 'iron', skip='we')
+    pitch = m.bone('pitch', yaw, (8, 23.2, 8))
+    m.box(pitch, (2, 21, 6), (3, 25, 10), 'polished'); m.box(pitch, (13, 21, 6), (14, 25, 10), 'polished')
+    mid = m.bone('lens2', pitch, (8, 23, 6)); m.drum(mid, C, 5, 0, 12, 'copper'); m.drum(mid, C, 4, 12, 18, 'copper', skip='n'); m.drum(mid, C, 5, 18, 21, 'iron', cut_=2)
+    hood = m.bone('lens1', pitch, (8, 23, -3))
+    ring = lambda n, c, hole: [''.join('.' if min(x, n - 1 - x) + min(y, n - 1 - y) < c or (min(x, n - 1 - x) >= 2 and min(y, n - 1 - y) >= 2 and min(x, n - 1 - x) + min(y, n - 1 - y) >= c + 2 and hole) else '4' if x + y < n - 2 and (min(x, n - 1 - x, y, n - 1 - y) == 0 or min(x, n - 1 - x) + min(y, n - 1 - y) == c) else '1' if x + y > n and (max(x, y) == n - 1 or min(x, n - 1 - x) + min(y, n - 1 - y) == c) else '3' if x + y < n else '2' for x in range(n)) for y in range(n)]
+    m.picture(hood, ring(14, 4, True), (1, 16, -8), 'z', 2, 'iron'); m.picture(hood, ring(14, 4, True), (1, 16, -6), 'z', 7, 'copper')
+    glass = lambda legend: [''.join(('.' if min(x, 9 - x) + min(y, 9 - y) < 2 else legend[0] if x + y in (5, 6, 9) and x < 8 else legend[3] if x + y > 14 or x == 9 or y == 9 else legend[1] if x + y < 9 else legend[2]) for x in range(10)) for y in range(10)]
+    m.picture(hood, glass('5321'), (3, 18, -6), 'z', 2, 'glass'); m.picture(m.bone('glow1', hood, (8, 23, -6)), [r[2:8] for r in glass('4432')[2:8]], (5, 20, -7), 'z', 1, 'lamp')
+    m.motion('idle', 4., lambda t: {'glow1': {'pos': (0, 0, 2), 'scale': (.9, .9, 1)}, 'lens1': {'pos': (0, 0, .35 * math.sin(TAU * t / 4))}}, 16)
+    m.motion('fire', 1., lambda t: {'lens1': {'pos': (0, 0, -3 + .4 * math.sin(TAU * t))}, 'lens2': {'pos': (.12 * math.sin(TAU * 4 * t), 0, .5)}}, 24)
+    m.save(particle='ward_bricks'); facing(m.id); m.at['glow1'].planes = []; m.save_item()
 
 
 def great_bell():

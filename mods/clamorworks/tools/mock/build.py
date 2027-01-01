@@ -14,7 +14,7 @@ from cwlib import ASSETS
 
 SRC, OUT = os.path.join(HERE, 'src'), os.path.join(HERE, 'dist', 'clamorworks-mocks.html')
 THREE = 'https://cdn.jsdelivr.net/npm/three@0.185.0/build/three.module.min.js'
-PARTS = ['data.js', 'font.js', 'screens.js', 'engine.js', 'belts.js', 'scenes.js', 'main.js']
+PARTS = ['data.js', 'about.js', 'font.js', 'screens.js', 'engine.js', 'belts.js', 'scenes.js', 'main.js']
 
 
 def read(name, mode='r'):
@@ -84,7 +84,9 @@ def main():
     craft = [{'out': (r['out'] or [[r['id'], 1]])[0][0], 'n': (r['out'] or [['', 1]])[0][1], 'need': dict(r['in']), 'ticks': r['ticks'], 'tech': r['tech']} for r in known['recipes'] if r['cat'] == 'CRAFT']
     lang, names = os.path.join(ASSETS, 'lang', 'en_us.json'), {}
     if os.path.exists(lang):
-        with open(lang) as f: names = {k.split('.')[-1]: v for k, v in json.load(f).items() if re.match(r'(item|block)\.clamorworks\.[a-z_]+$', k)}
+        with open(lang) as f: names = {k.split('.')[-1]: v for k, v in json.load(f).items() if re.match(r'(item|block|entity)\.clamorworks\.[a-z_]+$', k)}
+    with open(os.path.join(ASSETS, '../../../java/io/github/pirut/clamorworks/logistics/PostKind.java')) as f:   # where wires hang: {px either side, height}
+        posts = {m[1]: [[float(a), float(b)] for a, b in re.findall(r'\{([\d.]+)f?, ([\d.]+)f?\}', m[2])] for m in re.finditer(r'\("(\w+)".*?new float\[\]\[\] \{(.*?)\}\)', f.read())}
     missing = {i for r in craft for i in [r['out'], *r['need']]} | {i for t in known['techs'] for i in [t['icon'], *t['cards']]}
     missing = sorted(i for i in missing if i not in items)
     if missing: warn.append('no picture yet for: ' + ', '.join(missing))
@@ -93,7 +95,7 @@ def main():
         m['tex'] = names
         for b in m['bones']:
             b['quads'] = [[names.index(q['t']), q['g'], *q['n'], *q['v']] for q in b['quads']]
-    data = json.dumps({'models': models, 'atlas': atlas([*blocks.values(), *items.values()]), 'block': list(blocks), 'item': list(items), 'recipes': craft, 'techs': known['techs'], 'names': names}, separators=(',', ':')).encode()
+    data = json.dumps({'models': models, 'atlas': atlas([*blocks.values(), *items.values()]), 'block': list(blocks), 'item': list(items), 'recipes': craft, 'techs': known['techs'], 'names': names, 'posts': posts}, separators=(',', ':')).encode()
     packed = b64(gzip.compress(data, 9, mtime=0))
 
     js = '\n'.join(f'// ---- {p}\n{read(p)}' for p in PARTS).replace('__THREE_URL__', THREE)

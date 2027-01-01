@@ -124,7 +124,7 @@ function beltsScene() {
   arm('swing_arm', 2, 8, 2, at(2, 7, 2, 8), crate(['cog'])); box(2, 9);
   arm('burner_arm', 3, 11, 0, crate(['steel_ingot']), at(3, 10, 3, 11)); box(3, 12);
   arm('long_arm', 10, 8, 1, at(8, 8, 10, 8), crate(['cog'])); box(12, 8);
-  w.place('line_post', 11, 0, 10, 0); w.place('line_post', 6, 0, 1, 0); { const a = topOf('line_post', 11, 10), b = topOf('line_post', 6, 1); w.wire(a, b, .9); }
+  poles(w, [[11, 10, 'line_post'], [6, 1, 'line_post']], [[0, 1]]);
   w.finish();
   const step = makeTicker(() => { for (const j of jobs) j(); B.tick(); for (const a of arms) a.tick(); w.ticks++; });
   for (let i = 0; i < 260; i++) { for (const j of jobs) j(); B.tick(); w.ticks++; }
@@ -139,15 +139,22 @@ class Works {
   tick() {
     const ok = this.done < this.cap && Object.entries(this.need).every(([k, n]) => this.have[k] >= n);
     if (ok) { if (++this.t >= this.ticks) { this.t = 0; for (const k in this.need) this.have[k] -= this.need[k]; if (this.out) this.done += this.n; } }
-    this.run = easeTo(this.run, ok ? 1 : 0, .15); if (this.inst) { this.inst.rate = this.run * (this.speed ?? 1); this.inst.on = this.run; }
+    this.run = easeTo(this.run, ok ? 1 : 0, .15); if (this.inst) { this.inst.rate = this.run * (this.speed ?? 1); this.inst.on = this.run; World.show(this.inst, this.run > .3); }
   }
   take(want) { if (!this.done || (want && !want(this.out))) return null; this.done--; return { id: this.out, lay: itemLayer(this.out) }; }
   wants(id) { return id in this.need && this.have[id] < this.need[id] * 3; }
   give(it) { if (!this.wants(it.id)) return false; this.have[it.id]++; return true; }
 }
-function topOf(id, x, z, turns = 0) { // the highest point of a post, where its wires hang
-  const m = model(id), a = m.anchor ?? [8, m.hi[1] - 1, 8]; const p = mulPoint(placement(x, 0, z, turns), ...a); return p;
+/** Poles and their wires, from the numbers in PostKind.java: one wire from each insulator to its partner, left to left. Cross-arms turn across the line. */
+function poles(w, list, pairs) {
+  const P = list.map(([x, z, id], i) => { const near = pairs.find(p => p.includes(i)), o = near && list[near[0] === i ? near[1] : near[0]], turn = o && Math.abs(o[0] - x) > Math.abs(o[1] - z) ? 1 : 0; w.place(id, x, 0, z, turn); return { x, z, arm: turn ? [0, 1] : [1, 0], pins: DATA.posts[id] ?? [[0, model(id).hi[1] - 1]] }; });
+  for (const [i, j] of pairs) { const a = P[i], c = P[j], dx = c.x - a.x, dz = c.z - a.z, s = p => p.arm[0] * -dz + p.arm[1] * dx >= 0 ? 1 : -1;
+    for (const k of [-1, 1]) { const end = p => { const o = p.pins[0][0] / 16 * s(p) * k; return [p.x + .5 + p.arm[0] * o, p.pins[0][1] / 16, p.z + .5 + p.arm[1] * o]; }, A = end(a), B = end(c); w.wire(A, B, .05 + Math.hypot(B[0] - A[0], B[1] - A[1], B[2] - A[2]) * .055); } }
 }
+/** Fills and empties a store over 24 seconds; it turns faster the fuller it is. */
+function setCharge(i, t) { const f = .5 - .46 * Math.cos(t * Math.PI / 12); World.charge(i, f); i.rate = .3 + 1.9 * f; }
+/** Middle of the highest face that looks up: where smoke leaves. */
+function chimney(i) { let y = -1e9, n = 0, x = 0, z = 0; i.m.bones.forEach((b, j) => { for (const q of b.quads) if (q[3] > .9) { const c = [0, 0, 0]; for (let k = 5; k < 25; k += 5) { const p = mulPoint(i.pose.mats[j], q[k], q[k + 1], q[k + 2]); for (let a = 0; a < 3; a++) c[a] += p[a] / 4; } if (c[1] > y + .01) { y = c[1]; n = x = z = 0; } if (c[1] > y - .01) { n++; x += c[0]; z += c[2]; } } }); return [x / n, y, z / n]; }
 function worksScene() {
   const w = new World({ ...DAY }), B = new Belts(), jobs = [], arms = [], mach = [], fx = new Fx(), F = tall() ? 3 : 2; // fronts look at the camera
   const pond = (x, z) => x < 3 && z > 15 && z < 19 && x > -4, onLode = (x, z) => x < 5 && x >= 0 && ((z > 0 && z < 6) || (z > 6 && z < 12) || (z > 12 && z < 16 && x < 3));
@@ -155,7 +162,7 @@ function worksScene() {
   // the ground the bores stand on
   const patch = (x0, z0, x1, z1, id) => { for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const n = id + '_' + [3, 2, 3, 1, 2, 0][(x * 5 + z * 3) % 6]; if (DATA.models[n]) w.place(n, x, -1, z, (x * 7 + z) % 4, { anim: 'idle' }); } };
   patch(0, 1, 4, 5, 'lode_iron'); patch(0, 7, 4, 11, 'lode_copper'); patch(0, 13, 2, 15, 'lode_coal');
-  const put = (id, x, z, d, M, o = {}) => { const i = w.place(id, x, 0, z, d, { anim: 'work', ...o }); if (M) { M.inst = i; M.speed = o.rate ?? 1; mach.push(M); } return i; };
+  const put = (id, x, z, d, M, o = {}) => { const i = w.place(id, x, 0, z, d, { anim: 'work', hang: M && [/kiln|reckoner/.test(id) ? Object.keys(M.need)[0] : M.out ?? Object.keys(M.need)[0], M.out ?? Object.keys(M.need)[0]], ...o }); if (M) { M.inst = i; M.speed = o.rate ?? 1; mach.push(M); } return i; };
   const arm = (id, x, z, d, from, to, o) => arms.push(new Arm(w, x, z, d, id, from, to, o)), at = (x, z, ax, az) => armOnBelt(B, B.get(x, 0, z), ax, az);
 
   const oreI = new Works({}, 'raw_iron', 9, { cap: 2 }), oreC = new Works({}, 'raw_copper', 11, { cap: 2 }), coal = new Works({}, 'coal', 30, { cap: 2 });
@@ -179,19 +186,18 @@ function worksScene() {
   arm('quick_arm', 13, 5, 1, at(12, 5, 13, 5), fCog, only(fCog)); arm('swing_arm', 15, 7, 2, fCog, at(15, 8, 15, 7)); arm('swing_arm', 16, 9, 2, at(16, 8, 16, 9), fRelay, only(fRelay));
   arm('quick_arm', 13, 11, 1, at(12, 11, 13, 11), fRelay, { want: id => id !== 'cog' && fRelay.wants(id) }); arm('swing_arm', 17, 11, 1, fRelay, at(18, 11, 17, 11));
   arm('quick_arm', 19, 12, 1, at(18, 12, 19, 12), fCard, only(fCard)); arm('swing_arm', 20, 10, 0, fCard, at(20, 9, 20, 10)); arm('swing_arm', 22, 8, 0, at(22, 9, 22, 8), rk, only(rk));
-  const fire = new Works({ coal: 1 }, null, 70, { start: 3 }); put('boiler', 7, 15, F, fire); arm('burner_arm', 5, 14, 1, at(4, 14, 5, 14), fire, only(fire));
-  put('steam_engine', 16, 15, F, null); put('flywheel', 21, 15, F, null, { rate: 1.4 }); put('sunplate', 21, 2, F, null);
+  const fire = new Works({ coal: 1 }, null, 70, { start: 3 }); const boil = put('boiler', 7, 15, F, fire), top = chimney(boil); arm('burner_arm', 5, 14, 1, at(4, 14, 5, 14), fire, only(fire));
+  put('steam_engine', 16, 15, F, null); const wheel = put('flywheel', 21, 15, F, null); put('sunplate', 21, 2, F, null);
   // water in, steam across
   for (let z = 16; z < 19; z++) for (let x = -3; x < 3; x++) { w.quad('mock_water', [[x, -.13, z + 1, 0, 16], [x + 1, -.13, z + 1, 16, 16], [x + 1, -.13, z, 16, 0], [x, -.13, z, 0, 0]], [0, 1, 0]); for (const [dx, dz, c, n] of [[0, -1, [0, 0, 1, 0], [0, 0, 1]], [0, 1, [1, 1, 0, 1], [0, 0, -1]], [-1, 0, [0, 1, 0, 0], [1, 0, 0]], [1, 0, [1, 0, 1, 1], [-1, 0, 0]]]) if (!pond(x + dx, z + dz)) w.quad('mock_dirt', [[x + c[0], -1, z + c[1], 0, 16], [x + c[2], -1, z + c[3], 16, 16], [x + c[2], 0, z + c[3], 16, 0], [x + c[0], 0, z + c[1], 0, 0]], n); }
   w.place('intake_pump', 3, 0, 17, 1, { anim: 'work' });
   pipes(w, [[4, 17], [5, 17], [6, 17], [7, 17]], [[3, 17], [7, 16]]); pipes(w, [[9, 15], [10, 15], [11, 15]], [[8, 15], [12, 15]]); pipes(w, [[13, 15], [14, 15]], [[12, 15], [15, 15]]);
   const posts = [[6, 6, 'line_post'], [11, 6, 'line_post'], [13, 13, 'line_post'], [18, 16, 'line_post'], [19, 9, 'line_post'], [19, 3, 'line_post'], [6, 12, 'pylon']];
-  const P = posts.map(([x, z, id]) => { w.place(id, x, 0, z, 0); return topOf(id, x, z); });
-  for (const [a, b] of [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 1], [0, 6], [6, 2]]) w.wire(P[a], P[b], .28 + Math.hypot(P[a][0] - P[b][0], P[a][2] - P[b][2]) * .04);
+  poles(w, posts, [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 1], [0, 6], [6, 2]]);
   w.finish();
   const all = () => { for (const j of jobs) j(); B.tick(); for (const a of arms) a.tick(); for (const m of mach) m.tick(); w.ticks++; };
   for (let i = 0; i < 900; i++) all();
-  const step = makeTicker(() => { all(); if (w.ticks % 8 === 0) fx.puff(7.5, 2.2, 15.5, { c: [.95, .95, .95], a: .85, s: .22 }); });
+  const step = makeTicker(() => { all(); if (w.ticks % 8 === 0) fx.puff(top[0], top[1] + .1, top[2], { c: [.95, .95, .95], a: .85, s: .22 }); setCharge(wheel, w.ticks / 20); });
   return { world: w, belts: B, mach, box: [-.4, -1.8, -.4, 24.4, 5, 18.4], view: { fit: [0, 0, 0, 24, 2, 18], yaw: -24, pitch: 42, r: 14, tall: { yaw: -76, pitch: 46 } },
     step, frame(f, dt) { sky(dt); B.draw(w, f); for (const a of arms) a.frame(w, f, dt); fx.draw(w, dt); return f; } };
 }
@@ -216,8 +222,7 @@ function attackScene() {
     return { i, x, z, yb, pb, tip, yaw: 0, pitch: 0, cool: k * 7, lens: id === 'lens_turret', flash: w.light(x + .5, 2, z - .3, 4, [1.3, .95, .5]), fire: 9, range: id === 'lens_turret' ? 12.5 : 15 };
   }); T.forEach(t => t.flash.k = 0);
   w.place('iron_fabricator', 7, 0, 21, 2, { anim: 'work' }); w.place('steam_engine', 18, 0, 21, 2, { anim: 'work' });
-  for (const [x, z] of [[12, 21], [3, 20], [22, 20]]) w.place('line_post', x, 0, z, 0);
-  const ps = [[3, 20], [12, 21], [22, 20]].map(([x, z]) => topOf('line_post', x, z)); w.wire(ps[0], ps[1], .7); w.wire(ps[1], ps[2], .7);
+  poles(w, [[3, 20, 'line_post'], [12, 21, 'line_post'], [22, 20, 'line_post']], [[0, 1], [1, 2]]);
   for (const [x, z] of [[2, 17], [11, 17], [14, 17], [23, 17], [12, 23], [3, 23], [22, 23]]) lamp(w, x, z, 7.5);
   for (const [x, z] of [[7.5, 23], [18.5, 23]]) w.light(x, 1, z, 5, [.8, .5, .22]); // light from the machines' windows
   // the walkers: the same few instances come back from the nest again and again
@@ -287,8 +292,6 @@ function groupOf(id) {
   if (/_belt_|_dive|_divider/.test(id)) return 'Belts'; if (/_arm$/.test(id)) return 'Arms'; if (/^(skarn_|geode)/.test(id)) return 'Skarn';
   if (/turret|bulwark|felt|great_bell/.test(id)) return 'Defence'; return 'Machines';
 }
-const NAMES = { geode: 'Geode', great_bell: 'Great bell', lode_iron_3: 'Iron lode', lode_copper_3: 'Copper lode', lode_coal_3: 'Coal lode', lode_stone_3: 'Stone lode', pipe_core: 'Pipe', seep: 'Crude seep' };
-const nameOf = id => NAMES[id] ?? (s => s[0].toUpperCase() + s.slice(1))(id.replace(/^skarn_/, '').replace(/_/g, ' '));
 function standWorld(id, grade, o = {}) {
   const w = new World({ ...DAY, skyTop: o.bare ? null : DAY.skyTop, sunDir: [.5, .78, -.5], maxItems: 8, maxFx: 16, ...o }), m = model(id), lo = m.lo, hi = m.hi;
   const span = Math.max(hi[0] - 8, 8 - lo[0], hi[2] - 8, 8 - lo[2]) / 16, R = Math.min(3, Math.max(.5, Math.ceil(span * 2 - .2) / 2)) + .25, y0 = Math.min(0, lo[1] / 16);
@@ -306,6 +309,8 @@ function viewerScene(state) {
   const yb = s.m.index.get('yaw'), pb = s.m.index.get('pitch'); let tm = 0;
   return { ...s, names, get anim() { return i.anim; }, play(n) { i.anim = n; i.time = 0; i.rate = n === 'swing' ? .8 : 1; },
     step: makeTicker(() => { s.world.ticks++; }), frame(f, dt) {
-      tm += dt; s.world.ticks += 0; const a = s.m.anims[i.anim]; if (a && !a.loop && i.time > a.length + .9) i.time = 0; // one-shots play again after a rest
-      if (yb !== undefined) { i.pose.extra[yb * 3 + 1] = Math.sin(tm * .6) * 38; if (pb !== undefined) i.pose.extra[pb * 3] = Math.sin(tm * .9) * 12; } return f; } };
+      tm += dt; if (state.id === 'flywheel') setCharge(i, tm + 5); const a = s.m.anims[i.anim]; if (a && !a.loop && i.time > a.length + .9) i.time = 0; // one-shots play again after a rest
+      if (yb !== undefined) { i.pose.extra[yb * 3 + 1] = Math.sin(tm * .6) * 38; if (pb !== undefined) i.pose.extra[pb * 3] = Math.sin(tm * .9) * 12; }
+      const h = s.m.index.get('hold'), L = s.m.anims.swing?.length; if (h !== undefined && i.anim === 'swing') { const k = (i.time + dt * i.rate) % L / L; if (k < .5) { const M = i.pose.mats[h], p = mulPoint(M, ...s.m.bones[h].pivot), d = mulDir(M, 0, 0, -1); s.world.item(p[0], p[1] - .02, p[2], ITEM_SIZE * 1.05, Math.atan2(-d[0], -d[2]), 0, itemLayer('iron_ingot')); } } // it carries something, as in the game
+      return f; } };
 }

@@ -13,9 +13,17 @@ public final class Txt {
         return Component.translatableWithFallback("clamorworks." + key, english, args);
     }
 
-    /** Adds the one-line tip of an item or block to its tooltip, if the language file has one ({@code <name key>.tip}). */
+    private static final String BLOCK = "block.clamorworks.";
+
+    /**
+     * Tooltip lines of an item or block: for a block first what it is for, in plain words ({@link Look#what}), then the
+     * details, if the language file has any ({@code <name key>.tip}).
+     */
     public static void tip(String nameKey, List<Component> lines) {
-        if (Language.getInstance().has(nameKey + ".tip")) lines.add(Component.translatable(nameKey + ".tip").withStyle(ChatFormatting.GRAY));
+        MutableComponent what = nameKey.startsWith(BLOCK) ? Look.what(nameKey.substring(BLOCK.length())) : null;
+        if (what != null) lines.add(what.withStyle(ChatFormatting.GRAY));
+        if (!Language.getInstance().has(nameKey + ".tip")) return;
+        lines.add(Component.translatable(nameKey + ".tip").withStyle(what == null ? ChatFormatting.GRAY : ChatFormatting.DARK_GRAY));
     }
 
     private Txt() {}

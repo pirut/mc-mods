@@ -1,8 +1,8 @@
 {
   "parent": "block/cube_bottom_top",
   "textures": {
-    "side": "clamorworks:block/bulwark",
-    "top": "clamorworks:block/bulwark_top",
-    "bottom": "clamorworks:block/bulwark_top"
+    "side": "clamorworks:block/bulwark_9c2a4a",
+    "top": "clamorworks:block/bulwark_top_a4dd64",
+    "bottom": "clamorworks:block/bulwark_top_a4dd64"
   }
 }

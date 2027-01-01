@@ -15,7 +15,8 @@
   <section aria-label="Stage">
     <div class="stage" id="stage">
       <canvas id="gl" tabindex="0" aria-label="3D view. Drag to turn, pinch to zoom, arrow keys turn, plus and minus zoom."></canvas>
-      <p class="hint" id="hint">Drag to turn, pinch to zoom</p>
+      <p class="hint" id="hint"></p>
+      <div class="about" id="about" role="status"></div>
       <p class="status" id="status" role="status">Loading the models</p>
       <div class="tools">
         <button type="button" id="pause" aria-label="Pause"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="i-pause" d="M5 4h3.4v12H5zM11.6 4H15v12h-3.4z"/><path class="i-play" d="M6 3.6 16 10 6 16.4z"/></svg></button>
@@ -27,7 +28,7 @@
   </section>
 
   <section class="viewer" id="viewer" hidden aria-label="Model viewer">
-    <h2 id="m-name"></h2><p class="quiet" id="m-info"></p>
+    <h2 id="m-name"></h2><p class="what" id="m-what"></p><p class="quiet" id="m-info"></p>
     <div class="row" id="m-anims" role="group" aria-label="Animations"></div>
     <div class="row" id="m-grades" role="group" aria-label="Skarn grade"></div>
     <div class="groups" id="m-groups" role="tablist" aria-label="Model groups"></div>

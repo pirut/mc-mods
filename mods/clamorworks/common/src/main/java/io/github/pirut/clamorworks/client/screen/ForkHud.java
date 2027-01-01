@@ -12,11 +12,14 @@ import net.minecraft.util.Mth;
 public final class ForkHud {
     private static final int W = 82, H = 15, HOT_END = 0xFF5A2A1C, IRON = 0xFFE6E6E6;
     private static float din, lastDin;
+    /** How loud it is when the Skarn wake: where the hot end begins. */
+    private static float wakes = 40;
     private static int ticks;
     private static boolean shown;
 
     /** Every client tick in a level. */
     public static void tick() {
+        LookHud.tick();
         LocalPlayer p = Minecraft.getInstance().player;
         shown = p != null && (p.isHolding(ModItems.TUNING_FORK.get()) || SkarnClient.waveSeconds() < 10);
         lastDin = din;
@@ -24,24 +27,26 @@ public final class ForkHud {
         ticks++;
         SkarnClient.askDinMap();
         DinMap map = SkarnClient.dinMap();
+        if (map != null) wakes = Math.max(1, map.wakesAt());
         float now = map == null ? 0 : map.at(p.chunkPosition().x - map.centreX(), p.chunkPosition().z - map.centreZ());
         din += (now - din) * 0.15f;
     }
 
-    /** Over the game's own HUD. */
+    /** Over the game's own HUD: both loaders call this one, so the label at the crosshair goes along. */
     public static void render(GuiGraphics g, float partial) {
+        LookHud.render(g);
         Minecraft mc = Minecraft.getInstance();
         if (!shown || mc.options.hideGui || mc.level == null) return;
         float v = Mth.lerp(partial, lastDin, din);
         g.pose().pushPose();
         g.pose().translate(g.guiWidth() - W - 4, g.guiHeight() - H - 4, 0);
-        int fx = Math.round(1 + 60 * Math.min(1.3f, v / 40));
-        int apart = v >= 40 ? ticks % 2 : v >= 15 ? ticks / 2 % 2 : 0;
+        int fx = Math.round(1 + 60 * Math.min(1.3f, v / wakes));
+        int apart = v >= wakes ? ticks % 2 : v >= 0.4f * wakes ? ticks / 2 % 2 : 0;
         // A gauge with a hot end, where the Skarn wake, and the fork riding on it
         Ui.fill(g, 0, 3, W, 9, Theme.EDGE);
         Ui.fill(g, 1, 4, W - 2, 7, Theme.WELL);
         Ui.fill(g, 62, 4, 19, 7, HOT_END);
-        int lit = Math.min(fx, W - 2), color = v >= 40 ? Theme.FIRE : Theme.COPPER;
+        int lit = Math.min(fx, W - 2), color = v >= wakes ? Theme.FIRE : Theme.COPPER;
         Ui.fill(g, 1, 4, lit, 7, color);
         Ui.fill(g, 1, 4, lit, 1, Theme.shade(color, 0.35f));
         Ui.fill(g, 1, 10, lit, 1, Theme.shade(color, -0.35f));

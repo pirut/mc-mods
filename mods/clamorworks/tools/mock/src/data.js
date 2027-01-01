@@ -45,7 +45,10 @@ function model(id) {
   m = DATA.models[id] ?? placeholder(id);
   const idx = new Map(m.bones.map((b, i) => [b.name, i]));
   m.index = idx;
-  const touched = new Set(['yaw', 'pitch'].filter(n => idx.has(n)).map(n => idx.get(n)));
+  // bones the game handles itself: item icons hang on `item` and `sign`, `charge` grows upwards from its pivot
+  m.hang = m.bones.map((b, i) => b.quads.length || !/^(item|sign)\d*$/.test(b.name) ? null : [i, b.name.startsWith('item') ? 0 : 1]).filter(Boolean);
+  m.charge = m.bones.map((b, i) => /^charge\d*$/.test(b.name) ? i : -1).filter(i => i >= 0);
+  const touched = new Set([...m.hang.map(h => h[0]), ...m.charge, ...['yaw', 'pitch'].filter(n => idx.has(n)).map(n => idx.get(n))]);
   for (const a of Object.values(m.anims)) for (const c of a.channels) if (idx.has(c.bone)) touched.add(idx.get(c.bone));
   // parents first, whatever order the file has
   m.order = []; const seen = new Set();
@@ -98,7 +101,7 @@ function sampleKeys(ch, t, out) {
 class Pose {
   constructor(m) {
     this.m = m; const n = m.bones.length;
-    this.rot = new Float64Array(n * 3); this.pos = new Float64Array(n * 3); this.scl = new Float64Array(n * 3).fill(1);
+    this.rot = new Float64Array(n * 3); this.pos = new Float64Array(n * 3); this.scl = new Float64Array(n * 3).fill(1); this.code = new Float64Array(n * 3).fill(1);
     this.extra = new Float64Array(n * 3); this.mats = m.bones.map(() => new Float64Array(12)); this.tmp = [0, 0, 0]; this.loc = new Float64Array(12);
   }
   reset() { this.rot.fill(0); this.pos.fill(0); this.scl.fill(1); }
@@ -118,7 +121,7 @@ class Pose {
       const b = m.bones[i], j = i * 3, p = b.pivot;
       const rx = (b.rot[0] + this.rot[j] + this.extra[j]) * D2R, ry = (b.rot[1] + this.rot[j + 1] + this.extra[j + 1]) * D2R, rz = (b.rot[2] + this.rot[j + 2] + this.extra[j + 2]) * D2R;
       const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
-      const X = this.scl[j], Y = this.scl[j + 1], Z = this.scl[j + 2];
+      const X = this.scl[j] * this.code[j], Y = this.scl[j + 1] * this.code[j + 1], Z = this.scl[j + 2] * this.code[j + 2];
       L[0] = cz * cy * X; L[1] = (cz * sy * sx - sz * cx) * Y; L[2] = (cz * sy * cx + sz * sx) * Z;
       L[4] = sz * cy * X; L[5] = (sz * sy * sx + cz * cx) * Y; L[6] = (sz * sy * cx - cz * sx) * Z;
       L[8] = -sy * X; L[9] = cy * sx * Y; L[10] = cy * cx * Z;

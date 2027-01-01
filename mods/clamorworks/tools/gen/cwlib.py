@@ -14,8 +14,6 @@ PAL = {
     'tuff': ['4f5148', '62655a', '787b6e', '8f9283'], 'metal': ['7e7e80', 'a8a8a8', 'c9c9c9', 'e6e6e6'],
     'copper': ['7a3b28', 'a3543a', 'c56f4e', 'e08f68'], 'green': ['4f8f78', '6fb093'], 'planks': ['3d2a18', '553b22', '6f4f2f', '86643d'],
     'belt': ['1e1c1d', '2b292a', '3a3738'], 'glow': ['c8641e', 'f09a32', 'ffd070', 'fff2c0'],
-    'concrete': ['5f5e5a', '86847e', 'a8a59e', 'c9c6bf', 'dedbd4'], 'void': ['1a1a1a'], 'steel': ['232425', '36383a', '55585b'],
-    'light': ['f4f6ff'], 'signal': ['2438e0'], 'paper': ['f2f1ed'], 'ink': ['111111'],
 }
 
 

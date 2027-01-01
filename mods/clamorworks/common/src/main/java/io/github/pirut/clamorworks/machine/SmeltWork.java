@@ -34,6 +34,9 @@ final class SmeltWork extends Work {
     /** What is being smelted, so changing the ingredients starts over but running dry doesn't. */
     private Item doing;
 
+    /** One of what is in the fire and one of what it will be, on both sides. */
+    private ItemStack inFire = ItemStack.EMPTY, becomes = ItemStack.EMPTY;
+
     // The last furnace recipe asked for; looking one up means going through all of them
     private Item asked;
     private long askedAt;
@@ -49,11 +52,13 @@ final class SmeltWork extends Work {
         ItemStack a = m.input(0), b = m.input(1);
         if (a.isEmpty() && b.isEmpty()) {
             own = null;
+            show(null, null);
             m.halt(Status.IDLE, 0);
             return;
         }
         TechState tech = TechState.get(level.getServer());
         if (!match(level, tech, a, b)) {
+            show(null, null);
             Recipe almost = almost(tech, a, b);
             if (almost == null) {
                 m.halt(Status.IDLE, 0);
@@ -68,6 +73,7 @@ final class SmeltWork extends Work {
             m.halt(Status.IDLE, 0);
             return;
         }
+        show((take[0] > 0 ? a : b).getItem(), result.getItem());
         if (doing != result.getItem()) {
             doing = result.getItem();
             progress = 0;
@@ -92,6 +98,36 @@ final class SmeltWork extends Work {
         progress -= ticks;
         for (int i = 0; i < 2; i++) if (take[i] > 0) m.input(i).shrink(take[i]);
         m.put(0, result.copy());
+    }
+
+    private void show(@Nullable Item in, @Nullable Item out) {
+        if (in == null ? inFire.isEmpty() && becomes.isEmpty() : inFire.is(in) && becomes.is(out)) return;
+        inFire = in == null ? ItemStack.EMPTY : new ItemStack(in);
+        becomes = out == null ? ItemStack.EMPTY : new ItemStack(out);
+        m.changed();
+    }
+
+    @Override
+    ItemStack product() {
+        return becomes;
+    }
+
+    @Override
+    ItemStack workpiece() {
+        return inFire;
+    }
+
+    @Override
+    void writeSync(CompoundTag tag) {
+        if (inFire.isEmpty()) return;
+        tag.putString("in", ModItems.id(inFire));
+        tag.putString("out", ModItems.id(becomes));
+    }
+
+    @Override
+    void readSync(CompoundTag tag) {
+        boolean any = tag.contains("in");
+        show(any ? ModItems.item(tag.getString("in")) : null, any ? ModItems.item(tag.getString("out")) : null);
     }
 
     /** Finds something to make from what is in the slots: ours first, then a furnace recipe for either slot. */

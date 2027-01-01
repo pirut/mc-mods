@@ -46,7 +46,7 @@ function fabricatorScreen(cv) {
   cv.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') hover = at(e); }); cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hover = -1; });
   return dt => {
     const r = PICKS[pick], need = Object.entries(r.need); prog += dt * 20 / r.ticks * .94; if (prog >= 1) { prog = 0; out = out >= 32 ? r.n : out + r.n; }
-    g.panel('Iron fabricator'); g.sunken(6, 20, 164, 56, C.SLOT);
+    g.panel(itemName('iron_fabricator')); g.sunken(6, 20, 164, 56, C.SLOT);
     for (let i = 0; i < 27; i++) { const k = i + scroll * 9, R = PICKS[k], x = 8 + 18 * (i % 9), y = 22 + 18 * Math.floor(i / 9), dim = R && locked(R); if (!R) continue;
       if (k === pick) { g.raised(x - 1, y - 1, 18, 18, plateOf('COPPER')); g.fill(x + 1, y + 1, 14, 14, C.PLATE); } else g.raised(x - 1, y - 1, 18, 18, plateOf(dim ? 'DIM' : 'PLATE')); g.icon(R.out, x, y); if (dim) g.fill(x, y, 16, 16, C.DIM_VEIL); if (k === hover) g.fill(x, y, 16, 16, '#ffffff80'); }
     if (rows > 3) { g.fill(171, 21, 2, 54, C.STONE_DARK); g.fill(171, 21 + Math.floor(54 * scroll / rows), 2, Math.floor(162 / rows), C.STONE_LIGHT); }

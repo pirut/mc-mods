@@ -5,8 +5,14 @@ import io.github.pirut.clamorworks.core.Category;
 import io.github.pirut.clamorworks.core.Recipes;
 import io.github.pirut.lib.Net;
 import io.github.pirut.lib.ServerEvents;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -21,6 +27,14 @@ public final class MachineNet {
     /** To the server: {menu, recipe}, {menu, tech} and {menu}. */
     private static final ResourceLocation PICK = Clamorworks.id("pick_recipe"), START = Clamorworks.id("start_tech"), RING = Clamorworks.id("ring_bell");
 
+    /** To the server: {pos} of a block in view. Back: {pos, text}, text missing if there is nothing to add. */
+    private static final ResourceLocation LOOK = Clamorworks.id("look"), SEEN = Clamorworks.id("seen");
+    /** How far off a block may be to be asked about, and how often, in ticks. */
+    private static final int LOOK_REACH = 12, LOOK_EVERY = 3;
+    private static final Map<ServerPlayer, Long> LOOKED = new WeakHashMap<>();
+
+    /** Set by the client: a position and how the thing there is doing (or null). */
+    public static BiConsumer<BlockPos, Component> seen = (pos, text) -> {};
     /** Set by the client, so nothing here names a client class. */
     public static Consumer<CompoundTag> clientTech = tag -> {};
     /** Set by the client: opens the Din map. */
@@ -28,6 +42,11 @@ public final class MachineNet {
 
     static void init() {
         Net.toClient(TECH, tag -> clientTech.accept(tag));
+        Net.toServer(LOOK, MachineNet::answerLook);
+        Net.toClient(SEEN, tag -> {
+            BlockPos pos = BlockPos.of(tag.getLong("pos"));
+            seen.accept(pos, tag.contains("text") ? Component.Serializer.fromJson(tag.getString("text"), RegistryAccess.EMPTY) : null);
+        });
         Net.toServer(PICK, (player, tag) -> {
             MachineMenu menu = menu(player, tag);
             if (menu != null) menu.pick(player, tag.contains("recipe") ? Recipes.byId(tag.getString("recipe")) : null);
@@ -46,12 +65,35 @@ public final class MachineNet {
         ServerEvents.onStopped(TechState::stopped);
     }
 
+    private static void answerLook(ServerPlayer player, CompoundTag ask) {
+        ServerLevel level = player.serverLevel();
+        long now = level.getGameTime();
+        Long last = LOOKED.get(player);
+        if (last != null && Math.abs(now - last) < LOOK_EVERY) return;
+        LOOKED.put(player, now);
+        BlockPos pos = BlockPos.of(ask.getLong("pos"));
+        // The chunk check comes first: asking about a block must never load one
+        if (player.blockPosition().distManhattan(pos) > 3 * LOOK_REACH || !level.isLoaded(pos)) return;
+        CompoundTag tag = new CompoundTag();
+        tag.putLong("pos", pos.asLong());
+        Component text = Look.now(level, pos);
+        if (text != null) tag.putString("text", Component.Serializer.toJson(text, RegistryAccess.EMPTY));
+        Net.send(player, SEEN, tag);
+    }
+
     /** The machine menu a message is about, if the player still has it open and stands near it. */
     private static MachineMenu menu(ServerPlayer player, CompoundTag tag) {
         return player.containerMenu instanceof MachineMenu m && m.containerId == tag.getInt("menu") && !player.isSpectator() && m.stillValid(player) ? m : null;
     }
 
     // ------------------------------------------------------------------ from the client
+
+    /** Asks how the thing at a position is doing; the answer goes to {@link #seen}. */
+    public static void lookAt(BlockPos pos) {
+        CompoundTag tag = new CompoundTag();
+        tag.putLong("pos", pos.asLong());
+        Net.sendToServer(LOOK, tag);
+    }
 
     /** Null for none. */
     public static void pickRecipe(MachineMenu menu, String recipe) {

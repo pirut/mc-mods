@@ -222,4 +222,4 @@ def items():
 def blocks():
     return {'mock_grass_a': grass_top('a'), 'mock_grass_b': grass_top('b'), 'mock_grass_side': grass_side(), 'mock_dirt': dirt(), 'mock_stone': stone(), 'mock_tile_a': tile('a'), 'mock_tile_b': tile('b'), 'mock_tile_c': tile('c'),
             'mock_gravel': gravel(), 'mock_log': log(), 'mock_log_top': log_top(), 'mock_leaves': leaves(), 'mock_blades': blades(), 'mock_flower_a': flower(['e6e6e6', 'ffffff'], 'f0c040'), 'mock_flower_b': flower(['d0563c', 'e27052'], '2b2b31'),
-            'mock_water': water(), 'mock_cloud': cloud(), 'mock_planks': planks(), 'mock_crate': crate(), 'mock_crate_top': crate(True), 'mock_lantern': lantern(), 'mock_deep_tiles': deep_tiles(), 'mock_wire': flat('2b292a', '3a3738')}
+            'mock_water': water(), 'mock_cloud': cloud(), 'mock_planks': planks(), 'mock_crate': crate(), 'mock_crate_top': crate(True), 'mock_lantern': lantern(), 'mock_deep_tiles': deep_tiles(), 'mock_wire': flat('5a4238', '4e3830')}

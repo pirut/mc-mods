@@ -24,6 +24,8 @@ final class RecipeWork extends Work {
     private final Tank[] tanks;
     private Recipe recipe;
     private Item[] in = {}, out = {};
+    /** One of the first product. */
+    private ItemStack product = ItemStack.EMPTY;
     private double progress;
     private boolean ready;
 
@@ -47,6 +49,17 @@ final class RecipeWork extends Work {
     }
 
     @Override
+    ItemStack product() {
+        return product;
+    }
+
+    /** It takes shape under the hammer. */
+    @Override
+    ItemStack workpiece() {
+        return spec.category() == Category.CRAFT ? product : ItemStack.EMPTY;
+    }
+
+    @Override
     Tank[] tanks() {
         return tanks;
     }
@@ -67,6 +80,7 @@ final class RecipeWork extends Work {
         out = new Item[r == null ? 0 : r.out().size()];
         for (int i = 0; i < in.length; i++) in[i] = ModItems.item(r.in().get(i).item());
         for (int i = 0; i < out.length; i++) out[i] = ModItems.item(r.out().get(i).item());
+        product = out.length == 0 ? ItemStack.EMPTY : new ItemStack(out[0]);
         for (int i = 0; i < tanks.length; i++) {
             FluidAmount f = r == null ? null : i < FLUIDS_IN ? i < r.fluidIn().size() ? r.fluidIn().get(i) : null : r.fluidOut();
             // What is left of the last product stays until the pipes have taken it, unless another one needs the room

@@ -21,34 +21,44 @@ def studs(t, width, y=1, s=2, gap=2):
 
 
 def pattern(tier):
-    """The 16x16 belt surface: dark weave with bold cross bars of the tier's material."""
+    """The 16x16 belt surface: dark weave, one bar of the tier's material and one clear pale arrow that points the way it goes."""
     r = rng('surface' + tier)
     c = Tones(16, 16, 'belt', 2)
     for y in range(16):
-        for x in range(16): c.put(x, y, 2.1 + (.6 if (x // 2 + y) % 2 else -.5) + r.uniform(-.3, .3))
-    ramp, base = {'stone': ('stone', 2.9), 'iron': ('metal', 3), 'diamond': ('diamond', 2.7)}[tier]
-    for y0, n in ((1, 4), (9, 2)) if tier == 'diamond' else ((1, 3), (9, 3)):
-        for k in range(n):
-            for x in range(16):
-                t = base + (1 if k == 0 else -1.1 if k == n - 1 else 0) + r.choice((0, 0, 0, .6, -.6))
-                c.put(x, y0 + k, t, ramp)
-        for x in range(16): c.put(x, y0 + n, .3, 'belt')
-        for x in (3, 12): c.put(x, y0 + n // 2 - (n == 2), base + 1.8, ramp)
+        for x in range(16): c.put(x, y, 1.7 + (.5 if (x // 2 + y) % 2 else -.5) + r.uniform(-.25, .25))
+    ramp, base = {'stone': ('stone', 2.7), 'iron': ('metal', 2.6), 'diamond': ('diamond', 2.6)}[tier]
+    for k in range(2):
+        for x in range(16): c.put(x, k, base + (1, -.9)[k] + r.choice((0, 0, 0, .6, -.6)), ramp)
+    for y in range(5, 14):                                                   # the arrow: tip at row 5
+        w = y - 4 if y < 10 else 2
+        for x in range(8 - w, 8 + w): c.put(x, y, 4.6 if x < 8 else 3.7, 'paper')
+        for x in (7 - w, 8 + w): c.put(x, y, .3)
+    for x in range(3, 13): c.put(x, 10 if not 6 <= x <= 9 else 14, .3)
     return c.px()
 
 
 def surfaces():
+    """The moving surface in three cuts: 32x32 for code, a strip of frames for far belts, and the same bent round a curve."""
     for t in TIERS:
-        im = pattern(t).image()
+        px = pattern(t)
+        im = px.image()
         big = Image.new('RGBA', (32, 32))
         for x in (0, 16):
             for y in (0, 16): big.paste(im, (x, y))
         save_tex(f'{t}_surface', big)
         n = 16 // SPEED[t]
-        strip = Image.new('RGBA', (16, 16 * n))
+        strip, bend = Image.new('RGBA', (16, 16 * n)), Image.new('RGBA', (16, 16 * n))
+        dark = tone('belt', .6)
         for k in range(n):  # frame k is the pattern moved k*speed px towards -v (the front)
-            strip.paste(big.crop((0, k * SPEED[t], 16, k * SPEED[t] + 16)), (0, 16 * k))
+            move = k * SPEED[t]
+            strip.paste(big.crop((0, move, 16, move + 16)), (0, 16 * k))
+
+            def at(x, y):   # a left-hand curve about the north-west corner: in from the west edge, out at the north edge
+                d, turn = math.hypot(x + .5, y + .5), math.atan2(x + .5, y + .5) / (math.pi / 2)
+                return px.p[int(16 - 16 * turn + move) % 16][int(d)] if d < 14.3 else dark
+            bend.paste(Px(16, 16).each(at).image(), (0, 16 * k))
         save_tex(f'{t}_surface_anim', strip, mcmeta={'animation': {'frametime': 1}})
+        save_tex(f'{t}_surface_bend_anim', bend, mcmeta={'animation': {'frametime': 1}})
 
 
 # --------------------------------------------------------------------------------------------------------------- belts
@@ -98,8 +108,9 @@ class Belt(Mk):
         self.rail((14, 0), (16, 16), 'e'); self.rail((0, 14), (14, 16), 's', 'e')
         self.put((10, LOW, 10), (14, 6, 14), {'side': RAIL[t], 'u': CAP[t]}, 'sed')
         self.put((2, 0, 0), (14, LOW, 14), {'n': 'roller', 'd': 'belt', 'e': 'belt', 's': 'belt'}, 'uw'); self.put((0, 0, 2), (2, LOW, 14), {'w': 'roller', 'd': 'belt', 's': 'belt'}, 'une')
-        for x0, x1, z0, z1 in ((2, 14, 0, 4), (4, 14, 4, 6), (6, 14, 6, 8), (8, 14, 8, 10)): self.run(x0, x1, z0, z1)
-        for x0, x1, z0, z1 in ((0, 2, 2, 14), (2, 4, 4, 14), (4, 6, 6, 14), (6, 8, 8, 14), (8, 10, 10, 14)): self.run(x0, x1, z0, z1, flow='i')
+        uv = (14, 0, 0, 14) if self.mirror else (0, 0, 14, 14)
+        x0, x1 = (2, 16) if self.mirror else (0, 14)
+        self.face(self.b, 'u', (x0, LOW, 0), (x1, LOW, 14), f'{t}_surface_bend_anim', uv)
 
     def slope(self, up):
         """A flight of eight steps on a solid bed of stone."""
@@ -114,7 +125,7 @@ class Belt(Mk):
                 self.put((x, 0, z0), (x + 2, y + 2, z1), 'deep_bricks', hide + 'ud', edge='')
             self.face(self.b, 'u', (2, y + LOW, z0), (14, y + LOW, z1), n, (2, z0, 14, z1))
             lo = y + LOW - (2 if i else 2.8)
-            self.face(self.b, back, (2, lo, z0), (14, y + LOW, z1), n, (2, 5, 14, 5 + y + LOW - lo))
+            self.put((2, lo, z0), (14, y + LOW, z1), {back: 'belt'}, 'udwe' + front, edge='')
             if i == 7: self.put((2, 0, z0), (14, y + LOW, z1), {front: 'deep_bricks'}, 'uwe' + back + 'd', edge='')
         self.put((0, 0, 0), (16, 0, 16), {'d': 'deep_bricks'}, 'unswe')
 
@@ -153,17 +164,29 @@ def dive(t, out):
     if not out: m.save_item(particle=tex(side), id=f'{t}_dive')
 
 
+@mat(0, sized=True)
+def way_out(w, h, ox, oy, r):
+    """A pale arrow head on dark weave, pointing up the picture: 8 wide, 4 deep."""
+    c = Tones(w, h, 'belt', 1.6)
+    for y in range(h):
+        for x in range(w):
+            if abs(x + .5 - w / 2) < y + 1: c.put(x, y, 4.6 if x < w / 2 else 3.6, 'paper')
+    return c
+
+
 def divider(t):
-    """A lid on four corner posts; an iron arm on top, and the vane under it, point each item on its way."""
+    """One belt in, three ways out. A wooden arrow on a post swings to the way the next item goes."""
     m = Belt(t, 'divider')
-    side, top = RAIL[t], CAP[t]
+    side, top, arrow = RAIL[t], CAP[t], tex('way_out', 8, 4)
     for x in (0, 12):
-        for z in (0, 12): m.put((x, 0, z), (x + 4, 11, z + 4), side, 'ud', edge='dlr')
+        for z in (0, 12): m.put((x, 0, z), (x + 4, 6, z + 4), {'side': side, 'u': top, 'd': side})
     m.put((0, 0, 4), (16, LOW, 12), {'w': 'roller', 'e': 'roller', 'd': 'belt'}, 'uns'); m.put((4, 0, 0), (12, LOW, 4), {'n': 'roller', 'd': 'belt'}, 'uswe'); m.put((4, 0, 12), (12, LOW, 16), {'s': 'roller', 'd': 'belt'}, 'unwe')
-    m.run(4, 12, 0, 16); m.run(12, 16, 4, 12, flow='i'); m.mirror = True; m.run(12, 16, 4, 12, flow='i'); m.mirror = False
-    m.put((0, 11, 0), (16, 15, 16), {'side': side, 'u': top, 'd': 'dark'}, marks={k: studs(t, 16) for k in 'nswe'})
-    f = m.bone('flap', 'root', (8, 15, 8))
-    m.box(f, (6, 15, 2), (10, 17, 11), 'iron', 'd'); m.box(f, (7, 17, 3), (9, 18, 5), {'u': 'lamp', 'all': 'copper'}, 'd', 'u'); m.box(f, (7, 7, 3), (9, 11, 11), 'iron', 'u')
+    m.run(4, 12, 4, 16)
+    m.face(m.b, 'u', (4, LOW, 0), (12, LOW, 4), arrow, (0, 12, 8, 16))
+    m.face(m.b, 'u', (0, LOW, 4), (4, LOW, 12), arrow, (0, 12, 8, 16), 270); m.face(m.b, 'u', (12, LOW, 4), (16, LOW, 12), arrow, (0, 12, 8, 16), 90)
+    f = m.bone('flap', 'root', (8, 8, 8))     # a signpost: a wooden arrow on an iron post
+    m.box(f, (7, 4, 7), (9, 16, 9), 'iron', 'd')
+    m.box(f, (6, 8, 4), (10, 14, 14), 'beam'); m.box(f, (6, 6, 2), (10, 16, 4), 'beam'); m.box(f, (6, 8, 0), (10, 14, 2), 'beam', 's'); m.box(f, (6, 10, -2), (10, 12, 0), 'beam', 's')
     m.anim('work', 1.5, [(f, 'rot', [(0, 0, 0, 0), (.38, 0, 0, 0), (.5, 0, 90, 0), (.88, 0, 90, 0), (1.0, 0, -90, 0), (1.38, 0, -90, 0), (1.5, 0, 0, 0)], 'smooth')])
     m.save(particle=side)
     facing_state(m.id)
@@ -219,7 +242,8 @@ class Arm(Mk):
         ts = sorted({round(k / 20, 3) for k in range(21)} | {.05, .45, .55, .95})
         keys = [(t, self.pose(t)) for t in ts]
         q = lambda i, ax: [(t, *[round(p[i] - self.rest[i], 2) if k == ax else 0 for k in range(3)]) for t, p in keys]
-        self.anim('swing', 1.0, [(self.turn, 'rot', q(0, 1), 'linear'), (self.lower, 'rot', q(1, 0), 'linear'),
+        grip = lambda s: [(0, 0, 0, s * 24), (.04, 0, 0, 0), (.48, 0, 0, 0), (.54, 0, 0, s * 24), (1, 0, 0, s * 24)]
+        self.anim('swing', 1.0, [(f, 'rot', grip(s), 'smooth') for f, s in getattr(self, 'fingers', ())] + [(self.turn, 'rot', q(0, 1), 'linear'), (self.lower, 'rot', q(1, 0), 'linear'),
                                  (self.upper, 'rot', q(2, 0), 'linear'), (self.hand, 'rot', q(3, 0), 'linear')])
         self.save(**kw)
         facing_state(self.id)
@@ -247,16 +271,30 @@ def burner_arm():
     m.finish(particle='cobble')
 
 
+def grabber(m, w, drop, palm='copper'):
+    """A palm and two bent iron fingers that close on the item at `hold`, `drop` px below the wrist at height w."""
+    h, y = m.hand, w - drop
+    for x in (5, 10): m.box(h, (x, y + 7, 7), (x + 1, w + 1, 9), 'sheet', 'd')
+    m.box(h, (3, y + 4, 5), (13, y + 7, 11), palm)
+    m.fingers = []
+    for i, s in enumerate((-1, 1)):
+        k = lambda p: 8 + s * p
+        f = m.bone(f'finger{i}', 'hand', (k(5), y + 5, 8)); m.fingers.append((f, s))
+        m.box(f, (k(4), y - 2, 6), (k(6), y + 6, 10), 'iron'); m.box(f, (k(2), y - 4, 6), (k(6), y - 2, 10), 'iron')
+
+
 def swing_arm():
-    """Two wooden beams either side of an iron post, an iron jib between them, a square pad; all on a stone block."""
-    m = Arm('swing_arm', 12, 10, 11, 5, turn_y=8)
-    m.box(m.base, (1, 0, 1), (15, 2, 15), 'deep'); m.box(m.base, (2, 2, 2), (14, 8, 14), 'stone', 'd', marks={'n': [(4, 1, 8, 5, 'copper')]})
-    m.box(m.turn, (6, 8, 5), (10, 15, 11), 'iron', 'd'); m.box(m.turn, (7, 11, 4), (9, 13, 5), 'lamp', 's', 'a')
-    e, w = 22, 33
-    for x in (4, 10): m.box(m.lower, (x, 10, 6), (x + 2, e + 2, 10), 'beam')
-    m.box(m.upper, (6, e - 2, 6), (10, w + 2, 10), 'iron')
-    for x in (3, 12): m.box(m.lower, (x, e - 1, 7), (x + 1, e + 1, 9), 'deep')
-    pad(m, w, 5)
+    """A crane arm: turntable, a pair of thick beams, a jib, copper joints, and a hand with two fingers."""
+    m = Arm('swing_arm', 15, 12, 12, 9, lift=8, tuck=4, turn_y=8)
+    b = m.base
+    m.box(b, (0, 0, 0), (16, 2, 16), 'deep'); m.box(b, (2, 2, 2), (14, 7, 14), 'stone', 'd')
+    m.box(b, (2, 0, 1), (14, 12, 2), {'n': 'sign_moves', 'all': 'iron'})
+    m.round(m.turn, (8, 8, 8), 'y', 5, 2, 'sheet', skip='f'); m.box(m.turn, (6, 9, 4), (10, 18, 12), 'deep', 'd')
+    e, w = 27, 39
+    for x in (4, 10): m.box(m.lower, (x, 12, 6), (x + 2, e + 2, 10), 'iron')
+    for x in (3, 12): m.box(m.lower, (x, 14, 7), (x + 1, 16, 9), 'sheet'); m.box(m.lower, (x, e - 1.5, 6.5), (x + 1, e + 1.5, 9.5), 'sheet')
+    m.box(m.upper, (6, e - 2, 6), (10, w + 1, 10), 'iron')
+    grabber(m, w, 9)
     m.finish(particle='stone')
 
 

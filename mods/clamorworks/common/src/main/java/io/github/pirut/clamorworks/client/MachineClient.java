@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.client;
 
 import io.github.pirut.clamorworks.client.screen.DinScreen;
 import io.github.pirut.clamorworks.client.screen.ForkHud;
+import io.github.pirut.clamorworks.client.screen.LookHud;
 import io.github.pirut.clamorworks.client.screen.MachineScreen;
 import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.machine.MachineContent;
@@ -20,6 +21,7 @@ public final class MachineClient {
             freshConnection();
             ClientTech.accept(tag);
         };
+        MachineNet.seen = LookHud::seen;
         MachineNet.openDinMap = () -> Minecraft.getInstance().setScreen(new DinScreen(null));
     }
 

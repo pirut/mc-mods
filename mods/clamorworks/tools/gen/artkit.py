@@ -19,6 +19,10 @@ RAMP = {  # the guide's ramps with one more shadow and one more light at the end
     'planks': ['2a1a0f', *PAL['planks'], 'a58352'], 'belt': ['121011', *PAL['belt'], '4f4a47', '68615b'], 'glow': ['6e2a12', *PAL['glow'], 'fffbe6'],
     'diamond': ['0e4a50', '1f7a78', '2fb5ab', '5de0d3', 'b5fff4', 'f0fffb'],
     'felt': ['3c2022', '55302f', '6f423d', '89564c', 'a26d5f', 'bb8878'], 'night': ['0e1424', '16203a', '203056', '2f4a7c', '4f78ac', '9cc4e0'],
+    'water': ['16285e', '23469c', '356bd0', '5a97ee', '93c6fb', 'd8f0ff'], 'steam': ['8f99a6', 'b4bdc8', 'd3dae1', 'e9eef1', 'f8fbfb', 'ffffff'],
+    'raw': ['5b3a30', '8c6150', 'b98972', 'dcb298', 'f3d6bf', 'fff0e2'], 'bolt': ['6b4a06', 'a87a10', 'e0ae22', 'ffd93e', 'fff084', 'fffbd2'],
+    'red': ['3d0f12', '64191b', '8f2a28', 'b8423a', 'd96c58', 'f0a08a'], 'leaf': ['15330f', '24521a', '3a7428', '579a3a', '7fc058', 'b4e28c'],
+    'leather': ['2b140b', '4c2614', '733d20', '98572f', 'bb7743', 'd99c66'],
     'paper': ['8f8468', 'b5a985', 'd6cba6', 'ece3c4', 'f8f3df'],
 }
 
@@ -96,15 +100,18 @@ def clusters(r, w, h, amp=.5, run=4, share=.5):
 
 
 # -------------------------------------------------------------------------------------------------------------- materials
-# A painter gets (w, h, ox, oy, r): the face size, the world position of its top left pixel (right and down) and a random
-# generator; it returns Tones. Edge light is added afterwards, where the face really ends.
-MATS, SOFT = {}, {}
+# A painter gets (w, h, ox, oy, r): the size, the world position of its top left pixel (right and down) and a random
+# generator; it returns Tones. Edge light is added afterwards, where the face really ends. Faces under 10 px either way are
+# `small`: they take the variant without block frames, painted as if it were under 10 px high.
+MATS, SOFT, SIZED = {}, {}, set()
 
 
-def mat(soft=1.0):
-    """soft: how strong the edge light on the face's border is."""
+def mat(soft=1.0, sized=False):
+    """soft: how strong the edge light on the face's border is. sized: drawn afresh for every face size; the others are one
+    16x16 block that repeats in step with the world, as block textures do."""
     def deco(f):
         MATS[f.__name__], SOFT[f.__name__] = f, soft
+        if sized: SIZED.add(f.__name__)
         return f
     return deco
 
@@ -141,6 +148,9 @@ def tuff_bricks(w, h, ox, oy, r):
     return courses(w, h, ox, oy, r, 'tuff', 2.8, (5, 3), 8, 4, .8, .5)
 
 
+SMALL = [False]  # set while the frameless variant of a block is painted
+
+
 def blocks_of(w, h, ox, oy, r, ramp, base, amp, field, size=16, run=5):
     """Polished blocks, one to every 16 px: a raised border round a field a shade darker, with its own worn patches."""
     c, g = Tones(w, h, ramp, base), clusters(r, w, h, amp, run)
@@ -148,7 +158,7 @@ def blocks_of(w, h, ox, oy, r, ramp, base, amp, field, size=16, run=5):
         for x in range(w):
             bx, by = (ox + x) % size, (oy + y) % size
             d = min(bx, by, size - 1 - bx, size - 1 - by)
-            whole = w >= 10 and h >= 10
+            whole = not SMALL[0]
             t = base + g[y][x]
             if whole:
                 if d == 0: t = base + (1 if (by == 0 or bx == 0) and not (by == size - 1 or bx == size - 1) else -1.3)
@@ -227,7 +237,7 @@ def copper(w, h, ox, oy, r):
         for x in range(w):
             bx, by = (ox + x) % 16, (oy + y) % 16
             t = 2.9 + g[y][x]
-            big = w > 8 and h > 8
+            big = not SMALL[0]
             if big and 15 in (bx, by): t = 1.2
             elif big and 0 in (bx, by): t += .8
             c.put(x, y, t)
@@ -257,20 +267,20 @@ def planks(w, h, ox, oy, r):
 @mat(.8)
 def beam(w, h, ox, oy, r):
     """A squared timber: grain along its length, darker edges."""
-    up = h >= w
+    up = not SMALL[0]  # the other variant lies down
     c, g = Tones(w, h, 'planks', 2.8), clusters(r, h if up else w, w if up else h, .7, 7, .9)
     for y in range(h):
         for x in range(w): c.put(x, y, 2.8 + (g[x][y] if up else g[y][x]))
     return c
 
 
-@mat(.6)
+@mat(0)
 def dark(w, h, ox, oy, r):
     """The soot-black inside of a machine: bricks that are barely there."""
     return courses(w, h, ox, oy, r, 'deep', .6, (4, 4), 8, 4, 0, .35, .2)
 
 
-@mat(0)
+@mat(0, sized=True)
 def fire(w, h, ox, oy, r):
     """A furnace mouth: white-hot at the foot, tongues of orange, red above."""
     c = Tones(w, h, 'glow', 2)
@@ -283,7 +293,7 @@ def fire(w, h, ox, oy, r):
     return c
 
 
-@mat(0)
+@mat(0, sized=True)
 def lamp(w, h, ox, oy, r):
     """A warm window: bright panes, an orange rim."""
     c = Tones(w, h, 'glow', 4)
@@ -305,7 +315,7 @@ def bars(w, h, ox, oy, r):
     return c
 
 
-@mat(.8)
+@mat(0)
 def cells(w, h, ox, oy, r):
     """Sun glass: night-blue panes of 6 px in thin iron strips, a glint in each."""
     c = Tones(w, h, 'night', 2)
@@ -326,7 +336,7 @@ def felt(w, h, ox, oy, r):
     return c
 
 
-@mat(0)
+@mat(0, sized=True)
 def felt_panel(w, h, ox, oy, r):
     """Felt buttoned into a wooden frame."""
     c, f = MATS['planks'](w, h, ox, oy, r), MATS['felt'](w, h, ox, oy, r)
@@ -342,7 +352,7 @@ def felt_panel(w, h, ox, oy, r):
     return c
 
 
-@mat(0)
+@mat(0, sized=True)
 def bulwark(w, h, ox, oy, r):
     """Courses of dark stone held by an iron strap and its bolts."""
     c = MATS['deep_bricks'](w, h, ox, oy, r)
@@ -354,7 +364,7 @@ def bulwark(w, h, ox, oy, r):
     return c
 
 
-@mat(1)
+@mat(1, sized=True)
 def bulwark_top(w, h, ox, oy, r):
     c = blocks_of(w, h, ox, oy, r, 'deep', 3.1, .5, -.4)
     for x in (2, 12):
@@ -371,6 +381,201 @@ def fluid(w, h, ox, oy, r):
     return c
 
 
+# -- pictures that say what a machine does: 10 x 10 in a 12 x 12 plate --------------------------------------------------
+PICTURES = {
+    'pick': ['..wwwwww..', '.wWWWWWWw.', 'wwd.bB.dww', 'wd..bB..dw', 'd...bB...d', '....bB....', '....bB....', '....bB....', '....bB....', '....bB....'],
+    'flame': ['....o.....', '....oo....', '.o..ooo...', '.oo.oroo..', '.oorryroo.', '.orryyrro.', '.oryYYyro.', '.oryYYyro.', '..oryyro..', '...oooo...'],
+    'hammer': ['.wwwwwwww.', 'wWWWWWWWWd', 'wWWWWWWWWd', '.dddbBddd.', '....bB....', '....bB....', '....bB....', '....bB....', '....bB....', '....BB....'],
+    'drop': ['....cc....', '....cc....', '...cccC...', '...cccC...', '..ccccCC..', '.cPcccCCC.', '.cPcccCCC.', '.cPPccCCC.', '..cccCCC..', '...CCCC...'],
+    'bolt': ['.....zzzz.', '....zzzz..', '...zzzz...', '..zzzzzz..', '.zzzzzZ...', '...zzZ....', '..zzZ.....', '..zZ......', '.zZ.......', '.Z........'],
+    'flask': ['...wwww...', '....ww....', '....ww....', '....ww....', '...wggw...', '..wggggw..', '.wgGgggGw.', '.wggggGgw.', '.wggGgggw.', '..wwwwww..'],
+    'card': ['.pppppp...', '.ppppppp..', '.pkppkppp.', '.pppppppp.', '.pkkppkpp.', '.pppppppp.', '.ppkppkkp.', '.pppppppp.', '.pppppppp.', '.nnnnnnnn.'],
+    'moves': ['...zzzz...', '..zzzzzz..', '.zz...zz..', '.zz.zzzzzz', '.....zzzz.', '......zz..', 'www.......', 'wWW.d....d', 'wWW.d....d', 'WWW.dddddd'],
+}
+INKS = {'w': ('metal', 5), 'W': ('metal', 3.6), 'd': ('metal', 2), 'b': ('planks', 5), 'B': ('planks', 3.2), 'o': ('glow', 1), 'r': ('glow', 2), 'y': ('glow', 3), 'Y': ('glow', 5),
+        'c': ('water', 3), 'C': ('water', 2), 'P': ('water', 5), 'z': ('bolt', 3), 'Z': ('bolt', 2), 'g': ('leaf', 4), 'G': ('leaf', 5), 'p': ('paper', 3), 'k': ('planks', 0), 'n': ('copper', 3)}
+
+
+def sign_plate(w, h, r, picture=None):
+    """A dark board in a copper frame, with a picture or left empty for the game to hang an item on."""
+    c = Tones(w, h, 'metal', 3)
+    for y in range(h):
+        for x in range(w):
+            d = min(x, y, w - 1 - x, h - 1 - y)
+            if d == 0: c.put(x, y, 3.4 if (y == 0 or x == 0) and x < w - 1 and y < h - 1 else 1.2, 'copper')
+            else: c.put(x, y, (.3 if y == 1 or x == 1 else 1.4) + r.choice((0, 0, .7 if not picture else 0)), 'deep')
+    for j, row in enumerate(PICTURES.get(picture, ())):
+        for i, ch in enumerate(row):
+            if ch in INKS: c.put((w - 10) // 2 + i, (h - 10) // 2 + j, INKS[ch][1], INKS[ch][0])
+    return c
+
+
+@mat(0, sized=True)
+def sign_blank(w, h, ox, oy, r): return sign_plate(w, h, r)
+
+
+def _picture(name):
+    def paint(w, h, ox, oy, r): return sign_plate(w, h, r, name)
+    MATS['sign_' + name], SOFT['sign_' + name] = paint, 0
+    SIZED.add('sign_' + name)
+
+
+for _p in PICTURES: _picture(_p)
+
+
+@mat(.8, sized=True)
+def workbench(w, h, ox, oy, r):
+    """A table top with the nine squares of crafting cut into it, each 12 px."""
+    c = MATS['planks'](w, h, 0, 0, r)
+    for y in range(h):
+        for x in range(w): c.add(x, y, -.5)
+    x0, y0 = (w - 38) // 2, (h - 38) // 2
+    g = clusters(r, 38, 38, .6, 6, .6)
+    for y in range(38):
+        for x in range(38):
+            bx, by = x % 12, y % 12
+            if bx < 2 or by < 2: c.put(x0 + x, y0 + y, .4, 'planks')
+            else: c.put(x0 + x, y0 + y, 4.1 + g[y][x] * .6 + (.9 if bx == 2 or by == 2 else -.9 if bx == 11 or by == 11 else 0), 'planks')
+    return c
+
+
+@mat(.5, sized=True)
+def books(w, h, ox, oy, r):
+    """Shelves of books: boards 2 px thick, 9 px apart, spines of every colour and height."""
+    c = Tones(w, h, 'planks', .2)
+    for y0 in range(0, h, 11):
+        for x in range(w):
+            for k in (0, 1): c.put(x, y0 + k, (4, 2.2)[k] + r.choice((0, 0, -.6)))
+        x = 0
+        while x < w:
+            n, tall, ramp, t = r.choice((2, 3, 3)), r.choice((7, 8, 8, 9)), r.choice(('red', 'leaf', 'water', 'copper', 'paper', 'red', 'green')), r.uniform(2.2, 3.2)
+            if r.random() < .08: x += n; continue
+            for i in range(n):
+                for y in range(tall):
+                    v = t + (.8 if i == 0 else -.9 if i == n - 1 else 0) + (.5 if y == 0 else 0)
+                    if y in (2, tall - 2) and n > 2: v = 4.3
+                    c.put(x + i, y0 + 10 - y if y0 + 10 < h else h - 1 - y, v if y not in (2, tall - 2) or n < 3 else 4, ramp if y not in (2, tall - 2) or n < 3 else 'bolt')
+            x += n
+    return c
+
+
+@mat(.5, sized=True)
+def page(w, h, ox, oy, r):
+    """A written page."""
+    c = Tones(w, h, 'paper', 3.4)
+    for y in range(h):
+        for x in range(w): c.put(x, y, 3.4 + r.choice((0, 0, 0, .5)))
+    for y in range(2, h - 1 if w > 5 else 0, 2):
+        for x in range(2, 2 + r.randint((w - 3) // 2, w - 3)):
+            if r.random() < .86: c.put(x, y, 1.2, 'planks')
+    return c
+
+
+@mat(0, sized=True)
+def globe(w, h, ox, oy, r):
+    """Sea and land."""
+    c = Tones(w, h, 'water', 2.6)
+    blobs = [(r.randrange(w), r.randrange(h), r.uniform(1.4, 2.8)) for _ in range(max(2, w * h // 26))]
+    for y in range(h):
+        for x in range(w):
+            land = any(math.hypot(x - a, (y - b) * 1.3) < q for a, b, q in blobs)
+            c.put(x, y, (3.4 if land else 2.4) + (.8 if y < h * .35 else -.6 if y > h * .75 else 0) + r.choice((0, 0, .5, -.5)), 'leaf' if land else 'water')
+    return c
+
+
+@mat(.7)
+def ore(w, h, ox, oy, r):
+    """Broken rock full of raw iron."""
+    c = MATS['cobble'](w, h, ox, oy, r)
+    for cx, cy in ((3, 3), (11, 5), (6, 10), (14, 13), (1, 13), (9, 15)):
+        for dx, dy, t in ((0, 0, 4.4), (1, 0, 3.4), (0, 1, 3), (1, 1, 2), (2, 1, 1.4), (-1, 1, 3.6)): c.put((cx + dx - ox) % 16, (cy + dy - oy) % 16, t, 'raw')
+    return c
+
+
+@mat(.4)
+def water(w, h, ox, oy, r):
+    c, g = Tones(w, h, 'water', 2.4), clusters(r, w, h, .8, 7, .6)
+    for y in range(h):
+        for x in range(w): c.put(x, y, 2.5 + g[y][x])
+    return c
+
+
+@mat(0, sized=True)
+def window(w, h, ox, oy, r):
+    """Glass in an iron frame, two thirds full of water."""
+    c = Tones(w, h, 'water', 3)
+    top = 1 + round((h - 2) * .36)
+    for y in range(h):
+        for x in range(w):
+            if min(x, y, w - 1 - x, h - 1 - y) == 0: c.put(x, y, 4.3 if y == 0 or x == 0 else 1.5, 'metal')
+            elif y < top: c.put(x, y, 1.6 if y == 1 else 2.2, 'deep')
+            elif y == top: c.put(x, y, 5)
+            else: c.put(x, y, 2.9 + r.choice((0, 0, .6, -.6)))
+    for k in range(3, w - 3, 9):
+        for q in range(min(h - 3, 4)): c.put(k + q, h - 3 - q, 4.4)
+    return c
+
+
+@mat(.6)
+def steam(w, h, ox, oy, r):
+    c, g = Tones(w, h, 'steam', 3.4), clusters(r, w, h, .7, 4, .7)
+    for y in range(h):
+        for x in range(w): c.put(x, y, 3.5 + g[y][x])
+    return c
+
+
+def _winding(w, h, across):
+    c = Tones(w, h, 'copper', 3)
+    for y in range(h):
+        for x in range(w): c.put(x, y, (4.3, 3.2, 1.2)[(x if across else y) % 3])
+    return c
+
+
+@mat(.4)
+def winding_x(w, h, ox, oy, r): return _winding(w, h, True)
+
+
+@mat(.4)
+def winding_y(w, h, ox, oy, r): return _winding(w, h, False)
+
+
+@mat(1)
+def leather(w, h, ox, oy, r):
+    c, g = Tones(w, h, 'leather', 2.6), clusters(r, w, h, .5, 3)
+    for y in range(h):
+        for x in range(w): c.put(x, y, 2.6 + g[y][x])
+    return c
+
+
+@mat(1)
+def sheet(w, h, ox, oy, r):
+    """Copper without seams, for round things."""
+    SMALL[0], keep = True, SMALL[0]
+    c = MATS['copper'](w, h, 3, 5, r)
+    SMALL[0] = keep
+    return c
+
+
+@mat(0)
+def coals(w, h, ox, oy, r):
+    """Glowing embers."""
+    c, g = Tones(w, h, 'glow', 2), clusters(r, w, h, 1.2, 2, 1.2)
+    for y in range(h):
+        for x in range(w): c.put(x, y, 2.3 + g[y][x])
+    return c
+
+
+@mat(0, sized=True)
+def flame(w, h, ox, oy, r):
+    """One tongue of fire: pointed, hot inside."""
+    c = Tones(w, h, 'glow', 2)
+    for y in range(h):
+        for x in range(w):
+            d = abs(x + .5 - w / 2) / (w / 2)
+            c.put(x, y, 1 + 4 * (y + .5) / h * (1.15 - .6 * d) + r.uniform(-.3, .3))
+    return c
+
+
 @mat(1)
 def belt(w, h, ox, oy, r):
     """Belt weave, seen from the side or below."""
@@ -380,7 +585,7 @@ def belt(w, h, ox, oy, r):
     return c
 
 
-@mat(.0)
+@mat(.0, sized=True)
 def roller(w, h, ox, oy, r):
     """The end roller with the belt round it."""
     c = Tones(w, h, 'belt', 2)
@@ -393,66 +598,96 @@ def roller(w, h, ox, oy, r):
 
 
 # ------------------------------------------------------------------------------------------------------- texture tile cache
-_seen, _tiles = {}, {}
+_names_by_picture, _pictures, _blocks, _tiles = {}, {}, {}, {}
 
 
-def _save_tile(name, px):
-    """Writes a 16x16 tile; the picture sits in the bottom left corner and its edge pixels fill the rest (clean mipmaps)."""
-    full = Px(16, 16).each(lambda x, y: px.get(x, y - 16 + px.h))
-    key = tuple(c for row in full.p for c in row)
-    if key not in _seen:
-        _seen[key] = name
-        save_tex(name, full.image())
-    return _seen[key]
+def _save_tile(m, px, plain):
+    """Writes a 16x16 picture once and returns its name: the material's own name for the plain block, else with a checksum."""
+    key = tuple(c for row in px.p for c in row)
+    if key not in _names_by_picture:
+        name = plain or f'{m}_{zlib.crc32(repr(key).encode()) & 0xffffff:06x}'
+        assert name not in _pictures, name
+        _names_by_picture[key], _pictures[name] = name, key
+        save_tex(name, px.image())
+    return _names_by_picture[key]
+
+
+def block(m, small):
+    """The repeating 16x16 block of a material."""
+    if (m, small) not in _blocks:
+        SMALL[0] = small
+        _blocks[m, small] = MATS[m](16, 16, 0, 0, rng(m))
+        SMALL[0] = False
+    return _blocks[m, small]
+
+
+LAID = {'deep_bricks', 'tuff_bricks', 'stone_bricks', 'cobble', 'planks', 'dark', 'bars'}  # courses must run on from box to box
+GRAIN = {'beam', 'belt', 'plate', 'felt', 'fluid', 'cells'}
+
+
+def _inlay(c, marks, r):
+    """marks: (x0, y0, x1, y1, material) in face pixels from the lower left corner. A plate throws a shadow right and down; a
+    hole is lit on its lower lip."""
+    for x0, y0, x1, y1, k in marks:
+        X0, Y0, X1, Y1 = x0, c.h - y1, x1, c.h - y0
+        if k in ('hole', 'slot'):
+            for y in range(Y0, Y1):
+                for x in range(X0, X1): c.put(x, y, 1.4 if y == Y0 or x == X0 else .5 + r.uniform(-.2, .3), 'deep')
+            for x in range(X0, X1): c.add(x, Y1, .9)
+            if k == 'slot':          # a punched card stands in it
+                for y in range(Y0 + 2, Y1):
+                    for x in range(X0 + 1, X1): c.put(x, y, 3.4 - (1.2 if x == X1 - 1 else 0) - (1.9 if (x - X0 + y * 2) % 5 == 0 and y > Y0 + 2 else 0), 'paper')
+            continue
+        c.plate(X0, Y0, X1, Y1, {'iron': 'metal'}.get(k, k), 3, r)
+        for x in range(X0, X1 + 1): c.add(x, Y1, -1.2)
+        for y in range(Y0, Y1): c.add(X1, y, -.9)
 
 
 def tiles(m, w, h, ox=0, oy=0, edge='udlr', marks=()):
-    """Rows (top first) of (texture, width, height) tiles that cover a w x h face. ox, oy: world place of the top left pixel.
-    edge: the sides where the face really ends. marks: inlays (x0, y0, x1, y1, material) in pixels from the lower left corner."""
-    if m.startswith('@'):
-        return [[(m[1:], min(16, w - x), min(16, h - y)) for x in range(0, w, 16)] for y in range(0, h, 16)]
-    ox, oy, edge = ox % 32, oy % 16, ''.join(sorted(edge))
+    """The pieces that cover a w x h face: (texture, left, right, top, bottom, u, v), in pixels from the face's top left
+    corner, u v being the texture pixel at the piece's own top left. ox, oy: world place of the face's top left corner."""
+    if m.startswith('@'): return [(m[1:], 0, w, 0, h, 0, 16 - h)]
+    sized = m in SIZED
+    thin = (w < 9.5 or h < 9.5) and m not in LAID
+    ox, oy = (0, 0) if sized or thin or m in GRAIN else (ox % 16, oy % 16)  # no courses, no frames: any start is as good
     key = (m, w, h, ox, oy, edge, tuple(marks))
-    if key not in _tiles:
-        r, soft = rng(f'{m}:{w}x{h}'), SOFT[m]
-        c = MATS[m](w, h, ox, oy, r)
-        for x0, y0, x1, y1, k in marks:  # a plate throws a shadow right and down; a hole is lit on its lower lip
-            X0, Y0, X1, Y1 = x0, h - y1, x1, h - y0
-            if k in ('hole', 'slot'):
-                for y in range(Y0, Y1):
-                    for x in range(X0, X1): c.put(x, y, 1.4 if y == Y0 or x == X0 else .5 + r.uniform(-.2, .3), 'deep')
-                for x in range(X0, X1): c.add(x, Y1, .9)
-                if k == 'slot':          # a punched card stands in it
-                    for y in range(Y0 + 2, Y1):
-                        for x in range(X0 + 1, X1): c.put(x, y, 3.4 - (1.2 if x == X1 - 1 else 0) - (1.9 if (x + y * 2) % 5 == 0 and y > Y0 + 2 else 0), 'paper')
-                continue
-            ramp, t = {'iron': ('metal', 3)}.get(k, (k, 3))
-            c.plate(X0, Y0, X1, Y1, ramp, t, r)
-            for x in range(X0, X1 + 1): c.add(x, Y1, -1.2)
-            for y in range(Y0, Y1): c.add(X1, y, -.9)
-        for x in range(w):
-            if 'u' in edge and h > 1: c.add(x, 0, soft)
-            if 'd' in edge and h > 1: c.add(x, h - 1, -soft)
-        for y in range(h):
-            if 'l' in edge and w > 1: c.add(0, y, soft * .7)
-            if 'r' in edge and w > 1: c.add(w - 1, y, -soft * .8)
-        px, out = c.px(), []
-        for y in range(0, h, 16):
-            row = []
-            for x in range(0, w, 16):
-                tw, th = min(16, w - x), min(16, h - y)
-                part = Px(tw, th).each(lambda i, j: px.p[y + j][x + i])
-                tail = f'_{zlib.crc32(repr(key[3:]).encode()) % 65536:04x}' if key[3:] != (0, 0, 'dlru', ()) else ''
-                name = m if (w, h) == (16, 16) and not tail else f'{m}_{w}x{h}{tail}' + ('' if w <= 16 and h <= 16 else f'_{x // 16}{y // 16}')
-                row.append((_save_tile(name, part), tw, th))
-            out.append(row)
-        _tiles[key] = out
-    return _tiles[key]
+    if key in _tiles: return _tiles[key]
+    fx, fy = math.floor(ox), math.floor(oy)
+    W, H = math.ceil(ox + w - 1e-6) - fx, math.ceil(oy + h - 1e-6) - fy      # whole pixels the face touches
+    small = H < 10 or W < 10
+    if m == 'beam': small = W > H
+    r, soft = rng(f'{m}:{W}x{H}:{len(marks)}'), SOFT[m]
+    if sized: c = MATS[m](W, H, 0, 0, r)
+    else:
+        b, c = block(m, small), Tones(W, H, 'deep')
+        for y in range(H):
+            for x in range(W): c.put(x, y, b.t[(fy + y) % 16][(fx + x) % 16], b.r[(fy + y) % 16][(fx + x) % 16])
+    _inlay(c, marks, r)
+    for x in range(W):
+        if 'u' in edge and H > 1: c.add(x, 0, soft)
+        if 'd' in edge and H > 1: c.add(x, H - 1, -soft)
+    for y in range(H):
+        if 'l' in edge and W > 1: c.add(0, y, soft * .7)
+        if 'r' in edge and W > 1: c.add(W - 1, y, -soft * .8)
+    px, out = c.px(), []
+    back = None if sized else block(m, small).px()
+    for ty in range(0, fy + H, 16):
+        for tx in range(0, fx + W, 16):
+            def at(i, j):
+                x, y = tx + i - fx, ty + j - fy
+                if 0 <= x < W and 0 <= y < H: return px.p[y][x]
+                return back.p[j][i] if back else px.get(x, y)
+            part = Px(16, 16).each(at)
+            plain = (m if (not small or m in ('beam',)) and (m != 'beam' or not small) else m + '_small') if not sized and part.p == back.p else None
+            l, rt, t, bt = max(0, tx - ox), min(w, tx + 16 - ox), max(0, ty - oy), min(h, ty + 16 - oy)
+            if rt - l > 1e-6 and bt - t > 1e-6: out.append((_save_tile(m, part, plain), l, rt, t, bt, ox + l - tx, oy + t - ty))
+    _tiles[key] = out
+    return out
 
 
 def tex(m, w=16, h=16):
-    """Name of the 16x16 texture that holds material m drawn for a w x h face (both at most 16)."""
-    return tiles(m, w, h)[0][0][0]
+    """Name of a texture of this material: the plain block for a repeating one."""
+    return tiles(m, w, h, edge='' if m not in SIZED else 'udlr')[0][0]
 
 
 # ----------------------------------------------------------------------------------------------------------------- matrices
@@ -520,23 +755,16 @@ class Mk(Model):
             if not m: continue
             n, c, (w, h) = _face(f, a, b)
             if w <= 0 or h <= 0: continue
-            iw, ih, fl = math.ceil(w - 1e-6), math.ceil(h - 1e-6), math.floor
             ox = {'north': -b[0], 'south': a[0], 'west': a[2], 'east': -b[2], 'up': a[0], 'down': a[0]}[f]
             oy = {'up': a[2], 'down': -b[2]}.get(f, -b[1])
-            top = h
-            for row in tiles(m, iw, ih, fl(ox), fl(oy), flat if f in ('up', 'down') else edge, marks.get(f[0], ())):
-                left, th = 0, 0
-                for name, tw, th in row:
-                    x1, y0 = min(w, left + tw), max(0, top - th)
-                    lerp = lambda s, r: tuple(c[0][k] + (c[1][k] - c[0][k]) * s / w + (c[3][k] - c[0][k]) * r / h for k in range(3))
-                    pts = [lerp(left, y0), lerp(x1, y0), lerp(x1, top), lerp(left, top)]
-                    uv = (0, 16 - (top - y0), x1 - left, 16)
-                    self._quad(bone, name, app(R, n), [(put(p), u, v) for p, (u, v) in
-                                                       zip(pts, ((uv[0], uv[3]), (uv[2], uv[3]), (uv[2], uv[1]), (uv[0], uv[1])))], int(f in gl))
-                    lo, hi = [min(p[k] for p in pts) for k in range(3)], [max(p[k] for p in pts) for k in range(3)]
-                    faces.append((f, name, uv, lo, hi, f in gl, len(row) > 1 or ih > 16, 0))
-                    left = x1
-                top -= th
+            parts = tiles(m, w, h, ox, oy, flat if f in ('up', 'down') else edge, marks.get(f[0], ()))
+            at = lambda s, t: tuple(c[3][k] + (c[2][k] - c[3][k]) * s / w + (c[0][k] - c[3][k]) * t / h for k in range(3))  # from the top left
+            for name, l, r, t0, t1, u, v in parts:
+                pts, uv = [at(l, t1), at(r, t1), at(r, t0), at(l, t0)], (u, v, u + r - l, v + t1 - t0)
+                self._quad(bone, name, app(R, n), [(put(p), q, z) for p, (q, z) in
+                                                   zip(pts, ((uv[0], uv[3]), (uv[2], uv[3]), (uv[2], uv[1]), (uv[0], uv[1])))], int(f in gl))
+                lo, hi = [min(p[k] for p in pts) for k in range(3)], [max(p[k] for p in pts) for k in range(3)]
+                faces.append((f, name, uv, lo, hi, f in gl, len(parts) > 1, 0))
         bone.elements.append((a, b, R, org, faces))
 
     def room(self, bone, a, b, open='n', tex='dark', back=None):
@@ -559,6 +787,36 @@ class Mk(Model):
                 outer = 'lr' + ('' if not s else ('d' if s > 0 else 'u') if axis == 'y' else ('u' if s > 0 else 'd'))
                 hide = '' if not s else ('n' if s > 0 else 's') if axis == 'y' else ('d' if s > 0 else 'u')
                 self.box(bone, a, b, tex, hide, edge='udlr' if axis == 'y' else outer, flat=outer if axis == 'y' else 'udlr', marks=None if k else marks)
+
+    def round(self, bone, c, axis, r, d, tex, step=2, hole=0, cap=None, skip=''):
+        """A round thing as Minecraft would build it: slabs in whole steps of `step` px. hole: radius of the opening in a ring.
+        tex: the rim (a name or a dict of faces); cap: the two round ends. skip: 'f' / 'b' leaves out the low / high end."""
+        x, y, z = c
+        h, n = d / 2, int(round(r / step))
+        half = lambda rad, m: 0 if abs(m) >= rad else max(step, round(math.sqrt(rad * rad - m * m) / step) * step)
+        rows = []
+        for i in range(-n, n):
+            m = (i + .5) * step
+            w, q = half(r, m), half(hole, m) if hole else 0
+            if rows and rows[-1][2:] == (w, q) and not (rows[-1][1] == 0): rows[-1] = (rows[-1][0], (i + 1) * step, w, q)
+            else: rows.append((i * step, (i + 1) * step, w, q))
+        # join the two halves of the middle row
+        out = []
+        for row in rows:
+            if out and out[-1][2:] == row[2:]: out[-1] = (out[-1][0], row[1], *row[2:])
+            else: out.append(row)
+        t = dict(tex) if isinstance(tex, dict) else {'all': tex}
+        ends = {'z': 'ns', 'x': 'we', 'y': 'ud'}[axis]
+        for k in ends: t[k] = cap or t.get(k) or t.get('all')
+        drop = ''.join(k for k, q in zip({'z': 'ns', 'x': 'we', 'y': 'du'}[axis], 'fb') if q in skip)
+        for lo, hi, w, q in out:
+            inner = '' if hole else ({'y': 's' if hi <= 0 else 'n' if lo >= 0 else ''}.get(axis, 'u' if hi <= 0 else 'd' if lo >= 0 else ''))
+            e = 'lr' + ('' if hi <= 0 and -lo < r - .1 or lo >= 0 and hi < r - .1 else ('d' if hi <= 0 else 'u') if axis != 'y' else ('u' if hi <= 0 else 'd'))
+            if lo < 0 < hi: e = 'lr'
+            for u0, u1 in ((-w, w),) if not q else ((-w, -q), (q, w)):
+                a, b = {'z': ((x + u0, y + lo, z - h), (x + u1, y + hi, z + h)), 'x': ((x - h, y + lo, z + u0), (x + h, y + hi, z + u1)),
+                        'y': ((x + u0, y - h, z + lo), (x + u1, y + h, z + hi))}[axis]
+                self.box(bone, a, b, t, drop + inner, edge='udlr' if axis == 'y' else e, flat=e if axis == 'y' else 'udlr')
 
     def face(self, bone, f, a, b, name, uv, turn=0, glow=False):
         """One face with its own UV rectangle (u0, v0, u1, v1) from a ready texture, turned clockwise by turn degrees."""

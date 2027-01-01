@@ -40,6 +40,50 @@ Palette guide (ramps, use in-between tones): deep stone 2b2b31/3a3a42/4b4b54/5e5
 iron 7e7e80/a8a8a8/c9c9c9/e6e6e6, copper 7a3b28/a3543a/c56f4e/e08f68 with green 4f8f78/6fb093, planks 3d2a18/553b22/6f4f2f/86643d,
 belt 1e1c1d/2b292a/3a3738, glow c8641e/f09a32/ffd070/fff2c0.
 
+### Function first (JR: "I can't tell what anything does"). This outranks every style rule above.
+
+**The one-second test:** someone who has only played vanilla Minecraft sees the block with no name and says what it does. If they can't, the
+shape is wrong, not the texture. Three layers, all required:
+
+1. **Shape: the machine is a big, obvious version of a thing everyone knows, caught doing its job.** The working part is large (a third to a half
+   of the silhouette), out in the open at the front or top, and touches the thing it works on. No plain boxes, frames or towers with a small moving block.
+2. **Real stuff in view.** Use things players already read: pick-like drill points, furnace mouths and fire, chimneys, cauldrons, water, hammers and a crafting
+   grid, books, bolts, lightning. Show the actual item where it is being worked on (bone `item`, no quads: the game hangs the real item there).
+3. **Sign.** A 10-12 px pictogram plate on the front and the same on top for the 3x3 ones, bold, 2-3 colours: pick = mines, flame = smelts, hammer = makes,
+   drop = water, bolt = power, flask = chemistry, card = research, arrow = moves. Fabricators and kilns leave the plate empty and carry bone `sign`
+   (no quads), where the game shows the item being made.
+
+| Machine | It is plainly a... |
+| --- | --- |
+| burner_drill | squat iron drill: fire box with flame on the back, one fat stepped spiral point turning into the ground, chute at the front with ore chips |
+| bore | the big one: three-legged rig, a drill point nearly 2 blocks long, 1.5 wide at the top, spiral edges, turning and plunging into the lode; ore tray in front |
+| stone_kiln | stone oven: wide arched mouth full of fire, an item sitting in the fire, tall chimney |
+| arc_kiln | iron oven, twice the mouth, two fat copper electrodes with a lightning arc jumping over the item tray |
+| fabricators | a workshop table: 3x3 crafting-grid top, the item on it, a big hammer on an arm that swings down and hits it, a saw blade at the side; stone / iron / diamond hammer head and corners |
+| mixer | giant copper cauldron, open top, liquid to the brim, a big paddle stirring it |
+| still | copper pot still: fat round-ish kettle over a fire, long neck going up and over, down into a barrel, dripping |
+| intake_pump | village pump: spout pouring water into a trough, long handle going up and down |
+| seep_jack | well head over a black pool: bucket chain lifting black buckets, tipping into a barrel |
+| boiler | big copper water tank lying over a wide fire, glass strip with the water level, fat steam pipe puffing on top |
+| steam_engine | a large piston pushing a crank on a wheel as tall as the machine, copper coil at the other side with a lightning sign |
+| sunplate | tilted blue panel on a post that follows the sun, sun sign |
+| flywheel | a battery: four tall glass-and-redstone cells that fill with glow as it charges (bone `charge`, scaled by code), plus and minus studs |
+| reckoner | research desk: big open book, a card feeding into a slot, a row of bookshelves behind, a turning globe |
+| tank | glass barrel: liquid in view on all sides, iron hoops |
+| bolt_turret | a big crossbow on a swivel with bolts visible in a magazine on top |
+| lens_turret | a spyglass-like cannon: fat glass lens in a copper tube on a swivel, glowing when it fires |
+| great_bell | a huge bell, shaped and coloured like a bell, hung in an open frame |
+| arms | a crane arm with a two-finger grabber that closes on the item; the long one longer, the quick one with two springs |
+| belts | moving bars plus one clear pale arrow a block pointing the way it goes |
+| divider | one belt in, three short belts out in a Y, a pointer that flips |
+| dive | the belt visibly going down a ramp into a dark tunnel mouth, arrow above the mouth (down / up) |
+| line_post, pylon | a wooden utility pole / tall iron one with cross-arm, glass knobs and wires, lightning sign |
+| pipe | fat copper pipe with a flow window |
+| geode | a cracked stone nest with glowing eyes looking out and crystal inside: clearly where monsters come from |
+| Skarn | clearly creatures: head, eyes, legs and a front. Chipper = a stone hound with a spinning saw-disc on its back; Ram = a bull with a slab for a forehead; Lobber = a hunched thrower with a bowl for a catapult arm and stones circling; Monolith = a giant with two legs, arms-like pillars and a face |
+
+The look stays Minecraft: chunky whole-pixel boxes, real pixel textures, stone / iron / diamond tiers.
+
 ## 2. Content ids (namespace `clamorworks`)
 
 Footprint is `radius` (0 = 1x1, 1 = 3x3, 2 = 5x5) x height in blocks. The controller block is bottom centre.

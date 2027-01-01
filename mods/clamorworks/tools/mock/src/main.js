@@ -28,7 +28,7 @@ function setView(v, keep) {
   const t = { yaw: o.yaw, pitch: o.pitch, zoom: 1, tx: f.T[0], ty: f.T[1], tz: f.T[2] }; if (keep) { t.yaw = cam.want.yaw; t.pitch = cam.want.pitch; } cam.want = t; Object.assign(cam, t); wake();
 }
 function show(id, keep = false) {
-  const def = SCENES.find(s => s.id === id); if (scene) scene.world.dispose(); scene = def.make(); sceneId = id; setView(scene.view, keep); $('caption').textContent = def.text; $('viewer').hidden = id !== 'models'; stage.style.background = '';
+  const def = SCENES.find(s => s.id === id); if (scene) scene.world.dispose(); scene = def.make(); sceneId = id; setView(scene.view, keep); $('caption').textContent = def.text; $('viewer').hidden = id !== 'models'; tellAbout(null); hintText();
   for (const b of $('stops').children) { const on = b.dataset.id === id; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }
   if (id === 'models') drawViewer(); window.__scene = scene;
 }
@@ -51,12 +51,42 @@ function aim(c, v, s, aspect) {
 }
 function pan(dx, dy) { const k = (scene.view.r * 2.3 / cam.zoom) / gl.clientHeight, y = cam.yaw * D2R, w = cam.want; w.tx -= (Math.cos(y) * dx + Math.sin(y) * dy) * k; w.tz -= (-Math.sin(y) * dx + Math.cos(y) * dy) * k; clampCam(); }
 
+// ---- tap a thing to hear what it is
+let told = null;
+const hintText = () => { const v = stage.classList.contains('full'); $('hint').textContent = sceneId === 'models' ? (v ? 'Two fingers zoom and move' : 'Drag to turn, pinch to zoom') : 'Tap anything to see what it does'; $('hint').classList.toggle('off', !!told); };
+function tellAbout(i) { told = i; $('about').replaceChildren(...(i ? [make('b', { textContent: title(i.id) }), lineOf(blockOf(i.id) === i.id ? i.id : /_belt_/.test(i.id) ? blockOf(i.id) : i.id)] : [])); $('hint').classList.add('off'); wake(); }
+function rayAt(x, y) { const r = gl.getBoundingClientRect(), v = new THREE.Vector3((x - r.left) / r.width * 2 - 1, 1 - (y - r.top) / r.height * 2, .5).unproject(camera), o = camera.position, d = v.sub(o).normalize(); return { o: [o.x, o.y, o.z], d: [d.x, d.y, d.z] }; }
+/** Distance along a ray to a box in the model's own pixels (the placement is a turn and one scale, so its inverse is its transpose). */
+function hitBox(i, { o, d }, grow = 0) {
+  const B = i.base, k = B[5] * B[5] || 1, q = [o[0] - B[3], o[1] - B[7], o[2] - B[11]], T = v => [0, 1, 2].map(c => (B[c] * v[0] + B[4 + c] * v[1] + B[8 + c] * v[2]) / k), a = T(q), b = T(d); let t0 = 0, t1 = 1e9;
+  for (let c = 0; c < 3; c++) { const lo = i.m.lo[c] - grow, hi = i.m.hi[c] + grow; if (Math.abs(b[c]) < 1e-9) { if (a[c] < lo || a[c] > hi) return null; continue; } const p = (lo - a[c]) / b[c], r = (hi - a[c]) / b[c]; t0 = Math.max(t0, Math.min(p, r)); t1 = Math.min(t1, Math.max(p, r)); } return t0 <= t1 ? t0 : null;
+}
+function hitQuads(i, { o, d }) { // the faces as they stand right now, so a tap through a gap reaches what is behind
+  let best = null; i.m.bones.forEach((b, j) => { const M = i.pose.mats[j]; for (const q of b.quads) { const p = [5, 10, 15, 20].map(k => mulPoint(M, q[k], q[k + 1], q[k + 2]));
+    for (const [u, v] of [[1, 2], [2, 3]]) { const e = p[u].map((c, n) => c - p[0][n]), f = p[v].map((c, n) => c - p[0][n]), h = cross(d, f), a = dot3(e, h); if (Math.abs(a) < 1e-9) continue; const s = o.map((c, n) => c - p[0][n]), U = dot3(s, h) / a; if (U < 0 || U > 1) continue; const w = cross(s, e), V = dot3(d, w) / a; if (V < 0 || U + V > 1) continue; const t = dot3(f, w) / a; if (t > 0 && (best === null || t < best)) best = t; } } }); return best;
+}
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+function thingAt(x, y) {
+  const ray = rayAt(x, y); let best = null, bd = 1e9, near = null, nd = 1e9;
+  for (const i of scene.world.insts) { if (i.hidden || i.id === 'skarn_shot') continue; const t = hitBox(i, ray, 1); if (t === null) continue; const h = /_(belt|dive|divider)/.test(i.id) ? t : hitQuads(i, ray); if (h !== null && h < bd) { bd = h; best = i; } if (t < nd) { nd = t; near = i; } }
+  return best ?? near;
+}
+function tell(e) {
+  if (!scene || sceneId === 'models') return; let i = thingAt(e.clientX, e.clientY); // a finger is wide: look round the point before giving up
+  if (!i && e.pointerType !== 'mouse') for (let k = 0; k < 8 && !i; k++) i = thingAt(e.clientX + Math.cos(k * .785) * 14, e.clientY + Math.sin(k * .785) * 14); tellAbout(i);
+}
+/** A white frame round the thing that was tapped, like the outline round a block you look at. */
+function frameRound(i, w) {
+  const L = i.m.lo.map(v => v - .5), H = i.m.hi.map(v => v + .5), P = n => mulPoint(i.base, n & 1 ? H[0] : L[0], n & 2 ? H[1] : L[1], n & 4 ? H[2] : L[2]); for (const [a, b] of [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]]) w.fx(P(a), P(b), .06, [1, 1, 1], 1);
+}
+
 { // touch: one finger sideways turns and up-down still scrolls the page; two fingers zoom and move. Full view gives one finger everything.
-  const P = new Map(); let gap = 0, mid = null; const hint = () => $('hint').classList.add('off');
-  gl.addEventListener('pointerdown', e => { P.set(e.pointerId, [e.clientX, e.clientY]); if (e.pointerType === 'mouse') gl.setPointerCapture(e.pointerId); gap = 0; mid = null; });
+  const P = new Map(); let gap = 0, mid = null, tap = null; const hint = () => $('hint').classList.add('off');
+  gl.addEventListener('pointerup', e => { if (tap && tap.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 9) tell(e); tap = null; });
+  gl.addEventListener('pointerdown', e => { tap = P.size || e.button ? null : { id: e.pointerId, x: e.clientX, y: e.clientY }; P.set(e.pointerId, [e.clientX, e.clientY]); if (e.pointerType === 'mouse') gl.setPointerCapture(e.pointerId); gap = 0; mid = null; });
   const gone = e => { P.delete(e.pointerId); gap = 0; mid = null; }; for (const n of ['pointerup', 'pointercancel', 'pointerleave']) gl.addEventListener(n, e => { if (n !== 'pointerleave' || e.pointerType !== 'mouse') gone(e); });
   gl.addEventListener('pointermove', e => {
-    const p = P.get(e.pointerId); if (!p || !scene) return; const dx = e.clientX - p[0], dy = e.clientY - p[1]; P.set(e.pointerId, [e.clientX, e.clientY]); wake(); hint();
+    const p = P.get(e.pointerId); if (!p || !scene) return; const dx = e.clientX - p[0], dy = e.clientY - p[1]; if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 5) return; P.set(e.pointerId, [e.clientX, e.clientY]); wake(); hint();
     if (P.size === 1) { if (e.buttons === 2 || e.shiftKey) { pan(dx, dy); return; } cam.want.yaw -= dx * .36; if (e.pointerType === 'mouse' || stage.classList.contains('full')) cam.want.pitch += dy * .3; clampCam(); return; }
     const [a, b] = [...P.values()], g = Math.hypot(a[0] - b[0], a[1] - b[1]), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; if (gap) { cam.want.zoom *= g / gap; pan(m[0] - mid[0], m[1] - mid[1]); } gap = g; mid = m;
   });
@@ -67,16 +97,16 @@ function pan(dx, dy) { const k = (scene.view.r * 2.3 / cam.zoom) / gl.clientHeig
 }
 const setPaused = v => { paused = v; stage.classList.toggle('paused', v); $('pause').setAttribute('aria-label', v ? 'Play' : 'Pause'); wake(); };
 $('pause').addEventListener('click', () => setPaused(!paused));
-const setFull = v => { stage.classList.toggle('full', v); document.documentElement.style.overflow = v ? 'hidden' : ''; $('full').setAttribute('aria-label', v ? 'Close full view' : 'Full view'); $('hint').textContent = v ? 'Two fingers zoom and move' : 'Drag to turn, pinch to zoom'; $('hint').classList.remove('off'); wake(); };
+const setFull = v => { stage.classList.toggle('full', v); document.documentElement.style.overflow = v ? 'hidden' : ''; $('full').setAttribute('aria-label', v ? 'Close full view' : 'Full view'); hintText(); wake(); };
 $('full').addEventListener('click', () => setFull(!stage.classList.contains('full'))); addEventListener('keydown', e => { if (e.key === 'Escape' && stage.classList.contains('full')) setFull(false); });
 
 // ---- the model list
 const thumbs = new Map(), queue = []; let group = groupOf(pick.id);
-const ORDER = Object.keys(DATA.models).filter(id => !/_item$|^lode_.*_[012]$|^pipe_arm/.test(id)).sort((a, b) => { const R = ['stone', 'iron', 'diamond'], r = s => /_(belt|dive|divider|fabricator)/.test(s) ? R.findIndex(t => s.startsWith(t + '_')) : 9; return r(a) - r(b) || a.localeCompare(b); });
+const ORDER = Object.keys(DATA.models).filter(id => !/_item$|^lode_.*_[012]$|^pipe_arm/.test(id)).sort((a, b) => { const R = ['stone', 'iron', 'diamond'], r = s => /_(belt|dive|divider|fabricator)/.test(s) ? R.findIndex(t => s.startsWith(t + '_')) : 9; return r(a) - r(b) || a.replace('_straight', '_').localeCompare(b.replace('_straight', '_')); });
 function choose(id) { pick.id = id; pick.anim = null; if (!hasGrades(id)) pick.grade = 0; show('models'); }
 const hasGrades = id => model(id).tex.some(t => t.endsWith('_g0'));
 function drawViewer() {
-  const m = model(pick.id), S = m.size; $('m-name').textContent = nameOf(pick.id); $('m-info').textContent = `${S[0]} × ${S[2]} blocks, ${S[1]} high`;
+  const m = model(pick.id), S = m.size; $('m-name').textContent = nameOf(pick.id); $('m-what').textContent = lineOf(pick.id); $('m-info').textContent = `${S[0]} × ${S[2]} blocks, ${S[1]} high`;
   $('m-anims').replaceChildren(...scene.names.map(n => { const b = make('button', { type: 'button', textContent: n[0].toUpperCase() + n.slice(1), onclick: () => { scene.play(n); pick.anim = n; for (const c of $('m-anims').children) c.setAttribute('aria-pressed', c === b); setPaused(false); } }); b.setAttribute('aria-pressed', scene.anim === n); return b; }));
   $('m-grades').replaceChildren(...(hasGrades(pick.id) ? GRADE.map(([c, s, n], g) => { const chip = make('span', { className: 'chip' }); chip.style.background = c; chip.style.borderColor = s; const b = make('button', { type: 'button', onclick: () => { pick.grade = g; pick.anim = scene.anim; show('models', true); } }, chip, n); b.setAttribute('aria-pressed', pick.grade === g); return b; }) : []));
   if (!$('m-groups').children.length) $('m-groups').append(...GROUPS.map(n => make('button', { type: 'button', textContent: n, onclick: () => { group = n; drawGrid(); } })));
@@ -102,11 +132,11 @@ function frame(t) {
   const w = cam.want; let move = false; for (const k of ['yaw', 'pitch', 'zoom', 'tx', 'ty', 'tz']) { const d = w[k] - cam[k]; if (Math.abs(d) > .0005) { cam[k] += d * Math.min(1, dt * 14); move = true; } else cam[k] = w[k]; }
   if (paused && !move && !dirty) return; if (dirty) dirty--; const c0 = performance.now();
   const W = gl.clientWidth, H = gl.clientHeight, d = Math.min(2, devicePixelRatio || 1); if (gl.width !== Math.round(W * d) || gl.height !== Math.round(H * d)) { renderer.setPixelRatio(d); renderer.setSize(W, H, false); scene.view.d = fitBox(scene.view.now, cam.yaw, cam.pitch, W / H).d; }
-  const rate = paused ? 0 : dt, f = scene.step(rate); scene.world.begin(); scene.world.ticksF = f; scene.frame(f, rate); scene.world.pose(rate); aim(camera, scene.view, cam, W / H); scene.world.draw(camera, scene.box, null, f); perf.frames++; perf.cpu += performance.now() - c0;
+  const rate = paused ? 0 : dt, f = scene.step(rate); scene.world.begin(); scene.world.ticksF = f; if (told?.hidden) tellAbout(null); scene.frame(f, rate); scene.world.pose(rate); if (told) frameRound(told, scene.world); aim(camera, scene.view, cam, W / H); scene.world.draw(camera, scene.box, null, f); perf.frames++; perf.cpu += performance.now() - c0;
 }
 for (const s of SCENES) { const b = make('button', { type: 'button', className: 'stop', textContent: s.name, onclick: () => show(s.id) }); b.dataset.id = s.id; b.setAttribute('role', 'tab'); $('stops').append(b); }
 $('stops').addEventListener('keydown', e => { const i = SCENES.findIndex(s => s.id === sceneId), j = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : -9; if (SCENES[j]) { show(SCENES[j].id); $('stops').children[j].focus(); } });
 new IntersectionObserver(es => { onScreen = es[0].isIntersecting; wake(); }).observe(stage);
 try {
-  await startEngine(gl); camera = new THREE.PerspectiveCamera(); if (calm) setPaused(true); const want = location.hash.slice(1); show(SCENES.some(s => s.id === want) ? want : 'belts'); $('status').classList.add('off'); requestAnimationFrame(frame); window.__ready = true; window.__cam = cam; window.__pick = pick;
+  await startEngine(gl); camera = new THREE.PerspectiveCamera(); if (calm) setPaused(true); const want = location.hash.slice(1); show(SCENES.some(s => s.id === want) ? want : 'belts'); $('status').classList.add('off'); requestAnimationFrame(frame); window.__ready = true; window.__cam = cam; window.__pick = pick; window.__project = w => { const v = new THREE.Vector3(...w).project(camera); return [v.x / 2 + .5, .5 - v.y / 2]; }; window.__tell = { thingAt, tellAbout, title, lineOf, ids: ORDER };
 } catch (e) { errors.push(String(e?.stack ?? e)); console.error(e); $('status').textContent = THREE ? 'This browser could not start the 3D view. The screens below still work.' : 'The 3D view needs a connection to cdn.jsdelivr.net. Reload once you are online.'; }

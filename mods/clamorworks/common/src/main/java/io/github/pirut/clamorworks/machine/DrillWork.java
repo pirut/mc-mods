@@ -26,6 +26,8 @@ final class DrillWork extends Work {
     private int look, next, handOut;
     private double progress, extra;
     private boolean ready;
+    /** Server: one of what comes up next. */
+    private ItemStack digging = ItemStack.EMPTY;
 
     DrillWork(MachineBlockEntity m) {
         super(m);
@@ -105,7 +107,9 @@ final class DrillWork extends Work {
                 continue;
             }
             Item item = lode.item();
-            if (m.fits(0, item, 1)) return at;
+            if (!m.fits(0, item, 1)) continue;
+            if (!digging.is(item)) digging = new ItemStack(item);
+            return at;
         }
         return -1;
     }
@@ -121,6 +125,11 @@ final class DrillWork extends Work {
             m.output(0).shrink(1);
             m.setChanged();
         }
+    }
+
+    @Override
+    ItemStack product() {
+        return digging;
     }
 
     @Override

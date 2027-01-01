@@ -85,6 +85,16 @@ abstract class Work {
         return null;
     }
 
+    /** One of what it makes, for the sign on its front; EMPTY if that isn't an item or isn't known. Both sides. */
+    ItemStack product() {
+        return ItemStack.EMPTY;
+    }
+
+    /** One of what it is working on right now, to be seen in the machine; EMPTY for nothing. Both sides. */
+    ItemStack workpiece() {
+        return ItemStack.EMPTY;
+    }
+
     /** Picks a recipe (null for none). {@code player} gets back what no longer fits. False if this machine can't make it. */
     boolean choose(@Nullable Recipe recipe, @Nullable Player player) {
         return false;

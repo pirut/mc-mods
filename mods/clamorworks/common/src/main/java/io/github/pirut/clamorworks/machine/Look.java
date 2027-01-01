@@ -1,0 +1,233 @@
+package io.github.pirut.clamorworks.machine;
+
+import io.github.pirut.clamorworks.Clamorworks;
+import io.github.pirut.clamorworks.ModItems;
+import io.github.pirut.clamorworks.core.MachineSpec;
+import io.github.pirut.clamorworks.core.Recipe;
+import io.github.pirut.clamorworks.core.Research;
+import io.github.pirut.clamorworks.core.Tech;
+import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.logistics.ArmBlockEntity;
+import io.github.pirut.clamorworks.logistics.BeltBlockEntity;
+import io.github.pirut.clamorworks.logistics.BeltTier;
+import io.github.pirut.clamorworks.logistics.DiveBlock;
+import io.github.pirut.clamorworks.logistics.FlowBlock;
+import io.github.pirut.clamorworks.logistics.FluidGrid;
+import io.github.pirut.clamorworks.logistics.PipeBlockEntity;
+import io.github.pirut.clamorworks.logistics.PostBlockEntity;
+import io.github.pirut.clamorworks.logistics.PowerGrid;
+import io.github.pirut.clamorworks.skarn.BoltTurretBlockEntity;
+import io.github.pirut.clamorworks.skarn.Din;
+import io.github.pirut.clamorworks.skarn.GeodeBlockEntity;
+import io.github.pirut.clamorworks.skarn.LodeBlock;
+import io.github.pirut.clamorworks.skarn.SkarnWorld;
+import io.github.pirut.clamorworks.skarn.TurretBlockEntity;
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * What a block is for and how it is doing, each in one plain line: the label beside the crosshair and the first line of
+ * every block item's tooltip. Lines that ask the player to do something are yellow.
+ */
+public final class Look {
+    /** What the block with this id (a bare name of ours) does; null if it has nothing to say. */
+    @Nullable
+    public static MutableComponent what(String id) {
+        return switch (id) {
+            case "stone_belt" -> Txt.of("look.stone_belt", "Carries items the way its arrow points");
+            case "iron_belt" -> Txt.of("look.iron_belt", "Carries items the way its arrow points, twice as fast");
+            case "diamond_belt" -> Txt.of("look.diamond_belt", "Carries items the way its arrow points, four times as fast");
+            case "stone_dive" -> Txt.of("look.stone_dive", "Takes a belt underground and up again");
+            case "iron_dive" -> Txt.of("look.iron_dive", "Takes an iron belt underground and up again");
+            case "diamond_dive" -> Txt.of("look.diamond_dive", "Takes a diamond belt underground and up again");
+            case "stone_divider" -> Txt.of("look.stone_divider", "Splits one belt into three");
+            case "iron_divider" -> Txt.of("look.iron_divider", "Splits one iron belt into three");
+            case "diamond_divider" -> Txt.of("look.diamond_divider", "Splits one diamond belt into three");
+            case "burner_arm" -> Txt.of("look.burner_arm", "Moves items from behind it to in front of it. Burns fuel");
+            case "swing_arm" -> Txt.of("look.swing_arm", "Moves items from behind it to in front of it");
+            case "long_arm" -> Txt.of("look.long_arm", "Moves items from two blocks behind it to two blocks in front");
+            case "quick_arm" -> Txt.of("look.quick_arm", "Moves items from behind it to in front of it, fast");
+            case "line_post" -> Txt.of("look.line_post", "Brings power to the machines around it");
+            case "pylon" -> Txt.of("look.pylon", "Carries power over long distances");
+            case "pipe" -> Txt.of("look.pipe", "Carries water, steam and other fluids");
+            case "tank" -> Txt.of("look.tank", "Stores a lot of one fluid");
+            case "burner_drill" -> Txt.of("look.burner_drill", "Mines the ore below it. Burns fuel");
+            case "bore" -> Txt.of("look.bore", "Mines the ore below it, fast");
+            case "stone_kiln" -> Txt.of("look.stone_kiln", "Smelts what arms put in. Burns fuel");
+            case "arc_kiln" -> Txt.of("look.arc_kiln", "Smelts what arms put in, on power");
+            case "stone_fabricator" -> Txt.of("look.stone_fabricator", "Crafts the recipe you pick from what arms put in");
+            case "iron_fabricator" -> Txt.of("look.iron_fabricator", "Crafts the recipe you pick, at twice the pace of stone");
+            case "diamond_fabricator" -> Txt.of("look.diamond_fabricator", "Crafts the recipe you pick, at four times the pace of stone");
+            case "mixer" -> Txt.of("look.mixer", "Mixes items with fluids");
+            case "still" -> Txt.of("look.still", "Boils crude down into tar and vapor");
+            case "intake_pump" -> Txt.of("look.intake_pump", "Pumps the water beside it into pipes");
+            case "seep_jack" -> Txt.of("look.seep_jack", "Pumps crude up from the seep below it");
+            case "boiler" -> Txt.of("look.boiler", "Boils water into steam. Burns fuel");
+            case "steam_engine" -> Txt.of("look.steam_engine", "Turns steam into power");
+            case "sunplate" -> Txt.of("look.sunplate", "Makes power while the sun shines");
+            case "flywheel" -> Txt.of("look.flywheel", "A battery: stores power for later");
+            case "reckoner" -> Txt.of("look.reckoner", "Turns punch cards into new recipes");
+            case "great_bell" -> Txt.of("look.great_bell", "Ring it, and the Skarn sleep for days");
+            case "bulwark" -> Txt.of("look.bulwark", "A strong wall against Skarn");
+            case "felt_panel" -> Txt.of("look.felt_panel", "Soaks up noise, so the Skarn sleep on");
+            case "bolt_turret" -> Txt.of("look.bolt_turret", "Shoots Skarn with the clips you put in");
+            case "lens_turret" -> Txt.of("look.lens_turret", "Burns Skarn with light. Needs power");
+            case "geode" -> Txt.of("look.geode", "Skarn sleep inside. Noise wakes them");
+            case "lode_iron" -> Txt.of("look.lode_iron", "Iron ore. Put a drill on top");
+            case "lode_copper" -> Txt.of("look.lode_copper", "Copper ore. Put a drill on top");
+            case "lode_coal" -> Txt.of("look.lode_coal", "Coal. Put a drill on top");
+            case "lode_stone" -> Txt.of("look.lode_stone", "Stone. Put a drill on top");
+            case "seep" -> Txt.of("look.seep", "Crude wells up here. Put a seep jack on top");
+            default -> null;
+        };
+    }
+
+    /** The same by block; null for other mods' blocks. */
+    @Nullable
+    public static MutableComponent what(BlockState state) {
+        ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        return id.getNamespace().equals(Clamorworks.MOD_ID) ? what(id.getPath()) : null;
+    }
+
+    /** How it is doing, as far as the block itself tells on either side; null if that takes the server to say. */
+    @Nullable
+    public static Component still(BlockState state) {
+        if (state.getBlock() instanceof LodeBlock lode) {
+            return Txt.of("look.now.lode", "About %s %s left", (state.getValue(LodeBlock.RICHNESS) + 1) * LodeBlock.UNITS_PER_STEP, lode.item().getDescription());
+        }
+        if (!(state.getBlock() instanceof FlowBlock flow)) return null;
+        BeltTier tier = flow.tier;
+        if (state.hasProperty(DiveBlock.EXIT)) {
+            return state.getValue(DiveBlock.EXIT) ? Txt.of("look.now.dive_out", "Comes up here")
+                    : Txt.of("look.now.dive_in", "Goes under here, for up to %s blocks", tier.reach);
+        }
+        // Two lanes of four items a block
+        return Txt.of("look.now.belt", "%s items a second", Math.round(tier.blocksPerTick() * 20 * 8));
+    }
+
+    /** How the thing at a position (a controller, not a filler) is doing. Null if there is nothing to add. */
+    @Nullable
+    static Component now(ServerLevel level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        BlockEntity be = level.getBlockEntity(pos);
+        if (be instanceof MachineBlockEntity m) return machine(level, m);
+        if (be instanceof ArmBlockEntity arm) return arm(level, arm);
+        if (be instanceof BeltBlockEntity belt && !belt.filter().isEmpty()) {
+            return Txt.of("look.now.filter", "Sends %s straight on", belt.filter().getHoverName());
+        }
+        if (be instanceof PipeBlockEntity) return FluidGrid.of(level).describe(pos);
+        if (be instanceof PostBlockEntity) return post(PowerGrid.statsAt(level, pos));
+        if (be instanceof BoltTurretBlockEntity turret && turret.shotsLeft() <= 0) return todo(Txt.of("look.now.no_bolts", "Empty. Put bolt clips in"));
+        if (be instanceof TurretBlockEntity turret) return turret.status();
+        if (be instanceof GeodeBlockEntity) {
+            return Txt.of("look.now.geode", "Noise here: %s. They wake at %s", Mth.floor(Din.at(level, pos)), Mth.ceil(SkarnWorld.WAKES_AT));
+        }
+        return still(state);
+    }
+
+    // ------------------------------------------------------------------ machines
+
+    private static Component machine(ServerLevel level, MachineBlockEntity m) {
+        Status s = m.status();
+        MachineSpec spec = m.spec();
+        int arg = m.statusArg(), percent = Mth.floor(Mth.clamp(m.work().progress(), 0, 1) * 100);
+        return switch (s) {
+            case WORKING -> {
+                MutableComponent line = working(level, m, percent);
+                yield spec.powerUse() > 0 && m.power() < 0.9 ? todo(Txt.of("look.now.slow", "%s. Slow: too little power", line)) : line;
+            }
+            case IDLE -> switch (spec.category()) {
+                case SMELT -> Txt.of("look.now.smelt_idle", "Waiting for something to smelt");
+                case ENGINE -> Txt.of("look.now.engine_idle", "Ready. Nothing needs its power");
+                case FLYWHEEL -> working(level, m, 0);
+                default -> s.text(arg);
+            };
+            case NO_WIRE -> todo(Txt.of("look.now.no_wire", "Needs power. Put a line post near it"));
+            case NO_POWER -> todo(Txt.of("look.now.no_power", "Needs power. Its wire has none"));
+            case NEEDS_ITEM -> todo(Txt.of("look.now.needs_item", "Waiting for %s", Item.byId(arg).getDescription()));
+            case NEEDS_FLUID -> todo(Txt.of("look.now.needs_fluid", "Needs %s from a pipe", Status.fluid(arg)));
+            case NO_FUEL -> todo(Txt.of("look.now.no_fuel", "Needs fuel, such as coal"));
+            case FULL -> todo(Txt.of("look.now.full", "Full. Take %s out", m.output(0).getHoverName()));
+            case FLUID_FULL -> todo(Txt.of("look.now.fluid_full", "Full of %s. Lead it away with pipes", Status.fluid(arg)));
+            case CHOOSE -> todo(Txt.of("look.now.choose", "Open it to choose a recipe"));
+            case NO_TECH -> todo(Txt.of("look.now.no_tech", "Open it to choose what to research"));
+            case BELL_TUNING -> Txt.of("look.now.tuning", "Tuning: %s%%", percent);
+            case BELL_READY -> Txt.of("look.now.bell_ready", "Ready. Open it and ring");
+            case BELL_RINGING -> s.text(arg);
+            default -> todo(s.text(arg).copy());
+        };
+    }
+
+    private static MutableComponent working(ServerLevel level, MachineBlockEntity m, int percent) {
+        MachineSpec spec = m.spec();
+        return switch (spec.category()) {
+            case CRAFT, CHEM, REFINE -> Txt.of("look.now.making", "Making %s: %s%%", product(m.recipe()), percent);
+            case SMELT -> Txt.of("look.now.smelting", "Smelting %s: %s%%", m.workpiece().isEmpty() ? "" : m.workpiece().getHoverName(), percent);
+            case DRILL -> m.product().isEmpty() ? Txt.of("look.now.mining_any", "Mining: %s%%", percent)
+                    : Txt.of("look.now.mining", "Mining %s: %s%%", m.product().getHoverName(), percent);
+            case PUMP -> Txt.of("look.now.pump", "Pumping water");
+            case SEEP -> Txt.of("look.now.seep_jack", "Pumping crude");
+            case BOIL -> Txt.of("look.now.boil", "Making steam");
+            case ENGINE -> Txt.of("look.now.power", "Making %s of %s power", Math.round(m.used() * spec.powerMake()), Math.round(spec.powerMake()));
+            case SUN -> Txt.of("look.now.power", "Making %s of %s power", Math.round(m.supply()), Math.round(spec.powerMake()));
+            case FLYWHEEL -> Txt.of("look.now.stored", "Holds %s of %s power", Math.round(m.stored()), Math.round(spec.store()));
+            case RESEARCH -> {
+                Research r = TechState.get(level.getServer()).research();
+                Tech t = r.current == null ? null : TechTree.byId(r.current);
+                yield t == null ? Txt.of("look.now.thinking", "Thinking")
+                        : Txt.of("look.now.research", "Researching %s: %s%%", t.name(), Mth.floor(r.fraction() * 100));
+            }
+            default -> Txt.of("status.working", "Working");
+        };
+    }
+
+    private static Component product(@Nullable Recipe r) {
+        if (r == null) return Component.empty();
+        if (!r.out().isEmpty()) return ModItems.stack(r.out().get(0).item(), 1).getHoverName();
+        return r.fluidOut() == null ? Component.empty() : Status.fluid(r.fluidOut().fluid());
+    }
+
+    // ------------------------------------------------------------------ the rest
+
+    private static Component arm(ServerLevel level, ArmBlockEntity arm) {
+        CompoundTag saved = arm.saveCustomOnly(level.registryAccess());
+        ItemStack held = ItemStack.parseOptional(level.registryAccess(), saved.getCompound("item"));
+        if (level.hasNeighborSignal(arm.getBlockPos())) return todo(Txt.of("look.now.arm_stopped", "Stopped by redstone"));
+        if (arm.kind().burns()) {
+            if (saved.getInt("fuel") <= 0 && held.isEmpty()) return todo(Txt.of("look.now.no_fuel", "Needs fuel, such as coal"));
+        } else {
+            PowerGrid.Stats s = PowerGrid.statsAt(level, arm.getBlockPos());
+            if (!s.connected()) return todo(Txt.of("look.now.no_wire", "Needs power. Put a line post near it"));
+            if (s.satisfaction() < 0.1) return todo(Txt.of("look.now.no_power", "Needs power. Its wire has none"));
+        }
+        if (!held.isEmpty()) return Txt.of("look.now.arm_moving", "Moving %s", held.getHoverName());
+        return arm.filter().isEmpty() ? Txt.of("look.now.arm_waiting", "Waiting for items behind it")
+                : Txt.of("look.now.arm_filter", "Waiting for %s", arm.filter().getHoverName());
+    }
+
+    private static Component post(PowerGrid.Stats s) {
+        if (s.machines() == 0) return todo(Txt.of("look.now.post_idle", "No machine near its wires"));
+        if (s.supply() <= 0 && s.stored() <= 0) return todo(Txt.of("look.now.post_dead", "Nothing on this wire makes power"));
+        MutableComponent line = Txt.of("look.now.post", "%s power wanted, %s made", Math.round(s.demand()), Math.round(s.supply()));
+        return s.satisfaction() < 0.99 ? todo(line) : line;
+    }
+
+    /** Something the player should see to. */
+    private static MutableComponent todo(MutableComponent line) {
+        return line.withStyle(ChatFormatting.YELLOW);
+    }
+
+    private Look() {}
+}
