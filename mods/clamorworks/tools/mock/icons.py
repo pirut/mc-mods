@@ -15,15 +15,15 @@ def _bone(b):
     return R
 
 
-def icon(model, tex, size=16, over=8):
-    """tex(name) -> RGBA image."""
+def icon(model, tex, size=16, over=8, flat=False):
+    """tex(name) -> RGBA image. flat: from the side and tilted, for things that are held."""
     mats, faces, mean = {}, [], {}
     by = {b['name']: b for b in model['bones']}
 
     def mat(b):
         if b['name'] not in mats: mats[b['name']] = _mul(mat(by[b['parent']]), _bone(b)) if b['parent'] in by else _bone(b)
         return mats[b['name']]
-    a, e = math.radians(225), math.radians(30)
+    a, e = (math.radians(90), 0) if flat else (math.radians(225), math.radians(30))
     for b in model['bones']:
         M = mat(b)
         for q in b['quads']:
@@ -31,7 +31,7 @@ def icon(model, tex, size=16, over=8):
             for k in range(0, 20, 5):
                 x, y, z = [M[r][0] * v[k] + M[r][1] * v[k + 1] + M[r][2] * v[k + 2] + M[r][3] for r in range(3)]
                 X, Z = (x - 8) * math.cos(a) + (z - 8) * math.sin(a), -(x - 8) * math.sin(a) + (z - 8) * math.cos(a)
-                pts.append((X, -(y * math.cos(e) - Z * math.sin(e)))); depth += Z * math.cos(e) + y * math.sin(e)
+                pts.append((X, -(y * math.cos(e) - Z * math.sin(e))) if not flat else (.8 * X + .6 * y, .6 * X - .8 * y)); depth += Z * math.cos(e) + y * math.sin(e)
             area = sum(pts[i][0] * pts[(i + 1) % 4][1] - pts[(i + 1) % 4][0] * pts[i][1] for i in range(4))
             if area >= 0: continue
             us, vs = v[3::5], v[4::5]; key = (q['t'], min(us), min(vs), max(us), max(vs))

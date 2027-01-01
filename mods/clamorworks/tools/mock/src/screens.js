@@ -6,13 +6,15 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const shade = (c, by) => '#' + [1, 3, 5].map(i => { const v = parseInt(c.slice(i, i + 2), 16); return Math.round(v + ((by > 0 ? 255 : 0) - v) * Math.abs(by)).toString(16).padStart(2, '0'); }).join('');
 const plateOf = k => [C[k], C[k + '_LIGHT'], C[k + '_DARK']];
 
+const FLAME = ['......aa......','......aaa.....','.....aabaa....','.a...abba..a..','.aa.aabba.aa..','.abaabcbaaba..','aabbabccbabba.','abbbbccccbbbaa','abbcbccccbcbba','abbcccddcccbba','aabccddddccbaa','.abbcddddcbba.','.aabbcddcbbaa.','...aabbbbaa...'];
 class Gui {
-  constructor(canvas, w, h, label) { this.cv = canvas; this.g = canvas.getContext('2d'); this.size(w, h); canvas.setAttribute('aria-label', label); canvas.setAttribute('role', 'img'); }
-  size(w, h) { if (this.w === w && this.h === h) return; this.w = w; this.h = h; this.cv.width = w; this.cv.height = h; this.g.imageSmoothingEnabled = false; }
+  constructor(canvas, w, h, label) { this.cv = canvas; this.g = canvas.getContext('2d'); this.res = 1; canvas.gui = this; this.size(w, h); canvas.setAttribute('aria-label', label); canvas.setAttribute('role', 'img'); }
+  /** One canvas pixel in `res` is one GUI pixel, so that what is drawn smaller than life stays sharp. */
+  size(w, h, res = this.res) { if (this.w === w && this.h === h && this.res === res) return; this.w = w; this.h = h; this.res = res; this.cv.width = w * res; this.cv.height = h * res; this.g.setTransform(res, 0, 0, res, 0, 0); this.g.imageSmoothingEnabled = false; }
   fill(x, y, w, h, c) { if (w > 0 && h > 0) { this.g.fillStyle = c; this.g.fillRect(x, y, w, h); } }
   outline(x, y, w, h, c) { this.fill(x, y, w, 1, c); this.fill(x, y + h - 1, w, 1, c); this.fill(x, y + 1, 1, h - 2, c); this.fill(x + w - 1, y + 1, 1, h - 2, c); }
   panel(title) { const w = this.w, h = this.h, f = (...a) => this.fill(...a); this.g.clearRect(0, 0, w, h); f(2, 0, w - 4, h, C.EDGE); f(0, 2, w, h - 4, C.EDGE); f(1, 1, w - 2, h - 2, C.EDGE); f(2, 1, w - 4, h - 2, C.STONE); f(1, 2, w - 2, h - 4, C.STONE);
-    f(2, 1, w - 5, 2, C.STONE_LIGHT); f(1, 2, 2, h - 5, C.STONE_LIGHT); f(3, 3, 1, 1, C.STONE_LIGHT); f(3, h - 3, w - 5, 2, C.STONE_DARK); f(w - 3, 3, 2, h - 5, C.STONE_DARK); f(w - 4, h - 4, 1, 1, C.STONE_DARK); this.text(title, 8, 7, C.LABEL); }
+    f(2, 1, w - 5, 2, C.STONE_LIGHT); f(1, 2, 2, h - 5, C.STONE_LIGHT); f(3, 3, 1, 1, C.STONE_LIGHT); f(3, h - 3, w - 5, 2, C.STONE_DARK); f(w - 3, 3, 2, h - 5, C.STONE_DARK); f(w - 4, h - 4, 1, 1, C.STONE_DARK); if (title) this.text(title, 8, 7, C.LABEL); }
   sunken(x, y, w, h, c) { this.fill(x, y, w - 1, 1, C.SLOT_DARK); this.fill(x, y + 1, 1, h - 2, C.SLOT_DARK); this.fill(x + 1, y + h - 1, w - 1, 1, C.SLOT_LIGHT); this.fill(x + w - 1, y + 1, 1, h - 2, C.SLOT_LIGHT); this.fill(x + w - 1, y, 1, 1, c); this.fill(x, y + h - 1, 1, 1, c); this.fill(x + 1, y + 1, w - 2, h - 2, c); }
   raised(x, y, w, h, [face, light, dark]) { this.fill(x, y, w, h, face); this.fill(x, y, w - 1, 1, light); this.fill(x, y + 1, 1, h - 2, light); this.fill(x + 1, y + h - 1, w - 1, 1, dark); this.fill(x + w - 1, y + 1, 1, h - 2, dark); }
   slot(x, y, id, n) { this.sunken(x - 1, y - 1, 18, 18, C.SLOT); if (id) this.stack(x, y, id, n); }
@@ -26,13 +28,21 @@ class Gui {
   stack(x, y, id, n) { this.icon(id, x, y); if (n > 1) { const s = String(n), X = x + 16 - textWidth(s); this.text(s, X + 1, y + 10, '#3e3e3e'); this.text(s, X, y + 9, C.WHITE); } }
   inventory(H, items = {}) { for (let r = 0; r < 4; r++) for (let c = 0; c < 9; c++) { const it = items[(r === 3 ? 'h' : r) + ',' + c]; this.slot(8 + 18 * c, r === 3 ? H - 24 : H - 82 + 18 * r, it?.[0], it?.[1]); } }
   wrap(s, x, y, w, c, lines = 9) { let line = '', n = 0; for (const word of s.split(' ')) { const t = line ? line + ' ' + word : word; if (textWidth(t) > w) { this.text(line, x, y, c); if (++n >= lines) return; y += 10; line = word; } else line = t; } this.text(line, x, y, c); }
+  /** Our flame, 14 x 14: it burns down from the top. */
+  flame(x, y, left) { const out = FLAME.length - (left <= 0 ? 0 : Math.max(1, Math.round(FLAME.length * Math.min(1, left)))); FLAME.forEach((s, row) => { for (let i = 0; i < s.length; i++) if (s[i] !== '.') this.fill(x + i, y + row, 1, 1, row < out ? C.SLOT : { a: C.FIRE_RIM, b: C.FIRE, c: C.FIRE_CORE }[s[i]] ?? C.FIRE_HEART); }); }
+  /** A line to type in. */
+  field(x, y, w, h, s, hint, c = '#e0e0e0') { this.fill(x, y, w, h, '#a0a0a0'); this.fill(x + 1, y + 1, w - 2, h - 2, C.EDGE); this.text(s || hint, x + 4, y + (h - 8) / 2, s ? c : '#707070'); }
+  /** The dark box of words beside the pointer. */
+  note(lines, x, y) { const w = Math.max(...lines.map(textWidth)) + 8, h = lines.length * 10 + 6; x = clamp(x, 2, this.w - w - 2); y = clamp(y, 2, this.h - h - 2); this.fill(x, y, w, h, '#141418f4'); this.outline(x + 1, y + 1, w - 2, h - 2, C.DIM); lines.forEach((l, i) => this.text(l, x + 4, y + 4 + 10 * i, i ? '#a8a8a8' : C.WHITE)); }
+  clipped(s, x, y, w, c) { while (s && textWidth(s) > w) s = s.slice(0, -1); this.text(s, x, y, c); }
   /** Stands in for the game's own button, which the real screens use. */
   button(x, y, w, h, s, on) { this.fill(x, y, w, h, C.EDGE); const [a, b, c] = on ? ['#6f6e72', '#a5a4a8', '#4a494d'] : ['#2f2f31', '#3a3a3c', '#262628']; this.fill(x + 1, y + 1, w - 2, h - 2, a); this.fill(x + 1, y + 1, w - 2, 1, b); this.fill(x + 1, y + h - 3, w - 2, 2, c); const X = x + Math.floor((w - textWidth(s)) / 2), Y = y + Math.floor((h - 8) / 2); this.text(s, X + 1, Y + 1, on ? '#3e3e3e' : '#28282a'); this.text(s, X, Y, on ? C.WHITE : '#a0a0a0'); }
 }
 
 const itemName = id => (DATA.names?.[id]) ?? (s => s[0].toUpperCase() + s.slice(1))(id.replace(/_/g, ' '));
 /** Canvas position of a pointer event, in GUI pixels. */
-const guiPoint = (cv, e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+const guiPoint = (cv, e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.gui.w / r.width, (e.clientY - r.top) * cv.gui.h / r.height]; };
+const within = ([px, py], x, y, w, h) => px >= x && px < x + w && py >= y && py < y + h;
 
 // ---- fabricator
 const PICKS = DATA.recipes, TECH_NAME = Object.fromEntries(DATA.techs.map(t => [t.id, t.name]));
@@ -56,41 +66,104 @@ function fabricatorScreen(cv) {
   };
 }
 
-// ---- loom
+// ---- research (client/screen/LoomScreen.java)
 const TECHS = DATA.techs;
 const javaHash = s => { let h = 0; for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0; return Math.imul(h, 0x9E3779B1); };
-function loomScreen(cv, width) {
-  const g = new Gui(cv, 176, 240, 'Loom board: technologies as punch cards tied together with thread'); const byId = new Map(TECHS.map(t => [t.id, t]));
-  const minY = Math.min(...TECHS.map(t => t.y)), minX = Math.min(...TECHS.map(t => t.x)), done = new Set(), depth = t => t.needs.length ? 1 + Math.max(...t.needs.map(n => byId.has(n) ? depth(byId.get(n)) : 0)) : 0;
-  const sorted = [...TECHS].sort((a, b) => depth(a) - depth(b) || a.y - b.y); sorted.slice(0, 9).forEach(t => done.add(t.id)); const ready = t => t.needs.every(n => done.has(n));
-  let cur = sorted.find(t => !done.has(t.id) && ready(t)) ?? null, prog = .42, sel = cur ?? sorted[0], t0 = 0, cam = null, drag = null, goal = null;
-  const pos = t => [12 + 60 * (t.x - minX), 12 + 40 * (t.y - minY)], maxX = Math.max(...TECHS.map(t => pos(t)[0])) + 56, maxY = Math.max(...TECHS.map(t => pos(t)[1])) + 40;
-  const size = () => { const W = clamp(width(), 176, 400); g.size(W, W < 300 ? 250 : 240); }; const foot = () => g.w < 300 ? 79 : 69, field = () => [8, 19, g.w - 16, g.h - 21 - foot()];
-  const ground = document.createElement('canvas'); ground.width = ground.height = 16; ground.getContext('2d').putImageData(new ImageData(LAYERS[layer('mock_deep_tiles')].slice(), 16, 16), 0, 0); // narrower than any game window: one more line of text
-  const hold = () => { const [, , w, h] = field(); cam[0] = clamp(cam[0], 0, Math.max(0, maxX - w)); cam[1] = clamp(cam[1], 0, Math.max(0, maxY - h)); };
-  const btn = () => [g.w - 75, g.h - 25, 67, 18];
-  cv.addEventListener('pointerdown', e => { const p = guiPoint(cv, e); drag = { p, c: [...cam], moved: 0, id: e.pointerId }; goal = null; });
-  cv.addEventListener('pointermove', e => { if (!drag || drag.id !== e.pointerId) return; const p = guiPoint(cv, e), [x, y, , h] = field(); drag.moved = Math.max(drag.moved, Math.hypot(p[0] - drag.p[0], p[1] - drag.p[1])); if (drag.p[1] > y + h || drag.moved < 3) return; cv.setPointerCapture(e.pointerId); cam[0] = drag.c[0] - p[0] + drag.p[0]; if (e.pointerType === 'mouse') cam[1] = drag.c[1] - p[1] + drag.p[1]; hold(); });
+/** A system has the rows from..to of the board to itself. */
+const SYSTEMS = [['all', 'book', 0, 1e9], ['factory', 'cog', 0, 7], ['trains', 'rail', 8, 9], ['drones', 'feather', 10, 12], ['logic', 'comparator', 13, 14], ['gear', 'crossbow', 15, 18], ['heavy', 'blast_furnace', 19, 1e9]].map(([id, icon, from, to]) => ({ id, icon, name: DATA.titles['system.' + id] ?? id, has: t => t.y >= from && t.y <= to }));
+const ZOOMS = [.25, .35, .5, .7, 1];
+function loomScreen(cv, width, ui) {
+  const g = new Gui(cv, 176, 240, 'Research screen: technologies as punch cards tied together with thread, with a button for each system'), byId = new Map(TECHS.map(t => [t.id, t])), done = new Set(), depth = t => t.needs.length ? 1 + Math.max(...t.needs.map(n => byId.has(n) ? depth(byId.get(n)) : 0)) : 0;
+  const sorted = [...TECHS].sort((a, b) => depth(a) - depth(b) || a.y - b.y); sorted.filter(t => depth(t) < 3 || (depth(t) === 3 && t.y < 9)).forEach(t => { if (t.needs.every(n => done.has(n))) done.add(t.id); }); const ready = t => t.needs.every(n => done.has(n));
+  let cur = sorted.find(t => t.id === 'red_and_green' && !done.has(t.id) && ready(t)) ?? sorted.find(t => !done.has(t.id) && ready(t)) ?? null, prog = .42, sel = cur ?? sorted[0], t0 = 0, cam = null, drag = null, goal = null, zoom = 1, sought = '', found = new Set(), note = null;
+  let system, shown, ids, rows; const show = s => { system = s; ids = new Set(TECHS.filter(s.has).map(t => t.id)); for (const t of TECHS) if (s.has(t)) t.needs.forEach(n => ids.add(n)); shown = TECHS.filter(t => ids.has(t.id)); rows = new Map([...new Set(shown.map(t => t.y))].sort((a, b) => a - b).map((y, i) => [y, i])); };
+  show(SYSTEMS[0]); const first = s => TECHS.find(t => s.has(t) && !done.has(t.id) && ready(t)) ?? TECHS.find(s.has);
+  // the smallest window of the game is wider than a phone held upright; there the systems get a line of their own
+  const slim = () => g.w < 300, size = () => { const W = clamp(width(), 176, 520); g.size(W, W < 300 ? 290 : 300); }, top = () => slim() ? 41 : 19, foot = () => slim() ? 81 : 71, field = () => [8, top(), g.w - 16, g.h - top() - foot()], tab = i => slim() ? [8 + 23 * i, 21, 22, 17] : [62 + 18 * i, 3, 17, 15], box = () => [g.w - 94, 3, 86, 14], btn = () => [g.w - 75, g.h - 25, 67, 18];
+  const X = t => 12 + 60 * t.x, Y = t => 12 + 40 * rows.get(t.y), ground = document.createElement('canvas'); ground.width = ground.height = 16; ground.getContext('2d').putImageData(new ImageData(LAYERS[layer('mock_deep_tiles')].slice(), 16, 16), 0, 0);
+  const held = (c, a, b, v) => b - a <= v ? (a + b - v) / 2 : clamp(c, a, b - v), hold = () => { const [, , w, h] = field(), xs = shown.map(X), ys = shown.map(Y); cam[0] = held(cam[0], Math.min(...xs) - 12, Math.max(...xs) + 56, w / zoom); cam[1] = held(cam[1], Math.min(...ys) - 12, Math.max(...ys) + 40, h / zoom); };
+  const centre = t => { const [, , w, h] = field(); goal = [X(t) + 22 - w / zoom / 2, Y(t) + 14 - h / zoom / 2]; }, turnTo = s => { show(s); if (!s.has(sel)) sel = first(s); centre(sel); };
+  ui.zoom(by => { const [, , w, h] = field(), to = ZOOMS[clamp(ZOOMS.indexOf(zoom) + by, 0, 4)]; cam[0] += w / 2 / zoom - w / 2 / to; cam[1] += h / 2 / zoom - h / 2 / to; zoom = to; goal = null; hold(); });
+  ui.search(words => { sought = words; const want = words.trim().toLowerCase(); found = new Set(); if (!want) return; if (system !== SYSTEMS[0]) show(SYSTEMS[0]); for (const t of TECHS) if (t.name.toLowerCase().includes(want) || PICKS.some(r => r.tech === t.id && itemName(r.out).toLowerCase().includes(want))) found.add(t); if (found.size && !found.has(sel)) { sel = [...found][0]; centre(sel); } });
+  const say = (s, x, y) => { note = { s, x, y, t: 1.6 }; };
+  const at = ([x, y]) => { const f = field(); if (!within([x, y], ...f)) return null; const bx = (x - f[0]) / zoom + cam[0], by = (y - f[1]) / zoom + cam[1]; return shown.find(t => within([bx, by], X(t) - 2, Y(t) - 2, 48, 32)) ?? null; };
+  cv.addEventListener('pointerdown', e => { const p = guiPoint(cv, e); drag = { p, c: [...cam], moved: 0, id: e.pointerId, on: within(p, ...field()) }; if (drag.on) goal = null; });
+  cv.addEventListener('pointermove', e => { const p = guiPoint(cv, e); if (!drag) { const i = SYSTEMS.findIndex((_, i) => within(p, ...tab(i))); if (i >= 0 && e.pointerType === 'mouse') say(SYSTEMS[i].name, p[0] + 6, p[1] + 10); return; } if (drag.id !== e.pointerId || !drag.on) return; drag.moved = Math.max(drag.moved, Math.hypot(p[0] - drag.p[0], p[1] - drag.p[1])); if (drag.moved < 3) return; cv.setPointerCapture(e.pointerId); cam[0] = drag.c[0] - (p[0] - drag.p[0]) / zoom; if (e.pointerType === 'mouse') cam[1] = drag.c[1] - (p[1] - drag.p[1]) / zoom; hold(); });
   const up = () => { drag = null; }; cv.addEventListener('pointercancel', up);
-  cv.addEventListener('pointerup', e => { if (drag && drag.moved < 4) { const [x, y] = guiPoint(cv, e), [fx, fy, fw, fh] = field(), b = btn(); if (x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3]) { if (!done.has(sel.id) && ready(sel) && cur !== sel) { cur = sel; prog = 0; } }
-    else if (y > fy && y < fy + fh) for (const t of TECHS) { const [cx, cy] = pos(t), X = fx + cx - cam[0], Y = fy + cy - cam[1]; if (x >= X - 2 && x < X + 46 && y >= Y - 4 && y < Y + 32) { sel = t; goal = [cx + 22 - fw / 2, cy + 14 - fh / 2]; } } } up(); });
-  const card = (t, X, Y) => {
-    const d = done.has(t.id), w = cur === t, r = !d && !w && ready(t), open = d || w || r, p = d ? 1 : w ? prog : 0, h = javaHash(t.id); g.outline(X - 1, Y - 1, 46, 30, t === sel ? C.WHITE : C.THREAD_EDGE); if (t === sel) g.outline(X - 2, Y - 2, 48, 32, C.WHITE);
-    g.raised(X, Y, 44, 28, plateOf(d ? 'COPPER' : open ? 'PLATE' : 'DIM')); if (w) { const lit = clamp(Math.round(44 * p), 2, 42); g.raised(X, Y, lit, 28, plateOf('COPPER')); g.fill(X + lit - 1, Y + 1, 1, 26, Math.floor(t0 * 2) % 2 ? C.FIRE : C.FIRE_CORE); }
-    g.sunken(X + 4, Y + 5, 18, 18, open ? C.SLOT : C.DIM_DARK); g.icon(t.icon, X + 5, Y + 6); if (!open) { g.fill(X + 5, Y + 6, 16, 16, C.DIM_VEIL); return; }
-    for (let c = 0; c < 6; c++) for (let q = 0; q < 5; q++) { if (!((h >>> (c * 5 + q)) & 1)) continue; const x = X + 25 + c * 3, y = Y + 5 + q * 4; if (p >= (c + 1) / 6) g.fill(x, y, 2, 3, C.WELL); else g.fill(x, y + 1, 2, 1, C.PLATE_DARK); }
+  cv.addEventListener('pointerup', e => { const p = guiPoint(cv, e); if (drag && drag.moved < 4) {
+    const i = SYSTEMS.findIndex((_, i) => { const [x, y, w, h] = tab(i); return within(p, x, y - 3, w + 1, h + 6); }), t = at(p);
+    if (i >= 0) { turnTo(SYSTEMS[i]); sought = ''; found.clear(); ui.clear(); say(SYSTEMS[i].name, tab(i)[0], top() + 4); } else if (within(p, ...box())) ui.type(); else if (within(p, ...btn())) { if (!done.has(sel.id) && ready(sel) && cur !== sel) { cur = sel; prog = 0; } } else if (t) { sel = t; centre(t); }
+  } up(); });
+  const card = t => {
+    const x = X(t), y = Y(t), d = done.has(t.id), w = cur === t, r = !d && !w && ready(t), open = d || w || r, p = d ? 1 : w ? prog : 0; g.outline(x - 1, y - 1, 46, 30, t === sel ? C.WHITE : C.THREAD_EDGE); if (t === sel) g.outline(x - 2, y - 2, 48, 32, C.WHITE);
+    g.raised(x, y, 44, 28, plateOf(d ? 'COPPER' : open ? 'PLATE' : 'DIM')); if (w) { const lit = clamp(Math.round(44 * p), 2, 42); g.raised(x, y, lit, 28, plateOf('COPPER')); g.fill(x + lit - 1, y + 1, 1, 26, Math.floor(t0 * 2) % 2 ? C.FIRE : C.FIRE_CORE); }
+    if (zoom >= .45) { g.sunken(x + 4, y + 5, 18, 18, open ? C.SLOT : C.DIM_DARK); const h = javaHash(t.id); if (open) for (let c = 0; c < 6; c++) for (let q = 0; q < 5; q++) { if (!((h >>> (c * 5 + q)) & 1)) continue; const hx = x + 25 + c * 3, hy = y + 5 + q * 4; if (p >= (c + 1) / 6) g.fill(hx, hy, 2, 3, C.WELL); else g.fill(hx, hy + 1, 2, 1, C.PLATE_DARK); } g.icon(t.icon, x + 5, y + 6); }
+    else { const p = ITEM_PIC.get(t.icon); if (p) g.g.drawImage(p, x + 9, y + 1, 26, 26); }
+    if (found.size && !found.has(t)) g.fill(x, y, 44, 28, '#202024b0'); else if (!open) { if (zoom < .45) g.fill(x, y, 44, 28, C.DIM_VEIL); else g.fill(x + 5, y + 6, 16, 16, C.DIM_VEIL); }
   };
   const run = (x, y, w, h, c) => { g.fill(x - 1, y - 1, w + 2, h + 2, C.THREAD_EDGE); g.fill(x, y, w, h, c); };
   return dt => {
-    size(); t0 += dt; if (!cam) { const [x, y] = pos(cur ?? sel), f = field(); cam = [x + 22 - f[2] / 2, y + 14 - f[3] / 2]; } if (goal) { const k = calm ? 1 : 1 - Math.pow(.002, dt || .05); cam[0] += (goal[0] - cam[0]) * k; cam[1] += (goal[1] - cam[1]) * k; } hold();
+    size(); t0 += dt; if (!cam) { zoom = slim() ? .7 : .7; centre(sel); cam = goal; goal = null; } if (goal) { const k = calm ? 1 : 1 - Math.pow(.004, dt || .05); cam[0] += (goal[0] - cam[0]) * k; cam[1] += (goal[1] - cam[1]) * k; if (Math.hypot(goal[0] - cam[0], goal[1] - cam[1]) < .3) goal = null; } hold();
     if (cur) { prog += dt * .03; if (prog >= 1) { done.add(cur.id); cur = null; prog = 0; } }
-    const W = g.w, H = g.h, [fx, fy, fw, fh] = field(), gx = g.g, cx = Math.floor(cam[0]), cy = Math.floor(cam[1]), ox = fx - cx, oy = fy - cy; g.panel(DATA.titles.loom ?? 'Research'); if (cur) g.right(`${W > 300 ? cur.name + ' ' : ''}${Math.floor(prog * 100)}%`, W - 8, 7, C.LABEL);
-    g.sunken(fx - 1, fy - 1, fw + 2, fh + 2, C.WELL); gx.save(); gx.beginPath(); gx.rect(fx, fy, fw, fh); gx.clip(); for (let x = -((cx % 16 + 16) % 16); x < fw; x += 16) for (let y = -((cy % 16 + 16) % 16); y < fh; y += 16) gx.drawImage(ground, fx + x, fy + y); g.fill(fx, fy, fw, fh, '#00000078');
-    const T = TECHS.flatMap(t => t.needs.filter(n => byId.has(n)).map(n => { const a = byId.get(n), [ax, ay] = pos(a), [bx, by] = pos(t); return { x0: ax + 44, x1: bx, mid: bx - 5 - 3 * (((t.y % 4) + 4) % 4), y0: ay + 13, y1: by + 13, k: done.has(t.id) ? 2 : done.has(a.id) ? 1 : 0 }; })), col = [C.DIM_LIGHT, C.PLATE_LIGHT, C.COPPER];
-    for (let pass = 0; pass < 6; pass++) for (const t of T) { if (t.k !== pass % 3) continue; const c = col[t.k]; if (pass < 3) { run(ox + t.x0, oy + t.y0, t.mid + 2 - t.x0, 2, c); run(ox + t.mid, oy + t.y1, t.x1 - t.mid, 2, c); } else if (t.y0 !== t.y1) { run(ox + t.mid, oy + Math.min(t.y0, t.y1), 2, Math.abs(t.y1 - t.y0) + 2, c); g.fill(ox + t.mid - 1, oy + t.y0, 1, 2, c); g.fill(ox + t.mid + 2, oy + t.y1, 1, 2, c); } }
-    for (const t of TECHS) { const [x, y] = pos(t); if (ox + x > W || ox + x < -60) continue; card(t, ox + x, oy + y); } gx.restore();
-    const F = H - foot(); g.text(sel.name, 8, F + 9, C.LABEL); g.wrap(sel.blurb, 8, F + 21, W - 16, C.SOFT, W < 300 ? 3 : 2); let n = 0; for (const [id, k] of Object.entries(sel.cards)) { if (8 + 18 * n + 16 > W - 105) break; g.stack(8 + 18 * n, H - 24, id, k); n++; } g.text('x ' + sel.units, 12 + 18 * n, H - 20, C.LABEL);
+    const W = g.w, H = g.h, [fx, fy, fw, fh] = field(), gx = g.g, cx = zoom === 1 ? Math.floor(cam[0]) : cam[0], cy = zoom === 1 ? Math.floor(cam[1]) : cam[1]; g.panel(DATA.titles.loom ?? 'Research');
+    SYSTEMS.forEach((s, i) => { const [x, y, w, h] = tab(i); g.raised(x, y, w, h, plateOf(s === system ? 'COPPER' : 'PLATE')); const p = ITEM_PIC.get(s.icon); if (p) gx.drawImage(p, x + (w - 12) / 2, y + (h - 12) / 2, 12, 12); }); g.field(...box(), sought, DATA.titles.search ?? 'Search', sought.trim() && !found.size ? '#ff6060' : undefined);
+    g.sunken(fx - 1, fy - 1, fw + 2, fh + 2, C.WELL); gx.save(); gx.beginPath(); gx.rect(fx, fy, fw, fh); gx.clip(); const mx = Math.floor(cx * zoom), my = Math.floor(cy * zoom); for (let x = -((mx % 16 + 16) % 16); x < fw; x += 16) for (let y = -((my % 16 + 16) % 16); y < fh; y += 16) gx.drawImage(ground, fx + x, fy + y); g.fill(fx, fy, fw, fh, '#00000078');
+    gx.translate(fx, fy); gx.scale(zoom, zoom); gx.translate(-cx, -cy); const col = [C.DIM_LIGHT, C.PLATE_LIGHT, C.COPPER];
+    const T = shown.flatMap(t => t.needs.filter(n => ids.has(n)).map(n => { const a = byId.get(n), bx = X(t); return { x0: X(a) + 44, x1: bx, mid: bx - 5 - 3 * (t.y % 4), y0: Y(a) + 13, y1: Y(t) + 13, k: done.has(t.id) ? 2 : done.has(a.id) ? 1 : 0 }; }));
+    for (let pass = 0; pass < 6; pass++) for (const t of T) { if (t.k !== pass % 3) continue; const c = col[t.k]; if (pass < 3) { run(t.x0, t.y0, t.mid + 2 - t.x0, 2, c); run(t.mid, t.y1, t.x1 - t.mid, 2, c); } else if (t.y0 !== t.y1) { run(t.mid, Math.min(t.y0, t.y1), 2, Math.abs(t.y1 - t.y0) + 2, c); g.fill(t.mid - 1, t.y0, 1, 2, c); g.fill(t.mid + 2, t.y1, 1, 2, c); } }
+    for (const t of shown) { const x = X(t), y = Y(t); if (x + 48 > cx && x - 4 < cx + fw / zoom && y + 32 > cy && y - 4 < cy + fh / zoom) card(t); } gx.restore();
+    const F = H - foot(); g.text(sel.name, 8, F + 11, C.LABEL); if (cur) g.right(`${cur === sel || slim() ? '' : cur.name + ' '}${Math.floor(prog * 100)}%`, W - 8, F + 11, C.ALERT); g.wrap(sel.blurb, 8, F + 23, W - 16, C.SOFT, slim() ? 3 : 2); let n = 0; for (const [id, k] of Object.entries(sel.cards)) { if (8 + 18 * n + 16 > W - 105) break; g.stack(8 + 18 * n, H - 24, id, k); n++; } g.text('x ' + sel.units, 12 + 18 * n, H - 20, C.LABEL);
     const d = done.has(sel.id), w = cur === sel, r = ready(sel); g.button(W - 75, H - 25, 67, 18, d ? 'Done' : w ? 'Working' : r ? 'Start' : 'Locked', !d && !w && r);
+    if (note) { note.t -= dt; if (note.t > 0 || calm) g.note([note.s], note.x, note.y); else note = null; }
+  };
+}
+
+// ---- ember reactor (client/heat/ReactorPanel.java, with the rules of core/heat/Reactor.java run eight times as fast)
+const GREEN = '#6fb093', GREEN_DARK = '#2f5446', RED = '#c23a2c';
+function reactorScreen(cv) {
+  const g = new Gui(cv, 176, 200, 'Ember reactor screen: a heat glass with a green band, cells in, ash out, how well it is in tune, and a drive in five steps');
+  const HEAT = [0, 180, 400, 680, 1020, 1440], CELL = [1250000, 1250000, 1200000, 1120000, 1000000, 850000], lerp = (a, v) => a[Math.floor(v)] + ((a[Math.ceil(v)] ?? 0) - a[Math.floor(v)]) * (v % 1);
+  let drive = 3, level = 3, temp = 648, song = .58, left = .62, cells = 6, ash = 2, mending = 0, cracked = false, t0 = 0, frames = 1;
+  const yOf = t => 95 - Math.round(74 * clamp(t / 1150, 0, 1)), stepAt = p => within(p, 92, 80, 60, 22) ? 1 + Math.floor((p[0] - 92) / 12) : 0, set = d => { d = clamp(d, 0, 5); if (d !== drive) { drive = d; song = Math.max(0, song - .25); } };
+  cv.addEventListener('click', e => { const p = guiPoint(cv, e); if (within(p, 72, 80, 20, 22)) set(drive - 1); else if (within(p, 152, 80, 22, 22)) set(drive + 1); else if (stepAt(p)) set(stepAt(p)); });
+  const tick = () => {
+    if (cracked) { temp += (temp > 300 ? -1.1 : 0); if (temp <= 300) { if (++mending >= 300) { cracked = false; mending = 0; drive = 3; level = 0; left = 1; frames = 1; } } return; }
+    level = level < drive ? Math.min(drive, level + .02) : Math.max(drive, level - .25); const heat = lerp(HEAT, level); temp += (heat - .06 * (temp - 20) - Math.min(1180, Math.max(0, temp - 260) * 1.62)) / 900;
+    song = clamp(song + (level > .5 && temp >= 560 && temp <= 760 ? 1 / 2400 : -1 / 300), 0, 1); left -= heat / (lerp(CELL, level) * (1 + .35 * song)); if (left <= 0) { left = 1; ash = ash % 16 + 1; cells = cells > 1 ? cells - 1 : 8; }
+    if (temp >= 1150) { cracked = true; mending = 0; song = level = 0; temp = 1149; }
+  };
+  return dt => {
+    t0 += dt; for (let n = Math.round(dt * 160); n > 0; n--) tick(); const top = yOf(temp), low = yOf(560), high = yOf(760), alarm = yOf(900), hot = temp >= 900, tuned = temp >= 560 && temp <= 760, blink = Math.floor(t0 * 3.3) % 2 === 0, heat = Math.round(cracked ? 0 : lerp(HEAT, level));
+    g.panel(itemName('ember_reactor')); g.sunken(8, 20, 14, 76, C.WELL); g.fill(9, high, 12, low - high + 1, GREEN_DARK); g.fill(9, 21, 12, alarm - 20, '#4a2320'); const c = hot ? RED : tuned ? GREEN : C.FIRE, from = clamp(top, 21, 95), h = 95 - from; g.fill(9, from, 12, h, c); g.fill(9, from, 1, h, shade(c, .35)); g.fill(20, from, 1, h, shade(c, -.35)); for (let i = 89; i > 20; i -= 6) g.fill(9, i, 12, 1, '#00000040');
+    g.fill(9, alarm, 12, 1, RED); g.fill(23, high, 2, low - high + 1, GREEN); g.fill(23, high, 4, 1, GREEN); g.fill(23, low, 4, 1, GREEN); g.fill(23, alarm, 4, 1, RED); if (cracked) for (let i = 0; i < 24; i++) g.fill(13 + Math.abs(i % 8 - 4), 23 + 3 * i, 2, 3, C.EDGE); if (hot && blink) g.outline(7, 19, 16, 78, RED);
+    const says = clamp(top - 4, 20, 76); g.text(Math.round(temp) + '°', 28, says, hot ? RED : C.LABEL); if (hot) g.icon('bell_cast', 32 + (blink ? 1 : -1), says + 10);
+    g.slot(74, 28, cracked ? null : 'ember_cell', cells); g.arrow(94, 36, 24, cracked ? 0 : 1 - left); g.sunken(122, 23, 26, 26, C.SLOT); g.stack(127, 28, song > .7 ? 'glowing_cell' : 'spent_cell', ash); g.slot(152, 28, cracked && temp <= 300 ? null : 'frame', frames); if (cracked && blink) g.outline(151, 27, 18, 18, C.COPPER);
+    g.block(74, 54, 44, 'In tune', Math.floor(song * 100) + '%', song, GREEN); g.block(125, 54, 44, 'Makes', String(heat), heat / 1440, C.FIRE);
+    g.right('Drive', 71, 87, C.SOFT); g.button(74, 84, 16, 14, '-', drive > 0); g.button(153, 84, 16, 14, '+', drive < 5); for (let i = 0; i < 5; i++) { const x = 92 + 12 * i, on = i < drive; g.raised(x, 84, 11, 14, plateOf(on ? cracked ? 'DIM' : 'COPPER' : 'PLATE')); g.text(String(i + 1), x + 3, 87, on ? C.WHITE : C.LABEL); }
+    const [s, bad] = cracked ? temp > 300 ? [`Cracked. Still ${Math.round(temp)} degrees`, 1] : [`Mending: ${Math.floor(mending / 3)}%`, 0] : !drive ? ['Too cool to be in tune', 1] : temp < 560 ? ['Too cool to be in tune', 1] : temp > 760 ? ['Too hot to be in tune', 1] : song >= 1 ? ['In tune', 0] : ['Getting in tune', 0]; g.text(s, 8, 101, bad ? C.ALERT : C.LABEL);
+    g.inventory(200, { '0,0': ['ember_cell', 24], '0,1': ['frame', 3], '1,4': ['steel_ingot', 41], 'h,0': ['spanner', 1], 'h,2': ['tuning_fork', 1], 'h,5': ['iron_swift_plate', 2] });
+  };
+}
+
+// ---- a train's route (client/rail/TrainScreen.java)
+const RULES = ['until full', 'until empty', 'for', 'until quiet', 'on signal'];
+function trainScreen(cv) {
+  const g = new Gui(cv, 248, 234, 'Train screen: its name, a list of stops with when to leave each, its fuel and how full it is'), names = ['Ember Pit', 'Hill Mine', 'Night Yard', 'Works'];
+  let stops = [{ at: 'Hill Mine', rule: 0, s: 0 }, { at: 'Works', rule: 1, s: 0 }, { at: 'Night Yard', rule: 2, s: 20 }], now = 0, go = true, t = 0, here = true, cargo = .34, heat = .8, coal = 23, open = -1, note = null;
+  const timed = s => s.rule === 2 || s.rule === 3, next = () => { now = stops.length ? (now + 1) % stops.length : 0; here = false; t = 0; };
+  cv.addEventListener('click', e => { const p = guiPoint(cv, e), list = 24 + open * 20 + 18; if (open >= 0) { const r = Math.floor((p[1] - list - 2) / 12); if (p[0] >= 26 && p[0] < 138 && names[r]) stops[open].at = names[r]; open = -1; return; } note = null;
+    if (within(p, 178, 2, 62, 20)) { go = !go; return; } if (within(p, 8, 124, 84, 18) && stops.length < 5) { stops.push({ at: names.find(n => stops.every(s => s.at !== n)) ?? names[0], rule: 3, s: 5 }); open = stops.length - 1; return; }
+    const r = Math.floor((p[1] - 24) / 20), s = stops[r]; if (p[1] < 24 || !s) return; const x = p[0], by = w => { if (timed(s)) s.s = clamp(s.s + w, 1, 3600); else s.s = clamp(s.s + w, 0, 3600); };
+    if (x < 25) { now = r; here = false; t = 0; } else if (x < 109) open = r; else if (x < 169) { s.rule = (s.rule + 1) % 5; s.s = s.rule === 2 ? 20 : s.rule === 3 ? 5 : 0; note = [['Leaves when every car is full', 'Leaves when every car is empty', `Leaves after ${s.s} seconds`, `Leaves when nothing went in or out for ${s.s} seconds`, 'Leaves when its post gets redstone'][s.rule], 110, 24 + r * 20 + 20, 2.4]; }
+    else if (x < 182) by(-5); else if (x >= 207 && x < 220) by(5); else if (x >= 220 && x < 231) { if (r) { stops.splice(r - 1, 0, ...stops.splice(r, 1)); now = now === r ? r - 1 : now === r - 1 ? r : now; } } else if (x >= 231) { stops.splice(r, 1); if (now >= stops.length) now = 0; } });
+  return dt => {
+    const s = stops[now]; if (go && s) { t += dt; heat -= dt / 60; if (heat <= 0) { heat = 1; coal = coal > 1 ? coal - 1 : 32; } if (!here) { if (t > 4) { here = true; t = 0; } } else { if (s.rule === 0) cargo = Math.min(1, cargo + dt * .13); if (s.rule === 1) cargo = Math.max(0, cargo - dt * .16); if (s.rule === 0 ? cargo >= 1 : s.rule === 1 ? cargo <= 0 : t > (s.rule === 2 ? Math.min(6, s.s) : 4)) next(); } }
+    g.panel(''); g.field(8, 5, 150, 14, 'Ore Hauler', ''); g.button(178, 4, 62, 16, go ? 'Stop' : 'Go', go || stops.length);
+    for (let r = 0; r < 5; r++) { const y = 24 + r * 20, s = stops[r]; if (!s) { g.sunken(8, y, 233, 18, C.PLATE); continue; } g.button(8, y, 16, 18, r === now ? '>' : String(r + 1), r !== now || !go); g.button(26, y, 82, 18, s.at, true); g.button(110, y, 58, 18, RULES[s.rule], true); const n = timed(s) ? s.s + 's' : s.s ? `<${s.s}s` : '-'; g.button(170, y, 11, 18, '-', timed(s) || s.s > 0); g.sunken(181, y, 27, 18, C.PLATE); g.text(n, 195 - textWidth(n) / 2, y + 5, C.LABEL); g.button(208, y, 11, 18, '+', true); g.button(220, y, 10, 18, '^', r > 0); g.button(231, y, 10, 18, 'x', true); }
+    if (!stops.length) g.text('Add the stations it should go to, in order', 14, 29, C.SOFT); g.button(8, 124, 84, 16, 'Add a stop', stops.length < 5); g.clipped(!stops.length ? 'Has no route yet' : !go ? 'Parked' : here ? 'At the station' : `On the way to ${stops[now].at}`, 96, 128, 146, stops.length ? C.LABEL : C.ALERT);
+    g.text('Fuel', 182, 150, C.LABEL); g.flame(222, 147, heat); g.slot(182, 162, 'coal', coal); g.slot(200, 162); g.slot(218, 162); g.text('Cars: 3', 182, 184, C.SOFT); g.text(`Cargo: ${Math.round(cargo * 100)}%`, 182, 195, C.SOFT); g.inventory(233, { '0,0': ['raw_iron', 64], '0,1': ['raw_iron', 17], '1,0': ['coal', 48], '2,8': ['rail', 64], 'h,0': ['spanner', 1], 'h,2': ['rail_signal', 12], 'h,3': ['station_post', 2], 'h,6': ['cargo_car', 1] });
+    if (open >= 0) { const y = 24 + open * 20 + 18, h = names.length * 12 + 4; g.fill(26, y, 112, h, C.EDGE); g.fill(27, y + 1, 110, h - 2, C.STONE); names.forEach((n, i) => { const on = stops[open]?.at === n; if (on) g.fill(27, y + 2 + i * 12, 110, 12, C.COPPER); g.text(n, 30, y + 4 + i * 12, on ? C.WHITE : C.LABEL); }); }
+    if (note) { note[3] -= dt; if (note[3] > 0) g.note([note[0]], note[1], note[2]); else note = null; }
   };
 }
 

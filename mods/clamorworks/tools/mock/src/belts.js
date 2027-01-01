@@ -1,21 +1,24 @@
 // A small belt simulation with the rules of core.belt: 256 units to a block, 64 between items, two lanes, 20 ticks a second.
 const UNIT = 256, GAP = 64, GATE = 112, DX = [0, 1, 0, -1], DZ = [-1, 0, 1, 0], LANE = 3; // lanes run 3 px either side of the middle
 const SPEED = { stone: 16, iron: 32, diamond: 64 };
-const ITEM_SIZE = 6.2 / 16, DIVE_DEPTH = 9;
+// client/logistics/ItemDraw.java: a flat item and a block on a belt, and the same in an arm's hand
+const FLAT = 6 / 16, CUBE = .225, HELD_FLAT = 8 / 16, HELD_CUBE = 6 / 16, STACKING = .016 / UNIT;
+// client/logistics/BeltTracks.java: a dive goes down from 10 px in, and nothing is drawn where it would reach through the back
+const BRINK = 10 / 16, STEEP = .65, DIVE_END = 208, CORNER = 2;
+const ramp = (kind, t) => Math.max(0, (kind === 'in' ? t : 1 - t) - BRINK) * STEEP * 16;
 
 /** Where an item lies in a cell, in pixels facing north: [x, y, z, heading clockwise from north, pitch]. */
 function beltPoint(c, lane, t, out) {
-  const side = lane ? LANE : -LANE;
-  if (c.kind === 'div' && out) { // straight to the lane's turning point, then off to that side
-    const s = out === 1 ? 1 : -1, zt = 8 + side * s, a = 16 - zt, b = s > 0 ? 16 - (8 + side) : 8 + side, d = t * (a + b), h = smooth01((d - a + 2) / 4);
-    return d < a ? [8 + side, 4, 16 - d, s * 90 * h, 0] : [8 + side + s * (d - a), 4, zt, s * 90 * h, 0];
+  const px = 8 + (lane ? LANE : -LANE);
+  if (c.kind === 'div' && out) { // straight in, round a small corner, straight out; worked out for the left side
+    const left = out === 2, side = left ? px : 16 - px, leg = side - CORNER, bend = CORNER * Math.PI / 2, way = t * (2 * leg + bend), a = Math.min(1, Math.max(0, (way - leg) / bend)) * Math.PI / 2;
+    const x = leg + CORNER * Math.cos(a) - Math.max(0, way - leg - bend), z = 16 - Math.min(leg, way) - CORNER * Math.sin(a); return [left ? x : 16 - x, 4, z, (left ? -a : a) / D2R, 0];
   }
-  if (c.shape === 'left') { const a = t * Math.PI / 2, r = 8 + side; return [r * Math.sin(a), 4, r * Math.cos(a), 90 - 90 * t, 0]; }
-  if (c.shape === 'right') { const a = t * Math.PI / 2, r = 8 - side; return [16 - r * Math.sin(a), 4, r * Math.cos(a), 90 * t - 90, 0]; }
-  let y = 4, p = 0;
-  if (c.slope === 1) { y += 16 * t; p = 45; } else if (c.slope === -1) { y += 16 * (1 - t); p = -45; }
-  if (c.kind === 'in') { const k = Math.max(0, t - .3) / .7; y -= DIVE_DEPTH * k; p = k ? -38 : 0; } else if (c.kind === 'out') { const k = Math.max(0, .7 - t) / .7; y -= DIVE_DEPTH * k; p = k ? 38 : 0; }
-  return [8 + side, y, 16 - 16 * t, 0, p];
+  if (c.shape === 'left') { const a = t * Math.PI / 2; return [px * Math.sin(a), 4, px * Math.cos(a), 90 - 90 * t, 0]; }
+  if (c.shape === 'right') { const a = t * Math.PI / 2, r = 16 - px; return [16 - r * Math.sin(a), 4, r * Math.cos(a), 90 * t - 90, 0]; }
+  if (c.slope) return [px, 4 + 16 * (c.slope > 0 ? t : 1 - t), 16 - 16 * t, 0, 45 * c.slope];
+  if (c.kind === 'in' || c.kind === 'out') { const k = ramp(c.kind, t); return [px, 4 - k, 16 - 16 * t, 0, k ? (c.kind === 'in' ? -1 : 1) * Math.atan(STEEP) / D2R : 0]; }
+  return [px, 4, 16 - 16 * t, 0, 0];
 }
 const smooth01 = f => { f = Math.min(1, Math.max(0, f)); return f * f * (3 - 2 * f); };
 function toWorld(c, p) {
@@ -115,7 +118,7 @@ class Belts {
       const w = toWorld(c, beltPoint(c, it.lane, it.pos / UNIT, it.out)); it.prev = it.cur;
       if (it.jump) { const d = Math.hypot(it.cur[0] - w[0], it.cur[1] - w[1], it.cur[2] - w[2]); this.glide(it, it.cur, w, Math.max(2, Math.ceil(d * UNIT / c.speed))); it.jump = false; }
       if (it.lag > 0) { it.lag--; const k = it.lag / it.n; w[0] += it.off[0] * k; w[1] += it.off[1] * k; w[2] += it.off[2] * k; }
-      it.cur = w; it.under = c.kind === 'under' || (c.kind === 'in' && it.pos > 200) || (c.kind === 'out' && it.pos < 56);
+      it.cur = w; it.under = c.kind === 'under' || (c.kind === 'in' && it.pos > DIVE_END) || (c.kind === 'out' && it.pos < UNIT - DIVE_END);
     }
   }
   /** Takes the item nearest the middle of a cell (either lane) that `want` agrees to. */
@@ -127,9 +130,9 @@ class Belts {
   draw(world, f) {
     for (const c of this.list) { if (c.kind === 'under') continue; for (const L of c.lanes) for (const it of L) {
       if (it.under) continue; const a = it.prev, b = it.cur; let dy = b[3] - a[3]; dy -= Math.round(dy / 360) * 360;
-      const yaw = (a[3] + dy * f) * D2R, pitch = a[4] + (b[4] - a[4]) * f;
-      // laid like shingles: each picture leans a little on the one in front, so neighbours never share a plane
-      world.item(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f + .018, a[2] + (b[2] - a[2]) * f, ITEM_SIZE, -yaw, (pitch - 7) * D2R, it.lay);
+      const yaw = (a[3] + dy * f) * D2R, pitch = (a[4] + (b[4] - a[4]) * f) * D2R, flat = !isCube(it.lay);
+      // flat ones are wider than the gap between them: each lies a hair higher than the one behind it
+      world.item(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f + (flat ? .002 + STACKING * it.pos : 0), a[2] + (b[2] - a[2]) * f, flat ? FLAT : CUBE, -yaw, pitch, it.lay);
     } }
   }
   /** Frames and moving surfaces. */
@@ -138,27 +141,22 @@ class Belts {
       if (c.kind === 'under') continue;
       if (c.kind === 'belt') {
         const s = c.slope > 0 ? 'up' : c.slope < 0 ? 'down' : c.shape; world.place(`${c.tier}_belt_${s}`, c.x, c.y, c.z, c.dir); beltSurface(world, c, s);
-      } else if (c.kind === 'div') { world.place(`${c.tier}_divider`, c.x, c.y, c.z, c.dir, { anim: 'work' }); beltSurface(world, c, 'straight', .02); }
-      else { world.place(diveModel(c), c.x, c.y, c.z, c.dir, { anim: 'work' }); beltSurface(world, c, c.kind); }
+      } else if (c.kind === 'div') { world.place(`${c.tier}_divider`, c.x, c.y, c.z, c.dir, { anim: 'work' }); beltSurface(world, c, 'crossing'); }
+      else { world.place(`${c.tier}_dive_${c.kind}`, c.x, c.y, c.z, c.dir); beltSurface(world, c, c.kind); }
     }
   }
 }
-function diveModel(c) { for (const n of c.kind === 'out' ? ['_dive_exit', '_dive_out', '_dive'] : ['_dive', '_dive_entry', '_dive_in', '_dive_exit']) if (DATA.models[c.tier + n]) return c.tier + n; return c.tier + '_dive'; }
 
-/** The moving band, x 2..14 at y = 4 px. Its picture slides one pixel per 16 units, which is exactly how fast the items go. */
-function beltSurface(world, c, kind, sink = 0) {
-  const tex = `${c.tier}_surface`, sp = c.speed, n = kind === 'left' || kind === 'right' ? 6 : kind === 'in' || kind === 'out' ? 8 : 1, rows = [];
-  const ta = kind === 'out' ? .4 : 0, tb = kind === 'in' ? .6 : 1, T = i => ta + (tb - ta) * i / n; // a dive's ramp stops where it meets the ground
-  for (let i = 0; i <= n; i++) {
-    const t = T(i);
-    if (kind === 'left' || kind === 'right') { const a = t * Math.PI / 2, s = Math.sin(a), k = Math.cos(a), P = r => kind === 'left' ? [r * s, 4, r * k] : [16 - r * s, 4, r * k]; rows.push(kind === 'left' ? [P(2), P(14)] : [P(14), P(2)]); }
-    else { const y = beltPoint(c, 0, t, 0)[1] - sink * 16 / 16; rows.push([[2, y, 16 - 16 * t], [14, y, 16 - 16 * t]]); }
-  }
-  for (let i = 0; i < n; i++) {
-    const W = (p, u, v) => { const w = toWorld(c, [p[0], p[1], p[2], 0, 0]); return [w[0], w[1], w[2], u, v]; }, v0 = 16 - 16 * T(i), v1 = 16 - 16 * T(i + 1);
-    const pts = [W(rows[i][0], 2, v0), W(rows[i][1], 14, v0), W(rows[i + 1][1], 14, v1), W(rows[i + 1][0], 2, v1)];
+/** The moving band between the rails. Its picture slides one pixel per 16 units, which is exactly how fast the items go. */
+function beltSurface(world, c, kind) {
+  const tex = `${c.tier}_surface`, bend = kind === 'left' || kind === 'right', m = kind === 'crossing' ? 4 : 2; // between a divider's corner posts there is less room
+  const T = bend ? [0, 1, 2, 3, 4, 5, 6].map(i => i / 6) : kind === 'in' ? [0, BRINK, .96] : kind === 'out' ? [.04, 1 - BRINK, 1] : kind === 'crossing' ? [0, .75] : [0, 1];
+  const edge = (x, t) => { if (bend) { const r = kind === 'left' ? x : 16 - x, a = t * Math.PI / 2, X = r * Math.sin(a); return [kind === 'left' ? X : 16 - X, 4, r * Math.cos(a)]; } return [x, kind === 'crossing' ? 4 : beltPoint(c, 0, t, 0)[1], 16 - 16 * t]; };
+  for (let i = 0; i + 1 < T.length; i++) {
+    const W = (x, t) => { const p = edge(x, t), w = toWorld(c, [p[0], p[1], p[2], 0, 0]); return [w[0], w[1], w[2], x, 16 - 16 * t]; };
+    const pts = [W(m, T[i]), W(16 - m, T[i]), W(16 - m, T[i + 1]), W(m, T[i + 1])];
     const a = pts[0], b = pts[1], d = pts[3], ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
     let nn = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]; const l = Math.hypot(...nn) || 1; nn = nn.map(q => q / l); if (nn[1] < 0) nn = nn.map(q => -q);
-    world.quad(tex, pts, nn, 0, 0, sp);
+    world.quad(tex, pts, nn, 0, 0, c.speed);
   }
 }

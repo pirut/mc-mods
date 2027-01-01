@@ -33,8 +33,7 @@ h1 { font-size: 3rem; padding: max(14px, env(safe-area-inset-top)) var(--m) 10px
 .tools svg { width: 20px; height: 20px; fill: currentColor; }
 .i-play, .i-close, .paused .i-pause, .full .i-open { display: none; } .paused .i-play, .full .i-close { display: inline; }
 
-.scenes, .groups { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
-.scenes { padding: 8px var(--m) 0; }
+.scenes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 8px var(--m) 0; } .groups { display: flex; flex-wrap: wrap; gap: 6px; }
 .scenes button, .groups button, .row button, .plain { min-height: 46px; min-width: 0; border: 0; background: var(--stone); padding: 0 6px 2px; }
 .scenes button[aria-selected="true"], .groups button[aria-selected="true"], .row button[aria-pressed="true"] { background: var(--on); color: var(--on-ink); }
 .caption { padding: 12px var(--m) 0; max-width: 38em; min-height: 3.9em; }
@@ -46,7 +45,7 @@ h1 { font-size: 3rem; padding: max(14px, env(safe-area-inset-top)) var(--m) 10px
 .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; } .row:empty { display: none; }
 .row button, .plain { padding: 0 16px 2px; }
 .row .chip { display: inline-block; width: 18px; height: 18px; margin-right: 9px; vertical-align: -2px; border: 6px solid; }
-.groups { margin-top: 28px; gap: 4px; } .groups button { font-size: 1.125rem; padding: 0 0 2px; }
+.groups { margin-top: 28px; } .groups button { font-size: 1.25rem; padding: 0 12px 2px; }
 .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 8px; }
 .pick { border: 0; background: none; padding: 0 0 8px; min-width: 0; font-size: 1.0625rem; line-height: 1; color: var(--quiet); }
 .pick canvas { display: block; width: 100%; aspect-ratio: 1; } .pick span { display: block; padding: 0 2px; }
@@ -54,16 +53,16 @@ h1 { font-size: 3rem; padding: max(14px, env(safe-area-inset-top)) var(--m) 10px
 
 .screens { padding: 64px var(--m) 0; display: grid; gap: 52px; }
 .screens > h2 { font-size: 2.5rem; margin-bottom: -28px; }
-.screens canvas { display: block; image-rendering: pixelated; touch-action: manipulation; } #s-loom { touch-action: pan-y; cursor: grab; }
+.screens canvas { display: block; touch-action: manipulation; } #s-loom { touch-action: pan-y; cursor: grab; }
 figure { min-width: 0; } figcaption { max-width: 352px; padding-top: 12px; } h3 { font-size: 1.75rem; padding-bottom: 4px; }
 .plain { margin-top: 12px; }
 .hud-back { background: linear-gradient(#8fbcf2 0 62%, #72994c 62%); padding: 70px 12px 12px; max-width: 352px; display: flex; justify-content: flex-end; }
-label { display: flex; align-items: center; gap: 14px; margin-top: 6px; } input[type="range"] { flex: 1; min-width: 0; height: 46px; accent-color: var(--focus); }
+label { display: flex; align-items: center; gap: 14px; margin-top: 6px; } #seek { flex: 1 1 10rem; min-width: 0; min-height: 46px; border: 0; background: var(--stone); padding: 0 14px; font: 400 1.0625rem/1 Archivo, sans-serif; -webkit-appearance: none; appearance: none; } input[type="range"] { flex: 1; min-width: 0; height: 46px; accent-color: var(--focus); }
 footer { padding: 64px var(--m) max(32px, env(safe-area-inset-bottom)); font-size: .9375rem; max-width: 38em; }
 
 @media (min-width: 900px) {
-  :root { --m: 24px; } .stage { height: min(70vh, 780px); margin: 0 var(--m); } .scenes { max-width: 760px; } .groups { max-width: 760px; }
+  :root { --m: 24px; } .stage { height: min(70vh, 780px); margin: 0 var(--m); } .scenes { grid-template-columns: repeat(6, 1fr); max-width: 860px; }
   .grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
-  .screens { grid-template-columns: repeat(3, 1fr); column-gap: 28px; align-items: start; } .screens > h2, .s-loom { grid-column: 1 / -1; } .s-loom { order: 1; } .s-fab, .s-din, .s-hud { order: 2; } .s-loom figcaption { max-width: 34em; }
+  .screens { grid-template-columns: repeat(3, 1fr); column-gap: 28px; align-items: start; } .screens > h2, .s-loom { grid-column: 1 / -1; order: -1; } .s-loom figcaption { max-width: 34em; }
 }
 @media (prefers-reduced-motion: reduce) { .hint, .status { transition: none; } }

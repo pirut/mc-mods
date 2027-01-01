@@ -27,11 +27,32 @@ function tinted(name, [r, g, b]) {
   const key = `${name}#${r},${g},${b}`; if (!LAYER_OF.has(key)) { const px = LAYERS[layer(name)].slice(); for (let i = 0; i < 1024; i += 4) { px[i] *= r / 255; px[i + 1] *= g / 255; px[i + 2] *= b / 255; if (px[i + 3]) px[i + 3] = 255; } LAYER_OF.set(key, LAYERS.length); LAYERS.push(px); }
   return LAYER_OF.get(key);
 }
-const WATER = [0x4c, 0x86, 0xb8]; // Fluid.WATER
-const itemLayer = n => LAYER_OF.get('item/' + (ITEM_ALIAS[n] ?? n)) ?? LAYER_OF.get('missing');
+const FLUID = { water: [0x4c, 0x86, 0xb8], oil: [0xf0, 0x9a, 0x32] }, FLAG = [[0xe0, 0x8a, 0x2c], [0x3f, 0x8f, 0xc8]];
+/** Blocks among the items ride as small cubes with their own texture. A cube's layer number has a half added, which is how the rest of the page knows. */
+const CUBES = { stone: 'mock_stone', cobblestone: 'mock_cobble', white_wool: 'mock_wool', oak_planks: 'mock_planks', oak_log: 'mock_log', glass: 'mock_glass', iron_block: 'mock_iron', shingles: 'mock_roof' };
+const isCube = lay => lay % 1 > 0;
+const itemLayer = n => CUBES[n] ? layer(CUBES[n]) + .5 : LAYER_OF.get('item/' + (ITEM_ALIAS[n] ?? n)) ?? LAYER_OF.get('missing');
 
 // ---- models
-for (const m of Object.values(DATA.models)) for (const b of m.bones) if (b.name === 'fluid') for (const q of b.quads) tinted(m.tex[q[0]], WATER); // before the textures go to the card
+/** Minecraft's own blocks where a scene needs one to be tapped or named: [x0, y0, z0, x1, y1, z1, {face: texture}, bone, glow], in pixels. */
+function ownModel(id, boxes) {
+  const tex = [], bones = [{ name: 'root', parent: null, pivot: [8, 0, 8], rot: [0, 0, 0], baked: true, quads: [] }], T = t => { let i = tex.indexOf(t); if (i < 0) i = tex.push(t) - 1; return i; };
+  for (const [x0, y0, z0, x1, y1, z1, faces, name = 'root', glow = 0] of boxes) {
+    let b = bones.find(q => q.name === name); if (!b) bones.push(b = { name, parent: 'root', pivot: [8, 0, 8], rot: [0, 0, 0], baked: false, quads: [] });
+    const put = (f, n, pts, uv) => { const t = faces[f] ?? faces.side; if (t) b.quads.push([T(t), glow, ...n, ...pts.flatMap(p => [...p, ...uv(p)])]); };
+    put('front', [0, 0, -1], [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], p => [16 - p[0], 16 - p[1]]); put('back', [0, 0, 1], [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], p => [p[0], 16 - p[1]]);
+    put('left', [-1, 0, 0], [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], p => [p[2], 16 - p[1]]); put('right', [1, 0, 0], [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], p => [16 - p[2], 16 - p[1]]);
+    put('up', [0, 1, 0], [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], p => [p[0], p[2]]); put('down', [0, -1, 0], [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], p => [p[0], 16 - p[2]]);
+  }
+  DATA.models[id] = { id, size: [1, 1, 1], own: true, tex, anims: {}, bones };
+}
+const WHOLE = [0, 0, 0, 16, 16, 16];
+ownModel('mock_furnace', [[...WHOLE, { side: 'mock_furnace_side', front: 'mock_furnace_front', up: 'mock_furnace_top', down: 'mock_furnace_top' }], [3, 3, -.03, 13, 9, 0, { side: null, front: 'mock_furnace_front' }, 'fire', 1]]);
+ownModel('mock_chest', [[1, 0, 1, 15, 14, 15, { side: 'mock_chest_side', front: 'mock_chest_front', up: 'mock_chest_top', down: 'mock_chest_top' }]]);
+ownModel('mock_wall', [[...WHOLE, { side: 'mock_deep_bricks' }]]); ownModel('mock_wool', [[...WHOLE, { side: 'mock_wool' }]]);
+for (const m of Object.values(DATA.models)) for (const b of m.bones) for (const c of b.name === 'fluid' || b.name === 'window' ? Object.values(FLUID) : b.name === 'flag' ? FLAG : []) for (const q of b.quads) tinted(m.tex[q[0]], c); // before the textures go to the card
+/** How often the one-pixel layer of a full tank is stretched; in the other machines it is drawn full already. */
+const FULL = { tank: 38, tank_car: 11 };
 const PLACEHOLDER_SIZE = { bore: [3, 3, 3], mixer: [3, 3, 3], still: [3, 4, 3], great_bell: [5, 6, 5], tank: [3, 3, 3], seep_jack: [3, 3, 3], reckoner: [3, 2, 3],
   arc_kiln: [3, 2, 3], stone_fabricator: [3, 2, 3], iron_fabricator: [3, 2, 3], diamond_fabricator: [3, 2, 3], boiler: [3, 2, 3], steam_engine: [3, 2, 3],
   flywheel: [3, 2, 3], geode: [3, 2, 3], sunplate: [3, 1, 3], burner_drill: [1, 2, 1], stone_kiln: [1, 2, 1], bolt_turret: [1, 2, 1], lens_turret: [1, 2, 1], pylon: [1, 3, 1], line_post: [1, 2, 1] };
@@ -55,8 +76,8 @@ function model(id) {
   // bones the game handles itself: item icons hang on `item` and `sign`, `charge` grows upwards from its pivot
   m.hang = m.bones.map((b, i) => b.quads.length || !/^(item|sign)\d*$/.test(b.name) ? null : [i, b.name.startsWith('item') ? 0 : 1]).filter(Boolean);
   m.charge = m.bones.map((b, i) => /^charge\d*$/.test(b.name) ? i : -1).filter(i => i >= 0);
-  m.fluid = m.index.get('fluid') ?? -1;
-  const touched = new Set([...m.hang.map(h => h[0]), ...m.charge, ...(m.fluid < 0 ? [] : [m.fluid]), ...['yaw', 'pitch'].filter(n => idx.has(n)).map(n => idx.get(n))]);
+  m.fluid = m.index.get('fluid') ?? m.index.get('window') ?? -1; m.dyed = new Set([m.fluid, m.index.get('flag') ?? -1]);
+  const touched = new Set([...m.hang.map(h => h[0]), ...m.charge, ...(m.fluid < 0 ? [] : [m.fluid]), ...['yaw', 'pitch', 'turret', 'cannon', 'gun_yaw', 'gun_pitch', 'thigh', 'shin', 'foot'].filter(n => idx.has(n)).map(n => idx.get(n))]);
   for (const a of Object.values(m.anims)) for (const c of a.channels) if (idx.has(c.bone)) touched.add(idx.get(c.bone));
   // parents first, whatever order the file has
   m.order = []; const seen = new Set();

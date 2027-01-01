@@ -27,10 +27,11 @@ class Fx {
   }
 }
 
-/** An item in an arm's hand: upright on the bone `hold`, its edges between the fingers. `lying` 1..0 tips it up as it leaves the belt. */
+/** An item in an arm's hand: upright, its middle on the bone `hold`. `lying` 1..0 tips it up, and lets it grow, as it leaves the belt. */
 function holdItem(world, M, [x, y, z], lay, lying = 0) {
-  const d = mulDir(M, 0, 0, -1), l = Math.hypot(d[0], d[2]) || 1, yaw = Math.atan2(d[0], d[2]), pitch = (1 - lying) * Math.PI / 2, half = ITEM_SIZE * .13 * Math.sin(pitch);
-  world.item(x - d[0] / l * half, y - .02 * lying, z - d[2] / l * half, ITEM_SIZE, yaw, pitch, lay, 1);
+  const d = mulDir(M, 0, 0, -1), l = Math.hypot(d[0], d[2]) || 1, yaw = Math.atan2(d[0], d[2]), k = 1 - lying;
+  if (isCube(lay)) { const size = CUBE + (HELD_CUBE - CUBE) * k; world.item(x, y - size / 2 * k, z, size, yaw, 0, lay); return; }
+  const size = FLAT + (HELD_FLAT - FLAT) * k, pitch = k * Math.PI / 2, half = size / 32 * Math.sin(pitch); world.item(x - d[0] / l * half, y, z - d[2] / l * half, size, yaw, pitch, lay, 1);
 }
 // ---- arms: fetch from behind, turn, put down in front. `from` and `to` are ports: {take(want) -> item, give(item) -> bool, at: [x,y,z]}
 const ARM_TICKS = { burner_arm: 40, swing_arm: 24, long_arm: 24, quick_arm: 12 };
@@ -180,21 +181,21 @@ function worksScene() {
 
   const oreI = new Works({}, 'raw_iron', 9, { cap: 2 }), oreC = new Works({}, 'raw_copper', 11, { cap: 2 }), coal = new Works({}, 'coal', 30, { cap: 2 });
   put('bore', 2, 3, F, oreI); put('bore', 2, 9, F, oreC); put('burner_drill', 1, 14, F, coal);
-  const kI = new Works({ raw_iron: 1 }, 'iron_ingot', 20, { start: 2 }), kC = new Works({ raw_copper: 1 }, 'copper_ingot', 22, { start: 2 });
-  put('arc_kiln', 9, 3, F, kI); put('arc_kiln', 9, 9, F, kC);
+  const kI = [0, 1].map(() => new Works({ raw_iron: 1 }, 'iron_ingot', 40, { start: 2 })), kC = new Works({ raw_copper: 1 }, 'copper_ingot', 22, { start: 2 });
+  put('mock_furnace', 8, 3, F, kI[0], { free: true }); put('mock_furnace', 8, 1, F, kI[1], { free: true }); put('arc_kiln', 9, 9, F, kC);
   // recipes as in core.Recipes: cog = 3 iron + 1 coal -> 4, relay = 4 wire coil + 1 cog + 1 coal -> 2, brass card = 3 copper + 1 iron + 1 coal -> 2
   const fCog = new Works({ iron_ingot: 3, coal: 1 }, 'cog', 40, { start: 1, n: 4, cap: 5 }), fRelay = new Works({ wire_coil: 4, cog: 1, coal: 1 }, 'relay', 70, { start: 1, n: 2 }), fCard = new Works({ copper_ingot: 3, iron_ingot: 1, coal: 1 }, 'brass_card', 55, { start: 1, n: 2 }), rk = new Works({ brass_card: 1 }, null, 60, { start: 2 });
   put('stone_fabricator', 15, 5, F, fCog); put('iron_fabricator', 15, 11, F, fRelay); put('diamond_fabricator', 21, 12, F, fCard); put('reckoner', 21, 6, F, rk);
 
-  B.run([[4, 0, 3], [6, 0, 3]], 'stone'); B.run([[4, 0, 9], [6, 0, 9]], 'stone'); B.run([[2, 0, 14], [4, 0, 14]], 'stone');
+  B.run([[4, 0, 3], [6, 0, 3], [6, 0, 1]], 'stone'); B.run([[10, 0, 1], [10, 0, 3], [11, 0, 3]], 'stone'); B.run([[4, 0, 9], [6, 0, 9]], 'stone'); B.run([[2, 0, 14], [4, 0, 14]], 'stone');
   const line = (x, z1, tier, ids, den) => { jobs.push(feeder(B, B.put(x, 0, 0, 2, { tier, kind: 'out' }), ids, den)); B.run([[x, 0, 1], [x, 0, z1 - 1]], tier); jobs.push(drain(B, B.put(x, 0, z1, 2, { tier, kind: 'in' }))); };
   line(12, 14, 'iron', [['iron_ingot', 'copper_ingot', 'iron_ingot'], ['wire_coil', 'coal', 'wire_coil']], [.34, .8]); line(18, 14, 'diamond', [['copper_ingot', 'copper_ingot', 'iron_ingot'], ['coal', 'copper_ingot', 'iron_ingot']], [.6, .6]);
   B.run([[14, 0, 8], [16, 0, 8]], 'stone'); B.run([[20, 0, 9], [22, 0, 9]], 'stone');
   B.link(); B.build(w);
   const spill = (M, c) => { let l = 0; return () => { if (M.done && B.spawn(M.out, c, l, 24)) { M.done--; l ^= 1; } }; };
   jobs.push(spill(oreI, B.get(4, 0, 3)), spill(oreC, B.get(4, 0, 9)), spill(coal, B.get(2, 0, 14)));
-  arm('swing_arm', 7, 3, 1, at(6, 3, 7, 3), kI); arm('swing_arm', 7, 9, 1, at(6, 9, 7, 9), kC);
-  arm('swing_arm', 11, 3, 1, kI, at(12, 3, 11, 3)); arm('swing_arm', 11, 9, 1, kC, at(12, 9, 11, 9));
+  arm('burner_arm', 7, 3, 1, at(6, 3, 7, 3), kI[0]); arm('burner_arm', 7, 1, 1, at(6, 1, 7, 1), kI[1]); arm('swing_arm', 7, 9, 1, at(6, 9, 7, 9), kC);
+  arm('burner_arm', 9, 3, 1, kI[0], at(10, 3, 9, 3)); arm('burner_arm', 9, 1, 1, kI[1], at(10, 1, 9, 1)); arm('swing_arm', 11, 9, 1, kC, at(12, 9, 11, 9));
   const only = (M) => ({ want: id => M.wants(id) });
   arm('quick_arm', 13, 5, 1, at(12, 5, 13, 5), fCog, only(fCog)); arm('swing_arm', 15, 7, 2, fCog, at(15, 8, 15, 7)); arm('swing_arm', 16, 9, 2, at(16, 8, 16, 9), fRelay, only(fRelay));
   arm('quick_arm', 13, 11, 1, at(12, 11, 13, 11), fRelay, { want: id => id !== 'cog' && fRelay.wants(id) }); arm('swing_arm', 17, 11, 1, fRelay, at(18, 11, 17, 11));
@@ -214,7 +215,7 @@ function worksScene() {
   const step = makeTicker(() => { all(); if (!puffs && w.ticks % 8 === 0) fx.puff(top[0], top[1] + .1, top[2], { c: [.95, .95, .95], a: .85, s: .22 });
     setCharge(wheel, w.ticks / 20); });
   return { world: w, belts: B, mach, box: [-.4, -1.8, -.4, 24.4, 5, 18.4], view: { fit: [0, 0, 1, 17, 2.4, 12.5], yaw: -24, pitch: 40, r: 14, out: .34, tall: { yaw: -118, pitch: 46, fit: [1, 0, 1.4, 18.6, 2.6, 6.8] } },
-    labels: labelsFor(w, [/_fabricator|_kiln|^bore|^boiler|engine|flywheel|reckoner|sunplate|burner_drill|pump/], ['swing_arm', 'stone_belt', 'iron_belt', 'burner_arm', 'diamond_belt', 'pylon', 'line_post', 'pipe']),
+    labels: labelsFor(w, [/_fabricator|_kiln|^bore|^boiler|engine|flywheel|reckoner|sunplate|burner_drill|pump/], ['swing_arm', 'stone_belt', 'iron_belt', 'burner_arm', 'mock_furnace', 'diamond_belt', 'pylon', 'line_post', 'pipe']),
     step, frame(f, dt) { sky(dt); B.draw(w, f); for (const a of arms) a.frame(w, f, dt); fx.draw(w, dt); return f; } };
 }
 /** Straight pieces in a run, else a joint with an arm towards each neighbour, as in blockstates/pipe.json. */
@@ -226,110 +227,3 @@ function pipes(w, cells, ends) {
   }
 }
 
-// ------------------------------------------------------------------------------------------------ 3. under attack
-const SKARN = { skarn_chipper: { hp: 3, v: 2.3, reach: .9, w: 1.1 }, skarn_ram: { hp: 9, v: 1.35, reach: 1.3, w: 2.1 }, skarn_lobber: { hp: 6, v: 1.1, reach: 6.5, w: 1.8 }, skarn_monolith: { hp: 30, v: .7, reach: 2.2, w: 3.6 } };
-const SEAM = [[1, .7, .28], [1, .96, .88], [1, .22, .3], [.3, 1, .6]];
-function attackScene() {
-  const w = new World({ ...NIGHT }), fx = new Fx();
-  island(w, 0, 0, 26, 24, 2, (x, z) => z > 17 && x > 2 && x < 23 && !(pickOf(x, z, 7) === 0 && (z < 19 || z > 22)) ? works(x, z) : pickOf(x + 3, z, 11) === 0 && z < 15 ? 'mock_gravel' : null, { bare: (x, z) => (z > 14 && z < 19) || Math.hypot(x - 6, z - 4) < 3 || Math.hypot(x - 19, z - 3) < 3 }); tree(w, 1, 11, 5); tree(w, 24, 10, 4); tree(w, 12, 0, 4); const sky = clouds(w, 13, 12, 25, 8);
-  const nests = [[6, 4, 1], [19, 3, 2]].map(([x, z, g]) => { w.light(x + .5, 1.3, z + .5, 6, SEAM[g].map(v => v * .9)); return w.place('geode', x, 0, z, 0, { anim: 'idle', grade: g, time: rand() * 2 }); });
-  for (let x = 1; x < 25; x++) if (x !== 12 && x !== 13) w.box(x, 0, 16, x + 1, 1, 17, { side: 'mock_deep_tiles', up: 'mock_deep_tiles' }, 'd');
-  const T = [[4, 'bolt_turret'], [9, 'lens_turret'], [16, 'lens_turret'], [21, 'bolt_turret'], [12, 'bolt_turret']].map(([x, id], k) => {
-    const z = k === 4 ? 19 : 18, i = w.place(id, x, 0, z, 0, { anim: null }); const m = i.m, yb = m.index.get('yaw'), pb = m.index.get('pitch') ?? yb; let tip = [8, 24, 0], best = 1e9;
-    const under = b => { for (let q = b; q >= 0; q = m.parent[q]) if (q === pb) return true; return false; };
-    if (pb !== undefined) m.bones.forEach((b, j) => { if (under(j)) for (const q of b.quads) { let sx = 0, sy = 0, sz = 0; for (let v = 5; v < 25; v += 5) { sx += q[v] / 4; sy += q[v + 1] / 4; sz += q[v + 2] / 4; } if (sz < best && q[4] < -.5) { best = sz; tip = [8, sy, sz]; } } });
-    return { i, x, z, yb, pb, tip, yaw: 0, pitch: 0, cool: k * 7, lens: id === 'lens_turret', flash: w.light(x + .5, 2, z - .3, 4, [1.3, .95, .5]), fire: 9, range: id === 'lens_turret' ? 12.5 : 15 };
-  }); T.forEach(t => t.flash.k = 0);
-  w.place('iron_fabricator', 7, 0, 21, 2, { anim: 'work' }); w.place('steam_engine', 18, 0, 21, 2, { anim: 'work' });
-  poles(w, [[3, 20, 'line_post'], [12, 21, 'line_post'], [22, 20, 'line_post']], [[0, 1], [1, 2]]);
-  for (const [x, z] of [[2, 17], [11, 17], [14, 17], [23, 17], [12, 23], [3, 23], [22, 23]]) lamp(w, x, z, 7.5);
-  for (const [x, z] of [[7.5, 23], [18.5, 23]]) w.light(x, 1, z, 5, [.8, .5, .22]); // light from the machines' windows
-  // the walkers: the same few instances come back from the nest again and again
-  const roster = [['skarn_chipper', 0], ['skarn_chipper', 1], ['skarn_ram', 1], ['skarn_chipper', 2], ['skarn_lobber', 2], ['skarn_chipper', 0], ['skarn_ram', 0], ['skarn_lobber', 1], ['skarn_chipper', 3], ['skarn_ram', 2], ['skarn_monolith', 3], ['skarn_chipper', 1]];
-  const foes = roster.map(([id, g], n) => ({ id, g, n, s: SKARN[id], i: w.place(id, 0, 0, 0, 0, { free: true, grade: g, anim: 'walk' }), wait: n * 26, state: 'nest', shake: 0 }));
-  const shot = foes.filter(f => f.id === 'skarn_lobber').map(f => ({ i: w.place('skarn_shot', 0, 0, 0, 0, { free: true, grade: f.g, anim: 'idle' }), t: -1 })); shot.forEach(s => s.i.hidden = true); foes.filter(f => f.id === 'skarn_lobber').forEach((f, k) => f.shot = shot[k]);
-  foes.forEach(f => f.i.hidden = true); w.finish();
-  foes.forEach(f => { f.glow = w.light(0, 0, 0, { skarn_monolith: 6, skarn_ram: 3.4 }[f.id] ?? 2.6, SEAM[f.g].map(v => v * .6)); f.glow.k = 0; });
-  const play = (f, a, rate = 1) => { if (f.i.anim !== a) { f.i.anim = a; f.i.time = 0; } f.i.rate = rate; };
-  const spawn = f => { const nest = f.n % 2 ? [19, 3] : [6, 4]; f.nest = nests[f.n % 2]; f.x = nest[0] + (rand() - .5); f.z = nest[1] + 1.2; f.hp = f.s.hp; f.goal = f.id === 'skarn_monolith' ? 12.5 : 2 + rand() * 21; f.yaw = 180; f.state = 'walk'; f.px = f.x; f.pz = f.z; f.pyaw = 180; f.rise = 0; f.i.hidden = false; f.i.time = rand(); f.hit = 0; f.atk = 0; if (f.nest) { f.nest.anim = 'hurt'; f.nest.time = 0; f.nest.back = 12; } };
-  const centre = f => [f.x + .5, f.i.m.hi[1] / 16 * .55, f.z + .5];
-  const bolts = [];
-  const all = () => {
-    w.ticks++;
-    for (const n of nests) if (n.back && --n.back === 0) { n.anim = 'idle'; n.time = 0; }
-    for (const f of foes) {
-      f.px = f.x; f.pz = f.z; f.pyaw = f.yaw;
-      if (f.state === 'nest') { if (--f.wait <= 0) spawn(f); continue; }
-      if (f.state === 'dead') { if (--f.wait <= 0) { f.i.hidden = true; f.state = 'nest'; f.wait = 50 + Math.floor(rand() * 90); } continue; }
-      f.rise = Math.min(1, f.rise + .08); const end = f.id === 'skarn_lobber' ? 9.6 : 16 - f.s.reach - (f.id === 'skarn_ram' ? .2 : 0);
-      if (f.z < end - .05) { const ax = f.goal - f.x, az = end - f.z, d = Math.hypot(ax, az); f.yaw = Math.atan2(ax, -az) / D2R; f.yaw = f.yaw < 0 ? f.yaw + 360 : f.yaw; f.x += ax / d * f.s.v / 20; f.z += az / d * f.s.v / 20; play(f, 'walk'); }
-      else {
-        f.yaw = easeTo(f.yaw, 180, .2); const L = f.i.m.anims.attack?.length ?? 1, N = Math.round(L * 20) + 14; if (f.atk % N === 0) { f.i.anim = 'attack'; f.i.time = 0; f.i.rate = 1; }
-        if (f.atk % N === Math.round(L * 20)) play(f, 'idle'); if (f.atk % N === Math.round(L * 10)) { if (f.shot) { const c = centre(f); f.shot.t = 0; f.shot.a = [c[0], c[1] + .7, c[2]]; f.shot.b = [f.x + .5 + (rand() - .5) * 3, 1.9, 16.5]; } else fx.shards(f.x + .5, .9, 16, 6, [.75, .74, .71], 1.6); } f.atk++;
-      }
-      if (f.hit > 0) f.hit--;
-      if (f.state === 'walk') for (const o of foes) if (o !== f && o.state === 'walk') { const dx = f.x - o.x, dz = f.z - o.z, d = Math.hypot(dx, dz) || .01, r = (f.s.w + o.s.w) / 2; if (d < r) { const k = Math.min(.05, (r - d) * .2) * o.s.w / (f.s.w + o.s.w); f.x += dx / d * k; if (f.z < 14) f.z += dz / d * k; } }
-    }
-    for (const t of T) {
-      t.pyaw = t.yaw; t.ppitch = t.pitch; t.fire++; if (t.i.anim !== 'idle' && t.fire * .05 >= (t.i.m.anims.fire?.length ?? .3)) { t.i.anim = 'idle'; t.i.time = 0; } t.flash.k = Math.max(0, 1 - t.fire / (t.lens ? 9 : 3)); let best = null, bd = t.range;
-      for (const f of foes) if (f.state === 'walk' && f.rise > .6) { const d = Math.hypot(f.x - t.x, f.z - t.z); if (d < bd) { bd = d; best = f; } }
-      t.aim = best; if (!best) { t.yaw *= .97; t.pitch *= .9; continue; }
-      const c = centre(best), dx = c[0] - t.x - .5, dz = c[2] - t.z - .5, dy = c[1] - t.tip[1] / 16; const wy = Math.atan2(dx, -dz) / D2R, wp = Math.atan2(dy, Math.hypot(dx, dz)) / D2R;
-      const e = Math.max(-9, Math.min(9, wy - t.yaw)); t.yaw += e; t.pitch = easeTo(t.pitch, wp, .35);
-      if (--t.cool <= 0 && Math.abs(wy - t.yaw) < 3) {
-        t.cool = t.lens ? 34 : 13; t.fire = 0; t.i.anim = 'fire'; t.i.time = 0; const m = t.tipW ?? [t.x + .5, 1.6, t.z]; const dmg = t.lens ? 3 : 1;
-        if (t.lens) { t.beam = { f: best, n: 8 }; } else bolts.push({ a: [...m], f: best, k: 0, dmg, n: Math.max(2, Math.round(Math.hypot(c[0] - m[0], c[2] - m[2]) / 2.4)) });
-        if (t.lens) hurt(best, dmg);
-      }
-      if (t.beam && --t.beam.n <= 0) t.beam = null;
-    }
-    for (const b of bolts) if (++b.k >= b.n) { b.done = true; if (b.f.state === 'walk') hurt(b.f, b.dmg); }
-    for (let i = bolts.length; i--;) if (bolts[i].done) bolts.splice(i, 1);
-    for (const s of shot) if (s.t >= 0) { s.t += 1 / 22; if (s.t >= 1) { s.t = -1; s.i.hidden = true; fx.shards(...s.b, 9, [.7, .69, .66], 2); } }
-  };
-  const hurt = (f, n) => { f.hp -= n; f.hit = 3; const c = centre(f); fx.shards(...c, 4, SEAM[f.g], 1.8); if (f.hp <= 0 && f.state === 'walk') { f.state = 'dead'; f.i.anim = 'death'; f.i.time = 0; f.i.rate = 1; f.wait = Math.round((f.i.m.anims.death?.length ?? 1) * 20) + 26; fx.shards(...c, 10, [.42, .42, .42], 2.6); } };
-  for (let i = 0; i < 230; i++) { all(); for (const f of foes) f.i.time += .05 * f.i.rate; } fx.p = [];
-  const step = makeTicker(all);
-  return { world: w, foes, turrets: T, box: [-.4, -1.8, -.4, 26.4, 5, 24.4], view: { fit: [1, 0, 1.5, 25, 2, 24], yaw: 16, pitch: 36, r: 15, tall: { yaw: 9, pitch: 40, fit: [4.5, 0, 2, 21.5, 2, 23.5] } }, night: true,
-    step, frame(f, dt) {
-      sky(dt); for (const e of foes) { e.glow.k = e.i.hidden ? 0 : e.rise ?? 1; if (e.i.hidden) continue; e.glow.p = [easeTo(e.px, e.x, f) + .5, e.i.m.hi[1] / 16 * .5, easeTo(e.pz, e.z, f) + .5]; let dy = e.yaw - e.pyaw; dy -= Math.round(dy / 360) * 360; const sink = e.state === 'dead' && e.wait < 20 ? (20 - e.wait) / 20 : 0, size = .35 + .65 * (e.rise ?? 1);
-        e.i.base = placement(easeTo(e.px, e.x, f) + (e.hit ? (rand() - .5) * .06 : 0), -sink * .5, easeTo(e.pz, e.z, f), (e.pyaw + dy * f) / 90, size * (1 - sink * .6)); }
-      for (const t of T) { const yaw = t.pyaw + (t.yaw - t.pyaw) * f, pitch = t.ppitch + (t.pitch - t.ppitch) * f; if (t.yb !== undefined) t.i.pose.extra[t.yb * 3 + 1] = -yaw; if (t.pb !== undefined) t.i.pose.extra[t.pb * 3] = pitch;
-        if (t.pb !== undefined) { const M = t.i.pose.mats[t.pb]; t.tipW = mulPoint(M, ...t.tip); } const m = t.tipW ?? [t.x + .5, 1.6, t.z]; t.flash.p = [m[0], m[1], m[2]];
-        if (t.beam && t.beam.f.state !== 'nest') { const c = centre(t.beam.f), a = Math.min(1, t.beam.n / 5); w.fx(m, c, .2, [1, .72, .3], .45 * a); w.fx(m, c, .08, [1, .95, .76], a); w.fx(c, c, .9, [1, .8, .45], -.9 * a); }
-        if (!t.lens && t.fire < 2) w.fx(m, m, .9, [1, .82, .44], -1); }
-      for (const b of bolts) { const c = centre(b.f), k = Math.min(1, (b.k + f) / b.n), k0 = Math.max(0, k - .9 / Math.max(1, b.n)), P = q => [b.a[0] + (c[0] - b.a[0]) * q, b.a[1] + (c[1] - b.a[1]) * q, b.a[2] + (c[2] - b.a[2]) * q]; w.fx(P(k0), P(k), .1, [1, .82, .44], 1); }
-      for (const s of shot) if (s.t >= 0 && s.a) { const k = Math.min(1, s.t + f / 22), y = s.a[1] + (s.b[1] - s.a[1]) * k + 4 * 2.6 * k * (1 - k); s.i.hidden = false; s.i.base = placement(easeTo(s.a[0], s.b[0], k) - .5, y - .5, easeTo(s.a[2], s.b[2], k) - .5, k * 5); }
-      for (const n of nests) { const c = [n.x + .5, 1.1, n.z + .5]; w.fx(c, c, 3.2, SEAM[n === nests[0] ? 1 : 2], -.22); }
-      fx.draw(w, dt); return f;
-    } };
-}
-
-// ------------------------------------------------------------------------------------------------ 4. one model on a stand
-const GROUPS = ['Belts', 'Arms', 'Machines', 'Skarn', 'Defence'];
-function groupOf(id) {
-  if (/_belt_|_dive|_divider/.test(id)) return 'Belts'; if (/_arm$/.test(id)) return 'Arms'; if (/^(skarn_|geode)/.test(id)) return 'Skarn';
-  if (/turret|great_bell/.test(id)) return 'Defence'; return 'Machines';
-}
-function standWorld(id, grade, o = {}) {
-  const w = new World({ ...DAY, skyTop: o.bare ? null : DAY.skyTop, sunDir: [.5, .78, -.5], maxItems: 8, maxFx: 16, ...o }), m = model(id), lo = m.lo, hi = m.hi;
-  const span = Math.max(hi[0] - 8, 8 - lo[0], hi[2] - 8, 8 - lo[2]) / 16, R = Math.min(3, Math.max(.5, Math.ceil(span * 2 - .2) / 2)) + .25, y0 = Math.min(0, lo[1] / 16);
-  const gy = 0;
-  if (!o.bare) { const r = Math.ceil(R - .76); for (let x = -r; x <= r; x++) for (let z = -r; z <= r; z++) w.box(x, gy - 1, z, x + 1, gy, z + 1, { up: pickOf(x + 9, z + 9, 2) ? 'mock_grass_a' : 'mock_grass_b', side: 'mock_grass_side' }, (x > -r ? 'w' : '') + (x < r ? 'e' : '') + (z > -r ? 'n' : '') + (z < r ? 's' : '') + 'd'); }
-  const inst = w.place(id, 0, 0, 0, 0, { grade, free: false });
-  const t = /^(stone|iron|diamond)_(belt_(straight|left|right|up|down)|dive.*|divider.*)$/.exec(id);
-  if (t) { const k = t[3] ?? (t[2].startsWith('divider') ? 'straight' : /exit|out/.test(t[2]) ? 'out' : 'in'); const c = { x: 0, y: 0, z: 0, dir: 0, tier: t[1], speed: SPEED[t[1]], kind: k === 'in' || k === 'out' ? k : 'belt', slope: k === 'up' ? 1 : k === 'down' ? -1 : 0, shape: k === 'left' || k === 'right' ? k : 'straight' }; beltSurface(w, c, k, t[2].startsWith('divider') ? .02 : 0); }
-  w.finish(); const r = Math.max(R * 1.3, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 32);
-  return { world: w, inst, m, box: [Math.min(.5 - R, lo[0] / 16) - .6, gy - .4, Math.min(.5 - R, lo[2] / 16) - .6, Math.max(.5 + R, hi[0] / 16) + .6, hi[1] / 16 + 1, Math.max(.5 + R, hi[2] / 16) + .6], view: { fit: [Math.min(.5 - R * .9, lo[0] / 16), gy - .2, Math.min(.5 - R * .9, lo[2] / 16), Math.max(.5 + R * .9, hi[0] / 16), hi[1] / 16, Math.max(.5 + R * .9, hi[2] / 16)], tight: [lo[0] / 16, lo[1] / 16, lo[2] / 16, hi[0] / 16, hi[1] / 16, hi[2] / 16], yaw: 205, pitch: 26, r } };
-}
-function viewerScene(state) {
-  const s = standWorld(state.id, state.grade), i = s.inst, names = Object.keys(s.m.anims); let anim = state.anim && names.includes(state.anim) ? state.anim : (['work', 'idle', 'swing'].find(n => names.includes(n)) ?? names[0] ?? null);
-  i.anim = anim; if (anim === 'swing') i.rate = .8; let hold = 0;
-  const yb = s.m.index.get('yaw'), pb = s.m.index.get('pitch'); let tm = 0;
-  return { ...s, names, get anim() { return i.anim; }, play(n) { i.anim = n; i.time = 0; i.rate = n === 'swing' ? .8 : 1; },
-    step: makeTicker(() => { s.world.ticks++; }), frame(f, dt) {
-      tm += dt; if (state.id === 'flywheel') setCharge(i, tm + 5); const a = s.m.anims[i.anim]; if (a && !a.loop && i.time > a.length + .9) i.time = 0; // one-shots play again after a rest
-      if (yb !== undefined) { i.pose.extra[yb * 3 + 1] = Math.sin(tm * .6) * 38; if (pb !== undefined) i.pose.extra[pb * 3] = Math.sin(tm * .9) * 12; }
-      const h = s.m.index.get('hold'), L = s.m.anims.swing?.length; if (h !== undefined && i.anim === 'swing') { const k = (i.time + dt * i.rate) % L / L; if (k < .5) { const M = i.pose.mats[h], p = mulPoint(M, ...s.m.bones[h].pivot); holdItem(s.world, M, p, itemLayer('iron_ingot')); } } // it carries something, as in the game
-      return f; } };
-}

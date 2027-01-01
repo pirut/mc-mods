@@ -14,7 +14,7 @@ from cwlib import ASSETS
 
 SRC, OUT = os.path.join(HERE, 'src'), os.path.join(HERE, 'dist', 'clamorworks-mocks.html')
 THREE = 'https://cdn.jsdelivr.net/npm/three@0.185.0/build/three.module.min.js'
-PARTS = ['data.js', 'about.js', 'font.js', 'screens.js', 'engine.js', 'belts.js', 'scenes.js', 'main.js']
+PARTS = ['data.js', 'about.js', 'font.js', 'screens.js', 'engine.js', 'belts.js', 'scenes.js', 'horde.js', 'trains.js', 'drones.js', 'viewer.js', 'main.js']
 
 
 def read(name, mode='r'):
@@ -55,6 +55,23 @@ def atlas(tiles):
     return b64(buf.getvalue())
 
 
+def from_elements(path, name):
+    """A vanilla-style item model made of straight boxes, as one bone. Gives the model and the texture names it uses."""
+    src = patient(load_json, path); tex = {k: v.split('/')[-1] for k, v in src['textures'].items()}; quads = []
+    for e in src['elements']:
+        (x0, y0, z0), (x1, y1, z1) = e['from'], e['to']
+        corners = {'north': ((x1, y0, z0), (x0, y0, z0), (x0, y1, z0), (x1, y1, z0)), 'south': ((x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)), 'west': ((x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)),
+                   'east': ((x1, y0, z1), (x1, y0, z0), (x1, y1, z0), (x1, y1, z1)), 'up': ((x0, y1, z1), (x1, y1, z1), (x1, y1, z0), (x0, y1, z0)), 'down': ((x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1))}
+        normal = {'north': (0, 0, -1), 'south': (0, 0, 1), 'west': (-1, 0, 0), 'east': (1, 0, 0), 'up': (0, 1, 0), 'down': (0, -1, 0)}
+        for f, d in e['faces'].items():
+            u0, v0, u1, v1 = d['uv']; uv = [(u0, v1), (u1, v1), (u1, v0), (u0, v0)]; k = d.get('rotation', 0) // 90; uv = uv[k:] + uv[:k]
+            quads.append({'t': tex[d['texture'].lstrip('#')], 'g': int(bool(e.get('light_emission'))), 'n': list(normal[f]), 'v': [c for p, q in zip(corners[f], uv) for c in (*p, *q)]})
+    return {'id': name, 'size': [1, 1, 2], 'anims': {}, 'bones': [{'name': 'root', 'parent': None, 'pivot': [8, 0, 8], 'rot': [0, 0, 0], 'baked': True, 'quads': quads}]}
+
+
+GUNS = ('repeater_rifle', 'scatter_gun', 'blast_launcher', 'flame_lance')
+
+
 def core():
     """Recipes and techs out of the plain-Java core. Kept in core.json, so the page can also be built where there is no JDK."""
     cache = os.path.join(HERE, 'core.json')
@@ -77,6 +94,9 @@ def main():
         except ValueError as e:
             warn.append(f'{os.path.basename(path)}: unreadable ({e})'); continue
         models[m['id']] = m
+    for g in GUNS:
+        p = os.path.join(ASSETS, 'models', 'item', g + '.json')
+        if os.path.exists(p): models[g] = from_elements(p, g)
     used = {q['t'] for m in models.values() for b in m['bones'] for q in b['quads']}
     used |= {t[:-3] + g for t in used if t.endswith('_g0') for g in ('_g1', '_g2', '_g3')}
     used |= {f'{t}_surface' for t in ('stone', 'iron', 'diamond')}
@@ -88,13 +108,14 @@ def main():
     for p in sorted(glob.glob(os.path.join(ASSETS, 'textures', 'item', '*.png'))):
         items[os.path.basename(p)[:-4]] = patient(load_tile, p)
     for k, im in stand_ins.blocks().items(): blocks[k] = tile(im)
-    for k, im in stand_ins.items().items(): items.setdefault(k, tile(im))
+    for more in (stand_ins.more_items(), stand_ins.items()):
+        for k, im in more.items(): items.setdefault(k, tile(im))
     block_img = blocks.get
     for i, m in models.items():    # slot pictures for the things that are blocks
         name = re.sub(r'_(straight|0)$', '', i)
-        name = re.sub(r'_(entry|in|core)$', '', name)
-        if name in items or re.search(r'_(left|right|up|down|exit|out|[1-3])$', i): continue
-        pic = icons.icon(m, block_img)
+        name = re.sub(r'_(entry|in|core|green)$', '', name)
+        if name in items or re.search(r'_(left|right|up|down|exit|out|far|red|amber|[1-3])$', i): continue
+        pic = icons.icon(m, block_img, flat=i in GUNS)
         if pic: items[name] = tile(pic)
     known = core()
     craft = [{'out': (r['out'] or [[r['id'], 1]])[0][0], 'n': (r['out'] or [['', 1]])[0][1], 'need': dict(r['in']), 'ticks': r['ticks'], 'tech': r['tech']} for r in known['recipes'] if r['cat'] == 'CRAFT']
@@ -102,7 +123,10 @@ def main():
     if os.path.exists(lang):
         with open(lang) as f: words = json.load(f)
         look = {k[len('clamorworks.look.'):]: v for k, v in words.items() if re.match(r'clamorworks\.look\.[a-z_]+$', k)}   # what the game says when you look at a block
-        titles = {k: words[f'clamorworks.screen.{k}'] for k in ('loom', 'din') if f'clamorworks.screen.{k}' in words}
+        titles = {k: words[f'clamorworks.screen.{k}'] for k in ('loom', 'din', 'search') if f'clamorworks.screen.{k}' in words} | {k[len('clamorworks.'):]: v for k, v in words.items() if k.startswith('clamorworks.system.')}
+        said = lambda k: words.get(f'item.clamorworks.{k}.tip') or words.get(f'block.clamorworks.{k}.tip')
+        for i in [*models, 'supply_tag', 'request_tag', 'store_tag', 'buffer_tag']:    # things you don't look at as a block say it in their tooltip
+            if i not in look and said(i): look[i] = said(i).rstrip('.')
         names = {k.split('.')[-1]: v for k, v in words.items() if re.match(r'(item|block|entity)\.clamorworks\.[a-z_]+$', k)}
     with open(os.path.join(ASSETS, '../../../java/io/github/pirut/clamorworks/logistics/PostKind.java')) as f:   # where wires hang: {px either side, height}
         posts = {m[1]: [[float(a), float(b)] for a, b in re.findall(r'\{([\d.]+)f?, ([\d.]+)f?\}', m[2])] for m in re.finditer(r'\("(\w+)".*?new float\[\]\[\] \{(.*?)\}\)', f.read())}

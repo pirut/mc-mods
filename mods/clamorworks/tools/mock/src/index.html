@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#f1f2ef" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#18181b" media="(prefers-color-scheme: dark)">
 <title>Clamorworks mocks</title>
-<meta name="claude:search" content="Interactive 3D mocks for Clamorworks, an original Minecraft factory mod. Watch live belts, a working factory and a night attack, tap any machine to see what it does, and turn every model with its animations. Below are the mod's screens: fabricator, research board, noise map and tuning fork. Blocky pixel look, phone friendly.">
+<meta name="claude:search" content="Interactive 3D mocks for Clamorworks, an original Minecraft factory mod. Watch belts and a working factory, a night attack by over three hundred stone creatures on walls with flame turrets and long guns, ore trains with stations and signals, and drones that stock tagged chests and build a hut. Tap anything to see what it does, and turn every model with its animations: machines, logic, vehicles, heavy industry. Below are the mod's screens: fabricator, research with filters and search, ember reactor, train route, noise map and tuning fork. Blocky pixel look, phone friendly.">
 <style>/*CSS*/</style>
 </head>
 <body>
@@ -41,12 +41,14 @@
   <section class="screens" aria-label="In-game screens">
     <h2>Screens</h2>
     <figure class="s-fab"><canvas id="s-fab"></canvas><figcaption><h3>Fabricator</h3><p>Tap a recipe to make it.</p><button type="button" class="plain" id="fab-more">More recipes</button></figcaption></figure>
-    <figure class="s-loom"><canvas id="s-loom"></canvas><figcaption><h3>Research</h3><p>Holes are punched as a card is worked out. Drag to look around, tap to read.</p></figcaption></figure>
+    <figure class="s-loom"><canvas id="s-loom"></canvas><figcaption><h3>Research</h3><p>Holes are punched as a card is worked out. The small plates on top show one system at a time. Drag to look around, tap a card to read it.</p><div class="row"><input type="search" id="seek" placeholder="Search" aria-label="Search the research" autocomplete="off" spellcheck="false" enterkeyhint="search"><button type="button" id="loom-out" aria-label="Zoom out">&minus;</button><button type="button" id="loom-in" aria-label="Zoom in">+</button></div></figcaption></figure>
+    <figure class="s-react"><canvas id="s-react"></canvas><figcaption><h3>Ember Reactor</h3><p>Keep its heat in the green and it gets in tune: cells last longer. Tap a number to change the drive. At 5 it cracks.</p></figcaption></figure>
+    <figure class="s-train"><canvas id="s-train"></canvas><figcaption><h3>Train route</h3><p>Where it goes, and when it leaves. Tap a station or a rule to change it.</p></figcaption></figure>
     <figure class="s-din"><canvas id="s-din"></canvas><figcaption><h3>Noise map</h3><p>One square is one chunk. Where it glows, a nest wakes.</p></figcaption></figure>
     <figure class="s-hud"><div class="hud-back"><canvas id="s-hud"></canvas></div><figcaption><h3>Tuning fork</h3><p>On screen while you hold it.</p><label>Loudness <input type="range" id="din" min="0" max="48" value="17"></label></figcaption></figure>
   </section>
 </main>
-<footer><p>Ingots, ores, coal, grass, trees and ground are stand-ins drawn for this page. In the game they are Minecraft's own.</p></footer>
+<footer><p>Ingots, ores, rails, chests, the furnace, bricks, wool, grass and trees are stand-ins drawn for this page. In the game they are Minecraft's own.</p></footer>
 
 <script type="application/octet-stream" id="cw-data">/*DATA*/</script>
 <script type="module">/*JS*/</script>

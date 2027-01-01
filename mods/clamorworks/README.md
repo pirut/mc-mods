@@ -165,8 +165,9 @@ For operators.
 ## Known gaps
 
 - This is a first alpha. It is tested by short automatic runs. Nobody has played a whole game yet.
-- The demo of heavy industry makes vapor and heavy oil, but its light oil still never started. Cracking has not been run in a game at all.
-- Builder drones put up a hut of 73 blocks and left one of them out.
+- Oil cracking and spent-cell washing have been checked by calculation, not run in a game.
+- Skarn walk past a train on their way to the works; they don't hunt trains on purpose.
+- Busy, unplanned railways can jam. Signals keep trains from ever hitting each other, not from waiting on each other.
 - The balance of research, waves and noise comes from calculation and short test runs, not from long play.
 - The Fabric client has been compiled but not played. NeoForge is the tested one. Servers of both start and run.
 - Recipes and research are built in. Datapacks can't change them, and recipe viewers such as JEI don't show the fabricator's.

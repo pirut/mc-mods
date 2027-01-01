@@ -52,21 +52,25 @@ ${FRAG_COMMON}
 void main(){
   vec2 t = vUv; vec2 dx=dFdx(vUv)/64., dy=dFdy(vUv)/64.; if (vScroll>0.) t.y = mod(t.y+uTicks*vScroll/16., 16.);
   vec4 c = textureGrad(uTex, tile(t,vLayer), dx, dy);
-  if (c.a<.35) discard; if (vGlow>.01) c.rgb *= .22+.78*vGlow; /* a slit is dark when nothing runs */ o = vec4(fog(lit(c.rgb, vGlow)),1.);
+  if (c.a<.35) discard;
+  #ifdef GHOST
+    o = vec4(fog(lit(c.rgb,1.)*vec3(.72,.88,1.)+vec3(.1,.16,.2)), .46); return;
+  #endif
+  if (vGlow>.01) c.rgb *= .22+.78*vGlow; /* a slit is dark when nothing runs */ o = vec4(fog(lit(c.rgb, vGlow)),1.);
 }`;
 const DEPTH_FRAG = `precision highp float; uniform highp sampler2DArray uTex; in vec2 vUv; flat in float vLayer; out vec4 o; ${TILE} void main(){ if(textureLod(uTex,tile(vUv,vLayer),0.).a<.35) discard; o=vec4(1.); }`;
 
-// Items: the picture as three stacked sheets, which reads as a thin solid plate like a dropped item.
+// Items: the picture as three stacked sheets a sixteenth of its size apart, like a dropped item, or a small cube. aPart: normal and 1 for the cube's corners.
 const ITEM_VERT = `
-in vec4 iPos; in vec4 iRot; // xyz + size, yaw pitch layer flat
+in vec4 iPos; in vec4 iRot; in vec4 aPart; // xyz + size; yaw, pitch, layer, 0 lies 1 stands 2 cube
 out vec2 vUv; flat out float vLayer; out float vEdge; out float vDist;
 ${VERT_COMMON}
 void main(){
-  float lift = position.y; vec3 p = vec3(position.x, 0., position.z)*iPos.w; p.y = lift*iPos.w*.13 ;
-  float c=cos(iRot.y), s=sin(iRot.y); vec3 n=vec3(0.,1.,0.);
-  p = vec3(p.x, c*p.y - s*p.z, s*p.y + c*p.z); n = vec3(0., c, s);
-  c=cos(iRot.x); s=sin(iRot.x); p = vec3(c*p.x+s*p.z, p.y, -s*p.x+c*p.z); n = vec3(s*n.z, n.y, c*n.z);
-  vec4 w = vec4(p+iPos.xyz,1.); vUv=uv*16.; vLayer=iRot.z; vEdge = lift>1.5 || (iRot.w>.5 && lift<.5) ? 1. : .62; // both faces of one that stands are its picture
+  vec3 p = position*iPos.w, n = vec3(0.,1.,0.); if (aPart.w>.5) n = aPart.xyz; else p.y /= 32.;
+  float c=cos(iRot.y), s=sin(iRot.y); p = vec3(p.x, c*p.y - s*p.z, s*p.y + c*p.z); n = vec3(n.x, c*n.y - s*n.z, s*n.y + c*n.z);
+  c=cos(iRot.x); s=sin(iRot.x); p = vec3(c*p.x+s*p.z, p.y, -s*p.x+c*p.z); n = vec3(c*n.x+s*n.z, n.y, -s*n.x+c*n.z);
+  if ((aPart.w>.5) != (iRot.w>1.5)) p = vec3(0.); // the other shape folds up into a point
+  vec4 w = vec4(p+iPos.xyz,1.); vUv=uv*16.; vLayer=iRot.z; vEdge = aPart.w>.5 || position.y>1.5 || (iRot.w>.5 && position.y<.5) ? 1. : .62; // both faces of one that stands are its picture
   #ifdef DEPTH
     gl_Position = uSun*w;
   #else
@@ -115,12 +119,12 @@ const QN = [[0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0], [0, 1, 0], [0, -1, 0]]
 
 class World {
   constructor(opts = {}) {
-    this.P = []; this.U = []; this.I = []; this.N = []; this.nBones = 1; this.insts = []; this.lights = []; this.opts = opts;
+    this.P = []; this.U = []; this.I = []; this.N = []; this.nBones = 1; this.insts = []; this.lights = []; this.opts = opts; this.ghosts = []; this.ghost = false;
     this.sky = opts.sky ?? [.76, .77, .8]; this.sun = opts.sun ?? [.26, .25, .21]; this.fogCol = opts.fog ?? [.62, .78, .96]; this.sunDir = opts.sunDir ?? [-.5, .82, .3];
     this.maxItems = opts.maxItems ?? 1200; this.maxFx = opts.maxFx ?? 500; this.nItems = 0; this.nFx = 0; this.ticks = 0; this.bones = null;
   }
   quad(tex, pts, n, bone = 0, glow = 0, scroll = 0) { // pts: 4 x [x,y,z,u,v]
-    const l = typeof tex === 'number' ? tex : layer(tex);
+    const l = typeof tex === 'number' ? tex : layer(tex); if (this.ghost) this.ghosts.push(this.P.length / 12);
     for (const p of pts) { this.P.push(p[0], p[1], p[2]); this.U.push(p[3], p[4]); this.I.push(l, bone, glow, scroll); this.N.push(n[0] * 127, n[1] * 127, n[2] * 127, 0); }
   }
   /** Plain textured box in blocks, 1 tile per block. tex: name or {up, side, down}. */
@@ -151,20 +155,21 @@ class World {
       for (const q of b.quads) {
         const pts = []; for (let k = 5; k < 25; k += 5) pts.push(own ? q.slice(k, k + 5) : [...mulPoint(M, q[k], q[k + 1], q[k + 2]), q[k + 3], q[k + 4]]);
         let n = [q[2], q[3], q[4]]; if (!own) { n = mulDir(M, ...n); const l = Math.hypot(...n) || 1; n = n.map(v => v / l); }
-        this.quad(i === m.fluid ? tinted(m.tex[q[0]], WATER) : tex[q[0]], pts, n, inst.slot[i], q[1]);
+        this.quad(m.dyed.has(i) ? tinted(m.tex[q[0]], i === m.fluid ? FLUID[o.fluid ?? (/flame/.test(id) ? 'oil' : 'water')] : FLAG[o.flag ?? 0]) : tex[q[0]], pts, n, inst.slot[i], q[1]);
       }
     });
-    const icons = o.hang ?? HANG[id] ?? ['cog', 'cog'];
-    for (const [i, k] of m.hang) this.icon(icons[k], m.bones[i].pivot, inst.slot[i], !k, !k && /kiln/.test(id) ? 1 : 0); // in a kiln it sits in the fire
-    if (m.fluid >= 0) pose.code[m.fluid * 3 + 1] = .7 * 38; // seven tenths full; the layer in the model is 1 px high (TankRenderer.FULL)
+    const icons = o.hang ?? HANG[id] ?? (/drone/.test(id) ? null : ['cog', 'cog']); // what a drone carries changes all the time, so it is drawn as an item
+    if (icons) for (const [i, k] of m.hang) this.icon(icons[k], m.bones[i].pivot, inst.slot[i], !k, !k && /kiln/.test(id) ? 1 : 0); // in a kiln it sits in the fire
+    World.fill(inst, o.full ?? .7);
     this.insts.push(inst); return inst;
   }
   /** An item picture as client/MachineRenderer.java hangs it: 9 px across, facing north round a bone's pivot; on a sign a thin sheet just off the plate. */
   icon(item, [x, y, z], bone, thick, glow) {
-    const l = itemLayer(item), r = 4.5; for (const d of thick ? [-.28, 0, .28] : [-.19]) this.quad(l, [[x + r, y - r, z + d, 0, 16], [x - r, y - r, z + d, 16, 16], [x - r, y + r, z + d, 16, 0], [x + r, y + r, z + d, 0, 0]], [0, 0, -1], bone, glow);
+    const l = LAYER_OF.get('item/' + item) ?? layer('missing'), r = 4.5; for (const d of thick ? [-.28, 0, .28] : [-.19]) this.quad(l, [[x + r, y - r, z + d, 0, 16], [x - r, y - r, z + d, 16, 16], [x - r, y + r, z + d, 16, 0], [x + r, y + r, z + d, 0, 0]], [0, 0, -1], bone, glow);
   }
   /** Shows or hides what hangs on a machine's `item` bones, and fills its `charge` bones (0..1). */
   static show(inst, on) { for (const [i, k] of inst.m.hang) if (!k) inst.pose.code.fill(on ? 1 : 0, i * 3, i * 3 + 3); }
+  static fill(inst, f) { const i = inst.m.fluid; if (i >= 0) inst.pose.code[i * 3 + 1] = Math.max(.001, f * (FULL[inst.id] ?? 1)); }
   static charge(inst, f) { for (const i of inst.m.charge) inst.pose.code[i * 3 + 1] = Math.max(.001, f); }
   light(x, y, z, r, col) { const l = { p: [x, y, z], r, col, k: 1 }; this.lights.push(l); return l; }
   /** A wire that hangs between two points: two crossed ribbons, 1 px wide. */
@@ -183,8 +188,8 @@ class World {
     const n = this.P.length / 3, g = new THREE.BufferGeometry(); this.verts = n;
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.P), 3)); g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(this.U), 2));
     g.setAttribute('aInfo', new THREE.BufferAttribute(new Uint16Array(this.I), 4)); g.setAttribute('aNorm', new THREE.BufferAttribute(new Int8Array(this.N), 4));
-    const ix = new Uint32Array(n / 4 * 6); for (let i = 0; i < n / 4; i++) for (let k = 0; k < 6; k++) ix[i * 6 + k] = i * 4 + QUAD_CORNERS[k];
-    g.setIndex(new THREE.BufferAttribute(ix, 1)); this.P = this.U = this.I = this.N = null;
+    const index = list => { const ix = new Uint32Array(list.length * 6); list.forEach((i, j) => { for (let k = 0; k < 6; k++) ix[j * 6 + k] = i * 4 + QUAD_CORNERS[k]; }); return new THREE.BufferAttribute(ix, 1); };
+    const faint = new Set(this.ghosts), solid = []; for (let i = 0; i < n / 4; i++) if (!faint.has(i)) solid.push(i); g.setIndex(index(solid)); this.P = this.U = this.I = this.N = null;
     const rows = Math.ceil(this.nBones / 256); this.boneData = new Float32Array(rows * 1024 * 4);
     this.boneTex = new THREE.DataTexture(this.boneData, 1024, rows, THREE.RGBAFormat, THREE.FloatType); this.boneTex.needsUpdate = true; this.setBone(0, IDENT);
 
@@ -209,10 +214,13 @@ class World {
         vertexShader: 'out float h; void main(){ h = position.y*.5+.5; gl_Position = vec4(position.xy,1.,1.); }', fragmentShader: 'precision highp float; in float h; uniform vec3 a; uniform vec3 b; out vec4 o; void main(){ o = vec4(mix(b,a,clamp(h,0.,1.)),1.); }' }), null, -5);
     }
     add(g, mk(WORLD_VERT, WORLD_FRAG), mkDepth(WORLD_VERT));
+    if (this.ghosts.length) { const t = new THREE.BufferGeometry(); for (const k in g.attributes) t.setAttribute(k, g.attributes[k]); t.setIndex(index(this.ghosts)); add(t, mk(WORLD_VERT, WORLD_FRAG, { defines: { GHOST: 1 }, transparent: true, depthWrite: false, side: THREE.FrontSide }), null, 3); }
+    for (const h of this.hordes ?? []) add(h.build(), mk(HORDE_VERT, HORDE_FRAG), mkDepth(HORDE_VERT));
 
-    const ig = new THREE.InstancedBufferGeometry(), ip = [], iu = [], ii = [];
-    for (let s = 0; s < 3; s++) { const b = s * 4; ip.push(-.5, s, .5, .5, s, .5, .5, s, -.5, -.5, s, -.5); iu.push(0, 1, 1, 1, 1, 0, 0, 0); ii.push(...QUAD_CORNERS.map(k => b + k)); }
-    ig.setAttribute('position', new THREE.Float32BufferAttribute(ip, 3)); ig.setAttribute('uv', new THREE.Float32BufferAttribute(iu, 2)); ig.setIndex(ii);
+    const ig = new THREE.InstancedBufferGeometry(), ip = [], iu = [], ii = [], ia = [];
+    for (let s = 0; s < 3; s++) { const b = s * 4; ip.push(-.5, s, .5, .5, s, .5, .5, s, -.5, -.5, s, -.5); iu.push(0, 1, 1, 1, 1, 0, 0, 0); ii.push(...QUAD_CORNERS.map(k => b + k)); for (let k = 0; k < 4; k++) ia.push(0, 1, 0, 0); }
+    for (const n of QN) { const b = ip.length / 3, [x, y, z] = n, U = x ? [0, 0, -x] : [z || 1, 0, 0], V = y ? [0, 0, -y] : [0, 1, 0]; for (const [u, v] of [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]]) { ip.push(...[0, 1, 2].map(k => n[k] * .5 + U[k] * u + V[k] * v + (k === 1 ? .5 : 0))); iu.push(u + .5, .5 - v); ia.push(...n, 1); } ii.push(...QUAD_CORNERS.map(k => b + k)); }
+    ig.setAttribute('position', new THREE.Float32BufferAttribute(ip, 3)); ig.setAttribute('uv', new THREE.Float32BufferAttribute(iu, 2)); ig.setAttribute('aPart', new THREE.Float32BufferAttribute(ia, 4)); ig.setIndex(ii);
     this.iPos = new THREE.InstancedBufferAttribute(new Float32Array(this.maxItems * 4), 4); this.iRot = new THREE.InstancedBufferAttribute(new Float32Array(this.maxItems * 4), 4);
     this.iPos.setUsage(THREE.DynamicDrawUsage); this.iRot.setUsage(THREE.DynamicDrawUsage); ig.setAttribute('iPos', this.iPos); ig.setAttribute('iRot', this.iRot); ig.instanceCount = 0; this.itemGeo = ig;
     add(ig, mk(ITEM_VERT, ITEM_FRAG), mkDepth(ITEM_VERT));
@@ -230,13 +238,13 @@ class World {
     for (const i of this.insts) {
       if (i.hidden) { if (i.wasHidden) continue; i.wasHidden = true; for (const s of i.slot) if (s) this.boneData.fill(0, s * 16, s * 16 + 16); continue; }
       i.wasHidden = false; i.time += dt * i.rate; i.pose.reset();
-      if (i.anim) i.pose.apply(i.anim, i.time);
-      const mats = i.pose.compute(i.base); for (let k = 0; k < mats.length; k++) if (i.slot[k]) this.setBone(i.slot[k], mats[k], i.on ?? 1);
+      if (i.anim) i.pose.apply(i.anim, i.time); if (i.over) i.pose.apply(...i.over);
+      const mats = i.pose.compute(i.base); for (let k = 0; k < mats.length; k++) if (i.slot[k]) this.setBone(i.slot[k], mats[k], i.lit?.[k] ?? i.on ?? 1);
     }
   }
   item(x, y, z, size, yaw, pitch, lay, stands = 0) {
     if (this.nItems >= this.maxItems) return; const a = this.iPos.array, b = this.iRot.array, k = this.nItems++ * 4;
-    a[k] = x; a[k + 1] = y; a[k + 2] = z; a[k + 3] = size; b[k] = yaw; b[k + 1] = pitch; b[k + 2] = lay; b[k + 3] = stands;
+    a[k] = x; a[k + 1] = y; a[k + 2] = z; a[k + 3] = size; b[k] = yaw; b[k + 1] = pitch; b[k + 2] = Math.floor(lay); b[k + 3] = isCube(lay) ? 2 : stands;
   }
   fx(a, b, w, col, alpha) {
     if (this.nFx >= this.maxFx) return; const k = this.nFx++ * 4, A = this.fA.array, B = this.fB.array, C = this.fC.array;

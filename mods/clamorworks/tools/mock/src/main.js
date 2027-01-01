@@ -5,18 +5,22 @@ const errors = window.__errors = [];
 
 // ---- in-game screens first: they need no 3D
 {
-  const fit = (cv, max) => { const room = Math.min(cv.closest('figure').clientWidth - (cv.id === 's-hud' ? 28 : 0), max * cv.width), d = devicePixelRatio || 1, k = Math.max(1, Math.floor(room * d / cv.width)) / d; cv.style.width = cv.width * k + 'px'; cv.style.height = cv.height * k + 'px'; };
-  const list = [[$('s-fab'), fabricatorScreen($('s-fab')), 2.4], [$('s-loom'), loomScreen($('s-loom'), () => { const w = $('s-loom').closest('figure').clientWidth; return w > 700 ? 400 : w > 600 ? 300 : 176; }), 2.4], [$('s-din'), dinScreen($('s-din')), 2.4], [$('s-hud'), hudScreen($('s-hud'), $('din')), 3]];
+  // as large as there is room for: whole device pixels where that wastes little, else drawn finer and brought down smoothly
+  const fit = (cv, max) => { const g = cv.gui, room = Math.min(cv.closest('figure').clientWidth - (cv.id === 's-hud' ? 28 : 0), max * g.w), d = devicePixelRatio || 1, k = room * d / g.w, whole = Math.max(1, Math.floor(k)), odd = k / whole > (d > 1 ? 1.12 : 1.3), css = (odd ? k : whole) / d; g.size(g.w, g.h, odd ? Math.ceil(k) + 1 : whole); cv.style.imageRendering = odd ? 'auto' : 'pixelated'; cv.style.width = g.w * css + 'px'; cv.style.height = g.h * css + 'px'; };
+  const input = $('seek'), ui = { zoom: f => { $('loom-in').onclick = () => f(1); $('loom-out').onclick = () => f(-1); }, search: f => input.addEventListener('input', () => f(input.value)), clear: () => { input.value = ''; }, type: () => input.focus() };
+  const list = [[$('s-fab'), fabricatorScreen($('s-fab')), 2.4], [$('s-loom'), loomScreen($('s-loom'), () => { const w = $('s-loom').closest('figure').clientWidth; return w > 1030 ? 480 : w > 700 ? 340 : w > 600 ? 300 : 176; }, ui), 2.4], [$('s-react'), reactorScreen($('s-react')), 2.4], [$('s-train'), trainScreen($('s-train')), 2.4], [$('s-din'), dinScreen($('s-din')), 2.4], [$('s-hud'), hudScreen($('s-hud'), $('din')), 3]];
   const seen = new Set(), io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting ? seen.add(e.target) : seen.delete(e.target))); list.forEach(([c]) => io.observe(c));
   let last = 0; const draw = t => { requestAnimationFrame(draw); if (document.hidden || t - last < 48) return; const dt = Math.min(.1, (t - last) / 1000); last = t; for (const [c, f] of list) if (seen.has(c)) f(calm ? 0 : dt); };
-  for (const [c, f, m] of list) { f(0); fit(c, m); } addEventListener('resize', () => { for (const [c, f, m] of list) { f(0); fit(c, m); } }); requestAnimationFrame(draw);
+  const fitAll = () => { for (const [c, f, m] of list) { f(0); fit(c, m); f(0); } }; fitAll(); addEventListener('resize', fitAll); requestAnimationFrame(draw);
 }
 
 // ---- stage
 const SCENES = [
   { id: 'works', name: 'Works', make: worksScene, text: 'Drills, kilns, fabricators, and a research desk that eats the punch cards. A lit window means it is working.' },
   { id: 'belts', name: 'Belts', make: beltsScene, text: 'Stone, iron and diamond belts, each twice as fast as the last. Two lanes, a side feed, a divider, a tunnel, a hump and four arms.' },
-  { id: 'attack', name: 'Attack', make: attackScene, text: 'The works were too loud. All four grades come at once here; in the game a wave is one grade.' },
+  { id: 'attack', name: 'Attack', make: attackScene, text: 'The works were too loud. Over three hundred Skarn come at once, out of nests of two kinds of stone. Flame turrets hold the wall, long guns shell the field.' },
+  { id: 'trains', name: 'Trains', make: trainsScene, text: 'Ore goes round by rail. Each train waits until it is full, then until it is empty. Signals keep the two apart: red means another train is on the track ahead.' },
+  { id: 'drones', name: 'Drones', make: dronesScene, text: 'Tags on chests say what each is for. Carriers keep them stocked, builders put up the hut from its plan, and take it down again when it is marked.' },
   { id: 'models', name: 'Models', make: () => viewerScene(pick), text: 'Every model in the mod. Pick one below.' },
 ];
 const pick = { id: DATA.models.skarn_chipper ? 'bore' : Object.keys(DATA.models)[0], grade: 0, anim: null }; if (!DATA.models[pick.id]) pick.id = Object.keys(DATA.models)[0];
@@ -28,7 +32,7 @@ function setView(v, keep) {
   const t = { yaw: o.yaw, pitch: o.pitch, zoom: 1, tx: f.T[0], ty: f.T[1], tz: f.T[2] }; if (keep) { t.yaw = cam.want.yaw; t.pitch = cam.want.pitch; } cam.want = t; Object.assign(cam, t); wake();
 }
 function show(id, keep = false) {
-  const def = SCENES.find(s => s.id === id); if (scene) scene.world.dispose(); scene = def.make(); sceneId = id; setView(scene.view, keep); $('caption').textContent = def.text; $('viewer').hidden = id !== 'models'; tellAbout(null); hintText(); $('labels').replaceChildren(); makeTags();
+  const def = SCENES.find(s => s.id === id); if (scene) scene.world.dispose(); scene = def.make(); sceneId = id; setView(scene.view, keep); $('caption').textContent = def.text; $('viewer').hidden = id !== 'models'; tellAbout(null); counted = -60; slowed = 0; tries = 0; hintText(); $('labels').replaceChildren(); makeTags();
   for (const b of $('stops').children) { const on = b.dataset.id === id; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }
   if (id === 'models') drawViewer(); window.__scene = scene;
 }
@@ -55,11 +59,11 @@ function pan(dx, dy) { const k = (scene.view.r * 2.3 / cam.zoom) / gl.clientHeig
 let named = true, tags = [], tagKey = '';
 function makeTags() { tags = (scene.labels ?? []).map(l => { const e = make('span', { textContent: l.text }); $('labels').append(e); return { ...l, e }; }); tagKey = ''; $('names').hidden = !tags.length; $('labels').hidden = !named; for (const t of tags) { t.w = t.e.offsetWidth; t.h = t.e.offsetHeight; } }
 function placeTags() { // where two would touch, the one further down the list steps aside
-  if (!named || !tags.length) return; const W = gl.clientWidth, H = gl.clientHeight, key = [W, H, cam.yaw, cam.pitch, cam.zoom, cam.tx, cam.ty, cam.tz].map(v => v.toFixed(3)).join(); if (key === tagKey) return; tagKey = key;
+  if (!named || !tags.length) return; const W = gl.clientWidth, H = gl.clientHeight, key = [W, H, cam.yaw, cam.pitch, cam.zoom, cam.tx, cam.ty, cam.tz].map(v => v.toFixed(3)).join(); if (key === tagKey && !tags.some(t => t.follow)) return; tagKey = key;
   const tools = document.querySelector('.tools'), taken = [[tools.offsetLeft - 4, 0, W, tools.offsetTop + tools.offsetHeight + 4]], v = new THREE.Vector3();
   for (const t of tags) { let ok = false;
-    for (const at of t.at) { v.set(...at).project(camera); const x = Math.round((v.x / 2 + .5) * W - t.w / 2), y = Math.round((.5 - v.y / 2) * H - t.h), r = [x - 3, y - 2, x + t.w + 3, y + t.h + 2];
-      ok = v.z < 1 && x > 2 && y > 2 && x + t.w < W - 2 && y + t.h < H - 2 && !taken.some(q => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1]); if (ok) { taken.push(r); t.e.style.transform = `translate(${x}px,${y}px)`; break; } }
+    for (const at of t.follow ? [t.follow()] : t.at) { v.set(...(at ?? [0, 0, 0])).project(camera); const x = Math.round((v.x / 2 + .5) * W - t.w / 2), y = Math.round((.5 - v.y / 2) * H - t.h), r = [x - 3, y - 2, x + t.w + 3, y + t.h + 2];
+      ok = at && v.z < 1 && x > 2 && y > 2 && x + t.w < W - 2 && y + t.h < H - 2 && !taken.some(q => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1]); if (ok) { taken.push(r); t.e.style.transform = `translate(${x}px,${y}px)`; break; } }
     t.e.classList.toggle('on', ok); }
 }
 $('names').addEventListener('click', () => { named = !named; $('names').setAttribute('aria-pressed', named); $('labels').hidden = !named; if (named) { $('labels').replaceChildren(); makeTags(); } wake(); });
@@ -81,7 +85,7 @@ function hitQuads(i, { o, d }) { // the faces as they stand right now, so a tap 
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 function thingAt(x, y) {
   const ray = rayAt(x, y); let best = null, bd = 1e9, near = null, nd = 1e9;
-  for (const i of scene.world.insts) { if (i.hidden || i.id === 'skarn_shot') continue; const t = hitBox(i, ray, 1); if (t === null) continue; const h = /_(belt|dive|divider)/.test(i.id) ? t : hitQuads(i, ray); if (h !== null && h < bd) { bd = h; best = i; } if (t < nd) { nd = t; near = i; } }
+  for (const i of [...scene.world.insts, ...(scene.others ?? [])]) { if (i.hidden || i.id === 'skarn_shot') continue; const t = hitBox(i, ray, 1); if (t === null) continue; const h = /_(belt|dive|divider)/.test(i.id) || !i.pose ? t : hitQuads(i, ray); if (h !== null && h < bd) { bd = h; best = i; } if (t < nd) { nd = t; near = i; } }
   return best ?? near;
 }
 function tell(e) {
@@ -115,11 +119,11 @@ $('full').addEventListener('click', () => setFull(!stage.classList.contains('ful
 
 // ---- the model list
 const thumbs = new Map(), queue = []; let group = groupOf(pick.id);
-const ORDER = Object.keys(DATA.models).filter(id => !/_item$|^lode_.*_[012]$|^pipe_arm/.test(id)).sort((a, b) => { const R = ['stone', 'iron', 'diamond'], r = s => /_(belt|dive|divider|fabricator)/.test(s) ? R.findIndex(t => s.startsWith(t + '_')) : 9; return r(a) - r(b) || a.replace('_straight', '_').localeCompare(b.replace('_straight', '_')); });
-function choose(id) { pick.id = id; pick.anim = null; if (!hasGrades(id)) pick.grade = 0; show('models'); }
+const ORDER = LISTED.sort((a, b) => { const R = ['stone', 'iron', 'diamond'], r = s => /_(belt|dive|divider|fabricator)/.test(s) ? R.findIndex(t => s.startsWith(t + '_')) : 9; return r(a) - r(b) || a.replace('_straight', '_').localeCompare(b.replace('_straight', '_')); });
+function choose(id) { pick.id = id; group = groupOf(id); pick.anim = null; if (!hasGrades(id)) pick.grade = 0; show('models'); }
 const hasGrades = id => model(id).tex.some(t => t.endsWith('_g0'));
 function drawViewer() {
-  const m = model(pick.id), S = m.size; $('m-name').textContent = nameOf(pick.id); $('m-what').textContent = lineOf(pick.id); $('m-info').textContent = `${S[0]} × ${S[2]} blocks, ${S[1]} high`;
+  const m = model(pick.id), S = m.size; $('m-name').textContent = nameOf(pick.id); $('m-what').textContent = lineOf(pick.id); const far = (k) => Math.round((scene.reach[1][k] - scene.reach[0][k]) / 16), D = group === 'Gear and vehicles' ? [far(0), far(1), far(2)] : S; $('m-info').textContent = /rifle|gun$|launcher|lance/.test(pick.id) && pick.id !== 'long_gun' ? '' : `${D[0]} × ${D[2]} blocks, ${D[1]} high`;
   $('m-anims').replaceChildren(...scene.names.map(n => { const b = make('button', { type: 'button', textContent: n[0].toUpperCase() + n.slice(1), onclick: () => { scene.play(n); pick.anim = n; for (const c of $('m-anims').children) c.setAttribute('aria-pressed', c === b); setPaused(false); } }); b.setAttribute('aria-pressed', scene.anim === n); return b; }));
   $('m-grades').replaceChildren(...(hasGrades(pick.id) ? GRADE.map(([c, s, n], g) => { const chip = make('span', { className: 'chip' }); chip.style.background = c; chip.style.borderColor = s; const b = make('button', { type: 'button', onclick: () => { pick.grade = g; pick.anim = scene.anim; show('models', true); } }, chip, n); b.setAttribute('aria-pressed', pick.grade === g); return b; }) : []));
   if (!$('m-groups').children.length) $('m-groups').append(...GROUPS.map(n => make('button', { type: 'button', textContent: n, onclick: () => { group = n; drawGrid(); } })));
@@ -137,6 +141,13 @@ function thumb(id) { // one small picture a frame, drawn by the same renderer
 }
 
 // ---- loop
+/** Where frames come slowly for a while, first the crowd thins out, then the picture gets coarser. If neither helps, the phone is only saving power and shows 30 a second anyway: then all of it comes back. */
+let sharp = 2, slowed = 0, counted = -60, tries = 0, before = 0;
+function ease(dt) {
+  if (paused || window.__steady || tries < 0 || counted++ < 0) return; slowed += dt; if (counted < 45) return; const mean = slowed / counted; slowed = 0; counted = 0; if (mean < .0235) return;
+  if (!tries) before = mean; if (++tries > 3 && mean > before * .9) { tries = -1; sharp = 2; scene.slower?.(true); return; }
+  if (scene.slower && scene.crowd > 170) scene.slower(); else if (sharp > 1) sharp = Math.max(1, sharp - .35); else scene.slower?.(); counted = -20;
+}
 let prev = 0; const perf = window.__perf = { frames: 0, cpu: 0 };
 function frame(t) {
   requestAnimationFrame(frame); const dt = Math.min(.1, (t - prev) / 1000); prev = t; if (!scene || document.hidden) return;
@@ -144,12 +155,12 @@ function frame(t) {
   if (!(onScreen || stage.classList.contains('full'))) return;
   const w = cam.want; let move = false; for (const k of ['yaw', 'pitch', 'zoom', 'tx', 'ty', 'tz']) { const d = w[k] - cam[k]; if (Math.abs(d) > .0005) { cam[k] += d * Math.min(1, dt * 14); move = true; } else cam[k] = w[k]; }
   if (paused && !move && !dirty) return; if (dirty) dirty--; const c0 = performance.now();
-  const W = gl.clientWidth, H = gl.clientHeight, d = Math.min(2, devicePixelRatio || 1); if (gl.width !== Math.round(W * d) || gl.height !== Math.round(H * d)) { renderer.setPixelRatio(d); renderer.setSize(W, H, false); scene.view.d = fitBox(scene.view.now, cam.yaw, cam.pitch, W / H).d; }
+  ease(dt); const W = gl.clientWidth, H = gl.clientHeight, d = Math.min(sharp, devicePixelRatio || 1); if (gl.width !== Math.round(W * d) || gl.height !== Math.round(H * d)) { renderer.setPixelRatio(d); renderer.setSize(W, H, false); scene.view.d = fitBox(scene.view.now, cam.yaw, cam.pitch, W / H).d; }
   const rate = paused ? 0 : dt, f = scene.step(rate); scene.world.begin(); scene.world.ticksF = f; if (told?.hidden) tellAbout(null); scene.frame(f, rate); scene.world.pose(rate); if (told) frameRound(told, scene.world); aim(camera, scene.view, cam, W / H); scene.world.draw(camera, scene.box, null, f); placeTags(); perf.frames++; perf.cpu += performance.now() - c0;
 }
 for (const s of SCENES) { const b = make('button', { type: 'button', className: 'stop', textContent: s.name, onclick: () => show(s.id) }); b.dataset.id = s.id; b.setAttribute('role', 'tab'); $('stops').append(b); }
 $('stops').addEventListener('keydown', e => { const i = SCENES.findIndex(s => s.id === sceneId), j = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : -9; if (SCENES[j]) { show(SCENES[j].id); $('stops').children[j].focus(); } });
 new IntersectionObserver(es => { onScreen = es[0].isIntersecting; wake(); }).observe(stage);
 try {
-  await startEngine(gl); camera = new THREE.PerspectiveCamera(); if (calm) setPaused(true); const want = location.hash.slice(1); show(SCENES.some(s => s.id === want) ? want : 'works'); $('status').classList.add('off'); requestAnimationFrame(frame); window.__ready = true; window.__cam = cam; window.__pick = pick; window.__project = w => { const v = new THREE.Vector3(...w).project(camera); return [v.x / 2 + .5, .5 - v.y / 2]; }; window.__tell = { thingAt, tellAbout, title, lineOf, ids: ORDER };
+  await startEngine(gl); camera = new THREE.PerspectiveCamera(); if (calm) setPaused(true); const want = location.hash.slice(1); show(SCENES.some(s => s.id === want) ? want : 'works'); $('status').classList.add('off'); requestAnimationFrame(frame); window.__ready = true; window.__Track = Track; window.__cam = cam; window.__pick = pick; window.__project = w => { const v = new THREE.Vector3(...w).project(camera); return [v.x / 2 + .5, .5 - v.y / 2]; }; window.__tell = { thingAt, tellAbout, title, lineOf, ids: ORDER };
 } catch (e) { errors.push(String(e?.stack ?? e)); console.error(e); $('status').textContent = THREE ? 'This browser could not start the 3D view. The screens below still work.' : 'The 3D view needs a connection to cdn.jsdelivr.net. Reload once you are online.'; }
