@@ -1,0 +1,61 @@
+package io.github.pirut.clamorworks.client.screen;
+
+import io.github.pirut.clamorworks.ModItems;
+import io.github.pirut.clamorworks.client.SkarnClient;
+import io.github.pirut.clamorworks.skarn.DinMap;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.util.Mth;
+
+/** The loudness strip in the corner of the view, while a tuning fork is in hand or a wave has just woken. */
+public final class ForkHud {
+    private static final int W = 82, H = 15;
+    private static float din, lastDin;
+    private static int ticks;
+    private static boolean shown;
+
+    /** Every client tick in a level. */
+    public static void tick() {
+        LocalPlayer p = Minecraft.getInstance().player;
+        shown = p != null && (p.isHolding(ModItems.TUNING_FORK.get()) || SkarnClient.waveSeconds() < 10);
+        lastDin = din;
+        if (!shown || p == null) return;
+        ticks++;
+        SkarnClient.askDinMap();
+        DinMap map = SkarnClient.dinMap();
+        float now = map == null ? 0 : map.at(p.chunkPosition().x - map.centreX(), p.chunkPosition().z - map.centreZ());
+        din += (now - din) * 0.15f;
+    }
+
+    /** Over the game's own HUD. */
+    public static void render(GuiGraphics g, float partial) {
+        Minecraft mc = Minecraft.getInstance();
+        if (!shown || mc.options.hideGui || mc.level == null) return;
+        float v = Mth.lerp(partial, lastDin, din);
+        g.pose().pushPose();
+        g.pose().translate(g.guiWidth() - W - 4, g.guiHeight() - H - 4, 0);
+        Ui.fill(g, 0, 3, W, 9, Theme.INK);
+        Ui.fill(g, 1, 4, W - 2, 7, Theme.PAPER);
+        Ui.fill(g, 61, 4, 1, 7, Theme.INK);
+        Ui.fill(g, 62, 4, 19, 7, Theme.GREY);
+        int fx = Math.round(1 + 60 * Math.min(1.3f, v / 40));
+        int apart = v >= 40 ? ticks % 2 : v >= 15 ? ticks / 2 % 2 : 0;
+        fork(g, fx, apart, 1, Theme.PAPER);
+        fork(g, fx, apart, 0, Theme.SIGNAL);
+        g.pose().popPose();
+    }
+
+    private static void fork(GuiGraphics g, int x, int apart, int grow, int color) {
+        part(g, x - 2 - apart, 0, 1, 12, grow, color);
+        part(g, x + 2 + apart, 0, 1, 12, grow, color);
+        part(g, x - 2, 12, 5, 1, grow, color);
+        part(g, x, 13, 1, 2, grow, color);
+    }
+
+    private static void part(GuiGraphics g, int x, int y, int w, int h, int grow, int color) {
+        Ui.fill(g, x - grow, y - grow, w + 2 * grow, h + 2 * grow, color);
+    }
+
+    private ForkHud() {}
+}

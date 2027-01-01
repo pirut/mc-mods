@@ -1,0 +1,12 @@
+# Changelog
+
+## 0.1.0-alpha.1
+
+First version.
+
+- Belts in three tiers with two lanes, slopes, curves, underground dives and three-way dividers. Four loader arms.
+- Drills, kilns, fabricators, a mixer and a still. Steam, sun and flywheel power over poles. Pipes and tanks.
+- Research with six kinds of punch cards, from the first divider to the great bell.
+- Din: machines are loud, sound spreads over the land, and geodes that hear it send the Skarn. Felt soaks it up.
+- Four kinds of Skarn in four grades, two turrets and a wall.
+- `/clamorworks demo` builds a working factory to look at.

@@ -1,0 +1,130 @@
+// The packed models and textures, and the pose maths of docs/SPEC.md section 3.
+const DATA = await (async () => {
+  const raw = Uint8Array.from(atob(document.getElementById('cw-data').textContent.trim()), c => c.charCodeAt(0));
+  return new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
+})();
+
+// Every texture becomes one 16x16 layer, cut from a single picture. Item pictures get the prefix "item/".
+const LAYERS = [], LAYER_OF = new Map(), ITEM_PIC = new Map();
+{
+  const img = new Image(); img.src = 'data:image/png;base64,' + DATA.atlas; await img.decode(); DATA.atlas = null;
+  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+  const all = g.getImageData(0, 0, c.width, c.height).data, names = [...DATA.block, ...DATA.item.map(n => 'item/' + n)];
+  names.forEach((n, i) => {
+    const X = i % 64 * 16, Y = (i >> 6) * 16, px = new Uint8ClampedArray(1024); for (let y = 0; y < 16; y++) { const o = ((Y + y) * c.width + X) * 4; px.set(all.subarray(o, o + 64), y * 64); }
+    LAYER_OF.set(n, i); LAYERS.push(px);
+    if (n.startsWith('item/')) { const q = document.createElement('canvas'); q.width = q.height = 16; q.getContext('2d').putImageData(new ImageData(px.slice(), 16, 16), 0, 0); ITEM_PIC.set(n.slice(5), q); }
+  });
+  const miss = new Uint8ClampedArray(1024);
+  for (let i = 0; i < 256; i++) miss.set(((i >> 2) + (i >> 6)) & 1 ? [201, 166, 255, 255] : [110, 90, 128, 255], i * 4);
+  LAYER_OF.set('missing', LAYERS.length); LAYERS.push(miss);
+  const white = new Uint8ClampedArray(1024).fill(255); LAYER_OF.set('white', LAYERS.length); LAYERS.push(white);
+}
+const layer = n => LAYER_OF.get(n) ?? LAYER_OF.get('missing');
+const ITEM_ALIAS = {};
+const itemLayer = n => LAYER_OF.get('item/' + (ITEM_ALIAS[n] ?? n)) ?? LAYER_OF.get('missing');
+
+// ---- models
+const PLACEHOLDER_SIZE = { bore: [3, 3, 3], mixer: [3, 3, 3], still: [3, 4, 3], great_bell: [5, 6, 5], tank: [3, 3, 3], seep_jack: [3, 3, 3], reckoner: [3, 2, 3],
+  arc_kiln: [3, 2, 3], bench_fabricator: [3, 2, 3], line_fabricator: [3, 2, 3], prime_fabricator: [3, 2, 3], boiler: [3, 2, 3], steam_engine: [3, 2, 3],
+  flywheel: [3, 2, 3], geode: [3, 2, 3], sunplate: [3, 1, 3], burner_drill: [1, 2, 1], stone_kiln: [1, 2, 1], bolt_turret: [1, 2, 1], lens_turret: [1, 2, 1], pylon: [1, 3, 1], line_post: [1, 2, 1] };
+
+function placeholder(id) {
+  const s = PLACEHOLDER_SIZE[id] ?? (id.startsWith('skarn') ? [1, 1, 1] : [1, 1, 1]), quads = [];
+  const x0 = 8 - s[0] * 8 + 1, x1 = 8 + s[0] * 8 - 1, z0 = 8 - s[2] * 8 + 1, z1 = 8 + s[2] * 8 - 1, y1 = (id.includes('_belt_') ? 3 / 16 : s[1]) * 16 - 1;
+  const f = (n, c) => quads.push([0, 0, ...n, ...c.flatMap((p, i) => [...p, i === 1 || i === 2 ? 16 : 0, i < 2 ? 16 : 0])]);
+  f([0, 0, -1], [[x1, 0, z0], [x0, 0, z0], [x0, y1, z0], [x1, y1, z0]]); f([0, 0, 1], [[x0, 0, z1], [x1, 0, z1], [x1, y1, z1], [x0, y1, z1]]);
+  f([-1, 0, 0], [[x0, 0, z0], [x0, 0, z1], [x0, y1, z1], [x0, y1, z0]]); f([1, 0, 0], [[x1, 0, z1], [x1, 0, z0], [x1, y1, z0], [x1, y1, z1]]);
+  f([0, 1, 0], [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]]);
+  return { id, size: s, tex: ['missing'], missing: true, anims: {}, bones: [{ name: 'root', parent: null, pivot: [8, 0, 8], rot: [0, 0, 0], baked: true, quads }] };
+}
+
+const MODELS = new Map();
+function model(id) {
+  let m = MODELS.get(id); if (m) return m;
+  m = DATA.models[id] ?? placeholder(id);
+  const idx = new Map(m.bones.map((b, i) => [b.name, i]));
+  m.index = idx;
+  const touched = new Set(['yaw', 'pitch'].filter(n => idx.has(n)).map(n => idx.get(n)));
+  for (const a of Object.values(m.anims)) for (const c of a.channels) if (idx.has(c.bone)) touched.add(idx.get(c.bone));
+  // parents first, whatever order the file has
+  m.order = []; const seen = new Set();
+  const visit = i => { if (seen.has(i)) return; seen.add(i); const p = m.bones[i].parent; if (p !== null && idx.has(p)) visit(idx.get(p)); m.order.push(i); };
+  m.bones.forEach((_, i) => visit(i));
+  m.parent = m.bones.map(b => b.parent === null || !idx.has(b.parent) ? -1 : idx.get(b.parent));
+  m.moving = m.bones.map(() => false);
+  for (const i of m.order) m.moving[i] = touched.has(i) || (m.parent[i] >= 0 && m.moving[m.parent[i]]);
+  m.quadCount = m.bones.reduce((n, b) => n + b.quads.length, 0);
+  let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; const pose = new Pose(m); pose.compute();
+  for (const b of m.bones) { const M = pose.mats[idx.get(b.name)];
+    for (const q of b.quads) for (let k = 5; k < 25; k += 5) { const p = mulPoint(M, q[k], q[k + 1], q[k + 2]); for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], p[a]); hi[a] = Math.max(hi[a], p[a]); } } }
+  m.lo = lo; m.hi = hi;
+  MODELS.set(id, m); return m;
+}
+
+// ---- 3x4 matrices, row major: [m00 m01 m02 tx, m10 ...]
+const D2R = Math.PI / 180;
+function mul(a, b, o = new Float64Array(12)) {
+  for (let r = 0; r < 12; r += 4) {
+    const x = a[r], y = a[r + 1], z = a[r + 2], t = a[r + 3];
+    const v0 = x * b[0] + y * b[4] + z * b[8], v1 = x * b[1] + y * b[5] + z * b[9], v2 = x * b[2] + y * b[6] + z * b[10], v3 = x * b[3] + y * b[7] + z * b[11] + t;
+    o[r] = v0; o[r + 1] = v1; o[r + 2] = v2; o[r + 3] = v3;
+  }
+  return o;
+}
+const mulPoint = (m, x, y, z) => [m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11]];
+const mulDir = (m, x, y, z) => [m[0] * x + m[1] * y + m[2] * z, m[4] * x + m[5] * y + m[6] * z, m[8] * x + m[9] * y + m[10] * z];
+const IDENT = new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
+
+/** Block-space placement: model pixels -> world blocks, turned so that north points to dir (0 north, 1 east, 2 south, 3 west). */
+function placement(x, y, z, turns = 0, scale = 1) {
+  const a = -turns * Math.PI / 2, c = Math.cos(a), s = Math.sin(a), k = scale / 16;
+  const m = new Float64Array([c * k, 0, s * k, 0, 0, k, 0, y, -s * k, 0, c * k, 0]);
+  m[3] = x + .5 - (m[0] * 8 + m[2] * 8); m[11] = z + .5 - (m[8] * 8 + m[10] * 8);
+  return m;
+}
+
+function sampleKeys(ch, t, out) {
+  const k = ch.keys, n = k.length;
+  if (t <= k[0][0]) { out[0] = k[0][1]; out[1] = k[0][2]; out[2] = k[0][3]; return; }
+  for (let i = 1; i < n; i++) if (t < k[i][0]) {
+    const a = k[i - 1], b = k[i]; let f = (t - a[0]) / (b[0] - a[0]); if (ch.ease === 'smooth') f = f * f * (3 - 2 * f);
+    out[0] = a[1] + (b[1] - a[1]) * f; out[1] = a[2] + (b[2] - a[2]) * f; out[2] = a[3] + (b[3] - a[3]) * f; return;
+  }
+  const l = k[n - 1]; out[0] = l[1]; out[1] = l[2]; out[2] = l[3];
+}
+
+/** bone = parent * T(pivot+pos) * Rz * Ry * Rx * S * T(-pivot) */
+class Pose {
+  constructor(m) {
+    this.m = m; const n = m.bones.length;
+    this.rot = new Float64Array(n * 3); this.pos = new Float64Array(n * 3); this.scl = new Float64Array(n * 3).fill(1);
+    this.extra = new Float64Array(n * 3); this.mats = m.bones.map(() => new Float64Array(12)); this.tmp = [0, 0, 0]; this.loc = new Float64Array(12);
+  }
+  reset() { this.rot.fill(0); this.pos.fill(0); this.scl.fill(1); }
+  apply(name, time) {
+    const a = this.m.anims[name]; if (!a) return false;
+    const t = a.loop ? ((time % a.length) + a.length) % a.length : Math.min(Math.max(time, 0), a.length);
+    for (const ch of a.channels) {
+      const i = this.m.index.get(ch.bone); if (i === undefined) continue;
+      sampleKeys(ch, t, this.tmp); const d = ch.prop === 'rot' ? this.rot : ch.prop === 'pos' ? this.pos : this.scl;
+      d[i * 3] = this.tmp[0]; d[i * 3 + 1] = this.tmp[1]; d[i * 3 + 2] = this.tmp[2];
+    }
+    return true;
+  }
+  compute(base = IDENT) {
+    const m = this.m, L = this.loc;
+    for (const i of m.order) {
+      const b = m.bones[i], j = i * 3, p = b.pivot;
+      const rx = (b.rot[0] + this.rot[j] + this.extra[j]) * D2R, ry = (b.rot[1] + this.rot[j + 1] + this.extra[j + 1]) * D2R, rz = (b.rot[2] + this.rot[j + 2] + this.extra[j + 2]) * D2R;
+      const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
+      const X = this.scl[j], Y = this.scl[j + 1], Z = this.scl[j + 2];
+      L[0] = cz * cy * X; L[1] = (cz * sy * sx - sz * cx) * Y; L[2] = (cz * sy * cx + sz * sx) * Z;
+      L[4] = sz * cy * X; L[5] = (sz * sy * sx + cz * cx) * Y; L[6] = (sz * sy * cx - cz * sx) * Z;
+      L[8] = -sy * X; L[9] = cy * sx * Y; L[10] = cy * cx * Z;
+      for (let r = 0; r < 3; r++) L[r * 4 + 3] = p[r] + this.pos[j + r] - (L[r * 4] * p[0] + L[r * 4 + 1] * p[1] + L[r * 4 + 2] * p[2]);
+      mul(m.parent[i] < 0 ? base : this.mats[m.parent[i]], L, this.mats[i]);
+    }
+    return this.mats;
+  }
+}

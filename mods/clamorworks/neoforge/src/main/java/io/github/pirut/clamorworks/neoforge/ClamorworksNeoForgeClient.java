@@ -1,0 +1,55 @@
+package io.github.pirut.clamorworks.neoforge;
+
+import io.github.pirut.clamorworks.Clamorworks;
+import io.github.pirut.clamorworks.client.ClientContent;
+import io.github.pirut.clamorworks.client.ClientSink;
+import io.github.pirut.clamorworks.client.screen.ForkHud;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.MenuAccess;
+import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
+import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.common.NeoForge;
+
+/** The client half. Only loaded in a game client. */
+final class ClamorworksNeoForgeClient {
+    static void init(IEventBus modBus) {
+        ClientContent.init();
+        modBus.addListener((EntityRenderersEvent.RegisterRenderers e) -> ClientContent.register(new ClientSink() {
+            @Override
+            public <T extends BlockEntity> void blockEntity(BlockEntityType<? extends T> type, BlockEntityRendererProvider<T> renderer) {
+                e.registerBlockEntityRenderer(type, renderer);
+            }
+
+            @Override
+            public <T extends Entity> void entity(EntityType<? extends T> type, EntityRendererProvider<T> renderer) {
+                e.registerEntityRenderer(type, renderer);
+            }
+        }));
+        modBus.addListener((RegisterMenuScreensEvent e) -> ClientContent.register(new ClientSink() {
+            @Override
+            public <M extends AbstractContainerMenu, S extends Screen & MenuAccess<M>> void screen(MenuType<? extends M> type, ScreenFactory<M, S> factory) {
+                e.<M, S>register(type, factory::create);
+            }
+        }));
+        NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.level != null && !mc.isPaused()) ClientContent.tick();
+        });
+        NeoForge.EVENT_BUS.addListener((RenderGuiEvent.Post e) ->
+                ForkHud.render(e.getGuiGraphics(), e.getPartialTick().getGameTimeDeltaPartialTick(false)));
+    }
+
+    private ClamorworksNeoForgeClient() {}
+}

@@ -1,0 +1,101 @@
+package io.github.pirut.clamorworksshots;
+
+import io.github.pirut.clamorworks.skarn.SkarnEntity;
+import io.github.pirut.lib.ServerEvents;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Walks a real client through the Clamorworks demo, checks that it works, saves a screenshot of each part, then quits. Runs
+ * only when CLAMORWORKS_SHOTS_OUT is set (the CI workflow sets it); it is never in a release jar.
+ */
+@Mod("clamorworksshots")
+public final class ShotsMod {
+    static final Logger LOG = LoggerFactory.getLogger("clamorworksshots");
+
+    /** Skarn that died, by what killed them. */
+    static final Map<String, Integer> DEATHS = new TreeMap<>();
+
+    final Path out;
+    private int titleTicks;
+    private boolean started;
+    private volatile String pendingName;
+    private volatile boolean pendingGui;
+    private volatile CompletableFuture<Void> pendingDone;
+    private int frames;
+
+    public ShotsMod(IEventBus modBus) {
+        String dir = System.getenv("CLAMORWORKS_SHOTS_OUT");
+        out = dir == null ? null : Path.of(dir);
+        if (out == null) return;
+        NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, e -> tick());
+        NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Post.class, e -> frame());
+        ServerEvents.onDeath((entity, source) -> {
+            if (!(entity instanceof SkarnEntity)) return;
+            synchronized (DEATHS) {
+                DEATHS.merge(source.getMsgId(), 1, Integer::sum);
+            }
+        });
+    }
+
+    static int deaths() {
+        synchronized (DEATHS) {
+            return DEATHS.values().stream().mapToInt(Integer::intValue).sum();
+        }
+    }
+
+    private void tick() {
+        if (started) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen instanceof TitleScreen && mc.getOverlay() == null) {
+            if (++titleTicks < 40) return;
+            started = true;
+            Thread t = new Thread(new Script(this), "Clamorworks screenshots");
+            t.setDaemon(true);
+            t.start();
+        }
+    }
+
+    private void frame() {
+        String name = pendingName;
+        if (name == null) return;
+        Minecraft mc = Minecraft.getInstance();
+        // Some frames with the GUI on or off as asked, so the one that is saved has it
+        mc.options.hideGui = !pendingGui;
+        if (++frames < 4) return;
+        CompletableFuture<Void> done = pendingDone;
+        pendingName = null;
+        try {
+            Screenshot.grab(out.toFile(), name + ".png", mc.getMainRenderTarget(), m -> {});
+            done.complete(null);
+        } catch (Throwable t) {
+            done.completeExceptionally(t);
+        } finally {
+            mc.options.hideGui = false;
+        }
+    }
+
+    /** Saves screenshots/{name}.png from one of the next frames. Call it from the script's thread. */
+    void shot(String name, boolean gui) throws Exception {
+        CompletableFuture<Void> done = new CompletableFuture<>();
+        frames = 0;
+        pendingDone = done;
+        pendingGui = gui;
+        pendingName = name;
+        done.get(120, TimeUnit.SECONDS);
+        LOG.info("[shots] saved {}", name);
+    }
+}

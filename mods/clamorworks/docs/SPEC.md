@@ -13,17 +13,38 @@ designs, item icons, machine silhouettes, UI layout, colour coding, recipes, rat
 and Felt Panels, and wakes the **Skarn**: dormant living rock. They are stone, never insects or worms, and never
 spit, burrow or bite.
 
-- Machines look like a 1900s pipe organ crossed with a printing works: cream enamel panels, brass edging and rivets,
-  verdigris-teal copper, dark walnut bases, leather belts, glass gauges, warm lamp glow. No grey-brown rust industrial look,
-  no hazard stripes, no yellow/red/blue tier colours.
-- Tiers: **Canvas** (sand canvas, walnut rails), **Link** (teal metal links, copper rails), **Glide** (dark plum slats,
-  brass rails, soft lilac glow).
-- Skarn grades: Slate (grey, amber seams) -> Ochre (orange-brown, white seams) -> Cobalt (blue, pink seams) ->
-  Obsidian (black, green seams).
+**The look is brutalist and minimalist** (JR's call; it replaces the earlier brass-and-enamel look everywhere).
 
-Palette: walnut 3b2a20/5a3f2c/7a5638, brass 7d5a1e/b8892f/e0b954/f6dd8f, enamel cfc3a4/e9dfc4/f7f1de,
-teal 1f4f4c/2f7a72/56a89a/8fd0bf, iron 2b2f33/474e54/6c757c/9aa4ab, leather 5b3420/83502f, plum 2c2233/493a57/6e5a80,
-lamp ffb347/ffe2a0, lilac c9a6ff.
+- Poured concrete masses, blackened steel, one line of light. Each machine is a still monolith with a deep void cut into it, and
+  exactly one thing that moves inside that void. If a detail does not explain what the machine does, it goes.
+- Form: big plain slabs, portals, cantilevers, fins, stepped overhangs, square columns. Blunt right angles. 6 to 25 boxes
+  a machine, not 100. No rivets, trim, gauges, pipes-as-decoration, filigree, wood, brass, rust or hazard stripes.
+- Surface: near-flat concrete, two or three close tones, faint horizontal board-form lines and a rare tie hole. Edges one tone
+  lighter on top, one darker underneath. Calm: no busy noise or dither.
+- **Light means working.** A thin white slit glows when a machine runs (in the model: on the moving or non-baked part). Nothing else glows.
+- **One accent, ultramarine**, used only as a small mark on the front (input/output side) and for the live item in a screen.
+- Tiers are read by count, never by colour: Canvas / Link / Glide and Bench / Line / Prime carry one / two / three
+  fine white inlaid lines, and get heavier in form.
+- Belts: thin concrete kerbs, a matte black surface with the tier's fine white lines and small cross ticks so the motion reads.
+- Skarn stay living rock, now as few large, blunt, fractured stones with one clean seam of light: nature's answer to the concrete.
+  Smooth calm planes, little texture noise. Grades: Slate (blue-grey, amber seam) -> Clay (muted red-brown, white seam) -> Chalk
+  (bone white, crimson seam) -> Obsidian (near black, green seam).
+- Screens: flat concrete-white panels, black type, 1px black rules, strict grid, square corners, no bevels, gradients or
+  textures. Empty space does the work. Ultramarine marks the one active thing.
+
+Palette: concrete 5f5e5a/86847e/a8a59e/c9c6bf/dedbd4, void 1a1a1a, steel 232425/36383a/55585b, light f4f6ff, signal 2438e0,
+paper f2f1ed, ink 111111.
+
+Silhouettes: bore = a tall slab portal, steel shaft dropping through a square hole; burner_drill = one thick column with a slot and a
+falling steel weight; stone_kiln = tapered block with one glowing slit; arc_kiln = low wide bunker with a long slit, light
+travelling along it; fabricators = heavy roof slab floating over a base on inset columns, a steel block pressing in the gap;
+mixer = plain octagonal silo with one tall window, blade turning; still = three square towers of falling height, lids lifting;
+intake_pump = cube with a square mouth, one paddle; seep_jack = two fins with a concrete weight sliding between them; boiler = long low
+vault of repeated fins, a lid breathing; steam_engine = cantilevered slab over one thick steel disc wheel; sunplate = black slab hinged on
+a wedge; flywheel = heavy disc lying between two piers; reckoner = inverted stepped pyramid (wider at the top) with a grid of
+slots, one shutter row moving; great_bell = a concrete tower with a tall rectangular void and a plain square steel bell; bolt_turret =
+wedge-topped block with five square bores; lens_turret = square column with one eye of light; arms = a flat steel bar in two
+segments on a concrete cube, square suction pad; line_post = a thin fin with a notch; pylon = a T-shaped mast.
 
 ## 2. Content ids (namespace `clamorworks`)
 
@@ -85,7 +106,7 @@ Each model is `cw_models/<id>.json`:
 ```
 {"id":"bore","size":[3,3,3],
  "bones":[{"name":"root","parent":null,"pivot":[8,0,8],"rot":[0,0,0],"baked":true,
-           "quads":[{"t":"brass_plate","n":[0,1,0],"g":0,"v":[x,y,z,u,v, x,y,z,u,v, x,y,z,u,v, x,y,z,u,v]}]}],
+           "quads":[{"t":"concrete","n":[0,1,0],"g":0,"v":[x,y,z,u,v, x,y,z,u,v, x,y,z,u,v, x,y,z,u,v]}]}],
  "anims":{"work":{"length":2.0,"loop":true,"channels":[
            {"bone":"bit","prop":"rot","ease":"linear","keys":[[0,0,0,0],[2,0,360,0]]}]}}}
 ```

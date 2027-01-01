@@ -1,0 +1,117 @@
+package io.github.pirut.clamorworks.skarn;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.BlockParticleOption;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.projectile.ThrowableProjectile;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+
+/** A piece of a lobber, thrown in a high arc. Breaks where it lands and hurts what stands close. */
+public class SkarnShot extends ThrowableProjectile {
+    private static final EntityDataAccessor<Integer> GRADE = SynchedEntityData.defineId(SkarnShot.class, EntityDataSerializers.INT);
+    private static final double GRAVITY = 0.055, DRAG = 0.99, RADIUS = 2.2;
+
+    private float damage = 4, blockDamage = 10;
+
+    public SkarnShot(EntityType<? extends SkarnShot> type, Level level) {
+        super(type, level);
+    }
+
+    SkarnShot(Level level, LivingEntity owner, int grade, float damage, float blockDamage) {
+        super(SkarnContent.SHOT.get(), level);
+        setOwner(owner);
+        entityData.set(GRADE, grade);
+        this.damage = damage;
+        this.blockDamage = blockDamage;
+    }
+
+    public int grade() {
+        return Mth.clamp(entityData.get(GRADE), 0, 3);
+    }
+
+    /** Sets the speed that brings it from where it is to {@code to}, over whatever stands between. */
+    void lob(Vec3 to) {
+        double dx = to.x - getX(), dy = to.y - getY(), dz = to.z - getZ(), d = Math.sqrt(dx * dx + dz * dz);
+        double ticks = Mth.clamp(18 + d * 0.9, 18, 38);
+        // Each tick it moves by v, then v = v * DRAG, and GRAVITY comes off the upward part
+        double sum = (1 - Math.pow(DRAG, ticks)) / (1 - DRAG), fallen = GRAVITY * (ticks - sum) / (1 - DRAG);
+        setDeltaMovement(dx / sum, (dy + fallen) / sum, dz / sum);
+        hasImpulse = true;
+    }
+
+    @Override
+    protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        builder.define(GRADE, 0);
+    }
+
+    @Override
+    protected double getDefaultGravity() {
+        return GRAVITY;
+    }
+
+    @Override
+    protected boolean canHitEntity(Entity target) {
+        return !(target instanceof SkarnEntity) && super.canHitEntity(target);
+    }
+
+    @Override
+    protected void onHit(HitResult hit) {
+        super.onHit(hit);
+        if (!(level() instanceof ServerLevel level) || isRemoved()) return;
+        Vec3 at = hit.getLocation();
+        Entity owner = getOwner();
+        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, AABB.ofSize(at, RADIUS * 2, RADIUS * 2, RADIUS * 2))) {
+            if (e instanceof SkarnEntity || !e.isAlive()) continue;
+            double gap = SkarnEntity.gap(AABB.ofSize(at, 0.1, 0.1, 0.1), e.getBoundingBox());
+            if (gap > RADIUS) continue;
+            if (e.hurt(damageSources().mobProjectile(this, owner instanceof LivingEntity l ? l : null), (float) (damage * (1 - 0.65 * gap / RADIUS)))) {
+                e.knockback(0.5, at.x - e.getX(), at.z - e.getZ());
+            }
+        }
+        if (BlockWounds.allowed(level)) {
+            BlockPos mid = BlockPos.containing(at.add(getDeltaMovement().normalize().scale(0.3)));
+            for (BlockPos p : BlockPos.betweenClosed(mid.offset(-1, -1, -1), mid.offset(1, 1, 1))) {
+                boolean centre = p.equals(mid);
+                if (BlockWounds.isWorks(level, p, level.getBlockState(p))) BlockWounds.hit(level, p, centre ? blockDamage : blockDamage * 0.25f, this);
+            }
+        }
+        level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, SkarnEntity.rubble(grade())), at.x, at.y, at.z, 26, 0.5, 0.3, 0.5, 0.15);
+        playSound(SoundEvents.STONE_BREAK, 1.6f, 0.65f);
+        discard();
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (tickCount > 200) discard();
+    }
+
+    @Override
+    public void addAdditionalSaveData(CompoundTag tag) {
+        super.addAdditionalSaveData(tag);
+        tag.putInt("grade", grade());
+        tag.putFloat("damage", damage);
+        tag.putFloat("blockDamage", blockDamage);
+    }
+
+    @Override
+    public void readAdditionalSaveData(CompoundTag tag) {
+        super.readAdditionalSaveData(tag);
+        entityData.set(GRADE, tag.getInt("grade"));
+        damage = tag.getFloat("damage");
+        blockDamage = tag.getFloat("blockDamage");
+    }
+}

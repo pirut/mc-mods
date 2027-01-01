@@ -8,6 +8,8 @@ check() lists translation keys the Java code uses that have no entry: python3 da
 """
 import glob, json, os, re, shutil, subprocess, sys, tempfile
 
+from PIL import Image
+
 from cwlib import ASSETS, HERE, write_json
 
 COMMON = os.path.normpath(os.path.join(HERE, '../../common/src/main'))
@@ -18,65 +20,62 @@ NS = 'clamorworks'
 # ---------------------------------------------------------------------------------------------------------- names
 # id -> (name, tip). The tip is one short line shown under the name.
 BLOCKS = {
-    'canvas_belt': ('Canvas Belt', 'Carries 10 items a second in two lanes. Climbs and drops one block at a time.'),
-    'link_belt': ('Link Belt', 'Carries 20 items a second in two lanes.'),
-    'glide_belt': ('Glide Belt', 'Carries 40 items a second in two lanes, and hums while it does.'),
-    'canvas_dive': ('Canvas Dive', 'Takes a belt underground for up to 4 blocks. Place two facing the same way.'),
-    'link_dive': ('Link Dive', 'Takes a belt underground for up to 6 blocks.'),
-    'glide_dive': ('Glide Dive', 'Takes a belt underground for up to 8 blocks.'),
-    'canvas_divider': ('Canvas Divider', 'Deals items out to the front, left and right in turn. An item set on it always goes to the front.'),
-    'link_divider': ('Link Divider', 'Deals items out three ways in turn, at Link Belt speed.'),
-    'glide_divider': ('Glide Divider', 'Deals items out three ways in turn, at Glide Belt speed.'),
-    'burner_arm': ('Burner Arm', 'Moves items from behind it to in front of it. Burns fuel, and feeds itself from what it carries.'),
-    'swing_arm': ('Swing Arm', 'Moves items from behind it to in front of it. A redstone signal stops it.'),
-    'long_arm': ('Long Arm', 'Reaches two blocks back and two blocks forward.'),
-    'quick_arm': ('Quick Arm', 'Twice as quick, and can be told which item to pick.'),
-    'line_post': ('Line Post', 'Strings a wire up to 8 blocks and powers everything within 3.'),
-    'pylon': ('Pylon', 'Strings a wire up to 20 blocks and powers everything within 5.'),
-    'pipe': ('Pipe', 'Joins machines that hold fluids. One kind of fluid per run of pipe.'),
+    'canvas_belt': ('Canvas Belt', 'Two lanes, 10 items a second.'),
+    'link_belt': ('Link Belt', 'Two lanes, 20 items a second.'),
+    'glide_belt': ('Glide Belt', 'Two lanes, 40 items a second.'),
+    'canvas_dive': ('Canvas Dive', 'Takes a belt underground, up to 4 blocks.'),
+    'link_dive': ('Link Dive', 'Takes a belt underground, up to 6 blocks.'),
+    'glide_dive': ('Glide Dive', 'Takes a belt underground, up to 8 blocks.'),
+    'canvas_divider': ('Canvas Divider', 'Splits a belt three ways. Use an item on it to send that item straight on.'),
+    'link_divider': ('Link Divider', 'Splits a belt three ways. Use an item on it to send that item straight on.'),
+    'glide_divider': ('Glide Divider', 'Splits a belt three ways. Use an item on it to send that item straight on.'),
+    'burner_arm': ('Burner Arm', 'Moves items from back to front. Burns fuel.'),
+    'swing_arm': ('Swing Arm', 'Moves items from back to front. Redstone stops it.'),
+    'long_arm': ('Long Arm', 'Moves items from back to front, two blocks each way.'),
+    'quick_arm': ('Quick Arm', 'Twice as fast. Use an item on it to move only that.'),
+    'line_post': ('Line Post', 'Powers 3 blocks around. Wires reach 8.'),
+    'pylon': ('Pylon', 'Powers 5 blocks around. Wires reach 20.'),
+    'pipe': ('Pipe', 'Carries one fluid.'),
     'tank': ('Tank', 'Holds as much as 25 pipes.'),
-    'burner_drill': ('Burner Drill', 'Mines the lode under it in a 3 by 3. Burns fuel.'),
-    'bore': ('Bore', 'Mines the lode under it in a 5 by 5. Loud.'),
-    'stone_kiln': ('Stone Kiln', 'Smelts ore into ingots. Burns fuel.'),
+    'burner_drill': ('Burner Drill', 'Mines a lode, 3 by 3. Burns fuel.'),
+    'bore': ('Bore', 'Mines a lode, 5 by 5. Loud.'),
+    'stone_kiln': ('Stone Kiln', 'Smelts. Burns fuel.'),
     'arc_kiln': ('Arc Kiln', 'Smelts two and a half times as fast, on power.'),
-    'bench_fabricator': ('Bench Fabricator', 'Makes one chosen recipe over and over, at half speed.'),
-    'line_fabricator': ('Line Fabricator', 'Makes one chosen recipe over and over.'),
-    'prime_fabricator': ('Prime Fabricator', 'Makes one chosen recipe over and over, at double speed.'),
-    'mixer': ('Mixer', 'Stirs fluids and powders into resin, sulfur and worse.'),
-    'still': ('Still', 'Boils crude down into vapor and tar.'),
-    'intake_pump': ('Intake Pump', 'Place it beside water. Needs no power.'),
-    'seep_jack': ('Seep Jack', 'Stand it on a crude seep to pump the seep dry. Seeps never run dry.'),
-    'boiler': ('Boiler', 'Burns fuel to turn water into steam.'),
+    'bench_fabricator': ('Bench Fabricator', 'Makes one recipe over and over. Half speed.'),
+    'line_fabricator': ('Line Fabricator', 'Makes one recipe over and over.'),
+    'prime_fabricator': ('Prime Fabricator', 'Makes one recipe over and over. Double speed.'),
+    'mixer': ('Mixer', 'Works with fluids.'),
+    'still': ('Still', 'Splits crude into tar and vapor.'),
+    'intake_pump': ('Intake Pump', 'Place it on or beside water.'),
+    'seep_jack': ('Seep Jack', 'Pumps crude. Place it on a seep.'),
+    'boiler': ('Boiler', 'Turns water into steam. Burns fuel.'),
     'steam_engine': ('Steam Engine', 'Turns steam into 60 power.'),
-    'sunplate': ('Sunplate', 'Makes 6 power while the sun is up, without a sound.'),
-    'flywheel': ('Flywheel', 'Stores up to 2000 power. The fuller it is, the faster it spins.'),
-    'reckoner': ('Reckoner', 'Reads punch cards and works out new machines.'),
-    'great_bell': ('The Great Bell', 'Sixty castings, a great deal of power, and one note the whole land will hear.'),
-    'bulwark': ('Bulwark', 'A wall the Skarn take a long time to get through.'),
-    'felt_panel': ('Felt Panel', 'Soaks up the Din of nearby machines.'),
-    'bolt_turret': ('Bolt Turret', 'Shoots at Skarn. Feed it clips by hand or with an arm.'),
-    'lens_turret': ('Lens Turret', 'Burns Skarn with focused light. Needs power, and a lot of it while firing.'),
-    'geode': ('Skarn Geode', 'Skarn sleep inside. Loud works wake them.'),
+    'sunplate': ('Sunplate', 'Makes 6 power by day. Silent.'),
+    'flywheel': ('Flywheel', 'Stores 2000 power.'),
+    'reckoner': ('Reckoner', 'Eats punch cards, does research.'),
+    'great_bell': ('Great Bell', 'Takes 60 castings. Then ring it.'),
+    'bulwark': ('Bulwark', 'A wall. Slow to break, even for Skarn.'),
+    'felt_panel': ('Felt Panel', 'Soaks up Din.'),
+    'bolt_turret': ('Bolt Turret', 'Shoots Skarn. Needs clips.'),
+    'lens_turret': ('Lens Turret', 'Burns Skarn. Uses 20 power while it fires.'),
+    'geode': ('Geode', 'Skarn sleep here. Din wakes them.'),
     'lode_iron': ('Iron Lode', None), 'lode_copper': ('Copper Lode', None),
     'lode_coal': ('Coal Lode', None), 'lode_stone': ('Stone Lode', None),
-    'seep': ('Crude Seep', None), 'filler': ('Machine Casing', None),
+    'seep': ('Seep', 'Crude comes up here. It never runs dry.'), 'filler': ('Machine', None),
 }
 ITEMS = {
     'cog': ('Cog', None), 'wire_coil': ('Wire Coil', None), 'relay': ('Relay', None), 'logic_core': ('Logic Core', None),
     'steel_ingot': ('Steel Ingot', None), 'motor': ('Motor', None), 'tar': ('Tar', None), 'resin': ('Resin', None),
     'sulfur': ('Sulfur', None), 'cell': ('Cell', None), 'frame': ('Frame', None),
-    'bolt_clip': ('Bolt Clip', 'Ammunition for bolt turrets.'),
-    'hard_clip': ('Hard Clip', 'Steel-tipped ammunition for bolt turrets.'),
-    'skarn_shard': ('Skarn Shard', 'Still faintly warm. It rings when you tap it.'),
-    'brass_card': ('Brass Punch Card', 'Feed it to a reckoner.'),
-    'verdigris_card': ('Verdigris Punch Card', 'Feed it to a reckoner.'),
-    'iron_card': ('Iron Punch Card', 'Feed it to a reckoner.'),
-    'tar_card': ('Tar Punch Card', 'Feed it to a reckoner.'),
-    'volt_card': ('Volt Punch Card', 'Feed it to a reckoner.'),
-    'star_card': ('Star Punch Card', 'Feed it to a reckoner.'),
-    'bell_cast': ('Bell Casting', 'One sixtieth of a very large bell.'),
-    'spanner': ('Spanner', 'Use it on a machine to turn it. Sneak and use to pick it up.'),
-    'tuning_fork': ('Tuning Fork', 'Hold it to hear how loud this place is.'),
+    'bolt_clip': ('Bolt Clip', 'For bolt turrets.'),
+    'hard_clip': ('Hard Clip', 'For bolt turrets. Hits harder.'),
+    'skarn_shard': ('Skarn Shard', None),
+    'brass_card': ('Brass Card', 'For the reckoner.'), 'verdigris_card': ('Verdigris Card', 'For the reckoner.'),
+    'iron_card': ('Iron Card', 'For the reckoner.'), 'tar_card': ('Tar Card', 'For the reckoner.'),
+    'volt_card': ('Volt Card', 'For the reckoner.'), 'star_card': ('Star Card', 'For the reckoner.'),
+    'bell_cast': ('Bell Casting', 'The great bell takes 60.'),
+    'spanner': ('Spanner', 'Turns a block. Sneak to pick it up, contents and all.'),
+    'tuning_fork': ('Tuning Fork', 'Tells how loud it is here. Sneak for the map.'),
     'skarn_chipper_egg': ('Skarn Chipper Spawn Egg', None), 'skarn_ram_egg': ('Skarn Ram Spawn Egg', None),
     'skarn_lobber_egg': ('Skarn Lobber Spawn Egg', None), 'skarn_monolith_egg': ('Skarn Monolith Spawn Egg', None),
 }
@@ -92,11 +91,9 @@ EXTRA = {
 # ---------------------------------------------------------------------------------------------------------- blocks
 # Blocks that drop nothing by themselves: their code decides, or they can't be picked up.
 NO_LOOT = {'lode_iron', 'lode_copper', 'lode_coal', 'lode_stone', 'seep', 'filler', 'geode'}
-AXE = {'canvas_belt', 'canvas_dive', 'canvas_divider', 'line_post', 'felt_panel'}
-NOT_MINEABLE = {'seep'}
-NEEDS_STONE = {'bore', 'arc_kiln', 'line_fabricator', 'prime_fabricator', 'mixer', 'still', 'seep_jack', 'steam_engine', 'flywheel',
-               'reckoner', 'bulwark', 'lens_turret', 'lode_iron', 'lode_copper', 'geode'}
-NEEDS_IRON = {'great_bell'}
+AXE = {'felt_panel'}
+SHOVEL = {'seep'}
+NEEDS_STONE = {'bulwark', 'lode_iron', 'lode_copper', 'geode'}
 
 
 def write_data(rel, obj):
@@ -158,10 +155,9 @@ def loot_tables():
 
 
 def tags():
-    pick = [id for id in BLOCKS if id not in AXE and id not in NOT_MINEABLE]
-    for name, ids in (('mineable/pickaxe', pick), ('mineable/axe', [id for id in BLOCKS if id in AXE]),
-                      ('needs_stone_tool', [id for id in BLOCKS if id in NEEDS_STONE]),
-                      ('needs_iron_tool', [id for id in BLOCKS if id in NEEDS_IRON])):
+    other = AXE | SHOVEL
+    for name, ids in (('mineable/pickaxe', [i for i in BLOCKS if i not in other]), ('mineable/axe', [i for i in BLOCKS if i in AXE]),
+                      ('mineable/shovel', [i for i in BLOCKS if i in SHOVEL]), ('needs_stone_tool', [i for i in BLOCKS if i in NEEDS_STONE])):
         write_data(f'minecraft/tags/block/{name}.json', {'replace': False, 'values': [f'{NS}:{i}' for i in ids]})
 
 
@@ -192,14 +188,29 @@ def recipes():
             'type': 'minecraft:crafting_shapeless', 'category': 'misc',
             'ingredients': [ing(i['item']) for i in r['in'] for _ in range(i['count'])],
             'result': {'id': r['out'][0]['item'], 'count': r['out'][0]['count']}})
-        first = r['in'][0]['item']
+        # In the recipe book as soon as a player holds any part of it
+        parts = {f"has_{i['item'].split(':')[-1]}": {'trigger': 'minecraft:inventory_changed', 'conditions': {'items': [{'items': i['item']}]}}
+                 for i in r['in']}
         write_data(f'{NS}/advancement/recipes/{name}.json', {
             'parent': 'minecraft:recipes/root',
-            'criteria': {
-                'has_part': {'trigger': 'minecraft:inventory_changed', 'conditions': {'items': [{'items': first}]}},
-                'has_the_recipe': {'trigger': 'minecraft:recipe_unlocked', 'conditions': {'recipe': full}}},
-            'requirements': [['has_part', 'has_the_recipe']],
+            'criteria': {**parts, 'has_the_recipe': {'trigger': 'minecraft:recipe_unlocked', 'conditions': {'recipe': full}}},
+            'requirements': [[*parts, 'has_the_recipe']],
             'rewards': {'recipes': [full]}})
+
+
+def check_solid():
+    """Textures with see-through pixels in block models. The chunk draws our blocks as solid: a glassy one needs a cutout layer,
+    as "render_type" in its model for NeoForge and BlockRenderLayerMap in ClamorworksFabricClient for Fabric."""
+    used = set()
+    for path in glob.glob(os.path.join(ASSETS, 'models/block/*.json')):
+        with open(path) as f: used |= {t.split('/')[-1] for t in json.load(f).get('textures', {}).values() if not t.startswith('#')}
+    out = []
+    for name in sorted(used):
+        path = os.path.join(ASSETS, 'textures/block', name + '.png')
+        if not os.path.exists(path): continue
+        with Image.open(path) as img:
+            if img.convert('RGBA').getchannel('A').getextrema()[0] < 255: out.append(name)
+    return out
 
 
 def check():
@@ -220,6 +231,7 @@ def build():
     tags()
     recipes()
     for key, where in check(): print(f'  missing translation: {key} ({where})', file=sys.stderr)
+    for name in check_solid(): print(f'  see-through block texture: {name}', file=sys.stderr)
 
 
 if __name__ == '__main__':

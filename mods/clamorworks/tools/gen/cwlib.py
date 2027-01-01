@@ -10,6 +10,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.normpath(os.path.join(HERE, '../../common/src/main/resources/assets/clamorworks'))
 
 PAL = {
+    # The look (SPEC section 1). The older names below go once nothing uses them.
+    'concrete': ['5f5e5a', '86847e', 'a8a59e', 'c9c6bf', 'dedbd4'], 'void': ['1a1a1a'], 'steel': ['232425', '36383a', '55585b'],
+    'light': ['f4f6ff'], 'signal': ['2438e0'], 'paper': ['f2f1ed'], 'ink': ['111111'],
     'walnut': ['3b2a20', '5a3f2c', '7a5638'], 'brass': ['7d5a1e', 'b8892f', 'e0b954', 'f6dd8f'],
     'enamel': ['cfc3a4', 'e9dfc4', 'f7f1de'], 'teal': ['1f4f4c', '2f7a72', '56a89a', '8fd0bf'],
     'iron': ['2b2f33', '474e54', '6c757c', '9aa4ab'], 'leather': ['5b3420', '83502f'],

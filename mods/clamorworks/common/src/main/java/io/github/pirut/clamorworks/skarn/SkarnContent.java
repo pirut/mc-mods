@@ -1,0 +1,160 @@
+package io.github.pirut.clamorworks.skarn;
+
+import io.github.pirut.clamorworks.Clamorworks;
+import io.github.pirut.clamorworks.Platform;
+import io.github.pirut.clamorworks.Reg;
+import io.github.pirut.clamorworks.machine.BigBlockItem;
+import io.github.pirut.lib.Net;
+import io.github.pirut.lib.ServerEvents;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.function.Supplier;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.levelgen.GenerationStep;
+import net.minecraft.world.level.levelgen.placement.PlacedFeature;
+import net.minecraft.world.level.material.MapColor;
+import net.minecraft.world.level.material.PushReaction;
+
+/** Everything the Skarn side of the mod registers: the ground, the defences, the creatures and their nests. */
+public final class SkarnContent {
+    /** Every item this area adds, in the order of the creative tab. */
+    public static final List<Reg<Item>> ITEMS = new ArrayList<>();
+
+    // ------------------------------------------------------------------ ground
+
+    public static final Reg<LodeBlock> LODE_IRON = lode("lode_iron", () -> Items.RAW_IRON, MapColor.RAW_IRON);
+    public static final Reg<LodeBlock> LODE_COPPER = lode("lode_copper", () -> Items.RAW_COPPER, MapColor.COLOR_ORANGE);
+    public static final Reg<LodeBlock> LODE_COAL = lode("lode_coal", () -> Items.COAL, MapColor.COLOR_BLACK);
+    public static final Reg<LodeBlock> LODE_STONE = lode("lode_stone", () -> Items.COBBLESTONE, MapColor.STONE);
+    public static final Reg<SeepBlock> SEEP = block("seep", () -> new SeepBlock(
+            BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_BLACK).strength(3f, 12f).speedFactor(0.6f).sound(SoundType.MUD)));
+
+    // ------------------------------------------------------------------ defence
+
+    public static final Reg<BulwarkBlock> BULWARK = block("bulwark", () -> new BulwarkBlock(
+            BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_LIGHT_GRAY).strength(6f, 24f).sound(SoundType.STONE)));
+    public static final Reg<FeltPanelBlock> FELT_PANEL = block("felt_panel", () -> new FeltPanelBlock(
+            BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_GRAY).strength(0.8f).sound(SoundType.WOOL).ignitedByLava()));
+    public static final Reg<TurretBlock> BOLT_TURRET = block("bolt_turret", () -> new TurretBlock(turret(), false));
+    public static final Reg<TurretBlock> LENS_TURRET = block("lens_turret", () -> new TurretBlock(turret(), true));
+    public static final Reg<GeodeBlock> GEODE = block("geode", () -> new GeodeBlock(
+            BlockBehaviour.Properties.of().mapColor(MapColor.STONE).strength(30f, 9f).sound(SoundType.DEEPSLATE)
+                    .lightLevel(s -> 4).noOcclusion().pushReaction(PushReaction.BLOCK)));
+
+    public static final Reg<BlockEntityType<BoltTurretBlockEntity>> BOLT_TURRET_ENTITY = Reg.of(Registries.BLOCK_ENTITY_TYPE, "bolt_turret",
+            () -> Platform.get().blockEntityType(BoltTurretBlockEntity::new, List.of(BOLT_TURRET.get())));
+    public static final Reg<BlockEntityType<LensTurretBlockEntity>> LENS_TURRET_ENTITY = Reg.of(Registries.BLOCK_ENTITY_TYPE, "lens_turret",
+            () -> Platform.get().blockEntityType(LensTurretBlockEntity::new, List.of(LENS_TURRET.get())));
+    public static final Reg<BlockEntityType<GeodeBlockEntity>> GEODE_ENTITY = Reg.of(Registries.BLOCK_ENTITY_TYPE, "geode",
+            () -> Platform.get().blockEntityType(GeodeBlockEntity::new, List.of(GEODE.get())));
+
+    // ------------------------------------------------------------------ creatures
+
+    public static final Reg<EntityType<SkarnChipper>> CHIPPER = creature(SkarnKind.CHIPPER, SkarnChipper::new);
+    public static final Reg<EntityType<SkarnRam>> RAM = creature(SkarnKind.RAM, SkarnRam::new);
+    public static final Reg<EntityType<SkarnLobber>> LOBBER = creature(SkarnKind.LOBBER, SkarnLobber::new);
+    public static final Reg<EntityType<SkarnMonolith>> MONOLITH = creature(SkarnKind.MONOLITH, SkarnMonolith::new);
+    public static final Reg<EntityType<SkarnShot>> SHOT = Reg.of(Registries.ENTITY_TYPE, "skarn_shot",
+            () -> EntityType.Builder.<SkarnShot>of(SkarnShot::new, MobCategory.MISC).sized(0.5f, 0.5f).clientTrackingRange(6).updateInterval(4)
+                    .build("skarn_shot"));
+
+    public static final Reg<Item> CHIPPER_EGG = egg(SkarnKind.CHIPPER);
+    public static final Reg<Item> RAM_EGG = egg(SkarnKind.RAM);
+    public static final Reg<Item> LOBBER_EGG = egg(SkarnKind.LOBBER);
+    public static final Reg<Item> MONOLITH_EGG = egg(SkarnKind.MONOLITH);
+
+    // ------------------------------------------------------------------ worldgen
+
+    public static final Reg<LodeFeature> LODE_FEATURE = Reg.of(Registries.FEATURE, "lode", LodeFeature::new);
+    public static final Reg<SeepFeature> SEEP_FEATURE = Reg.of(Registries.FEATURE, "seep", SeepFeature::new);
+    public static final Reg<GeodeFeature> GEODE_FEATURE = Reg.of(Registries.FEATURE, "geode", GeodeFeature::new);
+
+    /** A placed feature from our data pack and the generation step it belongs to. */
+    public record Placed(ResourceKey<PlacedFeature> key, GenerationStep.Decoration step) {}
+
+    /**
+     * What to add to every Overworld biome, in this order. NeoForge reads the same list from
+     * {@code data/clamorworks/neoforge/biome_modifier/ground.json}.
+     */
+    public static List<Placed> placedFeatures() {
+        List<Placed> out = new ArrayList<>();
+        for (String id : List.of("lode_iron", "lode_copper", "lode_coal", "lode_stone", "seep", "geode")) {
+            out.add(new Placed(ResourceKey.create(Registries.PLACED_FEATURE, Clamorworks.id(id)), GenerationStep.Decoration.UNDERGROUND_ORES));
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------------ hooks
+
+    /** Loading the class declares the content; this adds the server hooks. */
+    public static void init() {
+        SkarnConfig.load();
+        ServerEvents.onTick(SkarnWorld::tickAll);
+        Net.toServer(DinMap.ASK, DinMap::answer);
+        Net.toClient(DinMap.DATA, DinMap::receive);
+        Net.toClient(DinMap.WAVE, DinMap::receiveWave);
+    }
+
+    /** Living entities need their attributes registered by the loader: call {@code out} once for each type. */
+    public static void attributes(BiConsumer<EntityType<? extends LivingEntity>, AttributeSupplier.Builder> out) {
+        out.accept(CHIPPER.get(), SkarnEntity.attributes(SkarnKind.CHIPPER));
+        out.accept(RAM.get(), SkarnEntity.attributes(SkarnKind.RAM));
+        out.accept(LOBBER.get(), SkarnEntity.attributes(SkarnKind.LOBBER));
+        out.accept(MONOLITH.get(), SkarnEntity.attributes(SkarnKind.MONOLITH));
+    }
+
+    public static EntityType<? extends SkarnEntity> type(SkarnKind kind) {
+        return switch (kind) {
+            case CHIPPER -> CHIPPER.get();
+            case RAM -> RAM.get();
+            case LOBBER -> LOBBER.get();
+            case MONOLITH -> MONOLITH.get();
+        };
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private static BlockBehaviour.Properties turret() {
+        return BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_LIGHT_GRAY).strength(4f, 12f).sound(SoundType.METAL).noOcclusion()
+                .pushReaction(PushReaction.BLOCK);
+    }
+
+    private static Reg<LodeBlock> lode(String id, Supplier<Item> unit, MapColor color) {
+        return block(id, () -> new LodeBlock(unit, BlockBehaviour.Properties.of().mapColor(color).strength(4f, 6f).sound(SoundType.STONE)));
+    }
+
+    private static <B extends Block> Reg<B> block(String id, Supplier<B> factory) {
+        Reg<B> block = Reg.of(Registries.BLOCK, id, factory);
+        item(id, () -> new BigBlockItem(block.get(), new Item.Properties()));
+        return block;
+    }
+
+    private static Reg<Item> item(String id, Supplier<Item> factory) {
+        Reg<Item> item = Reg.of(Registries.ITEM, id, factory);
+        ITEMS.add(item);
+        return item;
+    }
+
+    private static Reg<Item> egg(SkarnKind kind) {
+        return item(kind.id + "_egg", () -> new SkarnEggItem(kind, new Item.Properties()));
+    }
+
+    private static <E extends SkarnEntity> Reg<EntityType<E>> creature(SkarnKind kind, EntityType.EntityFactory<E> factory) {
+        return Reg.of(Registries.ENTITY_TYPE, kind.id, () -> EntityType.Builder.of(factory, MobCategory.MONSTER)
+                .sized(kind.width, kind.height).fireImmune().clientTrackingRange(10).build(kind.id));
+    }
+
+    private SkarnContent() {}
+}

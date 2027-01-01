@@ -1,0 +1,32 @@
+package io.github.pirut.clamorworks.neoforge;
+
+import io.github.pirut.clamorworks.Clamorworks;
+import io.github.pirut.clamorworks.Platform;
+import io.github.pirut.clamorworks.Reg;
+import io.github.pirut.clamorworks.skarn.SkarnContent;
+import net.minecraft.core.Registry;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
+import net.neoforged.neoforge.registries.RegisterEvent;
+
+/** NeoForge fires RegisterEvent once per registry, in an order where blocks come before items and block entities. */
+@Mod(Clamorworks.MOD_ID)
+public final class ClamorworksNeoForge {
+    public ClamorworksNeoForge(IEventBus modBus, Dist dist) {
+        Platform.Holder.instance = new NeoForgePlatform();
+        Clamorworks.init();
+        modBus.addListener((RegisterEvent e) -> {
+            for (Reg<?> r : Reg.in(e.getRegistryKey())) register(e.getRegistry(), r);
+        });
+        modBus.addListener((EntityAttributeCreationEvent e) -> SkarnContent.attributes((type, builder) -> e.put(type, builder.build())));
+        if (dist.isClient()) ClamorworksNeoForgeClient.init(modBus);
+    }
+
+    /** {@link Reg} keeps each thing under the key of its own registry, so the cast is safe. */
+    @SuppressWarnings("unchecked")
+    private static <T> void register(Registry<T> registry, Reg<?> r) {
+        Registry.register(registry, r.id, (T) r.create());
+    }
+}

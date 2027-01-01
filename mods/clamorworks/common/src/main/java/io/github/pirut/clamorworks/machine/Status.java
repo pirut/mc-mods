@@ -1,0 +1,74 @@
+package io.github.pirut.clamorworks.machine;
+
+import io.github.pirut.clamorworks.core.Fluid;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.Item;
+
+/** What a machine is doing, or what it is waiting for. Sent to the open screen with one number: an item's or a fluid's. */
+public enum Status {
+    WORKING, IDLE, NO_WIRE, NO_POWER, NEEDS_ITEM, NEEDS_FLUID, NO_FUEL, FULL, FLUID_FULL, CHOOSE, LOCKED, NO_LODE, NO_WATER, NO_SEEP,
+    NO_TECH, DARK, BELL_CASTS, BELL_TUNING, BELL_READY, BELL_RINGING;
+
+    private static final Status[] ALL = values();
+
+    public static Status byOrdinal(int i) {
+        return i >= 0 && i < ALL.length ? ALL[i] : IDLE;
+    }
+
+    /** True for states in which the machine moves. */
+    public boolean moving() {
+        return this == WORKING || this == BELL_TUNING || this == BELL_RINGING;
+    }
+
+    public Component text(int arg) {
+        return switch (this) {
+            case WORKING -> Txt.of("status.working", "Working");
+            case IDLE -> Txt.of("status.idle", "Idle");
+            case NO_WIRE -> Txt.of("status.no_wire", "No wire");
+            case NO_POWER -> Txt.of("status.no_power", "No power");
+            case NEEDS_ITEM -> Txt.of("status.needs_item", "Needs %s", Item.byId(arg).getDescription());
+            case NEEDS_FLUID -> Txt.of("status.needs_fluid", "Needs %s", fluid(arg));
+            case NO_FUEL -> Txt.of("status.no_fuel", "No fuel");
+            case FULL -> Txt.of("status.full", "Result is full");
+            case FLUID_FULL -> Txt.of("status.fluid_full", "No room for %s", fluid(arg));
+            case CHOOSE -> Txt.of("status.choose", "Choose a recipe");
+            case LOCKED -> Txt.of("status.locked", "Not researched");
+            case NO_LODE -> Txt.of("status.no_lode", "No lode below");
+            case NO_WATER -> Txt.of("status.no_water", "No water beside it");
+            case NO_SEEP -> Txt.of("status.no_seep", "No seep below");
+            case NO_TECH -> Txt.of("status.no_tech", "Nothing to research");
+            case DARK -> Txt.of("status.dark", "No sun");
+            case BELL_CASTS -> Txt.of("status.bell_casts", "Needs %s castings", arg);
+            case BELL_TUNING -> Txt.of("status.bell_tuning", "Tuning");
+            case BELL_READY -> Txt.of("status.bell_ready", "Ready to ring");
+            case BELL_RINGING -> Txt.of("status.bell_ringing", "Ringing");
+        };
+    }
+
+    /** A fluid's name in the middle of a sentence. */
+    public static Component fluid(int ordinal) {
+        Fluid[] all = Fluid.values();
+        return ordinal < 0 || ordinal >= all.length ? Component.empty() : fluid(all[ordinal]);
+    }
+
+    public static Component fluid(Fluid f) {
+        return switch (f) {
+            case WATER -> Txt.of("fluid.water", "water");
+            case STEAM -> Txt.of("fluid.steam", "steam");
+            case CRUDE -> Txt.of("fluid.crude", "crude");
+            case VAPOR -> Txt.of("fluid.vapor", "vapor");
+            case ACID -> Txt.of("fluid.acid", "acid");
+        };
+    }
+
+    /** A fluid's name by itself. */
+    public static Component fluidTitle(Fluid f) {
+        return switch (f) {
+            case WATER -> Txt.of("fluid.water.title", "Water");
+            case STEAM -> Txt.of("fluid.steam.title", "Steam");
+            case CRUDE -> Txt.of("fluid.crude.title", "Crude");
+            case VAPOR -> Txt.of("fluid.vapor.title", "Vapor");
+            case ACID -> Txt.of("fluid.acid.title", "Acid");
+        };
+    }
+}

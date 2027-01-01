@@ -1,0 +1,110 @@
+"""Builds tools/mock/dist/clamorworks-mocks.html: one file with the page, the fonts, every cw_models JSON and every texture they use.
+
+    python3 tools/mock/build.py
+
+Models and textures come straight from common/src/main/resources/assets/clamorworks, the same files the game loads. Run it again
+after tools/gen/build_all.py. three.js is the only thing the page fetches (jsDelivr)."""
+import base64, glob, gzip, io, json, os, re, shutil, subprocess, sys, tempfile
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import icons, stand_ins
+from cwlib import ASSETS
+
+SRC, OUT = os.path.join(HERE, 'src'), os.path.join(HERE, 'dist', 'clamorworks-mocks.html')
+THREE = 'https://cdn.jsdelivr.net/npm/three@0.185.0/build/three.module.min.js'
+PARTS = ['data.js', 'font.js', 'screens.js', 'engine.js', 'belts.js', 'scenes.js', 'main.js']
+
+
+def read(name, mode='r'):
+    with open(os.path.join(SRC, name), mode) as f: return f.read()
+
+
+def b64(data): return base64.b64encode(data).decode()
+
+
+def tile(im):
+    """First 16x16 frame of a texture (animated and tiled ones included)."""
+    im = im.convert('RGBA')
+    if im.width != 16 and im.width == im.height and im.width != 32: im = im.resize((16, 16), Image.NEAREST)
+    return im.crop((0, 0, 16, 16))
+
+
+def atlas(tiles):
+    """All tiles in one picture, 64 to a row, so a phone decodes one image instead of a thousand."""
+    im = Image.new('RGBA', (1024, 16 * -(-len(tiles) // 64)), (0, 0, 0, 0))
+    for i, t in enumerate(tiles): im.paste(t, (i % 64 * 16, i // 64 * 16))
+    buf = io.BytesIO(); im.save(buf, 'PNG', optimize=True)
+    return b64(buf.getvalue())
+
+
+def core():
+    """Recipes and techs out of the plain-Java core. Kept in core.json, so the page can also be built where there is no JDK."""
+    cache = os.path.join(HERE, 'core.json')
+    if shutil.which('javac'):
+        with tempfile.TemporaryDirectory() as d:
+            src = glob.glob(os.path.join(ASSETS, '../../../java/io/github/pirut/clamorworks/core/**/*.java'), recursive=True)
+            c = subprocess.run(['javac', '-d', d, *src, os.path.join(HERE, 'DumpCore.java')], capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', d, 'DumpCore'], capture_output=True, text=True) if c.returncode == 0 else c
+            if r.returncode == 0:
+                with open(cache, 'w') as f: f.write(r.stdout)
+            else: print('  warning: core not read, using core.json:', r.stderr.strip().splitlines()[-1][:160] if r.stderr.strip() else '')
+    with open(cache) as f: return json.load(f)
+
+
+def main():
+    models, warn = {}, []
+    for path in sorted(glob.glob(os.path.join(ASSETS, 'cw_models', '*.json'))):
+        try:
+            with open(path) as f: m = json.load(f)
+        except ValueError as e:
+            warn.append(f'{os.path.basename(path)}: unreadable ({e})'); continue
+        models[m['id']] = m
+    used = {q['t'] for m in models.values() for b in m['bones'] for q in b['quads']}
+    used |= {t[:-3] + g for t in used if t.endswith('_g0') for g in ('_g1', '_g2', '_g3')}
+    used |= {f'{t}_surface' for t in ('canvas', 'link', 'glide')}
+    blocks, items = {}, {}
+    for t in sorted(used):
+        p = os.path.join(ASSETS, 'textures', 'block', t + '.png')
+        if os.path.exists(p): blocks[t] = tile(Image.open(p))
+        else: warn.append(f'texture missing: block/{t}')
+    for p in sorted(glob.glob(os.path.join(ASSETS, 'textures', 'item', '*.png'))):
+        items[os.path.basename(p)[:-4]] = tile(Image.open(p))
+    for k, im in stand_ins.blocks().items(): blocks[k] = tile(im)
+    for k, im in stand_ins.items().items(): items.setdefault(k, tile(im))
+    block_img = blocks.get
+    for i, m in models.items():    # slot pictures for the things that are blocks
+        name = re.sub(r'_(straight|0)$', '', i)
+        name = re.sub(r'_(entry|in|core)$', '', name)
+        if name in items or re.search(r'_(left|right|up|down|exit|out|[1-3])$', i): continue
+        pic = icons.icon(m, block_img)
+        if pic: items[name] = tile(pic)
+    known = core()
+    craft = [{'out': (r['out'] or [[r['id'], 1]])[0][0], 'n': (r['out'] or [['', 1]])[0][1], 'need': dict(r['in']), 'ticks': r['ticks'], 'tech': r['tech']} for r in known['recipes'] if r['cat'] == 'CRAFT']
+    lang, names = os.path.join(ASSETS, 'lang', 'en_us.json'), {}
+    if os.path.exists(lang):
+        with open(lang) as f: names = {k.split('.')[-1]: v for k, v in json.load(f).items() if re.match(r'(item|block)\.clamorworks\.[a-z_]+$', k)}
+    missing = {i for r in craft for i in [r['out'], *r['need']]} | {i for t in known['techs'] for i in [t['icon'], *t['cards']]}
+    missing = sorted(i for i in missing if i not in items)
+    if missing: warn.append('no picture yet for: ' + ', '.join(missing))
+    for m in models.values():      # smaller: textures by number, quads as flat rows
+        names = sorted({q['t'] for b in m['bones'] for q in b['quads']})
+        m['tex'] = names
+        for b in m['bones']:
+            b['quads'] = [[names.index(q['t']), q['g'], *q['n'], *q['v']] for q in b['quads']]
+    data = json.dumps({'models': models, 'atlas': atlas([*blocks.values(), *items.values()]), 'block': list(blocks), 'item': list(items), 'recipes': craft, 'techs': known['techs'], 'names': names}, separators=(',', ':')).encode()
+    packed = b64(gzip.compress(data, 9, mtime=0))
+
+    js = '\n'.join(f'// ---- {p}\n{read(p)}' for p in PARTS).replace('__THREE_URL__', THREE)
+    assert '</script' not in js
+    css = re.sub(r'url\(fonts/([\w.-]+)\)', lambda m: f"url(data:font/woff2;base64,{b64(read('fonts/' + m[1], 'rb'))})", read('style.css'))
+    html = read('index.html')
+    for k, v in (('/*CSS*/', css), ('/*DATA*/', packed), ('/*JS*/', js)): html = html.replace(k, v, 1)
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    with open(OUT, 'w') as f: f.write(html)
+    print(f'{OUT}: {len(html) / 1e6:.2f} MB, {len(models)} models, {len(blocks)} block and {len(items)} item textures')
+    for w in warn: print('  warning:', w)
+
+
+if __name__ == '__main__': main()

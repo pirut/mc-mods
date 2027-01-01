@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#e4e4e1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#161616" media="(prefers-color-scheme: dark)">
+<title>Clamorworks mocks</title>
+<style>/*CSS*/</style>
+</head>
+<body>
+<h1>Clamorworks</h1>
+<main>
+  <section aria-label="Stage">
+    <div class="stage" id="stage">
+      <canvas id="gl" tabindex="0" aria-label="3D view. Drag to turn, pinch to zoom, arrow keys turn, plus and minus zoom."></canvas>
+      <p class="hint" id="hint">Drag to turn, pinch to zoom</p>
+      <p class="status" id="status" role="status">Loading the models</p>
+      <div class="tools">
+        <button type="button" id="pause" aria-label="Pause"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="i-pause" d="M5 4h3.4v12H5zM11.6 4H15v12h-3.4z"/><path class="i-play" d="M6 3.6 16 10 6 16.4z"/></svg></button>
+        <button type="button" id="full" aria-label="Full view"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="i-open" d="M3 8V3h5v2H5v3zM12 3h5v5h-2V5h-3zM3 12h2v3h3v2H3zM15 12h2v5h-5v-2h3z"/><path class="i-close" d="m4.9 3.5 5.1 5.1 5.1-5.1 1.4 1.4-5.1 5.1 5.1 5.1-1.4 1.4-5.1-5.1-5.1 5.1-1.4-1.4 5.1-5.1-5.1-5.1z"/></svg></button>
+      </div>
+    </div>
+    <div class="scenes" role="tablist" aria-label="Scenes" id="stops"></div>
+    <p class="caption" id="caption"></p>
+  </section>
+
+  <section class="viewer" id="viewer" hidden aria-label="Model viewer">
+    <h2 id="m-name"></h2><p class="quiet" id="m-info"></p>
+    <div class="row" id="m-anims" role="group" aria-label="Animations"></div>
+    <div class="row" id="m-grades" role="group" aria-label="Skarn grade"></div>
+    <div class="groups" id="m-groups" role="tablist" aria-label="Model groups"></div>
+    <div class="grid" id="m-grid"></div>
+  </section>
+
+  <section class="screens" aria-label="In-game screens">
+    <h2>Screens</h2>
+    <figure class="s-fab"><canvas id="s-fab"></canvas><figcaption><h3>Fabricator</h3><p>Tap a recipe to make it.</p><button type="button" class="plain" id="fab-more">More recipes</button></figcaption></figure>
+    <figure class="s-loom"><canvas id="s-loom"></canvas><figcaption><h3>Loom</h3><p>Research. Holes are punched as a card is worked out. Drag to look around, tap to read.</p></figcaption></figure>
+    <figure class="s-din"><canvas id="s-din"></canvas><figcaption><h3>Din map</h3><p>One square is one chunk. Black ground is loud enough to wake a nest.</p></figcaption></figure>
+    <figure class="s-hud"><div class="hud-back"><canvas id="s-hud"></canvas></div><figcaption><h3>Tuning fork</h3><p>On screen while you hold it.</p><label>Loudness <input type="range" id="din" min="0" max="48" value="17"></label></figcaption></figure>
+  </section>
+</main>
+<footer><p>Ingots, ores, coal and ground are stand-ins. The game uses Minecraft's own.</p></footer>
+
+<script type="application/octet-stream" id="cw-data">/*DATA*/</script>
+<script type="module">/*JS*/</script>
+</body>
+</html>

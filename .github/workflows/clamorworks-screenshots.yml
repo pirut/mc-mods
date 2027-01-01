@@ -1,0 +1,129 @@
+name: Clamorworks screenshots
+
+# Runs Clamorworks for real on GitHub-hosted runners:
+#  - screenshots: a NeoForge client (Xvfb + Mesa llvmpipe) with the CI-only clamorworksshots driver
+#    (mods/clamorworks/neoforge/src/shots) builds the /clamorworks demo works, checks that it runs (facts.txt) and saves
+#    a screenshot of each part, each screen, the Skarn and an attack.
+#  - server: a dedicated server starts with the mod, builds the same demo over RCON and stops, with no errors.
+# Runs when a pull request has the screenshots:clamorworks label, or by hand.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'screenshots:clamorworks') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'screenshots:clamorworks'))
+    concurrency:
+      group: clamorworks-screenshots-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Use a Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-central-mirror.gradle ~/.gradle/init.d/
+      - name: Install Xvfb, Mesa and ImageMagick
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 imagemagick
+      - name: Build
+        run: ./gradlew --console=plain :clamorworks:neoforge:jar :clamorworks:neoforge:shotsClasses
+      - name: Release jar carries no driver
+        run: |
+          for jar in mods/clamorworks/neoforge/build/libs/*.jar; do
+            if unzip -l "$jar" | grep -q clamorworksshots; then echo "::error::$jar contains the screenshot driver"; exit 1; fi
+          done
+      - name: Take the screenshots
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+          ALSOFT_DRIVERS: 'null'
+        run: |
+          out="${{ runner.temp }}/clamorworks-shots"
+          mkdir -p "$out" mods/clamorworks/neoforge/run-shots
+          printf '%s\n' renderDistance:8 simulationDistance:8 pauseOnLostFocus:false onboardAccessibility:false \
+            tutorialStep:none narrator:0 joinedFirstServer:true skipMultiplayerWarning:true realmsNotifications:false \
+            soundCategory_master:0.0 maxFps:60 enableVsync:false guiScale:2 bobView:false \
+            > mods/clamorworks/neoforge/run-shots/options.txt
+          export CLAMORWORKS_SHOTS_OUT="$out"
+          timeout 40m xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew --no-daemon --console=plain \
+            :clamorworks:neoforge:runShotsClient > "$out/client.log" 2>&1 || true
+          tail -n 80 "$out/client.log"
+          grep '\[shots\]' "$out/client.log" || true
+          echo '--- facts'
+          cat "$out/facts.txt" || true
+          echo '--- errors that name the mod'
+          grep -nE 'clamorworks' "$out/client.log" | grep -E 'ERROR|WARN|Exception' | head -n 100 || true
+          cat "$out/done" || { echo "::error::the screenshot run did not finish"; exit 1; }
+          echo
+          grep -q '^ok' "$out/done" || exit 1
+      - name: Upload screenshots, facts and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clamorworks-screenshots
+          path: ${{ runner.temp }}/clamorworks-shots/
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Print the screenshots into the log (base64 JPEGs, 960 px wide), for tools that can read logs but not artifacts
+        if: always()
+        run: |
+          shopt -s nullglob
+          small="${{ runner.temp }}/clamorworks-small"
+          mkdir -p "$small"
+          for f in "${{ runner.temp }}"/clamorworks-shots/screenshots/*.png; do
+            name="$(basename "$f" .png).jpg"
+            convert "$f" -resize '960x960>' -strip -quality 80 "$small/$name" || continue
+            echo "BEGIN-SHOT $name"
+            base64 -w 0 "$small/$name"; echo
+            echo "END-SHOT"
+          done
+
+  server:
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'screenshots:clamorworks') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'screenshots:clamorworks'))
+    concurrency:
+      group: clamorworks-server-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Use a Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-central-mirror.gradle ~/.gradle/init.d/
+      - name: Build
+        run: ./gradlew --console=plain :clamorworks:neoforge:classes
+      - name: Start a dedicated server, build the demo, stop
+        run: python3 mods/clamorworks/neoforge/src/shots/server_smoke.py "${{ runner.temp }}/clamorworks-server.log"
+      - name: Upload the server log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clamorworks-server-log
+          path: ${{ runner.temp }}/clamorworks-server.log
+          retention-days: 14
+          if-no-files-found: warn

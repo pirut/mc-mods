@@ -1,0 +1,13 @@
+{
+  "type": "neoforge:add_features",
+  "biomes": "#minecraft:is_overworld",
+  "features": [
+    "clamorworks:lode_iron",
+    "clamorworks:lode_copper",
+    "clamorworks:lode_coal",
+    "clamorworks:lode_stone",
+    "clamorworks:seep",
+    "clamorworks:geode"
+  ],
+  "step": "underground_ores"
+}

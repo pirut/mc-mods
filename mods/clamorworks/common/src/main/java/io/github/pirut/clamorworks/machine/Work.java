@@ -1,0 +1,129 @@
+package io.github.pirut.clamorworks.machine;
+
+import io.github.pirut.clamorworks.core.Fluid;
+import io.github.pirut.clamorworks.core.MachineSpec;
+import io.github.pirut.clamorworks.core.Recipe;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
+
+/** What one kind of machine does. Each {@link MachineBlockEntity} has its own; there is one class per category or two alike. */
+abstract class Work {
+    static final Tank[] NO_TANKS = {};
+
+    protected final MachineBlockEntity m;
+    protected final MachineSpec spec;
+
+    protected Work(MachineBlockEntity machine) {
+        m = machine;
+        spec = machine.spec();
+    }
+
+    static Work of(MachineBlockEntity m) {
+        return switch (m.spec().category()) {
+            case DRILL -> new DrillWork(m);
+            case SMELT -> new SmeltWork(m);
+            case CRAFT, CHEM, REFINE -> new RecipeWork(m);
+            case PUMP, SEEP -> new PumpWork(m);
+            case BOIL -> new BoilWork(m);
+            case ENGINE -> new EngineWork(m);
+            case SUN -> new SunWork(m);
+            case FLYWHEEL -> new FlywheelWork(m);
+            case RESEARCH -> new ResearchWork(m);
+            case BELL -> new BellWork(m);
+            case NONE -> new IdleWork(m);
+        };
+    }
+
+    /** One server tick: do the work, then say how it went with {@link MachineBlockEntity#run} or {@link MachineBlockEntity#halt}. */
+    abstract void tick(ServerLevel level);
+
+    /** 0..1, for the row of pipes. */
+    float progress() {
+        return 0;
+    }
+
+    /** Whether the power it uses would do anything right now. */
+    boolean wantsPower() {
+        return false;
+    }
+
+    double supply() {
+        return 0;
+    }
+
+    double stored() {
+        return 0;
+    }
+
+    void addStored(double delta) {}
+
+    /** The whole number on the screen: stored power, castings. */
+    int count() {
+        return (int) stored();
+    }
+
+    Tank[] tanks() {
+        return NO_TANKS;
+    }
+
+    /** Whether an input slot takes this item at all. Also asked on the client, where research isn't known: lean to yes there. */
+    boolean takes(int input, ItemStack stack) {
+        return false;
+    }
+
+    /** How many of it an arm stacks up in that slot before it stops, so one machine doesn't swallow a whole belt. */
+    int wants(int input, ItemStack stack) {
+        return 8;
+    }
+
+    /** The chosen recipe, or the one being worked on. */
+    @Nullable
+    Recipe recipe() {
+        return null;
+    }
+
+    /** Picks a recipe (null for none). {@code player} gets back what no longer fits. False if this machine can't make it. */
+    boolean choose(@Nullable Recipe recipe, @Nullable Player player) {
+        return false;
+    }
+
+    /** 0..15. */
+    int signal() {
+        return -1;
+    }
+
+    void save(CompoundTag tag) {}
+
+    void load(CompoundTag tag) {}
+
+    /** For the client, on top of what every machine sends. Keep it small; call {@link MachineBlockEntity#changed} when it changes. */
+    void writeSync(CompoundTag tag) {}
+
+    void readSync(CompoundTag tag) {}
+
+    /** The fluid seen through the glass, if there is any. */
+    @Nullable
+    Tank window() {
+        for (Tank t : tanks()) if (t.fluid != null && t.amount > 0) return t;
+        return null;
+    }
+
+    protected static int arg(Fluid f) {
+        return f.ordinal();
+    }
+
+    /** A machine with no job. */
+    private static final class IdleWork extends Work {
+        IdleWork(MachineBlockEntity m) {
+            super(m);
+        }
+
+        @Override
+        void tick(ServerLevel level) {
+            m.halt(Status.IDLE, 0);
+        }
+    }
+}

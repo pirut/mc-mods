@@ -1,0 +1,625 @@
+package io.github.pirut.clamorworks.machine;
+
+import io.github.pirut.clamorworks.core.Category;
+import io.github.pirut.clamorworks.core.Fluid;
+import io.github.pirut.clamorworks.core.MachineSpec;
+import io.github.pirut.clamorworks.core.Recipe;
+import io.github.pirut.clamorworks.core.Recipes;
+import io.github.pirut.clamorworks.logistics.FluidGrid;
+import io.github.pirut.clamorworks.logistics.PowerGrid;
+import io.github.pirut.clamorworks.skarn.Din;
+import io.github.pirut.clamorworks.world.ItemPort;
+import io.github.pirut.clamorworks.world.PowerNode;
+import java.util.List;
+import java.util.function.Predicate;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.NonNullList;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
+import net.minecraft.world.ContainerHelper;
+import net.minecraft.world.Containers;
+import net.minecraft.world.MenuProvider;
+import net.minecraft.world.WorldlyContainer;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ContainerData;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * Every machine. The numbers come from its {@link MachineSpec}, what it does from its {@link Work}; this class has what
+ * they share: slots, fuel, tanks, power, loudness, saving, and telling clients how it runs.
+ *
+ * <p>Slots are the inputs, then fuel (if it burns any), then the outputs.
+ */
+public final class MachineBlockEntity extends BlockEntity implements WorldlyContainer, ItemPort, PowerNode, MenuProvider {
+    /** Numbers an open screen is sent; see {@link #data}. Each travels as 16 bits. */
+    public static final int D_PROGRESS = 0, D_POWER = 1, D_STATUS = 2, D_ARG = 3, D_BURN = 4, D_TANKS = 5, D_RECIPE = 11, D_COUNT = 12, D_POS = 13,
+            D_DEMAND = 18, D_SUPPLY = 19, D_BANK = 20, DATA_SIZE = 21;
+    /** Most tanks a machine has. */
+    public static final int MAX_TANKS = 3;
+    /** Ticks between two exchanges with the pipes, and how much can go through in one. */
+    private static final int FLOW_EVERY = 4, FLOW = 200;
+
+    private final MachineSpec spec;
+    private final int fuelSlot, firstOutput;
+    private final NonNullList<ItemStack> items;
+    private final int[] allSlots;
+    private final Work work;
+
+    // Server
+    private double satisfaction, used, din;
+    private int burn, burnFull;
+    private Status status = Status.IDLE;
+    private int statusArg;
+    private double rate;
+    /** The network it hangs on, as of a moment ago. */
+    private PowerGrid.Stats grid = PowerGrid.Stats.NONE;
+    private boolean changed = true;
+    private long lastSent = -100;
+    private int sentRate = -1, sentWindow = -1, lastSignal = -1;
+
+    // Client
+    private final MachineClientState client;
+
+    public MachineBlockEntity(BlockPos pos, BlockState state) {
+        super(MachineContent.ENTITY.get(), pos, state);
+        spec = state.getBlock() instanceof MachineBlock b ? b.spec() : MachineSpec.SUNPLATE;
+        fuelSlot = spec.fuel() ? spec.inputs() : -1;
+        firstOutput = spec.inputs() + (spec.fuel() ? 1 : 0);
+        items = NonNullList.withSize(firstOutput + spec.outputs(), ItemStack.EMPTY);
+        allSlots = new int[items.size()];
+        for (int i = 0; i < allSlots.length; i++) allSlots[i] = i;
+        work = Work.of(this);
+        client = new MachineClientState(this);
+    }
+
+    public MachineSpec spec() {
+        return spec;
+    }
+
+    Work work() {
+        return work;
+    }
+
+    /** What moves and shines on the client. */
+    public MachineClientState client() {
+        return client;
+    }
+
+    public Direction facing() {
+        return getBlockState().getValue(MachineBlock.FACING);
+    }
+
+    /** The recipe it is set to or working on, on either side. */
+    @Nullable
+    public Recipe recipe() {
+        return work.recipe();
+    }
+
+    // ------------------------------------------------------------------ ticking
+
+    static void serverTick(Level level, BlockPos pos, BlockState state, MachineBlockEntity m) {
+        m.tick((ServerLevel) level, level.getGameTime() + (pos.asLong() * 31 >>> 7 & 63));
+    }
+
+    private void tick(ServerLevel level, long time) {
+        if (time % 20 == 0) grid = PowerGrid.statsAt(level, worldPosition);
+        if (time % FLOW_EVERY == 0) flow(level);
+        rate = 0;
+        work.tick(level);
+        din += spec.din() * rate;
+        if (time % 20 == 0) {
+            if (din > 0) Din.emit(level, worldPosition, din);
+            din = 0;
+            if (rate > 0) level.blockEntityChanged(worldPosition);
+        }
+        if (time % 8 == 0) signal(level);
+        sync(level);
+    }
+
+    static void clientTick(Level level, BlockPos pos, BlockState state, MachineBlockEntity m) {
+        m.client.tick(level);
+    }
+
+    /** From {@link Work}: it ran this tick, at 0..1 of its full pace. */
+    void run(double pace) {
+        run(Status.WORKING, 0, pace);
+    }
+
+    void run(Status as, int arg, double pace) {
+        status = as;
+        statusArg = arg;
+        rate = Mth.clamp(pace, 0, 1);
+    }
+
+    /** From {@link Work}: it stood still this tick, and why. */
+    void halt(Status why, int arg) {
+        status = why;
+        statusArg = arg;
+        rate = 0;
+    }
+
+    /** From {@link Work}: there is work but no power. */
+    void haltForPower() {
+        halt(grid.connected() ? Status.NO_POWER : Status.NO_WIRE, 0);
+    }
+
+    /** 0..1 of its full pace, by the power it gets. Machines that need none always run at 1. */
+    double power() {
+        return spec.powerUse() <= 0 ? 1 : satisfaction < 0.01 ? 0 : satisfaction;
+    }
+
+    /** 0..1 of what it could make that was drawn last tick. */
+    double used() {
+        return used;
+    }
+
+    Status status() {
+        return status;
+    }
+
+    int statusArg() {
+        return statusArg;
+    }
+
+    /** Something the client should know changed. */
+    void changed() {
+        changed = true;
+    }
+
+    // ------------------------------------------------------------------ fuel
+
+    /** Ticks a stack's item burns; 0 if it doesn't. */
+    @SuppressWarnings("deprecation")
+    static int fuelTicks(ItemStack stack) {
+        return stack.isEmpty() ? 0 : AbstractFurnaceBlockEntity.getFuel().getOrDefault(stack.getItem(), 0);
+    }
+
+    /** Burns one tick of fuel, lighting the next piece if the last is spent. False when there is none. */
+    @SuppressWarnings("deprecation")
+    boolean burn() {
+        if (burn <= 0) {
+            ItemStack fuel = items.get(fuelSlot);
+            int ticks = fuelTicks(fuel);
+            if (ticks <= 0) return false;
+            burn = burnFull = ticks;
+            Item left = fuel.getItem().getCraftingRemainingItem();
+            fuel.shrink(1);
+            if (fuel.isEmpty() && left != null) items.set(fuelSlot, new ItemStack(left));
+            setChanged();
+        }
+        burn--;
+        return true;
+    }
+
+    boolean hasFuel() {
+        return burn > 0 || fuelTicks(items.get(fuelSlot)) > 0;
+    }
+
+    // ------------------------------------------------------------------ slots, for Work
+
+    ItemStack input(int i) {
+        return items.get(i);
+    }
+
+    ItemStack output(int i) {
+        return items.get(firstOutput + i);
+    }
+
+    boolean fits(int output, Item item, int count) {
+        ItemStack have = output(output);
+        return have.isEmpty() || have.is(item) && have.getCount() + count <= have.getMaxStackSize();
+    }
+
+    boolean fits(int output, ItemStack stack) {
+        ItemStack have = output(output);
+        return have.isEmpty() || ItemStack.isSameItemSameComponents(have, stack) && have.getCount() + stack.getCount() <= have.getMaxStackSize();
+    }
+
+    /** Call {@link #fits} first. */
+    void put(int output, ItemStack stack) {
+        ItemStack have = output(output);
+        if (have.isEmpty()) items.set(firstOutput + output, stack);
+        else have.grow(stack.getCount());
+        setChanged();
+    }
+
+    /** After a change of recipe: moves every ingredient to the slot it now belongs in, and gives back (or drops) the rest. */
+    void sortInputs(@Nullable Player player) {
+        for (int i = 0; i < spec.inputs(); i++) {
+            ItemStack s = items.get(i);
+            if (s.isEmpty() || work.takes(i, s)) continue;
+            items.set(i, ItemStack.EMPTY);
+            for (int j = 0; j < spec.inputs() && !s.isEmpty(); j++) s = into(j, s, s.getMaxStackSize(), false);
+            if (s.isEmpty()) continue;
+            if (player != null) player.getInventory().placeItemBackInInventory(s);
+            else if (level != null) Containers.dropItemStack(level, worldPosition.getX(), worldPosition.getY() + spec.height(), worldPosition.getZ(), s);
+        }
+        setChanged();
+    }
+
+    /** Everything inside goes to a player: the spanner picked the machine up. */
+    void emptyInto(Player player) {
+        for (int i = 0; i < items.size(); i++) {
+            ItemStack s = items.get(i);
+            items.set(i, ItemStack.EMPTY);
+            if (!s.isEmpty()) player.getInventory().placeItemBackInInventory(s);
+        }
+    }
+
+    /** The lode blocks a drill standing at {@code base} digs, on either side. */
+    public static List<BlockPos> lodesUnder(BlockGetter level, BlockPos base, MachineSpec spec) {
+        return DrillWork.under(level, base, spec);
+    }
+
+    // ------------------------------------------------------------------ pipes
+
+    private void flow(ServerLevel level) {
+        Tank[] tanks = work.tanks();
+        if (tanks.length == 0) return;
+        FluidGrid grid = FluidGrid.of(level);
+        for (Tank t : tanks) {
+            if (t.fluid == null) continue;
+            int n = t.out ? t.amount > 0 ? -grid.push(worldPosition, t.fluid, Math.min(FLOW, t.amount)) : 0
+                    : t.room() > 0 ? grid.pull(worldPosition, t.fluid, Math.min(FLOW, t.room())) : 0;
+            t.amount = Mth.clamp(t.amount + n, 0, t.capacity);
+        }
+    }
+
+    // ------------------------------------------------------------------ power
+
+    @Override
+    public double demand() {
+        return spec.powerUse() > 0 && work.wantsPower() ? spec.powerUse() : 0;
+    }
+
+    @Override
+    public double supply() {
+        return work.supply();
+    }
+
+    @Override
+    public double stored() {
+        return work.stored();
+    }
+
+    @Override
+    public double capacity() {
+        return spec.store();
+    }
+
+    @Override
+    public void addStored(double delta) {
+        work.addStored(delta);
+    }
+
+    @Override
+    public void powerTick(double satisfaction, double used) {
+        this.satisfaction = satisfaction;
+        this.used = used;
+    }
+
+    // ------------------------------------------------------------------ arms
+
+    @Override
+    public ItemStack extract(Predicate<ItemStack> want, int max, boolean simulate) {
+        for (int i = firstOutput; i < items.size(); i++) {
+            ItemStack have = items.get(i);
+            if (have.isEmpty() || !want.test(have)) continue;
+            int n = Math.min(max, have.getCount());
+            if (n <= 0) return ItemStack.EMPTY;
+            return simulate ? have.copyWithCount(n) : removeItem(i, n);
+        }
+        return ItemStack.EMPTY;
+    }
+
+    @Override
+    public ItemStack insert(ItemStack stack, int stepX, int stepZ, boolean simulate) {
+        ItemStack left = stack;
+        // Keep a few pieces of fuel before anything else: coal is an ingredient too
+        if (fuelSlot >= 0 && fuelTicks(stack) > 0) left = into(fuelSlot, left, 5, simulate);
+        for (int i = 0; i < spec.inputs() && !left.isEmpty(); i++) left = into(i, left, work.wants(i, left), simulate);
+        return left;
+    }
+
+    /** Puts as much as fits under {@code cap} into a slot and returns the rest; the given stack is never changed. */
+    private ItemStack into(int slot, ItemStack stack, int cap, boolean simulate) {
+        if (stack.isEmpty() || !canPlaceItem(slot, stack)) return stack;
+        ItemStack have = items.get(slot);
+        if (!have.isEmpty() && !ItemStack.isSameItemSameComponents(have, stack)) return stack;
+        int n = Math.min(stack.getCount(), Math.min(cap, stack.getMaxStackSize()) - have.getCount());
+        if (n <= 0) return stack;
+        if (!simulate) {
+            if (have.isEmpty()) items.set(slot, stack.copyWithCount(n));
+            else have.grow(n);
+            setChanged();
+        }
+        return n == stack.getCount() ? ItemStack.EMPTY : stack.copyWithCount(stack.getCount() - n);
+    }
+
+    // ------------------------------------------------------------------ container: menus, hoppers, comparators
+
+    /** Slots in the menu and for hoppers, whoever asks. */
+    public int inputSlots() {
+        return spec.inputs();
+    }
+
+    /** -1 if it burns nothing. */
+    public int fuelSlot() {
+        return fuelSlot;
+    }
+
+    public int firstOutputSlot() {
+        return firstOutput;
+    }
+
+    static int slotCount(MachineSpec spec) {
+        return spec.inputs() + (spec.fuel() ? 1 : 0) + spec.outputs();
+    }
+
+    @Override
+    public int getContainerSize() {
+        return items.size();
+    }
+
+    @Override
+    public boolean isEmpty() {
+        for (ItemStack s : items) if (!s.isEmpty()) return false;
+        return true;
+    }
+
+    @Override
+    public ItemStack getItem(int slot) {
+        return items.get(slot);
+    }
+
+    @Override
+    public ItemStack removeItem(int slot, int amount) {
+        ItemStack out = ContainerHelper.removeItem(items, slot, amount);
+        if (!out.isEmpty()) setChanged();
+        return out;
+    }
+
+    @Override
+    public ItemStack removeItemNoUpdate(int slot) {
+        return ContainerHelper.takeItem(items, slot);
+    }
+
+    @Override
+    public void setItem(int slot, ItemStack stack) {
+        items.set(slot, stack);
+        stack.limitSize(getMaxStackSize(stack));
+        setChanged();
+    }
+
+    @Override
+    public boolean canPlaceItem(int slot, ItemStack stack) {
+        if (slot == fuelSlot) return fuelTicks(stack) > 0;
+        return slot < spec.inputs() && work.takes(slot, stack);
+    }
+
+    @Override
+    public int[] getSlotsForFace(Direction side) {
+        return allSlots;
+    }
+
+    @Override
+    public boolean canPlaceItemThroughFace(int slot, ItemStack stack, @Nullable Direction side) {
+        return canPlaceItem(slot, stack);
+    }
+
+    @Override
+    public boolean canTakeItemThroughFace(int slot, ItemStack stack, Direction side) {
+        // Outputs, and what is left of fuel (the bucket of a bucket of lava)
+        return slot >= firstOutput || slot == fuelSlot && fuelTicks(stack) <= 0;
+    }
+
+    @Override
+    public void clearContent() {
+        items.clear();
+    }
+
+    @Override
+    public boolean stillValid(Player player) {
+        if (level == null || level.getBlockEntity(worldPosition) != this) return false;
+        double reach = 8 + spec.radius();
+        return player.distanceToSqr(worldPosition.getX() + 0.5, worldPosition.getY() + 0.5, worldPosition.getZ() + 0.5) <= reach * reach;
+    }
+
+    /** For comparators: how full its outputs (or its tank, its store) are. */
+    int comparator() {
+        int own = work.signal();
+        return own >= 0 ? own : AbstractContainerMenu.getRedstoneSignalFromContainer(this);
+    }
+
+    /** Tells comparators round the whole footprint when the signal changed. */
+    private void signal(ServerLevel level) {
+        int now = comparator();
+        if (now == lastSignal) return;
+        lastSignal = now;
+        int r = spec.radius();
+        for (int y = 0; y < spec.height(); y++) {
+            for (int x = -r; x <= r; x++) {
+                for (int z = -r; z <= r; z++) {
+                    if (Math.abs(x) < r && Math.abs(z) < r) continue;
+                    BlockPos at = worldPosition.offset(x, y, z);
+                    level.updateNeighbourForOutputSignal(at, level.getBlockState(at).getBlock());
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ menu
+
+    /** What the open screen shows, on the server; the client's menu has a plain copy. */
+    final ContainerData data = new ContainerData() {
+        @Override
+        public int get(int i) {
+            if (i >= D_TANKS && i < D_TANKS + 2 * MAX_TANKS) {
+                Tank[] tanks = work.tanks();
+                int t = (i - D_TANKS) / 2;
+                if (t >= tanks.length || tanks[t].fluid == null) return 0;
+                return (i - D_TANKS) % 2 == 0 ? tanks[t].fluid.ordinal() + 1 : tanks[t].amount;
+            }
+            return switch (i) {
+                case D_PROGRESS -> Mth.floor(Mth.clamp(work.progress(), 0, 1) * 1000);
+                case D_POWER -> dial();
+                case D_STATUS -> status.ordinal();
+                case D_ARG -> statusArg;
+                case D_BURN -> burnFull <= 0 ? 0 : 1000 * burn / burnFull;
+                case D_RECIPE -> work.recipe() == null ? 0 : Recipes.all().indexOf(work.recipe()) + 1;
+                case D_COUNT -> work.count();
+                case D_POS -> worldPosition.getX() & 0xFFFF;
+                case D_POS + 1 -> worldPosition.getX() >> 16;
+                case D_POS + 2 -> worldPosition.getY();
+                case D_POS + 3 -> worldPosition.getZ() & 0xFFFF;
+                case D_POS + 4 -> worldPosition.getZ() >> 16;
+                case D_DEMAND -> (int) Math.min(32000, Math.ceil(grid.demand()));
+                case D_SUPPLY -> (int) Math.min(32000, grid.supply());
+                case D_BANK -> (int) Math.min(32000, grid.stored());
+                default -> 0;
+            };
+        }
+
+        @Override
+        public void set(int i, int value) {}
+
+        @Override
+        public int getCount() {
+            return DATA_SIZE;
+        }
+    };
+
+    /** 0..1000 on the power dial, or -1 with no wire: power got, output drawn, or how full. */
+    private int dial() {
+        if (spec.category() == Category.FLYWHEEL) return (int) (1000 * work.stored() / spec.store());
+        if (!grid.connected()) return -1;
+        return (int) (1000 * (spec.powerMake() > 0 ? used : satisfaction));
+    }
+
+    @Override
+    public Component getDisplayName() {
+        return getBlockState().getBlock().getName();
+    }
+
+    @Nullable
+    @Override
+    public AbstractContainerMenu createMenu(int id, Inventory inventory, Player player) {
+        return new MachineMenu(id, inventory, this);
+    }
+
+    /** From a menu, checked there: sets the recipe, or clears it with null. */
+    boolean choose(@Nullable Recipe recipe, @Nullable Player player) {
+        if (!work.choose(recipe, player)) return false;
+        setChanged();
+        changed();
+        return true;
+    }
+
+    /** Sets the recipe of a fabricator, mixer or still, whoever asks (demo world). False if it can't make that. */
+    public boolean choose(String recipeId) {
+        return choose(Recipes.byId(recipeId), null);
+    }
+
+    // ------------------------------------------------------------------ telling clients
+
+    private void sync(ServerLevel level) {
+        int r = (int) Math.round(rate * 16);
+        Tank w = work.window();
+        int win = w == null ? 0 : 1 + w.fluid.ordinal() * 8 + Math.round(w.level() * 4);
+        boolean flip = (r > 0) != (sentRate > 0);
+        if (!changed && !flip && Math.abs(r - sentRate) < 2 && win == sentWindow) return;
+        // Machines flicker between "waiting" and "working" as items trickle in: don't tell of every blink
+        if (level.getGameTime() - lastSent < (changed ? 2 : 10)) return;
+        lastSent = level.getGameTime();
+        sentRate = r;
+        sentWindow = win;
+        changed = false;
+        List<ServerPlayer> watching = level.getChunkSource().chunkMap.getPlayers(new ChunkPos(worldPosition), false);
+        if (watching.isEmpty()) return;
+        Packet<ClientGamePacketListener> packet = getUpdatePacket();
+        for (ServerPlayer p : watching) p.connection.send(packet);
+    }
+
+    @Override
+    public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
+        CompoundTag s = new CompoundTag();
+        s.putByte("rate", (byte) Math.round(rate * 16));
+        if (work.recipe() != null) s.putString("recipe", work.recipe().id());
+        Tank w = work.window();
+        if (w != null) {
+            s.putByte("fluid", (byte) w.fluid.ordinal());
+            s.putFloat("level", w.level());
+        }
+        work.writeSync(s);
+        CompoundTag tag = new CompoundTag();
+        tag.put("sync", s);
+        return tag;
+    }
+
+    @Override
+    public Packet<ClientGamePacketListener> getUpdatePacket() {
+        return ClientboundBlockEntityDataPacket.create(this);
+    }
+
+    private void readSync(CompoundTag s) {
+        client.target(s.getByte("rate") / 16f);
+        Fluid[] all = Fluid.values();
+        client.window(s.contains("fluid") ? all[Mth.clamp(s.getByte("fluid"), 0, all.length - 1)] : null, s.getFloat("level"));
+        if (work instanceof RecipeWork rw) rw.show(Recipes.byId(s.getString("recipe")));
+        work.readSync(s);
+    }
+
+    // ------------------------------------------------------------------ saving
+
+    @Override
+    protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
+        super.saveAdditional(tag, registries);
+        ContainerHelper.saveAllItems(tag, items, registries);
+        tag.putInt("burn", burn);
+        tag.putInt("burnFull", burnFull);
+        ListTag tanks = new ListTag();
+        for (Tank t : work.tanks()) tanks.add(t.save());
+        if (!tanks.isEmpty()) tag.put("tanks", tanks);
+        CompoundTag w = new CompoundTag();
+        work.save(w);
+        tag.put("work", w);
+    }
+
+    @Override
+    protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
+        super.loadAdditional(tag, registries);
+        if (tag.contains("sync")) {
+            readSync(tag.getCompound("sync"));
+            return;
+        }
+        items.clear();
+        ContainerHelper.loadAllItems(tag, items, registries);
+        burn = tag.getInt("burn");
+        burnFull = tag.getInt("burnFull");
+        work.load(tag.getCompound("work"));
+        ListTag tanks = tag.getList("tanks", Tag.TAG_COMPOUND);
+        Tank[] mine = work.tanks();
+        for (int i = 0; i < mine.length && i < tanks.size(); i++) mine[i].load(tanks.getCompound(i));
+        changed = true;
+    }
+}

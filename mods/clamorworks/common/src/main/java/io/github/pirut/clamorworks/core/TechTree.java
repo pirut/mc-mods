@@ -1,0 +1,134 @@
+package io.github.pirut.clamorworks.core;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * All research. What a tech unlocks is written at the recipe ({@link Recipe#tech()}); what it improves is in {@link Tech#bonus()},
+ * as fractions that add up (0.2 = 20 percent more).
+ */
+public final class TechTree {
+    /** Arms swing this much faster. */
+    public static final String ARM_SPEED = "arm_speed";
+    /** Drills and bores bring up this much more for the same richness. */
+    public static final String BORE_YIELD = "bore_yield";
+    /** Turrets hit this much harder. */
+    public static final String TURRET_DAMAGE = "turret_damage";
+    /** Felt panels soak up this much more. */
+    public static final String FELT = "felt";
+
+    private static final Map<String, Tech> BY_ID = new LinkedHashMap<>();
+    private static final List<Tech> ALL;
+
+    static {
+        // Brass cards only: an evening by hand.
+        add("opening_bars", "Opening Bars", "One belt in, three belts out. The works find a rhythm.",
+                "canvas_divider", "", "brass", 5, 60, "", 0, 2);
+        add("under_the_boards", "Under the Boards", "Let a belt duck below whatever is in its way.",
+                "canvas_dive", "opening_bars", "brass", 8, 80, "", 2, 0);
+        add("deeper_bite", "A Deeper Bite", "A powered bore takes a wider mouthful of the lode, and says so loudly.",
+                "bore", "opening_bars", "brass", 10, 80, "", 1, 3);
+        add("spare_elbow", "The Spare Elbow", "An extra joint lets an arm reach over its neighbour.",
+                "long_arm", "opening_bars", "brass", 8, 80, "", 2, 1);
+        add("warm_felt", "Warm Felt", "Wool on the walls. What the rock cannot hear, it sleeps through.",
+                "felt_panel", "opening_bars", "brass", 10, 80, "felt 0.1", 2, 5);
+        add("carbon_bath", "Carbon Bath", "Iron that sat long enough in hot coal stops bending.",
+                "steel_ingot", "deeper_bite", "brass", 16, 100, "", 2, 3);
+        add("millstones", "Millstones", "Grind stone to sand, and never dig a beach again.",
+                "minecraft:sand", "deeper_bite", "brass", 12, 90, "", 2, 4);
+        add("honest_patina", "Honest Patina", "Copper that has seen some weather holds a finer punch.",
+                "verdigris_card", "deeper_bite", "brass", 18, 110, "", 2, 2);
+        add("hard_points", "Hard Points", "Steel tips for the bolts, for visitors made of rock.",
+                "hard_clip", "carbon_bath warm_felt", "brass", 26, 120, "turret_damage 0.15", 3, 6);
+
+        // Verdigris.
+        add("turning_force", "Turning Force", "Wind a coil round a steel heart and it will not sit still.",
+                "motor", "carbon_bath honest_patina", "brass verdigris", 24, 140, "", 3, 2);
+        add("long_wires", "Long Wires", "Steel towers carry the hum across a valley.",
+                "pylon", "carbon_bath honest_patina", "brass verdigris", 20, 140, "", 3, 3);
+        add("heavy_type", "Heavy Type", "Cards stamped from plate, for thoughts with some weight to them.",
+                "iron_card", "carbon_bath honest_patina millstones", "brass verdigris", 32, 150, "", 3, 4);
+        add("steady_hands", "Steady Hands", "A motor at the wrist. The arm stops trembling and starts hurrying.",
+                "quick_arm", "turning_force spare_elbow", "brass verdigris", 36, 160, "arm_speed 0.15", 4, 1);
+        add("linked_up", "Linked Up", "Canvas wears thin. Copper links run at twice the pace.",
+                "link_belt", "turning_force under_the_boards", "brass verdigris", 45, 160, "", 4, 0);
+
+        // Iron.
+        add("second_shift", "Second Shift", "A fabricator that keeps going while the first one rests.",
+                "line_fabricator", "turning_force heavy_type", "brass verdigris iron", 40, 200, "", 5, 3);
+        add("black_water", "Black Water", "Something thick and dark wells up from below. Boil it and see.",
+                "still", "turning_force heavy_type", "brass verdigris iron", 50, 200, "", 4, 3);
+        add("white_heat", "White Heat", "No fire, no smoke: only a spark too bright to look at.",
+                "arc_kiln", "long_wires heavy_type", "brass verdigris iron", 55, 210, "", 4, 4);
+        add("sun_and_wheel", "Sun and Wheel", "Catch the day on glass and keep it spinning through the night.",
+                "flywheel", "long_wires turning_force", "brass verdigris", 50, 180, "", 5, 1);
+        add("harder_teeth", "Harder Teeth", "New drill crowns leave less of the lode behind as dust.",
+                "burner_drill", "hard_points heavy_type", "brass verdigris iron", 60, 220, "bore_yield 0.15", 5, 5);
+        add("stirring_rods", "Stirring Rods", "Glass, paddles and patience turn tar into something useful.",
+                "mixer", "black_water", "brass verdigris iron", 60, 230, "", 5, 2);
+        add("spun_felt", "Spun Felt", "Threads of resin, matted thick. No sheep involved.",
+                "felt_panel", "stirring_rods warm_felt", "brass verdigris iron", 65, 230, "felt 0.25", 6, 6);
+        add("sour_bath", "Sour Bath", "A sharp bath that draws gold from copper and red salt from sulfur.",
+                "sulfur", "stirring_rods", "brass verdigris iron", 70, 240, "", 6, 2);
+        add("tar_press", "Tar Press", "Cards pressed from resin and tar. They smell of roads.",
+                "tar_card", "stirring_rods second_shift", "brass verdigris iron", 75, 250, "", 6, 3);
+
+        // Tar.
+        add("second_cut", "The Second Cut", "Run the still slow for tar, or steam it for vapor.",
+                "tar", "tar_press", "verdigris iron tar", 70, 260, "", 7, 3);
+        add("thinking_brass", "Thinking Brass", "Relays by the dozen behind one pane of glass, and now it counts.",
+                "logic_core", "sour_bath tar_press", "verdigris iron tar", 90, 280, "", 7, 2);
+        add("bottled_thunder", "Bottled Thunder", "Acid, copper and a lid that had better be tight.",
+                "cell", "sour_bath sun_and_wheel", "brass verdigris iron", 90, 280, "", 7, 1);
+        add("good_bones", "Good Bones", "Enamelled steel ribs, light enough for one person to lift.",
+                "frame", "tar_press white_heat", "verdigris iron tar", 95, 280, "", 7, 4);
+        add("volt_press", "Volt Press", "A card that holds a charge remembers more than holes.",
+                "volt_card", "thinking_brass bottled_thunder good_bones", "verdigris iron tar", 110, 320, "", 8, 3);
+
+        // Volt.
+        add("on_the_glide", "On the Glide", "Slats that barely touch the rail. Mind your fingers.",
+                "glide_belt", "volt_press linked_up", "verdigris iron tar volt", 120, 360, "", 10, 1);
+        add("third_shift", "Third Shift", "The fabricator that makes the others look like they are thinking about it.",
+                "prime_fabricator", "volt_press", "iron tar volt", 130, 380, "", 9, 3);
+        add("burning_glass", "Burning Glass", "Gather enough light in one point and rock runs like wax.",
+                "lens_turret", "volt_press hard_points", "verdigris iron tar volt", 120, 360, "turret_damage 0.2", 9, 5);
+        add("star_press", "Star Press", "Ground Skarn glitters in the punch holes. It still hums.",
+                "star_card", "volt_press harder_teeth", "iron tar volt", 150, 420, "bore_yield 0.2", 9, 4);
+
+        // Star.
+        add("perfect_pitch", "Perfect Pitch", "Know the note the rock sleeps to, and the one that shatters it.",
+                "tuning_fork", "burning_glass star_press spun_felt", "tar volt star", 180, 480,
+                "turret_damage 0.35, felt 0.3, arm_speed 0.2", 10, 6);
+        add("bell_metal", "Bell Metal", "Copper, gold and a pinch of Skarn, poured slowly.",
+                "bell_cast", "star_press third_shift", "iron tar volt star", 200, 520, "", 10, 3);
+        add("the_great_bell", "The Great Bell", "One clear note, loud enough to tell the whole land it may rest.",
+                "great_bell", "bell_metal on_the_glide", "brass verdigris iron tar volt star", 260, 600, "", 11, 2);
+
+        ALL = List.copyOf(BY_ID.values());
+    }
+
+    /** Every tech comes after the ones it needs. */
+    public static List<Tech> all() {
+        return ALL;
+    }
+
+    /** Null when there is none. */
+    public static Tech byId(String id) {
+        return BY_ID.get(id);
+    }
+
+    private static void add(String id, String name, String blurb, String icon, String needs, String cards, int units, int ticks,
+                            String bonus, int x, int y) {
+        Map<String, Integer> eats = new LinkedHashMap<>();
+        for (String c : cards.split(" ")) eats.merge("clamorworks:" + c + "_card", 1, Integer::sum);
+        Map<String, Double> gives = new LinkedHashMap<>();
+        if (!bonus.isEmpty()) for (String b : bonus.split(", ")) gives.put(b.split(" ")[0], Double.parseDouble(b.split(" ")[1]));
+        List<String> after = needs.isEmpty() ? List.of() : List.of(needs.split(" "));
+        BY_ID.put(id, new Tech(id, name, blurb, icon.indexOf(':') < 0 ? "clamorworks:" + icon : icon, after,
+                Collections.unmodifiableMap(eats), units, ticks, Collections.unmodifiableMap(gives), x, y));
+    }
+
+    private TechTree() {}
+}

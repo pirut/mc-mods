@@ -1,0 +1,8 @@
+{
+  "parent": "block/cube_bottom_top",
+  "textures": {
+    "side": "clamorworks:block/felt",
+    "top": "clamorworks:block/felt_top",
+    "bottom": "clamorworks:block/felt_top"
+  }
+}

@@ -1,0 +1,49 @@
+package io.github.pirut.clamorworks.fabric;
+
+import io.github.pirut.clamorworks.client.ClientContent;
+import io.github.pirut.clamorworks.client.ClientSink;
+import io.github.pirut.clamorworks.client.screen.ForkHud;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.minecraft.client.gui.screens.MenuScreens;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.MenuAccess;
+import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderers;
+import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+
+/** MenuScreens.register and BlockEntityRenderers.register are opened by Fabric API's transitive access wideners. */
+public final class ClamorworksFabricClient implements ClientModInitializer, ClientSink {
+    @Override
+    public void onInitializeClient() {
+        ClientContent.init();
+        ClientContent.register(this);
+        ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            if (mc.level != null && !mc.isPaused()) ClientContent.tick();
+        });
+        HudRenderCallback.EVENT.register((g, delta) -> ForkHud.render(g, delta.getGameTimeDeltaPartialTick(false)));
+    }
+
+    @Override
+    public <T extends BlockEntity> void blockEntity(BlockEntityType<? extends T> type, BlockEntityRendererProvider<T> renderer) {
+        BlockEntityRenderers.register(type, renderer);
+    }
+
+    @Override
+    public <T extends Entity> void entity(EntityType<? extends T> type, EntityRendererProvider<T> renderer) {
+        EntityRendererRegistry.register(type, renderer);
+    }
+
+    @Override
+    public <M extends AbstractContainerMenu, S extends Screen & MenuAccess<M>> void screen(MenuType<? extends M> type, ScreenFactory<M, S> factory) {
+        MenuScreens.<M, S>register(type, factory::create);
+    }
+}
