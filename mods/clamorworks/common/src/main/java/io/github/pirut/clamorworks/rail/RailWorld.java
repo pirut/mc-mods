@@ -162,7 +162,15 @@ public final class RailWorld extends SavedData implements RailNet.Host {
             net.brakes = 1 + Math.max(0, r.bonus(RailBook.TRAIN_BRAKE));
         }
         if (net.trains().isEmpty()) {
-            if (net.graph.signals().isEmpty() && net.graph.stations().isEmpty()) return;
+            if (net.graph.signals().isEmpty() && net.graph.stations().isEmpty()) {
+                // Nobody needs to know this track any more
+                if (net.graph.size() > 0) {
+                    for (RailGraph.Cell c : new ArrayList<>(net.graph.cells())) net.graph.remove(c.x, c.y, c.z);
+                    net.settle();
+                    setDirty();
+                }
+                return;
+            }
             net.tick();
             lights(time);
             return;
@@ -227,7 +235,7 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         RailGraph.Cell c = net.graph.get(p.getX(), p.getY(), p.getZ());
         int shape = Sides.shape(state);
         if (shape < 0) {
-            if (c != null) net.graph.remove(p.getX(), p.getY(), p.getZ());
+            if (c != null && net.graph.remove(p.getX(), p.getY(), p.getZ())) setDirty();
             return;
         }
         if (c == null && !add) return;
@@ -236,7 +244,8 @@ public final class RailWorld extends SavedData implements RailNet.Host {
             bent(c);
             return;
         }
-        net.graph.put(p.getX(), p.getY(), p.getZ(), shape, bendy);
+        if (c != null && c.shape() == shape) owed.remove(p.asLong());
+        if (net.graph.put(p.getX(), p.getY(), p.getZ(), shape, bendy)) setDirty();
         c = net.graph.get(p.getX(), p.getY(), p.getZ());
         for (int side = 0; side < 4; side++) {
             if (c.link(side) != null) continue;
@@ -415,6 +424,8 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         boolean touched = false;
         for (Car c : t.cars()) {
             CarBox box = CarBox.of(c);
+            // Small dents are hammered out on the way
+            if (box.health < 1 && level.getGameTime() % 20 == 0) box.health = Math.min(1, box.health + 0.004f);
             if (box.changed) {
                 box.changed = false;
                 c.load = box.load();
@@ -602,7 +613,6 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         for (Car c : t.cars()) {
             if (c.kind != CarKind.ENGINE) continue;
             CarBox box = CarBox.of(c);
-            if (box.health < 1 && level.getGameTime() % 20 == 0) box.health = Math.min(1, box.health + 0.004f);
             if (box.entity == null || !(box.entity.getFirstPassenger() instanceof Player p)) continue;
             int push = p.zza > 0.05f ? 1 : p.zza < -0.05f ? -1 : 0, steer = p.xxa > 0.05f ? -1 : p.xxa < -0.05f ? 1 : 0;
             if (t.auto()) {
@@ -925,7 +935,7 @@ public final class RailWorld extends SavedData implements RailNet.Host {
     }
 
     /** A car that was broken: what was in it lies around. */
-    void wreck(CarEntity at, boolean item) {
+    void wreck(CarEntity at, boolean item, boolean alert) {
         Train t = at.train();
         Car car = t == null ? null : t.car(at.carId());
         if (car == null) {
@@ -937,7 +947,7 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         box.items.clearContent();
         if (item && level.getGameRules().getBoolean(GameRules.RULE_DOENTITYDROPS)) at.spawnAtLocation(CarEntity.item(car.kind));
         level.levelEvent(2001, at.blockPosition(), Block.getId(Blocks.IRON_BLOCK.defaultBlockState()));
-        Works.alert(level, at.blockPosition(), Works.Alert.DESTROYED, at.getDisplayName());
+        if (alert) Works.alert(level, at.blockPosition(), Works.Alert.DESTROYED, at.getDisplayName());
         drop(t, car);
     }
 

@@ -106,7 +106,8 @@ final class HandWork {
         boolean free = p.hasInfiniteMaterials();
         if (!free && count(p, item) < n) return false;
         if (all.build(g) && !free) take(p, item, n);
-        return true;
+        // One that can't be placed must not keep the others from their turn
+        return all.ghosts.get(g.pos) != g;
     }
 
     private static int mark(ServerPlayer p, Ghosts all, Ghosts.Mark m) {

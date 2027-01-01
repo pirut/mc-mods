@@ -12,6 +12,7 @@ import io.github.pirut.clamorworks.world.Works;
 import it.unimi.dsi.fastutil.bytes.ByteArrayList;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -192,8 +193,7 @@ final class WorksMap {
     private static void tiles(ServerPlayer player, Viewer v, ServerLevel level, int cx, int cz, int w, int h) {
         LongArrayList chunks = new LongArrayList(), belts = new LongArrayList();
         ByteArrayList colors = new ByteArrayList(), ores = new ByteArrayList(), turrets = new ByteArrayList();
-        MapRegion region = null;
-        int rx = Integer.MIN_VALUE, rz = 0;
+        Long2ObjectOpenHashMap<MapRegion> regions = new Long2ObjectOpenHashMap<>();
         // From the middle outwards, ring by ring
         for (int ring = 0; ring <= Math.max(w, h) && chunks.size() < TILES; ring++) {
             for (int dz = -Math.min(ring, h); dz <= Math.min(ring, h) && chunks.size() < TILES; dz++) {
@@ -201,11 +201,9 @@ final class WorksMap {
                 for (int dx = -ring; dx <= ring && chunks.size() < TILES; dx += Math.max(1, step)) {
                     if (Math.abs(dx) > w) continue;
                     int x = cx + dx, z = cz + dz;
-                    if (x >> 5 != rx || z >> 5 != rz) {
-                        rx = x >> 5;
-                        rz = z >> 5;
-                        region = MapRegion.find(level, rx, rz);
-                    }
+                    long at = ChunkPos.asLong(x >> 5, z >> 5);
+                    if (!regions.containsKey(at)) regions.put(at, MapRegion.find(level, x >> 5, z >> 5));
+                    MapRegion region = regions.get(at);
                     MapRegion.Tile t = region == null ? null : region.tiles[(z & 31) * MapRegion.SIZE + (x & 31)];
                     long key = ChunkPos.asLong(x, z);
                     if (t == null || v.had.get(key) == t.seen + 1) continue;
@@ -329,7 +327,8 @@ final class WorksMap {
 
         @Override
         public void line(double ax, double az, double bx, double bz, int color) {
-            if (!sees(ax, az) && !sees(bx, bz) || lines.size() >= 5 * 4 * MOST) return;
+            // A long one may cross what is seen with both ends outside
+            if (Math.max(ax, bx) < x0 || Math.min(ax, bx) >= x1 || Math.max(az, bz) < z0 || Math.min(az, bz) >= z1 || lines.size() >= 5 * 4 * MOST) return;
             lines.addAll(IntArrayList.of((int) Math.floor(ax), (int) Math.floor(az), (int) Math.floor(bx), (int) Math.floor(bz), color));
         }
 

@@ -12,6 +12,7 @@ import io.github.pirut.clamorworks.drone.DroneLevel;
 import io.github.pirut.clamorworks.drone.ItemKey;
 import io.github.pirut.clamorworks.drone.TagUse;
 import io.github.pirut.clamorworks.machine.BigBlock;
+import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.Mending;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -20,9 +21,11 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
@@ -31,6 +34,8 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -390,13 +395,95 @@ public final class Ghosts extends SavedData {
     }
 
     boolean canBuild(Ghost g) {
-        if (!level.isLoaded(g.pos)) return false;
-        if (g.tagOnly) return true;
-        BlockState now = level.getBlockState(g.pos);
+        return hindrance(g) == null;
+    }
+
+    /** Why something planned isn't there yet. The first five: nobody could build it now. */
+    private enum Why { ASLEEP, TAKE_DOWN, IN_THE_WAY, NO_HOLD, OCCUPIED, COMING, NO_TOWER, NO_BUILDER, NO_ITEM, FAILED, WAITING }
+
+    /** What keeps anybody from building this now; null for nothing. Asked often: {@link #why} looks closer. */
+    @Nullable
+    private Why hindrance(Ghost g) {
+        if (!level.isLoaded(g.pos)) return Why.ASLEEP;
+        if (g.tagOnly) return null;
         // Done already, by somebody: a builder who finds that out only brings the item back
-        if (Parts.same(now, g.state)) return true;
-        return !marks.containsKey(g.pos) && BlockWork.fits(level, g.pos, g.state) && g.state.canSurvive(level, g.pos)
-                && (g.state.getBlock() instanceof BigBlock || level.isUnobstructed(g.state, g.pos, CollisionContext.empty()));
+        if (Parts.same(level.getBlockState(g.pos), g.state)) return null;
+        if (marks.containsKey(g.pos)) return Why.TAKE_DOWN;
+        if (!BlockWork.fits(level, g.pos, g.state)) return Why.IN_THE_WAY;
+        if (!g.state.canSurvive(level, g.pos)) return Why.NO_HOLD;
+        return g.state.getBlock() instanceof BigBlock || level.isUnobstructed(g.state, g.pos, CollisionContext.empty()) ? null : Why.OCCUPIED;
+    }
+
+    private Why why(Ghost g) {
+        Why now = hindrance(g);
+        if (now == Why.IN_THE_WAY) {
+            List<BlockPos> others = BlockWork.obstacles(level, g.pos, g.state);
+            return others.isEmpty() ? Why.OCCUPIED : marks.keySet().containsAll(others) ? Why.TAKE_DOWN : Why.IN_THE_WAY;
+        }
+        if (now != null) return now;
+        if (g.site == null) return Why.WAITING;
+        if (g.site.taken()) return Why.COMING;
+        DroneGrid.Net<ItemKey> net = g.site.net();
+        if (net == null) return Why.NO_TOWER;
+        if (net.idle(DroneGrid.Kind.BUILDER) + net.flying(DroneGrid.Kind.BUILDER) == 0) return Why.NO_BUILDER;
+        if (net.stock(g.site.item) < g.site.count) return Why.NO_ITEM;
+        return g.site.fails() > 0 ? Why.FAILED : Why.WAITING;
+    }
+
+    private Component say(Ghost g) {
+        Why why = why(g);
+        return switch (why) {
+            case ASLEEP -> Component.empty();
+            case TAKE_DOWN -> Txt.of("look.now.plan_take_down", "Waits until what stands here is taken down");
+            case IN_THE_WAY -> {
+                Component what = level.getBlockState(g.pos).getBlock().getName();
+                for (BlockPos p : BlockWork.obstacles(level, g.pos, g.state)) {
+                    if (marks.containsKey(p)) continue;
+                    what = level.getBlockState(p).getBlock().getName();
+                    break;
+                }
+                yield todo(Txt.of("look.now.plan_in_the_way", "%s is in the way", what));
+            }
+            case NO_HOLD -> todo(Txt.of("look.now.plan_no_hold", "Nothing here holds it yet"));
+            case OCCUPIED -> todo(Txt.of("look.now.plan_occupied", "Somebody stands in the way, or there is no room"));
+            case COMING -> Txt.of("look.now.plan_coming", "A builder drone is on its way");
+            case NO_TOWER -> Txt.of("look.now.plan_no_tower", "No Drone Tower reaches it. Come close with a plan in hand to build it yourself");
+            case NO_BUILDER -> todo(Txt.of("look.now.plan_no_builder", "Needs a Builder Drone. Put one into the Drone Tower"));
+            case NO_ITEM -> todo(Txt.of("look.now.needs_item", "Waiting for %s", g.site.item.stack(1).getHoverName()));
+            case FAILED -> todo(Txt.of("look.now.plan_failed", "It couldn't be placed here. Next try in %s seconds", Math.max(1, (g.site.notBefore() - grid().now() + 19) / 20)));
+            case WAITING -> Txt.of("look.now.plan_waiting", "Waiting for a builder drone");
+        };
+    }
+
+    private static Component todo(MutableComponent line) {
+        return line.withStyle(ChatFormatting.YELLOW);
+    }
+
+    /** For the label at the crosshair: why what is planned at a place isn't there yet. Null if nothing is planned there. */
+    @Nullable
+    public static Component why(ServerLevel level, BlockPos pos) {
+        Ghosts all = of(level);
+        Ghost g = all.ghosts.get(pos);
+        return g == null || g.tagOnly ? null : all.say(g);
+    }
+
+    /** For a tower's label: what is planned there that can't be built, and why. Null if the site is no such thing, or can be built. */
+    @Nullable
+    public Component stuck(@Nullable Site<ItemKey> site) {
+        if (site == null || !(site.tag instanceof Ghost g) || g.tagOnly) return null;
+        Why why = why(g);
+        if (why.ordinal() > Why.OCCUPIED.ordinal() && why != Why.FAILED || why == Why.ASLEEP) return null;
+        return todo(Txt.of("look.now.tower_stuck", "Can't build %s yet: %s", g.state.getBlock().getName(), say(g)));
+    }
+
+    /** For scripts: what is still planned at a place and why, as one word; null if nothing is. */
+    @Nullable
+    public String missing(BlockPos pos) {
+        Ghost g = ghosts.get(pos);
+        if (g == null) return null;
+        int fails = g.site == null ? 0 : g.site.fails();
+        return BuiltInRegistries.BLOCK.getKey(g.state.getBlock()).getPath() + "@" + pos.getX() + "," + pos.getY() + "," + pos.getZ() + ":"
+                + why(g).name().toLowerCase(Locale.ROOT) + (fails > 0 ? ":tries=" + fails : "");
     }
 
     /** A builder is there. See {@link DroneGrid.Hands#work}. */
@@ -437,7 +524,12 @@ public final class Ghosts extends SavedData {
             built(g);
             return false;
         }
-        if (!canBuild(g) || !BlockWork.place(level, g.pos, g.state)) return false;
+        if (!canBuild(g)) return false;
+        if (!BlockWork.place(level, g.pos, g.state)) {
+            // Nothing changed, and it is the right block: this is as near to the plan as the place allows
+            if (level.getBlockState(g.pos).is(g.state.getBlock())) built(g);
+            return false;
+        }
         if (g.settings != null) Settings.paste(level, g.pos, g.settings, g.turn);
         built(g);
         return true;

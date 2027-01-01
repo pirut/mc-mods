@@ -19,7 +19,6 @@ import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.world.InteractionResult;
 
 public final class ClamorworksFabric implements ModInitializer {
     /** Things that others are made of come first: an item may come with a component, a block item needs its block, a tab icon its item. */
@@ -41,8 +40,7 @@ public final class ClamorworksFabric implements ModInitializer {
             if (done.add(registry.key())) registerAll(registry);
         }
 
-        UseBlockCallback.EVENT.register((player, level, hand, hit) ->
-                BlockUse.fire(player, hand, hit) ? InteractionResult.sidedSuccess(level.isClientSide) : InteractionResult.PASS);
+        UseBlockCallback.EVENT.register((player, level, hand, hit) -> BlockUse.click(player, hand, hit));
         FuelRegistry.INSTANCE.add(HeatContent.FUEL_BRICK.get(), HeatContent.FUEL_BRICK_TICKS);
         SkarnContent.attributes(FabricDefaultAttributeRegistry::register);
         for (SkarnContent.Placed p : SkarnContent.placedFeatures()) {

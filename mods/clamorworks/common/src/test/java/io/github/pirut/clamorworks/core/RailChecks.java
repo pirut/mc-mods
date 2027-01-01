@@ -762,6 +762,55 @@ final class RailChecks {
         }
     }
 
+    /** Cars coupled, uncoupled, taken out and driven about by hand among trains that run by themselves: nothing touches, nothing is lost. */
+    static void shunting() {
+        for (int seed = 0; seed < 10; seed++) {
+            Random r = new Random(seed);
+            Yard y = city(seed, 3, 2, 7, 5, seed % 2 == 0);
+            int cars = y.cars(), taken = 0, split = 0, joined = 0;
+            Train hand = null;
+            for (int step = 0; step < 900; step++) {
+                List<Train> all = new ArrayList<>(y.net.trains());
+                Train t = all.get(r.nextInt(all.size()));
+                switch (r.nextInt(9)) {
+                    case 0 -> {
+                        if (y.net.split(t, 1 + r.nextInt(Math.max(1, t.cars().size() - 1))) != null) split++;
+                    }
+                    case 1, 2 -> {
+                        if (y.net.couple(t, r.nextBoolean()) != null) joined++;
+                    }
+                    case 3 -> {
+                        if (t.cars().size() > 2 && r.nextInt(4) == 0) {
+                            y.net.take(t, t.cars().get(r.nextInt(t.cars().size())));
+                            taken++;
+                        }
+                    }
+                    case 4 -> hand = t;
+                    case 5 -> {
+                        if (t.auto()) y.net.stop(t);
+                        else if (!t.stops().isEmpty()) y.net.start(t);
+                    }
+                    default -> {
+                    }
+                }
+                y.last.clear();
+                int push = r.nextInt(5) == 0 ? -1 : 1, steer = r.nextInt(3) - 1, n = 1 + r.nextInt(25);
+                for (int i = 0; i < n; i++) {
+                    if (hand != null && y.net.train(hand.id) == hand) y.net.drive(hand, push, steer, 0.6);
+                    y.run(1, 4);
+                }
+                int held = 0;
+                for (Train o : y.net.trains()) {
+                    Check.that(!o.cars().isEmpty(), "no train without cars");
+                    for (long i = o.firstStep(); i < o.endStep(); i++) Check.that(o.stepCell(i).user() == o, "the track under a train is its own");
+                    held += o.cars().size();
+                }
+                Check.equal(cars - taken, held, "every car is in one train");
+            }
+            Check.that(split > 5 && joined > 5, "there was some shunting: " + split + " " + joined);
+        }
+    }
+
     static void saving() {
         Yard y = city(7, 3, 2, 9, 5, false);
         y.run(700, 50);

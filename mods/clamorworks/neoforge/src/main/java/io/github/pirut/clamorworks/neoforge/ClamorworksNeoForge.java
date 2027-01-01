@@ -26,9 +26,10 @@ public final class ClamorworksNeoForge {
         });
         modBus.addListener((EntityAttributeCreationEvent e) -> SkarnContent.attributes((type, builder) -> e.put(type, builder.build())));
         NeoForge.EVENT_BUS.addListener((PlayerInteractEvent.RightClickBlock e) -> {
-            if (!BlockUse.fire(e.getEntity(), e.getHand(), e.getHitVec())) return;
+            InteractionResult result = BlockUse.click(e.getEntity(), e.getHand(), e.getHitVec());
+            if (result == InteractionResult.PASS) return;
             e.setCanceled(true);
-            e.setCancellationResult(InteractionResult.sidedSuccess(e.getLevel().isClientSide));
+            e.setCancellationResult(result);
         });
         if (dist.isClient()) ClamorworksNeoForgeClient.init(modBus);
     }

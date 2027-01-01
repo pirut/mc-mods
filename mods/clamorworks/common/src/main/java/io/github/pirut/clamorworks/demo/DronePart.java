@@ -4,6 +4,8 @@ import io.github.pirut.clamorworks.core.drone.DroneGrid;
 import io.github.pirut.clamorworks.core.drone.Role;
 import io.github.pirut.clamorworks.drone.DroneLevel;
 import io.github.pirut.clamorworks.plan.Ghosts;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.UnaryOperator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -107,17 +109,26 @@ final class DronePart extends Part {
                     .put("drones_flying", net.flying(DroneGrid.Kind.CARRIER) + net.flying(DroneGrid.Kind.BUILDER)).put("sites_left", net.sites());
         }
         int iron = count(asks, Items.IRON_INGOT), redstone = count(asks, Items.REDSTONE), built = 0, planned = 0, wall = 0;
+        // Which block, where, and why: "oak_door@4,70,13:failed:tries=3"
+        List<String> missing = new ArrayList<>();
         for (int y = 0; y < HUT.length; y++) {
             for (int z = 0; z < 5; z++) {
                 for (int x = 0; x < 5; x++) {
                     if (HUT[y][z].charAt(x) == '.') continue;
                     planned++;
-                    if (!level.getBlockState(hut.offset(x, y, z)).isAir()) built++;
+                    BlockPos p = hut.offset(x, y, z);
+                    if (!level.getBlockState(p).isAir()) {
+                        built++;
+                        continue;
+                    }
+                    String why = Ghosts.of(level).missing(p);
+                    missing.add(why != null ? why : HUT[y][z].charAt(x) + "@" + p.getX() + "," + p.getY() + "," + p.getZ() + ":not_planned");
                 }
             }
         }
         for (BlockPos p : BlockPos.betweenClosed(wallA, wallB)) if (level.getBlockState(p).is(Blocks.BRICKS)) wall++;
-        f.put("request_iron", iron + "/" + IRON).put("request_redstone", redstone + "/" + REDSTONE).put("hut", built + "/" + planned).put("wall_left", wall)
+        f.put("request_iron", iron + "/" + IRON).put("request_redstone", redstone + "/" + REDSTONE).put("hut", built + "/" + planned)
+                .put("hut_missing", missing.isEmpty() ? "none" : String.join(";", missing.subList(0, Math.min(4, missing.size())))).put("wall_left", wall)
                 .put("bricks_stored", count(store, Items.BRICKS));
         f.need("tower", net != null).need("request_filled", iron >= IRON && redstone >= REDSTONE).need("plan_built", built == planned).need("wall_gone", wall == 0);
     }

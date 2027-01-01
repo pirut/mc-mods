@@ -1,8 +1,12 @@
 package io.github.pirut.clamorworks.client.screen;
 
+import io.github.pirut.clamorworks.client.drone.DroneView;
+import io.github.pirut.clamorworks.client.gear.GearHud;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.Look;
 import io.github.pirut.clamorworks.machine.MachineNet;
+import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Looked;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -36,8 +40,25 @@ public final class LookHud {
         age = 0;
     }
 
+    /** Stands for "an entity" where a position is kept. */
+    private static final BlockPos ENTITY = new BlockPos(0, Integer.MIN_VALUE, 0);
+
+    /** A train car and the like: they know by themselves how they are doing. */
+    private static boolean entity() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen != null || mc.player == null || !(mc.crosshairPickEntity instanceof Looked e) || mc.player.getVehicle() == mc.crosshairPickEntity) return false;
+        name = mc.crosshairPickEntity.getDisplayName();
+        what = e.lookWhat();
+        now = e.lookNow();
+        if (at != ENTITY) looked = 0;
+        at = ENTITY;
+        looked++;
+        return true;
+    }
+
     /** Every client tick in a level. */
     public static void tick() {
+        if (entity()) return;
         BlockPos pos = target();
         if (pos == null) {
             at = null;
@@ -52,12 +73,18 @@ public final class LookHud {
         if (++age > STALE) now = null;
     }
 
-    /** The block of ours under the crosshair (for a big one its controller), or null. Sets the first two lines. */
+    /** The block of ours under the crosshair (for a big one its controller), or a planned one, or null. Sets the first two lines. */
     private static BlockPos target() {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
         if (player == null || mc.level == null || mc.screen != null || mc.options.hideGui) return null;
         HitResult hit = player.pick(REACH, 1, false);
+        BlockPos plan = DroneView.planned(player.getEyePosition(1), hit);
+        if (plan != null) {
+            name = DroneView.plannedAt(plan).getBlock().getName();
+            what = Txt.of("look.planned", "Planned, not built yet");
+            return plan;
+        }
         if (hit.getType() != HitResult.Type.BLOCK || !(hit instanceof BlockHitResult block)) return null;
         BlockPos pos = BigBlock.resolve(mc.level, block.getBlockPos()).immutable();
         BlockState state = mc.level.getBlockState(pos);
@@ -71,7 +98,7 @@ public final class LookHud {
     /** Over the game's own HUD. */
     static void render(GuiGraphics g) {
         Minecraft mc = Minecraft.getInstance();
-        if (at == null || looked < WAIT || mc.options.hideGui || mc.screen != null || mc.level == null || mc.getDebugOverlay().showDebugScreen()) return;
+        if (at == null || looked < WAIT || GearHud.firing() || mc.options.hideGui || mc.screen != null || mc.level == null || mc.getDebugOverlay().showDebugScreen()) return;
         Font font = mc.font;
         int left = g.guiWidth() / 2 + GAP, room = Math.min(WIDEST, g.guiWidth() - left - 6);
         List<FormattedCharSequence> first = font.split(name, room), second = font.split(what, room),

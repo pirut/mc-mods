@@ -33,9 +33,10 @@ public final class ShotsMod {
     private int titleTicks;
     private boolean started;
     private volatile String pendingName;
-    private volatile boolean pendingGui;
+    private volatile boolean pendingGui, pendingKick;
     private volatile CompletableFuture<Void> pendingDone;
     private int frames;
+    private float lastPitch;
 
     public ShotsMod(IEventBus modBus) {
         String dir = System.getenv("CLAMORWORKS_SHOTS_OUT");
@@ -86,7 +87,11 @@ public final class ShotsMod {
         Minecraft mc = Minecraft.getInstance();
         // Some frames with the GUI on or off as asked, so the one that is saved has it
         mc.options.hideGui = !pendingGui;
-        if (++frames < 4) return;
+        float pitch = mc.player == null ? 0 : mc.player.getXRot();
+        // A gun throws the view up in the tick it goes off: that is the frame with the flash in it
+        boolean kicked = pitch < lastPitch - 0.05f;
+        lastPitch = pitch;
+        if (++frames < 4 || pendingKick && !kicked && frames < 400) return;
         CompletableFuture<Void> done = pendingDone;
         pendingName = null;
         try {
@@ -101,10 +106,16 @@ public final class ShotsMod {
 
     /** Saves screenshots/{name}.png from one of the next frames. Call it from the script's thread. */
     void shot(String name, boolean gui) throws Exception {
+        shot(name, gui, false);
+    }
+
+    /** With {@code kick} it waits for the gun in the player's hand to go off. */
+    void shot(String name, boolean gui, boolean kick) throws Exception {
         CompletableFuture<Void> done = new CompletableFuture<>();
         frames = 0;
         pendingDone = done;
         pendingGui = gui;
+        pendingKick = kick;
         pendingName = name;
         done.get(120, TimeUnit.SECONDS);
         LOG.info("[shots] saved {}", name);

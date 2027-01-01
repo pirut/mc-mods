@@ -70,7 +70,7 @@ anim `idle`, loop, 2.0 s: the pennant swings 8 degrees or so.
 ### `rail_signal` and `chain_signal`: size [1,2,1], baked only, no moving bones
 `blockstates/<id>.json` with variants for `facing` (north, east, south, west) x `light` (red, amber, green): models `block/<id>_red`, `block/<id>_amber`, `block/<id>_green`
 (write `cw_models/` files with the same names, one root bone each). The lit lamp is bright (`g`=1 in the cw_model; in the block model use `"shade": false` and the brightest tones),
-the other two are dark panes. Each lamp 5x5 px or bigger and with a shade over it, and its **shape tells the colour too**: red = square, amber = diamond, green = cross or tick.
+the other two are dark panes. The blocks also have a `powered` property; leave it out of the variants. Each lamp 5x5 px or bigger and with a shade over it, and its **shape tells the colour too**: red = square, amber = diamond, green = cross or tick.
 Lamps on the back: one small pale dot, so you see which way it looks from behind.
 
 | id | what it is |

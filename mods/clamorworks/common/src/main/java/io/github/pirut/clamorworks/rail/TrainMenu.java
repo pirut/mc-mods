@@ -41,7 +41,7 @@ public final class TrainMenu extends AbstractContainerMenu {
 
     /** What the screen shows of a train. */
     public static final class Info {
-        public boolean known, auto, near, trouble;
+        public boolean known, auto, near, trouble, engine;
         public int id, stop, cars, edit;
         public String name = "";
         public List<Stop> stops = new ArrayList<>();
@@ -87,7 +87,8 @@ public final class TrainMenu extends AbstractContainerMenu {
     private boolean near(Player player) {
         if (world == null) return info.near;
         Train t = train();
-        if (t == null) return false;
+        // Without an engine the slots lead nowhere
+        if (t == null || !t.hasEngine()) return false;
         for (Car c : t.cars()) {
             CarEntity e = CarBox.of(c).entity;
             if (e != null && !e.isRemoved() && e.distanceToSqr(player) < 100) return true;
@@ -118,6 +119,7 @@ public final class TrainMenu extends AbstractContainerMenu {
         tag.putString("name", t.name);
         tag.putBoolean("auto", t.auto());
         tag.putBoolean("near", near(player));
+        tag.putBoolean("engine", t.hasEngine());
         tag.putBoolean("trouble", t.mood().trouble());
         tag.putInt("stop", t.stop());
         tag.putInt("cars", t.cars().size());
@@ -154,6 +156,7 @@ public final class TrainMenu extends AbstractContainerMenu {
         i.name = tag.getString("name");
         i.auto = tag.getBoolean("auto");
         i.near = tag.getBoolean("near");
+        i.engine = tag.getBoolean("engine");
         i.trouble = tag.getBoolean("trouble");
         i.stop = tag.getInt("stop");
         i.cars = tag.getInt("cars");
@@ -210,8 +213,7 @@ public final class TrainMenu extends AbstractContainerMenu {
             String now = at < t.stops().size() ? t.stops().get(at).station : "";
             boolean same = at < stops.size() && stops.get(at).station.equals(now);
             if (same) {
-                t.stops().clear();
-                t.stops().addAll(stops);
+                world.net.changeStops(t, stops);
             } else {
                 int to = 0;
                 for (int i = 0; i < stops.size(); i++) if (stops.get(i).station.equals(now)) to = i;

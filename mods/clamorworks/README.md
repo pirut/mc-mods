@@ -141,7 +141,7 @@ In `config/clamorworks.properties`, written when the game first starts. Restart 
 | --- | --- | --- |
 | `skarn` | `true` | `false`: no new nests, and the ones there never wake |
 | `swarm` | `1.0` | how many Skarn come: 0.5 is half as many, 2 twice as many. 0 to 5 |
-| `swarm_cap` | `500` | the most that are out at any one time. Lower it if the server can't keep up. 0 to 2000 |
+| `swarm_cap` | `800` | the most that are out at any one time. Lower it if the server can't keep up. 0 to 3000 |
 | `reactor_blast` | `false` | `true`: a reactor that cracks blows up what stands round it |
 | `train_chunks` | `stations` | which land trains keep loaded: `stations`, `always` or `never`. They run on either way |
 | `train_chunk_cap` | `200` | the most chunks kept loaded for trains. 0 to 2000 |
@@ -165,6 +165,8 @@ For operators.
 ## Known gaps
 
 - This is a first alpha. It is tested by short automatic runs. Nobody has played a whole game yet.
+- The demo of heavy industry makes vapor and heavy oil, but its light oil still never started. Cracking has not been run in a game at all.
+- Builder drones put up a hut of 73 blocks and left one of them out.
 - The balance of research, waves and noise comes from calculation and short test runs, not from long play.
 - The Fabric client has been compiled but not played. NeoForge is the tested one. Servers of both start and run.
 - Recipes and research are built in. Datapacks can't change them, and recipe viewers such as JEI don't show the fabricator's.
@@ -179,5 +181,5 @@ For operators.
 - `python3 tools/gen/build_all.py` writes every generated asset and data file (Pillow and a JDK needed). Recipes come from
   `core/Recipes.java` and the books in `core/book`; names and tips from `tools/gen/data.py` and `tools/gen/names`.
 - The **Clamorworks screenshots** workflow (label `screenshots:clamorworks`, or by hand) builds every part of the demo in a real
-  client and on a dedicated server of each loader, checks that each does what it should, times a swarm of 400 and saves pictures of
+  client and on a dedicated server of each loader, checks that each does what it should, times a swarm of 800 and saves pictures of
   everything. Each part is a class in the `demo` package.

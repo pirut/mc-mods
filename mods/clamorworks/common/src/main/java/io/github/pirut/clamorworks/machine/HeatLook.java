@@ -51,7 +51,7 @@ final class HeatLook {
                     : arg > Reactor.SONG_HIGH ? Txt.of("look.now.reactor_hot", "%s degrees. In tune up to %s: more cooling, or less drive", arg, (int) Reactor.SONG_HIGH)
                     : Txt.of("look.now.reactor", "%s degrees. Finding its note", arg);
             case EXCHANGE -> Txt.of("look.now.exchange", "Making dry steam at %s degrees", arg);
-            case TURBINE -> Txt.of("look.now.power", "Making %s of %s power", Math.round(m.used() * m.spec().powerMake()), Math.round(m.spec().powerMake()));
+            case TURBINE -> Txt.of("look.now.power", "Making %s of %s power", Math.round(m.making()), Math.round(m.spec().powerMake()));
             default -> null;
         };
     }

@@ -46,6 +46,8 @@ public final class SignalWorld extends SavedData {
     /** Ticks between two tries at a block whose chunk isn't there. */
     private static final int AWAY = 20;
 
+    private static final Object NOBODY = new Object();
+
     private static final Map<ServerLevel, SignalWorld> WORLDS = new IdentityHashMap<>();
 
     /** A block with cables, or one made for them. */
@@ -61,9 +63,9 @@ public final class SignalWorld extends SavedData {
         /** Where its cables end, per colour: see {@link Cables#knob}. 0 until one is tied. */
         final int[] knobs = new int[SignalGraph.COLORS];
         Sense sense;
-        /** The tick of the next look, and the block entity that was last told whether its condition is met. */
+        /** The tick of the next look, and the block entity that was last told whether its condition is met: null for a block without one. */
         long look;
-        Object told;
+        Object told = NOBODY;
         boolean toldMet = true, listed;
         /** Comparers: the redstone its neighbours were last told of. */
         int strength;
@@ -325,7 +327,7 @@ public final class SignalWorld extends SavedData {
     private void look(Knot k) {
         if (!level.isLoaded(k.pos)) {
             k.look = time + AWAY;
-            k.told = null;
+            k.told = NOBODY;
             return;
         }
         BlockState state = level.getBlockState(k.pos);
@@ -349,7 +351,7 @@ public final class SignalWorld extends SavedData {
         Ties.Sort sort = Ties.sort(level, k.pos, state);
         if (k.tie.set().send()) port.writeSignals(pad::add);
         say(k, sort == Ties.Sort.PORT ? Math.max(1, port.signalsEvery()) : Ties.LOOK_EVERY);
-        // Another block entity than last time: it was unloaded or replaced, and doesn't know yet
+        // Another block entity than last time, or none since its chunk came back: it doesn't know yet
         Object now = level.getBlockEntity(k.pos);
         if (now != k.told) tell(k);
         if (sort != Ties.Sort.PORT) Ties.drive(level, k.pos, sort, k.tie, k.tie.curious ? graph.heard(k.node, SignalGraph.IN) : Signals.NONE, time);
@@ -370,7 +372,7 @@ public final class SignalWorld extends SavedData {
         if (port == null) return;
         Object now = level.getBlockEntity(k.pos);
         boolean met = met(k), fresh = now != k.told;
-        if (fresh ? !met : met != k.toldMet) port.conditionChanged(met);
+        if (met != k.toldMet || fresh && !met) port.conditionChanged(met);
         k.told = now;
         k.toldMet = met;
         k.tie.curious = port.hearsAll();

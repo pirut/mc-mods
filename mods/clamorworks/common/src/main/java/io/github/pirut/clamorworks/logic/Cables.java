@@ -97,6 +97,8 @@ public final class Cables {
         }
         SignalWorld.Knot a = level.isLoaded(from.pos) ? world.make(from.pos) : null, b = world.make(pos);
         if (a == null || b == null) {
+            if (a != null) world.tidy(a);
+            if (b != null) world.tidy(b);
             drop(player);
             return;
         }

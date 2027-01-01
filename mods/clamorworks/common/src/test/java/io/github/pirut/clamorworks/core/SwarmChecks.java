@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.core;
 import io.github.pirut.clamorworks.core.swarm.Columns;
 import io.github.pirut.clamorworks.core.swarm.Crowd;
 import io.github.pirut.clamorworks.core.swarm.FlowField;
+import io.github.pirut.clamorworks.core.swarm.Front;
 import io.github.pirut.clamorworks.core.swarm.Ground;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -352,6 +353,89 @@ final class SwarmChecks {
         Check.equal(0, Columns.split(new Waking.Wave(0, 0, 0, 0, 0), 0, 1).size(), "nobody, no column");
     }
 
+    /** Marches a column of n on (100, 100) from the south, to a wall at z = 112 or as far as {@code ticks} go. Returns where they ended. */
+    private static double[][] march(Land l, int n, int ticks, boolean broad, long seed) {
+        FlowField f = field(l, 2, FlowField.Rules.WALKER);
+        f.target(100, 100, 0);
+        finish(f);
+        Random r = new Random(seed);
+        double[] x = new double[n], z = new double[n];
+        float[] rad = new float[n];
+        float[][] want = new float[n][2];
+        for (int i = 0; i < n; i++) {
+            double a = r.nextDouble() * 7, d = Math.sqrt(r.nextDouble()) * (3 + 0.9 * Math.sqrt(n));
+            x[i] = 100 + Math.cos(a) * d;
+            z[i] = 175 + Math.sin(a) * d;
+            rad[i] = i % 8 == 7 ? 0.69f : 0.37f;
+        }
+        Crowd c = new Crowd(n);
+        for (int t = 0; t < ticks; t++) {
+            c.solve(x, z, rad, n);
+            for (int i = 0; i < n; i++) {
+                float[] w = want[i];
+                if ((t + i) % 5 == 0) {
+                    if (!f.way(x[i], z[i], w)) {
+                        if (Math.hypot(x[i] - 100, z[i] - 100) > 4) throw new AssertionError("lost at " + x[i] + ", " + z[i]);
+                        w[0] = w[1] = 0;
+                        continue;
+                    }
+                    if (broad) {
+                        Front.abreast(w, x[i] - 100, z[i] - 100, 0, 1, Front.place(i) * Front.half(n));
+                        Front.spill(w, c.crush(i), c.pushX(i), c.pushZ(i), (i & 1) == 0);
+                    }
+                    Check.near(1, Math.hypot(w[0], w[1]), 1e-3, "a unit vector");
+                }
+                double speed = 0.235 / (1 + 0.6 * Math.min(2, c.crush(i))), dx = w[0] * speed + c.pushX(i), dz = w[1] * speed + c.pushZ(i);
+                if (l.cost((int) (x[i] + dx), (int) z[i]) < 300) x[i] += dx;
+                if (l.cost((int) x[i], (int) (z[i] + dz)) < 300) z[i] += dz;
+            }
+        }
+        return new double[][] {x, z};
+    }
+
+    /** The width that holds the middle eight of ten. */
+    private static double width(double[] v) {
+        double[] s = v.clone();
+        Arrays.sort(s);
+        return s[s.length * 9 / 10] - s[s.length / 10];
+    }
+
+    static void front() {
+        for (int n : new int[] {10, 35, 100, 120}) {
+            double least = 1;
+            double[] p = new double[n];
+            for (int i = 0; i < n; i++) p[i] = Front.place(1000 + i);
+            Arrays.sort(p);
+            for (int i = 1; i < n; i++) least = Math.min(least, p[i] - p[i - 1]);
+            Check.that(p[0] >= -1 && p[n - 1] <= 1 && least > 0.5 / n, "places abreast are spread evenly: " + least);
+            Check.that(Front.half(n) > Front.half(n - 1) && Front.half(100000) <= 32, "more are broader, within reason");
+        }
+        StringBuilder out = new StringBuilder("      fronts at a wall:");
+        for (int n : new int[] {30, 100}) {
+            Land l = new Land(200);
+            l.wall(0, 110, 199, 112, 400);
+            double file = width(march(l, n, 900, false, n)[0]), broad = width(march(l, n, 900, true, n)[0]);
+            out.append(String.format(" [%d Skarn: %.0f blocks wide, %.0f without places]", n, broad, file));
+            Check.that(broad > 1.2 * Front.half(n) && broad > file * (n < 50 ? 1.1 : 1.25), "a broad front of " + n + ": " + broad + ", not " + file);
+        }
+        // Something big in the way: round it on both sides, and nobody stays behind
+        Land l = new Land(200);
+        l.wall(85, 130, 115, 140, 400);
+        double[][] at = march(l, 120, 900, true, 3);
+        int there = 0;
+        for (int i = 0; i < 120; i++) if (Math.hypot(at[0][i] - 100, at[1][i] - 100) < 24) there++;
+        Check.that(there == 120, "all of them get round a house: " + there);
+        // One gap in a long wall: all through it
+        l = new Land(200);
+        l.wall(0, 130, 199, 132, 400);
+        l.wall(96, 130, 103, 132, 1);
+        at = march(l, 120, 1400, true, 4);
+        there = 0;
+        for (int i = 0; i < 120; i++) if (at[1][i] < 130) there++;
+        Check.that(there >= 115, "through a gap: " + there);
+        System.out.println(out);
+    }
+
     /** Times a 400 x 400 field and crowds. Only printed. */
     static void benchmark() {
         Random r = new Random(1);
@@ -402,7 +486,7 @@ final class SwarmChecks {
             System.out.printf("  flow field 400x400, cells of %d: whole field %.1f ms over %d ticks (slowest slice %.2f ms), one wall block near the works %.3f ms, one question %.0f ns%s%n",
                     cell, best / 1e6, ticks, worst / 1e6, change / 2000e6, ask / 1e6, sink == 42 ? "!" : "");
         }
-        for (int n : new int[] {100, 500, 2000}) {
+        for (int n : new int[] {100, 500, 800, 2000}) {
             Crowd c = new Crowd(n);
             double[] x = new double[n], z = new double[n];
             double side = Math.sqrt(n) * 1.1;

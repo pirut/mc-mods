@@ -30,11 +30,11 @@ for what vanilla can't do. Recipes lean on vanilla parts.
 | heat | **Heavy industry** | tuning plates in machine slots: Swift, Thrifty, Plenty, Quiet, in stone/iron/diamond; Tuning Mast that shares plates with machines around it; oil in depth: heavy, light, grease, cracking, solid fuel, barrels; Pump and underground pipe; Ember lode and fuel cells, Ember Reactor, heat pipes, Heat Exchanger, Turbine, reprocessing; bigger sun and battery research; endless research steps (damage, yield, speed, quiet); faster crafting of everything; the Great Bell as the finish, repeatable |
 
 ### Swarm
-The land is full of them. Nests come in fields of 6-20 geodes, each field guarded by 30-80 idle Skarn. Early attacks bring 10-25; mid 60-150; late 200-400 in
+The land is full of them. Nests come in fields of 6-20 geodes, each field guarded by 50-120 idle Skarn. Early attacks bring 15-35; mid 90-220; late 300-600 in
 several columns from different sides, often. Chippers are many and weak alone; grades and big ones mix in. Nests spread in groups when ignored. They march together by a
 shared flow field (core/swarm, plain Java), not by per-mob pathfinding; cheap crowd separation instead of entity pushing; AI work spread over ticks; dormant when far.
 Goal: 400 marching Skarn under 12 ms a tick on a CI runner, drawn from cached meshes with a far LOD. Turret numbers, ammo and targeting follow. Config `swarm` (multiplier) and
-`swarm_cap` (most alive, default 500).
+`swarm_cap` (most alive, default 800).
 
 ## Working together
 - Each system is one vertical owner: its own `core/<pkg>` (plain Java, tested), `<pkg>/**`, `client/<pkg>/**`, `client/<Name>Client.java`, its recipes and techs in

@@ -48,7 +48,7 @@ public final class SkarnWorld extends SavedData {
     /** How far an attack will walk. */
     private static final int REACH = 480;
     /** What each geode can send at most, and what it sends when one of its field is hit. */
-    private static final int EACH = 30;
+    private static final int EACH = 45;
     /** Ticks between two acts of revenge of a field. */
     private static final int ANGER = 2400;
     /** Spreading: fields within this many blocks of a player count against the cap. */
@@ -264,6 +264,7 @@ public final class SkarnWorld extends SavedData {
                 if (e == null) e = swarm.place(kinds[k], wave.grade(), at.getX() + 0.5, at.getZ() + 0.5, 0, wide, Integer.MIN_VALUE);
                 if (e == null) continue;
                 swarm.join(e, attack);
+                swarm.line(e, attack, at.getX() + 0.5, at.getZ() + 0.5, wave.size());
                 came++;
             }
         }

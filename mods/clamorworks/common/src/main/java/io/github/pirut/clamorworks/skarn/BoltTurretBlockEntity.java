@@ -22,11 +22,11 @@ import net.minecraft.world.level.block.state.BlockState;
 public class BoltTurretBlockEntity extends TurretBlockEntity implements ItemPort {
     public static final int SLOTS = 2, PER_SLOT = 10;
     /** Bolts in a clip, and in a volley. */
-    public static final int CLIP = 60, VOLLEY = 5;
+    public static final int CLIP = 80, VOLLEY = 5;
     /** The tick of a volley on which each bolt leaves: the art's 0, 0.07, 0.14, 0.21 and 0.28 seconds. */
     public static final int[] SHOTS = {0, 1, 3, 4, 6};
-    private static final int EVERY = 14, FIRE = 1;
-    private static final double BOLT = 3, HARD = 5.5;
+    private static final int EVERY = 12, FIRE = 1;
+    private static final double BOLT = 3, HARD = 6;
 
     private final ItemStack[] clips = {ItemStack.EMPTY, ItemStack.EMPTY};
     private int bolts;
@@ -47,7 +47,7 @@ public class BoltTurretBlockEntity extends TurretBlockEntity implements ItemPort
 
     @Override
     public double range() {
-        return 24;
+        return 26;
     }
 
     @Override

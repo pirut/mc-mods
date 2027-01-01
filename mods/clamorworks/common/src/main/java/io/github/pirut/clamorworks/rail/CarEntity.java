@@ -8,6 +8,7 @@ import io.github.pirut.clamorworks.core.rail.Train;
 import io.github.pirut.clamorworks.machine.Status;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.world.Looked;
+import io.github.pirut.clamorworks.world.Works;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import javax.annotation.Nullable;
@@ -277,7 +278,8 @@ public class CarEntity extends Entity implements Looked {
         level().playSound(null, getX(), getY(), getZ(), SoundEvents.ANVIL_LAND, SoundSource.NEUTRAL, 0.35f, 1.5f);
         level().broadcastEntityEvent(this, (byte) 60);
         gameEvent(net.minecraft.world.level.gameevent.GameEvent.ENTITY_DAMAGE, source.getEntity());
-        if (creative || box.hurt(amount)) RailWorld.of((ServerLevel) level()).wreck(this, !creative);
+        if (creative || box.hurt(amount)) RailWorld.of((ServerLevel) level()).wreck(this, !creative, !(source.getEntity() instanceof Player));
+        else if (!(source.getEntity() instanceof Player)) Works.alert(level(), blockPosition(), Works.Alert.ATTACKED, getDisplayName());
         return true;
     }
 
@@ -333,7 +335,7 @@ public class CarEntity extends Entity implements Looked {
     @Override
     protected Vec3 getPassengerAttachmentPoint(Entity passenger, EntityDimensions dimensions, float partialTick) {
         // The bench is at the back of the engine; a model looks north, a yaw of 0 south
-        Vec3 seat = kind() == CarKind.ENGINE ? new Vec3(0, 0.66, -0.62) : new Vec3(0, 0.19, 0);
+        Vec3 seat = kind() == CarKind.ENGINE ? new Vec3(0, 0.7, -0.62) : new Vec3(0, 0.19, 0);
         return seat.xRot(-getXRot() * Mth.DEG_TO_RAD).yRot(-getYRot() * Mth.DEG_TO_RAD);
     }
 

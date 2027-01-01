@@ -148,7 +148,7 @@ public abstract class TurretBlockEntity extends BlockEntity {
     }
 
     /** Those in range, to choose from; shared, as turrets look one after the other. */
-    private static final SkarnEntity[] IN_RANGE = new SkarnEntity[600];
+    private static final SkarnEntity[] IN_RANGE = new SkarnEntity[1200];
     private static final SkarnEntity[] FIRST = new SkarnEntity[4];
     private static final double[] FIRST_D = new double[FIRST.length];
 

@@ -355,6 +355,6 @@ public final class TrainScreen extends AbstractContainerScreen<TrainMenu> {
         Ui.text(g, Txt.of("train.cars", "Cars: %s", i.cars), TrainMenu.FUEL_X, at, Theme.SOFT);
         if (i.cargo >= 0) Ui.text(g, Txt.of("train.cargo", "Cargo: %s%%", Math.round(i.cargo * 100)), TrainMenu.FUEL_X, at += 11, Theme.SOFT);
         if (i.tanks >= 0) Ui.text(g, Txt.of("train.tanks", "Tanks: %s%%", Math.round(i.tanks * 100)), TrainMenu.FUEL_X, at += 11, Theme.SOFT);
-        if (i.known && !i.near) Ui.text(g, Txt.of("train.far", "Far away"), TrainMenu.FUEL_X, at + 11, Theme.SOFT);
+        if (i.engine && !i.near) Ui.text(g, Txt.of("train.far", "Far away"), TrainMenu.FUEL_X, at + 11, Theme.SOFT);
     }
 }

@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.machine;
 
 import io.github.pirut.clamorworks.core.Fluid;
+import io.github.pirut.clamorworks.core.PowerNet;
 import io.github.pirut.clamorworks.core.heat.Exchange;
 import io.github.pirut.clamorworks.world.Works;
 import net.minecraft.nbt.CompoundTag;
@@ -14,6 +15,8 @@ final class TurbineWork extends Work {
     private final Tank steam, hot;
     private final Tank[] tanks;
     private double part, back;
+    /** The part of its full output it offered the network last. */
+    private double offered;
 
     TurbineWork(MachineBlockEntity m) {
         super(m);
@@ -30,7 +33,7 @@ final class TurbineWork extends Work {
             m.halt(Status.NEEDS_FLUID, arg(Fluid.DRY_STEAM));
             return;
         }
-        double load = m.used();
+        double load = m.used() * offered;
         if (load <= 0) {
             m.halt(Status.IDLE, 0);
             return;
@@ -51,7 +54,8 @@ final class TurbineWork extends Work {
 
     @Override
     double supply() {
-        return spec.powerMake() * Math.min(1, steam.amount / spec.speed());
+        offered = PowerNet.ease(steam.amount, spec.speed());
+        return spec.powerMake() * offered;
     }
 
     @Override
@@ -61,7 +65,7 @@ final class TurbineWork extends Work {
 
     @Override
     float progress() {
-        return steam.amount < 1 ? 0 : (float) m.used();
+        return steam.amount < 1 ? 0 : (float) (m.used() * offered);
     }
 
     @Override

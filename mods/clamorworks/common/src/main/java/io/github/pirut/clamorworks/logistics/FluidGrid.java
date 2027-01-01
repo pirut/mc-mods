@@ -35,6 +35,8 @@ public final class FluidGrid {
     private static final long[] NOTHING = {};
     /** Ticks an empty network remembers what it carried. */
     private static final int FORGET = 200;
+    /** Every so many ticks the networks share out what they hold. Whoever wants some asks once in that time. */
+    public static final int ROUND = 4;
 
     /** One pipe or tank. */
     static final class Node {
@@ -85,6 +87,18 @@ public final class FluidGrid {
         Fluid kind;
         int dry;
         int savedAmount;
+        /** Everybody who wants some at the next round. */
+        final List<Taker> asks = new ArrayList<>();
+        int turn;
+    }
+
+    /** Something that is filled from the pipes. */
+    public interface Taker {
+        /** How much of a fluid it would take right now. */
+        int wants(Fluid f);
+
+        /** Gets some of it, no more than it just wanted. Returns how much it took. */
+        int take(Fluid f, int amount);
     }
 
     private record Cut(Node a, Node b) {}
@@ -127,7 +141,31 @@ public final class FluidGrid {
 
     // ------------------------------------------------------------------ for machines
 
-    /** Takes up to {@code max} of a fluid out of the pipes that open to a machine (any block of it) and returns how much came. */
+    /**
+     * Asks for a fluid from the pipes that open to a machine (any block of it). At the next round everybody who asked gets an equal share of
+     * what there is, as far as they want it: where a machine stands, or when it was built, makes no difference. Good for one round.
+     */
+    public void ask(BlockPos machinePart, Fluid f, Taker taker) {
+        for (Net n : at(machinePart)) if (n.kind == null || n.kind == f) n.asks.add(taker);
+    }
+
+    private static void round(Net net) {
+        Fluid f = net.content.fluid();
+        if (f != null) {
+            int[] wants = new int[net.asks.size()];
+            for (int i = 0; i < wants.length; i++) wants[i] = net.asks.get(i).wants(f);
+            int[] shares = FluidNet.share(net.content.amount(), wants, net.turn++);
+            int taken = 0;
+            for (int i = 0; i < wants.length; i++) if (shares[i] > 0) taken += net.asks.get(i).take(f, shares[i]);
+            net.content.pull(f, taken);
+        }
+        net.asks.clear();
+    }
+
+    /**
+     * Takes up to {@code max} of a fluid out of the pipes that open to a machine (any block of it) at once, and returns how much came. For
+     * what comes now and then; whoever draws all the time has to {@link #ask}, or it leaves nothing for the others.
+     */
     public int pull(BlockPos machinePart, Fluid f, int max) {
         int got = 0;
         for (Net n : at(machinePart)) if (got < max) got += n.content.pull(f, max - got);
@@ -174,33 +212,64 @@ public final class FluidGrid {
         return (c.fluid() == null || c.fluid() == f) && c.capacity() - c.amount() >= amount;
     }
 
+    /** A pump, as the pipes see it: it asks on one side like any machine, and what it gets goes into the other. Keep one for each pump. */
+    public static final class Mover implements Taker {
+        private FluidGrid grid;
+        private BlockPos pump, from, to;
+        private int max, moved;
+        private boolean downhill;
+        private Fluid fluid;
+
+        @Override
+        public int wants(Fluid f) {
+            Net a = grid.beside(pump, from), b = grid.beside(pump, to);
+            if (a == null || b == null || a == b || a.content.fluid() != f || b.kind != null && b.kind != f) return 0;
+            int n = Math.min(max, b.content.capacity() - b.content.amount());
+            if (downhill) {
+                long even = ((long) a.content.amount() * b.content.capacity() - (long) b.content.amount() * a.content.capacity()) / Math.max(1, a.content.capacity() + b.content.capacity());
+                n = (int) Math.min(n, even);
+            }
+            return Math.max(0, n);
+        }
+
+        @Override
+        public int take(Fluid f, int amount) {
+            Net b = grid.beside(pump, to);
+            int n = b == null ? 0 : b.content.push(f, amount);
+            if (n > 0) b.kind = fluid = f;
+            moved += n;
+            max -= n;
+            return n;
+        }
+    }
+
     /** What a pump between two pipes (or tanks) moved, and why it was no more. */
     public record Moved(@Nullable Fluid fluid, int amount, float fromLevel, float toLevel, boolean from, boolean to) {}
 
     /**
-     * Moves up to {@code max} out of the pipe or tank at one position into the one at another, both next to the machine at {@code pump}.
+     * Has up to {@code max} moved out of the pipe or tank at one position into the one at another, both next to the machine at {@code pump},
+     * at the next round. Call it once a round.
      *
      * @param downhill only as long as the first is fuller than the second: what runs by itself through an open valve
+     * @return what it moved since the last call
      */
-    public Moved move(BlockPos pump, BlockPos from, BlockPos to, int max, boolean downhill) {
+    public Moved move(Mover m, BlockPos pump, BlockPos from, BlockPos to, int max, boolean downhill) {
         settle();
+        int n = m.moved;
+        m.moved = 0;
+        m.grid = this;
+        m.pump = pump;
+        m.from = from;
+        m.to = to;
+        m.max = max;
+        m.downhill = downhill;
         Net a = beside(pump, from), b = beside(pump, to);
         if (a == null || b == null || a == b) {
             return new Moved(a == null ? null : a.kind, 0, a == null ? 0 : (float) a.content.level(), b == null ? 0 : (float) b.content.level(), a != null, b != null);
         }
-        Fluid f = a.content.fluid();
-        int n = 0;
-        if (f != null && (b.kind == null || b.kind == f)) {
-            if (downhill) {
-                long even = ((long) a.content.amount() * b.content.capacity() - (long) b.content.amount() * a.content.capacity()) / Math.max(1, a.content.capacity() + b.content.capacity());
-                max = (int) Math.min(max, Math.max(0, even));
-            }
-            n = b.content.push(f, Math.min(max, a.content.amount()));
-            if (n > 0) {
-                a.content.pull(f, n);
-                b.kind = f;
-            }
-        }
+        a.asks.add(m);
+        // It may just have moved the last of it
+        Fluid f = a.content.fluid() == null && n > 0 ? m.fluid : a.content.fluid();
         return new Moved(f, n, (float) a.content.level(), (float) b.content.level(), true, true);
     }
 
@@ -476,6 +545,7 @@ public final class FluidGrid {
             cuts.clear();
             todo.forEach(this::close);
         }
+        if (ticks % ROUND == 0) for (Net net : nets) if (!net.asks.isEmpty()) round(net);
         if (ticks % 5 == 0) {
             for (Node n : tanks) if (n.net != null) ((TankBlockEntity) n.be).show(n.net.content.fluid(), n.net.content.level());
         }

@@ -90,7 +90,7 @@ final class BookScreen extends Screen {
 
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partial) {
-        super.renderBackground(g, mouseX, mouseY, partial);
+        renderTransparentBackground(g);
         g.pose().pushPose();
         g.pose().translate(left, top, 0);
         Ui.panel(g, W, H);

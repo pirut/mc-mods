@@ -73,7 +73,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     /** Most tanks a machine has. */
     public static final int MAX_TANKS = 3;
     /** Ticks between two exchanges with the pipes, and how much can go through in one. */
-    private static final int FLOW_EVERY = 4, FLOW = 200;
+    private static final int FLOW_EVERY = FluidGrid.ROUND;
 
     private final MachineSpec spec;
     private final int fuelSlot, firstOutput;
@@ -218,6 +218,11 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     /** 0..1 of what it could make that was drawn last tick. */
     double used() {
         return used;
+    }
+
+    /** What an engine makes right now, in power. */
+    double making() {
+        return rate * spec.powerMake();
     }
 
     Status status() {
@@ -389,9 +394,11 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
         FluidGrid grid = FluidGrid.of(level);
         for (Tank t : tanks) {
             if (t.fluid == null) continue;
-            int n = t.out ? t.amount > 0 ? -grid.push(worldPosition, t.fluid, Math.min(FLOW, t.amount)) : 0
-                    : t.room() > 0 ? grid.pull(worldPosition, t.fluid, Math.min(FLOW, t.room())) : 0;
-            t.amount = Mth.clamp(t.amount + n, 0, t.capacity);
+            if (!t.out) {
+                if (t.room() > 0) grid.ask(worldPosition, t.fluid, t);
+            } else if (t.amount > 0) {
+                t.amount -= grid.push(worldPosition, t.fluid, Math.min(Tank.FLOW, t.amount));
+            }
         }
     }
 
@@ -443,7 +450,8 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
 
     @Override
     public double supply() {
-        return work.supply();
+        // Held by its condition it uses no steam, so it makes nothing either
+        return allowed ? work.supply() : 0;
     }
 
     @Override

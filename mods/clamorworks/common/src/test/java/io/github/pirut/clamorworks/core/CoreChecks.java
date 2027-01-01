@@ -43,12 +43,15 @@ public final class CoreChecks {
         ALL.put("heat network", HeatChecks::network);
         ALL.put("ember reactor", HeatChecks::reactor);
         ALL.put("ember plant", HeatChecks::plant);
+        ALL.put("sharing out", HeatChecks::sharing);
+        ALL.put("demo plant", HeatChecks::demo);
         ALL.put("ember loop", HeatChecks::loop);
         ALL.put("endless research", HeatChecks::endless);
         ALL.put("flow field", SwarmChecks::flow);
         ALL.put("flow field changes", SwarmChecks::flowChanges);
         ALL.put("crowd", SwarmChecks::crowd);
         ALL.put("columns", SwarmChecks::columns);
+        ALL.put("broad fronts", SwarmChecks::front);
         ALL.put("guns", GearChecks::guns);
         ALL.put("blasts", GearChecks::blasts);
         ALL.put("armour plugs", GearChecks::plugs);
@@ -61,6 +64,7 @@ public final class CoreChecks {
         ALL.put("drone charging", DroneChecks::charging);
         ALL.put("drone leftovers", DroneChecks::leftovers);
         ALL.put("drone builders", DroneChecks::builders);
+        ALL.put("drone stuck sites", DroneChecks::stuckSites);
         ALL.put("drone walkers", DroneChecks::walkers);
         ALL.put("drone reload", DroneChecks::reload);
         ALL.put("drone fuzz", DroneChecks::fuzz);
@@ -88,6 +92,7 @@ public final class CoreChecks {
         ALL.put("rail determinism", RailChecks::sameAgain);
         ALL.put("rail roadworks", RailChecks::roadworks);
         ALL.put("rail saving", RailChecks::saving);
+        ALL.put("rail shunting", RailChecks::shunting);
     }
 
     public static void main(String[] args) {

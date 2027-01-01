@@ -164,11 +164,11 @@ final class NetChecks {
                 for (double level = 0; level <= 1.0001; level += 0.01) {
                     Waking.Wave v = Waking.wave(level, din, seed);
                     Check.equal(v, Waking.wave(level, din, seed), "the same seed, the same wave");
-                    Check.that(v.size() >= 8 && v.size() <= 400, "a fair size: " + v);
+                    Check.that(v.size() >= 12 && v.size() <= 600, "a fair size: " + v);
                     if (before != null) Check.that(noLess(v, before) && v.might() >= before.might(), "more awake, never fewer: " + before + " then " + v);
                     before = v;
                     Waking.Wave g = Waking.guard(level, 6 + seed % 15, seed);
-                    Check.that(g.size() >= 28 && g.size() <= 90, "guards of a field: " + g);
+                    Check.that(g.size() >= 50 && g.size() <= 120, "guards of a field: " + g);
                     if (guard != null) Check.that(noLess(g, guard), "guards, never fewer: " + guard + " then " + g);
                     guard = g;
                 }
@@ -180,12 +180,14 @@ final class NetChecks {
                 before = v;
             }
             // The sizes of the three ages, for nests that send as soon as they are full.
-            size(0.02, 10, 25, seed);
-            size(0.2, 10, 25, seed);
-            size(0.45, 60, 150, seed);
-            size(0.62, 60, 150, seed);
-            size(0.82, 200, 400, seed);
-            size(1, 200, 400, seed);
+            size(0.02, 15, 35, seed);
+            size(0.2, 15, 35, seed);
+            size(0.45, 90, 220, seed);
+            size(0.62, 90, 220, seed);
+            size(0.82, 300, 600, seed);
+            size(1, 300, 600, seed);
+            Waking.Wave horde = Waking.wave(1, 225, seed);
+            Check.that(horde.chippers() < 0.74 * horde.size() && horde.monoliths() >= 10, "a horde is not only chippers: " + horde);
             double longer = Double.MAX_VALUE;
             for (double level = 0; level <= 1.0001; level += 0.05) {
                 int p = Waking.pause(level, seed);
@@ -197,7 +199,8 @@ final class NetChecks {
             Check.that(late.capped(100).size() == 100 && late.capped(100).monoliths() == late.monoliths() && late.capped(9999).equals(late) && late.capped(0).size() == 0, "capped");
             Check.that(late.times(1).equals(late) && late.times(0).size() == 0 && Math.abs(late.times(0.5).size() * 2 - late.size()) < 8, "times");
         }
-        Check.that(!Waking.wave(0.5, 300, 1).equals(Waking.wave(0.5, 300, 2)) || !Waking.wave(0.5, 300, 3).equals(Waking.wave(0.5, 300, 4)), "seeds differ");
+        long kinds = java.util.stream.LongStream.range(0, 50).mapToObj(s -> Waking.wave(0.5, 300, s)).distinct().count();
+        Check.that(kinds > 1, "seeds differ");
         StringBuilder out = new StringBuilder("      waves:");
         for (double l : new double[] {0.02, 0.2, 0.35, 0.5, 0.65, 0.8, 0.97}) {
             Waking.Wave v = Waking.wave(l, Waking.fill(l), 77);

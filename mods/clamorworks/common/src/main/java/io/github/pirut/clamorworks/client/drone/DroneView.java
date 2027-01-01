@@ -11,7 +11,12 @@ import io.github.pirut.clamorworks.drone.WishKind;
 import io.github.pirut.clamorworks.drone.WishMenu;
 import io.github.pirut.clamorworks.plan.PlanNet;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /** What this client knows of drones, tags and plans, and where that is hooked into the game. */
 public final class DroneView {
@@ -74,6 +79,18 @@ public final class DroneView {
         GHOSTS.clear();
         RANGE.clear();
         PlanClient.clear();
+    }
+
+    /** For the label at the crosshair: where the planned block is that somebody looks at, or null. */
+    @Nullable
+    public static BlockPos planned(Vec3 eye, HitResult hit) {
+        return GHOSTS.seen(eye, hit);
+    }
+
+    /** What is planned at a place, or null. */
+    @Nullable
+    public static BlockState plannedAt(BlockPos pos) {
+        return GHOSTS.at(pos);
     }
 
     public static void tick() {

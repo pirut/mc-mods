@@ -21,9 +21,9 @@ import net.minecraft.world.entity.LivingEntity;
  */
 final class NestField {
     /** Players closer to the middle than this see the guards; beyond {@link #CLOSES} they are put away. */
-    private static final int OPENS = 112, CLOSES = 144, AT_MOST = 80;
+    private static final int OPENS = 112, CLOSES = 144, AT_MOST = 120;
     /** Bodies put up in one look (each second). */
-    private static final int A_LOOK = 16;
+    private static final int A_LOOK = 24;
     /** One that fell is back after about this many ticks, if nobody is near. */
     private static final int HEALS = 2400;
 
@@ -109,7 +109,7 @@ final class NestField {
             if (e != null && !e.isRemoved() || fallen.get(i)) continue;
             SplittableRandom r = new SplittableRandom(seed() + i * 7919L);
             BlockPos g = geodes.get(i % geodes.size());
-            double a = r.nextDouble() * Math.PI * 2, d = 3 + r.nextDouble() * 7;
+            double a = r.nextDouble() * Math.PI * 2, d = 3 + r.nextDouble() * 9;
             double x = g.getX() + 0.5 + Math.cos(a) * d, z = g.getZ() + 0.5 + Math.sin(a) * d;
             if (!level.isPositionEntityTicking(BlockPos.containing(x, 64, z))) continue;
             made++;

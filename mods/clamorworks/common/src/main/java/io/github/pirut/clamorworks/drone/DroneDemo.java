@@ -8,6 +8,7 @@ import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.plan.Ghosts;
 import io.github.pirut.lib.ServerEvents;
 import java.util.List;
+import java.util.StringJoiner;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
@@ -105,10 +106,22 @@ final class DroneDemo {
         String line = net == null ? "net=none" : "rest=" + (net.idle(Kind.CARRIER) + net.idle(Kind.BUILDER)) + " flying=" + (net.flying(Kind.CARRIER) + net.flying(Kind.BUILDER))
                 + " sites=" + net.sites() + " waiting=" + net.waiting() + " request_iron=" + count(last.offset(-10, 0, 10), Items.IRON_INGOT)
                 + " buffer_glass=" + count(last.offset(0, 0, 11), Items.GLASS) + " store_bricks=" + count(last.offset(10, 0, 10), Items.BRICKS)
-                + " door=" + lastLevel.getBlockState(last.offset(-7, 0, 1)).is(Blocks.OAK_DOOR);
+                + " door=" + lastLevel.getBlockState(last.offset(-7, 0, 1)).is(Blocks.OAK_DOOR) + " hut_missing=" + missing();
         Clamorworks.LOG.info("Drones: {}", line);
         source.sendSuccess(() -> Component.literal(line), false);
         return 1;
+    }
+
+    /** The first few blocks of the hut that aren't there yet, and why. */
+    private static String missing() {
+        Ghosts plans = Ghosts.of(lastLevel);
+        StringJoiner out = new StringJoiner(";");
+        int n = 0;
+        for (BlockPos p : BlockPos.betweenClosed(last.offset(-9, 0, -3), last.offset(-5, 3, 1))) {
+            String why = plans.missing(p);
+            if (why != null && n++ < 4) out.add(why);
+        }
+        return n == 0 ? "none" : out.toString();
     }
 
     private static int count(BlockPos pos, Item item) {

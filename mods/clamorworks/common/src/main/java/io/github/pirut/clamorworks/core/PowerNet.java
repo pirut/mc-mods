@@ -23,5 +23,18 @@ public final class PowerNet {
         return new Result(satisfaction, used, charge - drawn);
     }
 
+    /** Ticks of steam, at full output, below which an engine eases off. */
+    public static final int EASE = 30;
+
+    /**
+     * 0..1, the part of its full output an engine offers with this much steam left. One that gets less steam than it could use settles where
+     * it uses what it gets, rather than running flat out and standing still by turns.
+     *
+     * @param perTick what it uses at full output
+     */
+    public static double ease(double steam, double perTick) {
+        return Math.max(0, Math.min(1, steam / (perTick * EASE)));
+    }
+
     private PowerNet() {}
 }

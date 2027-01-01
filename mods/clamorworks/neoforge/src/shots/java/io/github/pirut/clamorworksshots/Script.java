@@ -3,6 +3,7 @@ package io.github.pirut.clamorworksshots;
 import com.mojang.blaze3d.platform.InputConstants;
 import io.github.pirut.clamorworks.DemoCommand;
 import io.github.pirut.clamorworks.ModItems;
+import io.github.pirut.clamorworks.core.Waking;
 import io.github.pirut.clamorworks.core.rail.CarKind;
 import io.github.pirut.clamorworks.core.rail.RailGraph;
 import io.github.pirut.clamorworks.core.rail.Train;
@@ -26,6 +27,7 @@ import io.github.pirut.clamorworks.skarn.SkarnWorld;
 import io.github.pirut.clamorworks.skarn.Swarm;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -213,16 +215,6 @@ final class Script implements Runnable {
             mod.shot("42-din-map", true);
             close();
         });
-        step("works map", () -> {
-            client(() -> {
-                KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_M));
-                return null;
-            });
-            Thread.sleep(3000);
-            if (client(() -> mc().screen == null)) throw new IllegalStateException("the map did not open");
-            mod.shot("42-works-map", true);
-            close();
-        });
         step("fork", () -> {
             server(p -> {
                 p.getInventory().setItem(0, ModItems.stack("tuning_fork", 1));
@@ -240,7 +232,9 @@ final class Script implements Runnable {
         if (heat != null) heat(heat);
         if (trains != null) trains(trains);
         drones();
-        gear();
+        Part gear = gear();
+        step("works map", this::worksMap);
+        if (gear != null) step("swarm by day", () -> horde(gear));
 
         at(factory);
         fov(WIDE);
@@ -359,7 +353,7 @@ final class Script implements Runnable {
         world("98-trains", 0, 22, -10, 0, 0, 22);
         fov(NEAR);
         step("train being loaded", () -> {
-            look(7, 3.4, 28, 3.5, 0.6, 22);
+            look(0.5, 2.8, 17.5, 3.6, 0.7, 22);
             standing(6, 22);
             mod.shot("98-train-loading", false);
         });
@@ -376,25 +370,31 @@ final class Script implements Runnable {
         });
         screen("station", () -> use(site.at(6, 0, 21), Direction.WEST, 3.5, 2, 19.5));
         screen("train-route", () -> {
-            look(6, 3, 18, 5, 0.6, 22);
+            standing(6, 22);
+            look(5.5, 2.6, 25.5, 5.5, 0.8, 22);
             server(q -> {
-                // A car without a seat shows its train to whoever uses it
-                for (CarEntity car : q.serverLevel().getEntitiesOfClass(CarEntity.class, q.getBoundingBox().inflate(60))) {
-                    if (car.kind() != CarKind.CARGO) continue;
-                    car.interact(q, InteractionHand.MAIN_HAND);
-                    return;
+                // Sneaking and using any car shows the route; without sneaking an engine is a seat and a cargo car a chest
+                CarEntity engine = car(q, CarKind.ENGINE);
+                q.setShiftKeyDown(true);
+                try {
+                    engine.interact(q, InteractionHand.MAIN_HAND);
+                } finally {
+                    q.setShiftKeyDown(false);
                 }
-                throw new IllegalStateException("no cargo car near by");
+            });
+        });
+        screen("cargo-car", () -> {
+            look(3.5, 2.6, 19.5, 3.5, 0.8, 22);
+            // One that has just come in: the box shuts when the train goes
+            waitFor("the yard to be empty", 60_000, () -> !ask(q -> front(q, site.at(6, 0, 22), 1, true)));
+            standing(6, 22);
+            server(q -> {
+                car(q, CarKind.CARGO).interact(q, InteractionHand.MAIN_HAND);
             });
         });
         step("riding the train", () -> {
             server(q -> {
-                for (CarEntity car : q.serverLevel().getEntitiesOfClass(CarEntity.class, q.getBoundingBox().inflate(60))) {
-                    if (car.kind() != CarKind.ENGINE) continue;
-                    if (!q.startRiding(car, true)) throw new IllegalStateException("nobody gets into the engine");
-                    return;
-                }
-                throw new IllegalStateException("no engine near by");
+                if (!q.startRiding(car(q, CarKind.ENGINE), true)) throw new IllegalStateException("nobody gets into the engine");
             });
             try {
                 waitFor("the seat", 20_000, () -> client(() -> mc().player.getVehicle() instanceof CarEntity));
@@ -414,6 +414,12 @@ final class Script implements Runnable {
                 });
             }
         });
+    }
+
+    /** The nearest car of a kind. */
+    private static CarEntity car(ServerPlayer p, CarKind kind) {
+        return p.serverLevel().getEntitiesOfClass(CarEntity.class, p.getBoundingBox().inflate(60), c -> c.kind() == kind).stream()
+                .min(Comparator.comparingDouble(c -> c.distanceToSqr(p))).orElseThrow(() -> new IllegalStateException("no " + kind.id + " near by"));
     }
 
     /** Waits until a train stands with its front at a rail. */
@@ -500,14 +506,14 @@ final class Script implements Runnable {
         empty();
     }
 
-    private void gear() throws Exception {
+    private Part gear() throws Exception {
         look(factory.site.point(0, 9, 140), factory.site.point(0, 1, 162));
         Part p = build("gear");
-        if (p == null) return;
+        if (p == null) return null;
         at(p);
         fov(NEAR);
         world("100-weapon-rack", -14, 2.2, -2.5, -14, 1.2, 4);
-        world("101-vehicles", 3, 2.6, -5.5, 2.5, 1.2, 4);
+        world("101-vehicles", 2.5, 3.4, -11, 2.5, 1.6, 4);
         fov(WIDE);
         world("102-turrets", -2, 7, 3, 1, 0.5, 20);
         works(p, 240);
@@ -517,7 +523,7 @@ final class Script implements Runnable {
         world("105-listening-post", 19, 4, 7, 15, 2, 12);
         world("106-lens-and-bolt", 12.5, 3, 11, 7, 0.8, 16);
         fov(WIDE);
-        for (String gun : new String[] {"repeater_rifle", "scatter_gun", "blast_launcher", "flame_lance"}) step("firing " + gun, () -> fire(p, gun));
+        for (String gun : new String[] {"repeater_rifle", "scatter_gun", "blast_launcher", "flame_lance"}) step("firing " + gun, () -> fire(gun));
         step("plug-ins", () -> {
             look(0, 2, -4, 0, 1, 4);
             server(q -> {
@@ -537,28 +543,92 @@ final class Script implements Runnable {
         });
         for (String rig : new String[] {"buggy", "crawler", "walker"}) step("driving the " + rig, () -> drive(rig));
         empty();
-        step("swarm by day", () -> swarm("day", MORNING, 0, 0, 16, 0, 12, -2, 0, 0, 22));
+        return p;
     }
 
-    /** A gun in the hand, fired over the wall at a group that is on its way. */
-    private void fire(Part p, String gun) throws Exception {
+    /** All parts on the works map. By now every chunk of theirs has been mapped again since they were built, or soon will be. */
+    private void worksMap() throws Exception {
+        at(factory);
+        // The middle of it all: everything lies within the eight chunks round a player that are mapped
+        look(-28, 60, 62, -28, 0, 92);
+        Thread.sleep(25_000);
+        client(() -> {
+            KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_M));
+            return null;
+        });
+        Thread.sleep(3000);
+        if (client(() -> mc().screen == null)) throw new IllegalStateException("the map did not open");
+        mod.shot("42-works-map", true);
+        client(() -> mc().screen.mouseScrolled(mc().screen.width / 2.0, mc().screen.height / 2.0, 0, 1));
+        Thread.sleep(2500);
+        mod.shot("42-works-map-closer", true);
+        close();
+    }
+
+    /** Eight hundred from all sides: all of them from high above, then those that come over the wall, seen from behind it. */
+    private void horde(Part p) throws Exception {
+        at(p);
+        fov(WIDE);
+        time(MORNING);
+        look(0, 50, -24, 0, 0, 16);
+        int before = ShotsMod.deaths(), came = ask(q -> SkarnWorld.of(q.serverLevel()).swarm(site.at(0, 0, 16), 800, 36));
+        facts.put("swarm_day_came", String.valueOf(came));
+        Thread.sleep(1200);
+        mod.shot("110-swarm-day-a-all", false);
+        Thread.sleep(2000);
+        mod.shot("110-swarm-day-b-all", false);
+        stats("day", before);
+        look(5, 2.6, 18.5, 1, 0.9, 32);
+        // Columns come from wherever they like: some more straight ahead, so there is something to see over the wall
+        server(q -> {
+            SkarnWorld.spawn(q.serverLevel(), site.at(0, 0, 46), site.at(0, 0, 14), DemoCommand.wave(90, 0), 7);
+        });
+        waitFor("Skarn at the wall", 30_000, () -> ask(q -> q.serverLevel().getEntitiesOfClass(SkarnEntity.class,
+                new AABB(site.point(-14, -2, 24), site.point(14, 6, 31))).size() >= 15));
+        mod.shot("110-swarm-day-c-behind-the-wall", false);
+        server(q -> discard(q, site.at(0, 0, 16), 150));
+        writeFacts();
+    }
+
+    private void stats(String name, int before) throws Exception {
+        Swarm.Stats s = ask(p -> SkarnWorld.of(p.serverLevel()).swarm().stats());
+        double tick = ask(p -> p.server.getAverageTickTimeNanos() / 1e6);
+        facts.put("swarm_" + name, String.format(Locale.ROOT, "%d awake, swarm %.2f ms (worst %.2f), tick %.2f ms, %d fps, %d killed",
+                s.awake(), s.average(), s.worst(), tick, client(() -> mc().getFps()), ShotsMod.deaths() - before));
+    }
+
+    /** A gun in the hand, fired over open grass at a group that comes running, out of the turrets' reach. Taken as it goes off, and again a moment later. */
+    private void fire(String gun) throws Exception {
+        int far = switch (gun) {
+            case "flame_lance" -> 9;
+            case "scatter_gun" -> 11;
+            default -> 17;
+        };
         server(q -> {
             q.getInventory().clearContent();
             q.getInventory().setItem(0, ModItems.stack(gun, 1));
             q.getInventory().selected = 0;
-            p.again();
         });
         client(() -> mc().player.getInventory().selected = 0);
-        boolean near = gun.equals("scatter_gun") || gun.equals("flame_lance");
-        look(-4, 1.7, near ? 21 : 13, -3, 0.9, 32);
-        Thread.sleep(1500);
+        look(48, 1.7, 0, 48, 0.8, far);
+        int came = ask(q -> SkarnWorld.spawn(q.serverLevel(), site.at(48, 0, far + 2), site.at(48, 0, -30), new Waking.Wave(9, 2, 1, 0, 0), 2.5));
+        if (came == 0) throw new IllegalStateException("nothing to shoot at");
+        Thread.sleep(600);
         mod.use = true;
+        String name = "107-firing-" + gun.replace('_', '-');
         try {
-            Thread.sleep(700);
-            mod.shot("107-firing-" + gun.replace('_', '-'), true);
+            Thread.sleep(250);
+            mod.shot(name + "-a", true, true);
+            Thread.sleep(200);
+            mod.shot(name + "-b", true);
         } finally {
             mod.use = false;
         }
+        server(q -> discard(q, site.at(48, 0, 0), 60));
+    }
+
+    private static void discard(ServerPlayer p, BlockPos middle, double reach) {
+        p.serverLevel().getEntitiesOfClass(SkarnEntity.class, new AABB(middle).inflate(reach)).forEach(SkarnEntity::discard);
     }
 
     /** In the seat for a moment, seen from behind, along the grass in front of the floor. */
@@ -624,11 +694,8 @@ final class Script implements Runnable {
         // At player height, in the middle of it
         look(fromX, 3, fromZ, atX, 1, atZ);
         mod.shot("110-swarm-" + name + "-c", false);
-        Swarm.Stats s = ask(p -> SkarnWorld.of(p.serverLevel()).swarm().stats());
-        double tick = ask(p -> p.server.getAverageTickTimeNanos() / 1e6);
-        facts.put("swarm_" + name, String.format(Locale.ROOT, "%d awake, swarm %.2f ms (worst %.2f), tick %.2f ms, %d fps, %d killed",
-                s.awake(), s.average(), s.worst(), tick, client(() -> mc().getFps()), ShotsMod.deaths() - before));
-        server(p -> p.serverLevel().getEntitiesOfClass(SkarnEntity.class, new AABB(target).inflate(150)).forEach(SkarnEntity::discard));
+        stats(name, before);
+        server(p -> discard(p, target, 150));
         time(MORNING);
         writeFacts();
     }

@@ -25,6 +25,7 @@ final class MoveWork extends Work {
     private int wait;
     private boolean ready;
     private FluidGrid.Moved moved;
+    private final FluidGrid.Mover mover = new FluidGrid.Mover();
 
     MoveWork(MachineBlockEntity m) {
         super(m);
@@ -47,8 +48,8 @@ final class MoveWork extends Work {
         // Shut, it still looks at both pipes, for the screen
         int most = off != OPEN ? 0 : Math.max(1, power > 0 ? (int) part : (int) (spec.speed() * STROKE));
         FluidGrid grid = FluidGrid.of(level);
-        moved = grid.move(at, at.relative(front.getOpposite()), at.relative(front), most, power <= 0);
-        part = Math.max(0, Math.min(part - moved.amount(), 1));
+        moved = grid.move(mover, at, at.relative(front.getOpposite()), at.relative(front), most, power <= 0);
+        part = Math.max(0, Math.min(part - most, 1));
         // There is something to press on, and somewhere for it to go
         ready = off == OPEN && moved.from() && moved.to() && moved.fluid() != null;
         glass.use(moved.fluid());

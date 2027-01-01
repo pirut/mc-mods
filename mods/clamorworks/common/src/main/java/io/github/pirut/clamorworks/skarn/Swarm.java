@@ -3,9 +3,11 @@ package io.github.pirut.clamorworks.skarn;
 import io.github.pirut.clamorworks.core.Waking;
 import io.github.pirut.clamorworks.core.swarm.Crowd;
 import io.github.pirut.clamorworks.core.swarm.FlowField;
+import io.github.pirut.clamorworks.core.swarm.Front;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -46,7 +48,7 @@ public final class Swarm {
     private static final int WORKS = 56, PICK = 24;
     private static final SkarnKind[] KINDS = SkarnKind.values();
     /** New bodies in a tick. */
-    private static final int BIRTHS = 8;
+    private static final int BIRTHS = 12;
     /** From how far a marcher, and a guard, turns on a player. */
     private static final double SEES = 11, GUARDS = 20;
     /** Bites on one creature are put together and dealt this often: vanilla lets only one hit through in that time. */
@@ -72,6 +74,8 @@ public final class Swarm {
         int alive, far;
         /** What stands there, as of the last look. */
         List<BlockPos> works = List.of();
+        /** How many are after each of them: a count made every second, and added to in between. */
+        final Map<BlockPos, Integer> claims = new HashMap<>();
         long looked = Long.MIN_VALUE / 2;
         /** Nothing is left here, and nothing loud is near: they lie down. */
         boolean over;
@@ -93,6 +97,8 @@ public final class Swarm {
         int waited;
         /** Ticks of tremors left before it comes out of the ground; -1: not begun. */
         int tremor = -1;
+        /** How many it was when it began to come out. */
+        int whole;
 
         Far(Attack attack, double x, double z, int grade) {
             this.attack = attack;
@@ -296,6 +302,15 @@ public final class Swarm {
         e.prey = null;
         e.crumbleIn = -1;
         a.alive++;
+        line(e, a, e.getX(), e.getZ(), a.alive);
+    }
+
+    /** Gives one its place in the front of a column of {@code size} that comes from (x, z). */
+    void line(SkarnEntity e, Attack a, double x, double z, int size) {
+        double dx = x - a.target.getX() - 0.5, dz = z - a.target.getZ() - 0.5, d = Math.hypot(dx, dz);
+        e.homeX = (float) (d < 1 ? 1 : dx / d);
+        e.homeZ = (float) (d < 1 ? 0 : dz / d);
+        e.lane = (float) (Front.place(e.getId()) * Front.half(size));
     }
 
     /** A column of an attack, out where nobody sees it. */
@@ -374,7 +389,7 @@ public final class Swarm {
                 SkarnEntity e = units[i];
                 if (e != seen[i] || e.isRemoved() || e.isDeadOrDying()) continue;
                 if ((now + e.getId()) % THINK == 0) {
-                    think(e, now);
+                    think(e, i, now);
                     if (e.isRemoved()) continue;
                 }
                 e.strikeStep(level);
@@ -403,6 +418,13 @@ public final class Swarm {
             a.route.used = now;
             if (a.alive <= 0 && a.far <= 0) i.remove();
             else if (!a.over && a.alive > 0) look(a, now);
+        }
+        if (now % 20 == 0) {
+            for (Attack a : attacks) a.claims.clear();
+            for (int i = 0; i < count; i++) {
+                SkarnEntity e = units[i];
+                if (e.attack != null && e.prey != null) e.attack.claims.merge(e.prey, 1, Integer::sum);
+            }
         }
         int busy = 0;
         for (Iterator<Route> i = routes.iterator(); i.hasNext(); ) {
@@ -437,6 +459,7 @@ public final class Swarm {
             a.target = next;
             a.route = route(next);
             a.looked = now - 40;
+            for (int i = 0; i < count; i++) if (units[i].attack == a) line(units[i], a, units[i].getX(), units[i].getZ(), a.alive);
         } else {
             a.over = true;
         }
@@ -452,7 +475,8 @@ public final class Swarm {
 
     // ------------------------------------------------------------------ thinking
 
-    private void think(SkarnEntity e, long now) {
+    /** {@code i}: its number in the crowd. */
+    private void think(SkarnEntity e, int i, long now) {
         e.wantX = e.wantZ = 0;
         e.pace = 1;
         if (e.crumbleIn >= 0 && (e.crumbleIn -= THINK) <= 0) {
@@ -479,6 +503,14 @@ public final class Swarm {
         }
         else if (e.attack != null) advance(e, e.attack);
         else if (e.nest != null) home(e);
+        if (!e.striking() && (e.wantX != 0 || e.wantZ != 0) && i < count && units[i] == e) {
+            // Round the heap, not into it
+            way[0] = e.wantX;
+            way[1] = e.wantZ;
+            Front.spill(way, crowd.crush(i), crowd.pushX(i), crowd.pushZ(i), (e.getId() & 1) == 0);
+            e.wantX = way[0];
+            e.wantZ = way[1];
+        }
         unstick(e, now);
     }
 
@@ -536,14 +568,11 @@ public final class Swarm {
                 return;
             }
         }
-        if (d2 > 9 && a.route.field.way(e.getX(), e.getZ(), way)) {
-            // Not all in one line: each keeps a little to its own side
-            float lean = ((e.getId() * 37 & 63) - 31.5f) / 31.5f * 0.3f;
-            e.wantX = way[0] - way[1] * lean;
-            e.wantZ = way[1] + way[0] * lean;
-            float n = Mth.sqrt(e.wantX * e.wantX + e.wantZ * e.wantZ);
-            e.wantX /= n;
-            e.wantZ /= n;
+        // Who gets nowhere in the queue for a gap tries the wall in front of it
+        if (d2 > 9 && e.idle % 3 != 1 && a.route.field.way(e.getX(), e.getZ(), way)) {
+            Front.abreast(way, -tx, -tz, e.homeX, e.homeZ, e.lane);
+            e.wantX = way[0];
+            e.wantZ = way[1];
         } else if (d2 > 9) {
             towards(e, tx, tz);
         } else if (e.getY() > a.target.getY() + 2.5 && e.readyToStrike()) {
@@ -554,7 +583,7 @@ public final class Swarm {
         breach(e);
     }
 
-    /** Something of the works near this one, not always the nearest, so that they spread out. */
+    /** Something of the works near this one, not always the nearest, and not where as many are as find room, so that they spread out. */
     @Nullable
     private BlockPos pick(SkarnEntity e, Attack a) {
         BlockPos best = null;
@@ -573,10 +602,12 @@ public final class Swarm {
             if (!Solid.of(s).works) continue;
             // A turret shoots back
             if (s.getBlock() instanceof TurretBlock) score -= 5;
+            score += Math.max(0, a.claims.getOrDefault(p, 0) - (s.getBlock() instanceof BigBlock big && big.footRadius() > 0 ? 14 : 6)) * 1.2;
             if (score >= bestScore) continue;
             bestScore = score;
             best = p;
         }
+        if (best != null) a.claims.merge(best, 1, Integer::sum);
         return best;
     }
 
@@ -903,12 +934,11 @@ public final class Swarm {
     private void shake(Far f) {
         f.tremor--;
         RandomSource random = level.random;
-        double wide = spread(f);
         float near = 1 - f.tremor / (float) MUSTER;
         if (f.tremor % 4 == 0) {
             for (int k = 0; k < 2 + near * 8; k++) {
-                double a = random.nextDouble() * Mth.TWO_PI, r = Math.sqrt(random.nextDouble()) * wide;
-                int x = Mth.floor(f.x + Math.cos(a) * r), z = Mth.floor(f.z + Math.sin(a) * r), y = surface(x, z);
+                berth(f);
+                int x = Mth.floor(berthX), z = Mth.floor(berthZ), y = surface(x, z);
                 BlockState s = level.getBlockState(new BlockPos(x, y - 1, z));
                 if (s.isAir()) continue;
                 level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, random.nextInt(3) == 0 ? SkarnEntity.rubble(f.grade) : s),
@@ -922,8 +952,17 @@ public final class Swarm {
         }
     }
 
-    private static double spread(Far f) {
-        return 3 + Math.min(9, Math.sqrt(f.size()) * 0.7);
+    private double berthX, berthZ;
+
+    /** A place at random in the ground a column comes out of: three times as wide, seen from the works, as it is deep. */
+    private void berth(Far f) {
+        if (f.whole == 0) f.whole = f.size();
+        RandomSource random = level.random;
+        double dx = f.attack.target.getX() + 0.5 - f.x, dz = f.attack.target.getZ() + 0.5 - f.z, d = Math.max(1, Math.hypot(dx, dz));
+        double a = random.nextDouble() * Mth.TWO_PI, r = Math.sqrt(random.nextDouble()) * (2.5 + Math.min(9, Math.sqrt(f.whole) * 0.6));
+        double deep = Math.cos(a) * r, wide = Math.sin(a) * r * 3;
+        berthX = f.x + (dx * deep - dz * wide) / d;
+        berthZ = f.z + (dz * deep + dx * wide) / d;
     }
 
     private int surface(int x, int z) {
@@ -932,15 +971,20 @@ public final class Swarm {
 
     /** They come up, a few each tick. */
     private void rise(Far f) {
-        double wide = spread(f);
         for (int kind = 3; kind >= 0; kind--) {
             while (f.left[kind] > 0) {
                 if (births <= 0) return;
                 births--;
                 f.left[kind]--;
                 f.attack.far--;
-                SkarnEntity e = place(KINDS[kind], f.grade, f.x, f.z, 0, wide, Integer.MIN_VALUE);
-                if (e != null) join(e, f.attack);
+                SkarnEntity e = null;
+                for (int tries = 0; tries < 6 && e == null; tries++) {
+                    berth(f);
+                    e = placeAt(KINDS[kind], f.grade, berthX, berthZ, Integer.MIN_VALUE, tries == 5);
+                }
+                if (e == null) continue;
+                join(e, f.attack);
+                line(e, f.attack, f.x, f.z, f.whole);
             }
         }
     }

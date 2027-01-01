@@ -3,9 +3,9 @@ name: Clamorworks screenshots
 # Runs Clamorworks for real on GitHub-hosted runners:
 #  - screenshots: a NeoForge client (Xvfb + Mesa llvmpipe) with the CI-only clamorworksshots driver
 #    (mods/clamorworks/neoforge/src/shots) builds every part of /clamorworks demo, checks that each works (facts.txt) and
-#    saves screenshots of them, of each screen, of the Skarn, and of 400 of them attacking by day and by night.
+#    saves screenshots of them, of each screen, of the Skarn, and of 800 of them attacking by day and 400 by night.
 #  - server: a dedicated server of each loader starts with the mod, builds the same over RCON, checks each part, times a
-#    swarm of 400 and stops, with no errors.
+#    swarm of 800 and stops, with no errors.
 # Runs when a pull request has the screenshots:clamorworks label, or by hand.
 
 on:

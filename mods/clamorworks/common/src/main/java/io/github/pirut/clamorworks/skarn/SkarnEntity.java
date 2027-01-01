@@ -70,6 +70,8 @@ public abstract class SkarnEntity extends Monster {
     float wantX, wantZ, pace = 1;
     /** How it moves, apart from being shoved; what hit it; how fast it falls. */
     float goX, goZ, kickX, kickZ, fall;
+    /** Its place in the front of its column: see {@link io.github.pirut.clamorworks.core.swarm.Front#abreast}. */
+    float homeX, homeZ, lane;
     /** A run in a straight line that steering doesn't touch. */
     float runX, runZ;
     /** The floor it stands on, for the column it was worked out for. */

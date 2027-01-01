@@ -394,6 +394,13 @@ public final class RailNet {
         send(t, at);
     }
 
+    /** Another route in which the stop it is at, or on its way to, stays the same. */
+    public void changeStops(Train t, List<Stop> stops) {
+        t.stops.clear();
+        t.stops.addAll(stops);
+        t.unplanned = t.auto;
+    }
+
     /** Sends it on to one of its stops now. */
     public void send(Train t, int at) {
         t.stop = t.stops.isEmpty() ? 0 : Math.max(0, Math.min(t.stops.size() - 1, at));

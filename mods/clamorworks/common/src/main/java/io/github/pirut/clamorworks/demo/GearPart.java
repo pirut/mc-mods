@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.demo;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.Waking;
+import io.github.pirut.clamorworks.gear.FlameTurretBlockEntity;
 import io.github.pirut.clamorworks.gear.GearContent;
 import io.github.pirut.clamorworks.gear.GearDamage;
 import io.github.pirut.clamorworks.gear.Vehicle;
@@ -45,6 +46,8 @@ final class GearPart extends Part {
     private final List<UUID> frames = new ArrayList<>();
     private BlockPos geode;
     private int sent, killed, burnt, blasted;
+    /** Ticks the flame turret has been burning. */
+    private int burned;
 
     GearPart(Site site) {
         super(site);
@@ -149,6 +152,14 @@ final class GearPart extends Part {
     @Override
     public void again() {
         sent += SkarnWorld.spawn(level, site.at(0, 0, 38), site.at(-4, 0, 18), new Waking.Wave(GROUP - 5, 3, 2, 0, 0), 4);
+        // The others see further than the flame turret: these begin where it can reach them
+        sent += SkarnWorld.spawn(level, site.at(-4, 0, 26), site.at(-4, 0, 18), new Waking.Wave(0, 4, 0, 0, 0), 1);
+    }
+
+    @Override
+    protected void watch() {
+        if (level.getGameTime() % 4 == 0 && level.getBlockEntity(turrets.get("flame_turret")) instanceof FlameTurretBlockEntity t
+                && t.getUpdateTag(level.registryAccess()).getBoolean("firing")) burned += 4;
     }
 
     @Override
@@ -168,9 +179,9 @@ final class GearPart extends Part {
         float left = level.getBlockEntity(geode) instanceof GeodeBlockEntity g ? g.health() : 0;
         int stand = 0;
         for (BlockPos p : turrets.values()) if (level.getBlockState(p).hasBlockEntity()) stand++;
-        f.put("turrets", stand + "/" + turrets.size()).put("skarn_sent", sent).put("skarn_killed", killed).put("by_fire", burnt).put("by_blast", blasted)
+        f.put("turrets", stand + "/" + turrets.size()).put("skarn_sent", sent).put("skarn_killed", killed).put("by_fire", burnt).put("by_blast", blasted).put("flame_turret_ticks", burned)
                 .put("geode_health", left).put("vehicles", parked + "/" + vehicles.size()).put("rack", shown + "/" + RACK.length);
-        f.need("turrets", stand == turrets.size()).need("turrets_killed", killed >= GROUP / 2).need("long_gun_hit", left < 150)
+        f.need("turrets", stand == turrets.size()).need("turrets_killed", killed >= GROUP / 2).need("flame_turret_burned", burned > 0).need("long_gun_hit", left < 150)
                 .need("vehicles", parked == vehicles.size()).need("rack", shown == RACK.length);
     }
 }

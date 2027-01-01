@@ -85,7 +85,7 @@ public class LensTurretBlockEntity extends TurretBlockEntity implements PowerNod
         if (now % 40 == 0) level.playSound(null, worldPosition, SoundEvents.BEACON_AMBIENT, SoundSource.BLOCKS, 0.8f, 1.2f + heat * 0.6f);
     }
 
-    private static final SkarnEntity[] IN_LINE = new SkarnEntity[300];
+    private static final SkarnEntity[] IN_LINE = new SkarnEntity[600];
 
     /** Burns everyone who stands in the light. */
     private void pierce(ServerLevel level, double amount) {

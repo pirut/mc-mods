@@ -25,7 +25,7 @@ PORT, RCON_PORT = 25599, 25598
 START_LIMIT_S, STOP_LIMIT_S, WORKS_LIMIT_S = 900, 120, 420
 PARTS = ('factory', 'logic', 'heat', 'trains', 'drones', 'gear')
 # What the swarm may take of a server tick on average, in milliseconds, with this many Skarn
-SWARM, SWARM_LIMIT_MS = 400, 12.0
+SWARM, SWARM_LIMIT_MS = 800, 12.0
 
 # The game says this about every modded entity type; it means nothing.
 NOISE = re.compile(r'No data fixer registered')

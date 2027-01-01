@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.client.logic;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.client.screen.Theme;
 import io.github.pirut.clamorworks.client.screen.Ui;
+import io.github.pirut.clamorworks.gear.GearNet;
 import io.github.pirut.clamorworks.logic.LogicNet;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.world.Works;
@@ -46,6 +47,9 @@ public final class MapScreen extends Screen {
     private int w, h, age;
     private boolean placed, dragging;
     private List<Component> note = List.of();
+    /** The open list of orders: its corner on the screen and the place on the map it is about. */
+    private boolean ordering;
+    private int orderX, orderY, orderW, placeX, placeZ;
 
     public MapScreen(@Nullable Screen back) {
         super(Txt.of("map.title", "Works Map"));
@@ -173,13 +177,57 @@ public final class MapScreen extends Screen {
         if (over) {
             Component at = Component.literal(Mth.floor(blockX(mouseX)) + ", " + Mth.floor(blockZ(mouseY)));
             Ui.text(g, at, EDGE + MAP_X + 94, height - EDGE - FOOT + 2, Theme.SOFT);
+            int x = EDGE + MAP_X + 104 + Math.max(80, Ui.font().width(at)), room = width - EDGE - 62 - x;
+            if (room > 60 && !Works.mapOrders().isEmpty()) Ui.clipped(g, Txt.of("map.order", "Right-click: give an order"), x, height - EDGE - FOOT + 2, room, Theme.SOFT);
         }
     }
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
         super.render(g, mouseX, mouseY, partial);
-        if (!dragging) Ui.note(g, note, mouseX, mouseY);
+        if (ordering) Ui.over(g, () -> orders(g, mouseX, mouseY));
+        else if (!dragging) Ui.note(g, note, mouseX, mouseY);
+    }
+
+    // ------------------------------------------------------------------ orders
+
+    private static final int ROW = 18;
+
+    /** What can be ordered for the place that was clicked: see {@link Works#mapOrder}. */
+    private void orders(GuiGraphics g, int mx, int my) {
+        List<Works.MapOrder> all = List.copyOf(Works.mapOrders().values());
+        Ui.fill(g, orderX - 1, orderY - 1, orderW + 2, all.size() * ROW + 2, Theme.EDGE);
+        for (int i = 0; i < all.size(); i++) {
+            int y = orderY + i * ROW;
+            boolean here = Ui.in(mx, my, orderX, y, orderW, ROW);
+            Ui.raised(g, orderX, y, orderW, ROW, here ? Theme.COPPER : Theme.DIM, here ? Theme.COPPER_LIGHT : Theme.DIM_LIGHT, here ? Theme.COPPER_DARK : Theme.DIM_DARK);
+            Ui.item(g, ModItems.stack(all.get(i).icon(), 1), orderX + 2, y + 1);
+            Ui.text(g, all.get(i).name(), orderX + 21, y + 5, Theme.WHITE);
+        }
+    }
+
+    private void openOrders(double x, double y) {
+        orderW = 0;
+        for (Works.MapOrder o : Works.mapOrders().values()) orderW = Math.max(orderW, Ui.font().width(o.name()) + 27);
+        ordering = orderW > 0;
+        placeX = Mth.floor(blockX(x));
+        placeZ = Mth.floor(blockZ(y));
+        orderX = Mth.clamp((int) x, 2, Math.max(2, width - orderW - 2));
+        orderY = Mth.clamp((int) y, 2, Math.max(2, height - Works.mapOrders().size() * ROW - 2));
+    }
+
+    /** True if the click was for the list, or only closed it. */
+    private boolean clickOrders(double x, double y) {
+        if (!ordering) return false;
+        ordering = false;
+        int i = 0;
+        for (Works.MapOrder o : Works.mapOrders().values()) {
+            if (Ui.in(x, y, orderX, orderY + ROW * i++, orderW, ROW)) {
+                Ui.click();
+                GearNet.orderFromMap(o.id(), placeX, placeZ);
+            }
+        }
+        return true;
     }
 
     private boolean onMap(double x, double y) {
@@ -322,14 +370,30 @@ public final class MapScreen extends Screen {
     }
 
     private void line(GuiGraphics g, double x0, double y0, double x1, double y1, int color) {
-        double dx = x1 - x0, dy = y1 - y0;
-        int n = (int) Math.min(2000, Math.max(Math.abs(dx), Math.abs(dy)) + 1);
+        double dx = x1 - x0, dy = y1 - y0, left = EDGE + MAP_X, top = EDGE + MAP_Y;
+        // Only the part that is on the map: a track may run for thousands of blocks
+        double[] part = {0, 1};
+        if (!cut(part, x0, dx, left, left + w) || !cut(part, y0, dy, top, top + h)) return;
+        double ax = x0 + dx * part[0], ay = y0 + dy * part[0], bx = x0 + dx * part[1], by = y0 + dy * part[1];
+        int sx = Mth.floor(Math.min(ax, bx)), sy = Mth.floor(Math.min(ay, by)), c = color | 0xFF000000;
+        int wide = Mth.floor(Math.max(ax, bx)) - sx, high = Mth.floor(Math.max(ay, by)) - sy;
+        if (wide == 0 || high == 0) {
+            Ui.fill(g, sx, sy, wide + 1, high + 1, c);
+            return;
+        }
+        int n = Math.max(wide, high);
         g.drawManaged(() -> {
-            for (int i = 0; i <= n; i++) {
-                double x = x0 + dx * i / n, y = y0 + dy * i / n;
-                if (onMap(x, y)) Ui.fill(g, Mth.floor(x), Mth.floor(y), 1, 1, color | 0xFF000000);
-            }
+            for (int i = 0; i <= n; i++) Ui.fill(g, Mth.floor(ax + (bx - ax) * i / n), Mth.floor(ay + (by - ay) * i / n), 1, 1, c);
         });
+    }
+
+    /** Shortens the part of a line (as shares of its length) to what lies between two bounds along one axis. False if nothing is left. */
+    private static boolean cut(double[] part, double from, double d, double low, double high) {
+        if (d == 0) return from >= low && from <= high;
+        double a = (low - from) / d, b = (high - from) / d;
+        part[0] = Math.max(part[0], Math.min(a, b));
+        part[1] = Math.min(part[1], Math.max(a, b));
+        return part[0] <= part[1];
     }
 
     private static void pointer(GuiGraphics g, int x, int y, int way, int color) {
@@ -394,6 +458,7 @@ public final class MapScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double x, double y, int button) {
+        if (clickOrders(x, y)) return true;
         for (int i = 0; i < layers.size(); i++) {
             if (!Ui.in(x, y, buttonX() - 1, buttonY(i) - 1, 18, 18)) continue;
             Ui.click();
@@ -403,6 +468,10 @@ public final class MapScreen extends Screen {
         }
         if (onMap(x, y) && button == 0) {
             dragging = true;
+            return true;
+        }
+        if (onMap(x, y) && button == 1) {
+            openOrders(x, y);
             return true;
         }
         return super.mouseClicked(x, y, button);
@@ -425,6 +494,7 @@ public final class MapScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double x, double y, double dx, double dy) {
+        ordering = false;
         if (dy == 0 || !onMap(x, y)) return super.mouseScrolled(x, y, dx, dy);
         zoom((int) Math.signum(dy), x, y);
         return true;

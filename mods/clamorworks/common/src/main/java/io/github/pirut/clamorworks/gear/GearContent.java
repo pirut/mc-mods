@@ -115,8 +115,9 @@ public final class GearContent {
         // Fully swallowed blows are no hits at all: no red flash, no shove
         ServerEvents.onIgnoreDamage((target, source, amount) -> target instanceof ServerPlayer p && soft(p, source, amount) <= 0);
         ServerEvents.onDamage((target, source, amount) -> target instanceof ServerPlayer p ? soft(p, source, amount) : amount);
-        // At a vehicle's gun the use key fires: it puts no blocks down
-        BlockUse.listen((player, hand, hit) -> player.getVehicle() instanceof Vehicle v && v.armed() && v.gunner() == player);
+        // With a gun in hand, or at a vehicle's gun, the use key fires, whatever block is in view. Crouched, a hand gun lets go: see GunItem.useOn
+        BlockUse.swallow((player, hand, hit) -> GunItem.of(player.getMainHandItem()) != null ? !player.isSecondaryUseActive()
+                : player.getVehicle() instanceof Vehicle v && v.armed() && v.gunner() == player);
         EntityPorts.add(Vehicle::portAt);
         Orders.init();
         Works.mapLayer("radar", Txt.of("radar.layer", "Listening posts"), "clamorworks:listening_post", ListeningPostBlockEntity::map);

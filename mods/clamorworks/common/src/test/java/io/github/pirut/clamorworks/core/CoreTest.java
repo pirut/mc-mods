@@ -41,6 +41,8 @@ class CoreTest {
     @Test void heatNetwork() { HeatChecks.network(); }
     @Test void emberReactor() { HeatChecks.reactor(); }
     @Test void emberPlant() { HeatChecks.plant(); }
+    @Test void sharingOut() { HeatChecks.sharing(); }
+    @Test void demoPlant() { HeatChecks.demo(); }
     @Test void emberLoop() { HeatChecks.loop(); }
     @Test void endlessResearch() { HeatChecks.endless(); }
     @Test void heatBenchmark() { HeatChecks.benchmark(); }
@@ -61,6 +63,7 @@ class CoreTest {
     @Test void droneCharging() { DroneChecks.charging(); }
     @Test void droneLeftovers() { DroneChecks.leftovers(); }
     @Test void droneBuilders() { DroneChecks.builders(); }
+    @Test void droneStuckSites() { DroneChecks.stuckSites(); }
     @Test void droneWalkers() { DroneChecks.walkers(); }
     @Test void droneReload() { DroneChecks.reload(); }
     @Test void droneFuzz() { DroneChecks.fuzz(); }
@@ -89,5 +92,6 @@ class CoreTest {
     @Test void railSameAgain() { RailChecks.sameAgain(); }
     @Test void railRoadworks() { RailChecks.roadworks(); }
     @Test void railSaving() { RailChecks.saving(); }
+    @Test void railShunting() { RailChecks.shunting(); }
     @Test void railBenchmark() { RailChecks.benchmark(); }
 }

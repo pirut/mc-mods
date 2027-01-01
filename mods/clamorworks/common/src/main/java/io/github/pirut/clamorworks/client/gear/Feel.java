@@ -10,7 +10,6 @@ import io.github.pirut.clamorworks.gear.GearNet;
 import io.github.pirut.clamorworks.gear.GunItem;
 import io.github.pirut.clamorworks.gear.GunPlay;
 import io.github.pirut.clamorworks.gear.Vehicle;
-import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.lib.Net;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -19,20 +18,14 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.MenuProvider;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.HasCustomInventoryScreen;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
-import net.minecraft.world.phys.HitResult;
 import org.lwjgl.glfw.GLFW;
 
 /**
@@ -47,6 +40,7 @@ final class Feel {
     private static boolean firing, spraying, useWas, pointWas, passed;
     /** How far the view still has to come back down after kicks. */
     private static float risen;
+    private static int sincePull = 1000;
     /** Ticks since the last hit was reported, and whether it killed. */
     static int hitAge = 1000;
     static boolean hitKilled;
@@ -75,6 +69,7 @@ final class Feel {
         }
         boolean use = now >= 0 && able && held(mc, mc.options.keyUse);
         if (use && !useWas) passed = now == HAND && meant(mc);
+        GunItem.touched = false;
         useWas = now >= 0 && held(mc, mc.options.keyUse);
         // The game would go on using whatever is in view every few ticks
         if (use) mc.options.keyUse.setDown(false);
@@ -82,6 +77,8 @@ final class Feel {
         if (pull != firing || pull && age % 10 == 0) tell(now, firing = pull);
         boolean spray = v != null && now == GUN && v.rig == Rig.CRAWLER && able && mc.options.keyJump.isDown();
         if (spray != spraying || spray && age % 10 == 0) tell(SPRAYER, spraying = spray);
+
+        sincePull = pull || spray ? 0 : sincePull + 1;
 
         double rate = 1 + Math.max(0, ClientTech.research().bonus(GearBook.GUN_SPEED));
         if (now == HAND) {
@@ -112,18 +109,17 @@ final class Feel {
         return v.getYRot() + Mth.clamp(Mth.wrapDegrees(p.getYRot() - v.getYRot()), -75, 75);
     }
 
-    /** Whether this click is meant for what is in view, and not a shot: a door, a button, a chest, a machine, a cart, a villager. */
+    /** Whether this click is no shot: a crouching player used a block with it, or it got them into a cart, onto a horse or talking to a villager. */
     private static boolean meant(Minecraft mc) {
-        if (mc.hitResult instanceof EntityHitResult h) return friendly(h.getEntity());
-        if (!(mc.hitResult instanceof BlockHitResult b) || b.getType() == HitResult.Type.MISS || mc.player.isSecondaryUseActive()) return false;
-        BlockState s = mc.level.getBlockState(b.getBlockPos());
-        return s.is(BlockTags.DOORS) || s.is(BlockTags.TRAPDOORS) || s.is(BlockTags.FENCE_GATES) || s.is(BlockTags.BUTTONS) || s.is(Blocks.LEVER)
-                || s.is(BlockTags.BEDS) || mc.level.getBlockEntity(BigBlock.resolve(mc.level, b.getBlockPos())) instanceof MenuProvider;
+        if (GunItem.touched) return true;
+        if (!(mc.hitResult instanceof EntityHitResult h)) return false;
+        Entity e = h.getEntity();
+        return !(e instanceof LivingEntity) || e instanceof AbstractVillager || e instanceof HasCustomInventoryScreen;
     }
 
-    /** Creatures and carts that a click is meant for. */
-    private static boolean friendly(Entity e) {
-        return !(e instanceof LivingEntity) || e instanceof AbstractVillager || e instanceof OwnableEntity o && o.getOwnerUUID() != null;
+    /** The trigger is held, or was a moment ago. */
+    static boolean busy() {
+        return sincePull < 12;
     }
 
     private static void tell(int which, boolean on) {

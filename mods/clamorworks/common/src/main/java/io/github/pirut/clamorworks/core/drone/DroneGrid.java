@@ -36,6 +36,8 @@ public final class DroneGrid<K> {
     /** A shortage smaller than a full load waits this long for more to go with it. */
     private static final int PATIENCE = 60;
     private static final int RETRY = 40, RETRIES = 8, CHASES = 40;
+    /** A site where a builder could do nothing is left alone for {@link #RETRY}, then three times as long each time, up to this. */
+    private static final int LONGEST = 4800;
     /** Blocks a builder does on one trip, and how far apart they may be. */
     private static final int STOPS = 8;
     private static final double TRIP = 20;
@@ -49,7 +51,7 @@ public final class DroneGrid<K> {
 
     public enum Task { PLACE, REMOVE, SWAP, REPAIR }
 
-    /** What came of working on a site. MORE: the same site again, with the cargo gone first. */
+    /** What came of working on a site. MORE: the same site again, with the cargo gone first. LATER: nothing, and each time it takes longer until the next try. */
     public enum Done { DONE, MORE, LATER, GONE }
 
     /** The real world, as far as drones touch it. */
@@ -188,7 +190,13 @@ public final class DroneGrid<K> {
         /** In somebody's hands. */
         boolean taken;
         boolean gone;
+        /** Not to be looked at before this; until then it is in {@link Net#held}, not in its group. */
         long notBefore;
+        boolean held;
+        /** Order among sites held until the same tick. */
+        long turn;
+        /** Times a builder was there and could do nothing. */
+        int fails;
 
         public Site(Task task, double x, double y, double z, K item, int count, Object tag) {
             this.task = task;
@@ -212,6 +220,20 @@ public final class DroneGrid<K> {
         /** A builder is on its way. */
         public boolean taken() {
             return taken;
+        }
+
+        public Net<K> net() {
+            return net;
+        }
+
+        /** Times a builder came and could do nothing. */
+        public int fails() {
+            return fails;
+        }
+
+        /** Nobody is sent before this time. */
+        public long notBefore() {
+            return notBefore;
         }
     }
 
@@ -296,6 +318,8 @@ public final class DroneGrid<K> {
         final Map<K, LinkedHashSet<Need<K>>> hungry = new LinkedHashMap<>();
         final List<Group<K>> groups = new ArrayList<>();
         final Map<K, Group<K>> byItem = new LinkedHashMap<>();
+        /** Sites that can't be done now, by when to look again. Those gone in the meantime are still in it. */
+        final PriorityQueue<Site<K>> held = new PriorityQueue<>((a, b) -> a.notBefore != b.notBefore ? Long.compare(a.notBefore, b.notBefore) : Long.compare(a.turn, b.turn));
         final int[] idle = new int[Kind.values().length], flying = new int[Kind.values().length];
         int turn, group, sites;
         private boolean noStore;
@@ -331,6 +355,18 @@ public final class DroneGrid<K> {
         /** Blocks still to be worked on. */
         public int sites() {
             return sites;
+        }
+
+        /** One of those that can't be done now, the lowest of them: what is above may only be waiting for it. Null if there is none. */
+        public Site<K> stuck() {
+            Site<K> best = null;
+            int looks = 4096;
+            for (Site<K> s : held) {
+                if (--looks < 0) break;
+                if (s.gone) continue;
+                if (best == null || s.y < best.y || s.y == best.y && (s.x < best.x || s.x == best.x && s.z < best.z)) best = s;
+            }
+            return best;
         }
 
         /** Something is to be taken down and no Store has room for it. */
@@ -494,7 +530,7 @@ public final class DroneGrid<K> {
     private final PriorityQueue<Event<K>> events = new PriorityQueue<>();
     private final List<Net<K>> nets = new ArrayList<>();
     private boolean relink;
-    private long now;
+    private long now, turns;
     private int nextId = 1;
 
     /** Blocks a tick, and pieces in one load. Raised by research. */
@@ -833,7 +869,7 @@ public final class DroneGrid<K> {
         s.gone = true;
         if (s.net == null) return;
         s.net.sites--;
-        if (s.taken) return;
+        if (s.taken || s.held) return;
         Group<K> g = s.net.byItem.get(s.item);
         if (g != null && ++g.dead * 2 > g.sites.size() && g.dead > 16) {
             g.sites.removeIf(x -> x.gone);
@@ -854,6 +890,12 @@ public final class DroneGrid<K> {
     }
 
     private void enqueue(Site<K> s, boolean first) {
+        s.held = s.notBefore > now;
+        if (s.held) {
+            s.turn = turns++;
+            s.net.held.add(s);
+            return;
+        }
         Group<K> g = s.net.byItem.get(s.item);
         if (g == null) {
             s.net.byItem.put(s.item, g = new Group<>(s.item));
@@ -861,6 +903,14 @@ public final class DroneGrid<K> {
         }
         if (first) g.sites.addFirst(s);
         else g.sites.addLast(s);
+    }
+
+    /** Sites that were left alone for long enough get in line again. */
+    private void due(Net<K> net) {
+        while (!net.held.isEmpty() && (net.held.peek().gone || net.held.peek().notBefore <= now)) {
+            Site<K> s = net.held.poll();
+            if (!s.gone) enqueue(s, false);
+        }
     }
 
     /** Back into the queue. */
@@ -886,6 +936,7 @@ public final class DroneGrid<K> {
         }
         for (Net<K> net : nets) {
             carry(net);
+            due(net);
             build(net);
         }
     }
@@ -1455,13 +1506,12 @@ public final class DroneGrid<K> {
                 g.sites.poll();
                 continue;
             }
-            if (s.notBefore > now) return false;
             g.sites.poll();
             if (hands.ready(s)) {
                 first = s;
             } else {
                 s.notBefore = now + RETRY;
-                g.sites.addLast(s);
+                enqueue(s, false);
             }
         }
         if (first == null) return false;
@@ -1501,7 +1551,7 @@ public final class DroneGrid<K> {
                 continue;
             }
             double dx = s.x - first.x, dy = s.y - first.y, dz = s.z - first.z;
-            if (s.notBefore > now || n + s.count > lift || dx * dx + dy * dy + dz * dz > TRIP * TRIP || !hands.ready(s)) break;
+            if (n + s.count > lift || dx * dx + dy * dy + dz * dz > TRIP * TRIP || !hands.ready(s)) break;
             g.sites.poll();
             s.taken = true;
             d.sites.add(s);
@@ -1563,7 +1613,12 @@ public final class DroneGrid<K> {
                 removeSite(s);
             }
             case MORE -> release(s, 0);
-            case LATER -> release(s, RETRY);
+            case LATER -> {
+                int wait = RETRY;
+                for (int i = 0; i < s.fails && wait < LONGEST; i++) wait *= 3;
+                s.fails++;
+                release(s, Math.min(wait, LONGEST));
+            }
         }
         // Hands full of rubble: the rest is for the next one
         if (s.item == null && d.carried() >= load) {

@@ -7,6 +7,7 @@ import io.github.pirut.clamorworks.core.drone.DroneGrid.Tower;
 import io.github.pirut.clamorworks.core.logic.Sig;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.plan.Ghosts;
 import io.github.pirut.clamorworks.world.PowerNode;
 import io.github.pirut.clamorworks.world.SignalPort;
 import java.util.LinkedHashMap;
@@ -196,7 +197,9 @@ public final class TowerBlockEntity extends BlockEntity implements Container, Po
             Map.Entry<ItemKey, Integer> e = shorts.entrySet().iterator().next();
             return Txt.of("look.now.tower_short", "Short of %s %s", e.getValue(), e.getKey().stack(1).getHoverName()).withStyle(ChatFormatting.YELLOW);
         }
-        return Txt.of("look.now.tower", "%s drones at rest, %s flying", rest, fly);
+        // While builders are about, what can't be done yet may only be waiting for its turn
+        Component stuck = net.flying(Kind.BUILDER) > 0 ? null : Ghosts.of(level).stuck(net.stuck());
+        return stuck != null ? stuck : Txt.of("look.now.tower", "%s drones at rest, %s flying", rest, fly);
     }
 
     // ------------------------------------------------------------------ telling clients

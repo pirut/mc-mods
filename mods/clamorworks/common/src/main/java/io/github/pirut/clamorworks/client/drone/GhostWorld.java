@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import io.github.pirut.clamorworks.drone.ChunkFeed;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.plan.Ghosts;
+import io.github.pirut.clamorworks.plan.Parts;
 import it.unimi.dsi.fastutil.ints.Int2IntLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -17,10 +18,14 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -65,6 +70,41 @@ final class GhostWorld {
     BlockState at(BlockPos pos) {
         int id = ghosts.get(pos);
         return id == 0 ? null : Block.stateById(id);
+    }
+
+    /** Where the planned block is that would take up a place: there, or beside it if it is two blocks big or a big machine. Null for none. */
+    @Nullable
+    private BlockPos owner(BlockPos pos) {
+        if (ghosts.get(pos) != 0) return pos.immutable();
+        for (Direction d : Direction.values()) {
+            BlockPos p = pos.relative(d);
+            BlockState s = at(p);
+            if (s != null && pos.equals(Parts.second(s, p))) return p;
+        }
+        for (int y = 0; y < 6; y++) {
+            for (int x = -2; x <= 2; x++) {
+                for (int z = -2; z <= 2; z++) {
+                    int id = ghosts.get(pos.getX() + x, pos.getY() - y, pos.getZ() + z);
+                    if (id == 0 || !(Block.stateById(id).getBlock() instanceof BigBlock big)) continue;
+                    if (Math.max(Math.abs(x), Math.abs(z)) <= big.footRadius() && y < big.footHeight()) return pos.offset(x, -y, z);
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The first planned block somebody looks at, as far as what they really see; null for none. One they stand in doesn't count. */
+    @Nullable
+    BlockPos seen(Vec3 eye, HitResult hit) {
+        if (ghosts.isEmpty()) return null;
+        BlockPos in = owner(BlockPos.containing(eye));
+        BlockPos found = BlockGetter.traverseBlocks(eye, hit.getLocation(), in, (not, at) -> {
+            BlockPos p = owner(at);
+            return p == null || p.equals(not) ? null : p;
+        }, not -> null);
+        if (found != null || hit.getType() != HitResult.Type.BLOCK) return found;
+        BlockPos last = owner(((BlockHitResult) hit).getBlockPos());
+        return last == null || last.equals(in) ? null : last;
     }
 
     private void build(ClientLevel level, long key) {

@@ -170,7 +170,7 @@ public final class StationScreen extends Screen {
 
     @Override
     public void renderBackground(GuiGraphics g, int mx, int my, float partial) {
-        super.renderBackground(g, mx, my, partial);
+        renderTransparentBackground(g);
         g.pose().pushPose();
         g.pose().translate(left, top, 0);
         Ui.panel(g, W, H);

@@ -22,6 +22,7 @@ import io.github.pirut.clamorworks.logistics.FluidGrid;
 import io.github.pirut.clamorworks.logistics.PipeBlockEntity;
 import io.github.pirut.clamorworks.logistics.PostBlockEntity;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
+import io.github.pirut.clamorworks.plan.Ghosts;
 import io.github.pirut.clamorworks.rail.RailWorld;
 import io.github.pirut.clamorworks.skarn.BoltTurretBlockEntity;
 import io.github.pirut.clamorworks.skarn.Din;
@@ -156,6 +157,9 @@ public final class Look {
     /** How the thing at a position (a controller, not a filler) is doing. Null if there is nothing to add. */
     @Nullable
     static Component now(ServerLevel level, BlockPos pos) {
+        // Where something is planned the label is about that, not about what is in its place
+        Component plan = Ghosts.why(level, pos);
+        if (plan != null) return plan;
         BlockState state = level.getBlockState(pos);
         BlockEntity be = level.getBlockEntity(pos);
         if (be instanceof TowerBlockEntity tower) return tower.describe(level);
@@ -232,7 +236,7 @@ public final class Look {
             case PUMP -> Txt.of("look.now.pump", "Pumping water");
             case SEEP -> Txt.of("look.now.seep_jack", "Pumping oil");
             case BOIL -> Txt.of("look.now.boil", "Making steam");
-            case ENGINE -> Txt.of("look.now.power", "Making %s of %s power", Math.round(m.used() * spec.powerMake()), Math.round(spec.powerMake()));
+            case ENGINE -> Txt.of("look.now.power", "Making %s of %s power", Math.round(m.making()), Math.round(spec.powerMake()));
             case SUN -> Txt.of("look.now.power", "Making %s of %s power", Math.round(m.supply()), Math.round(spec.powerMake()));
             case FLYWHEEL -> Txt.of("look.now.stored", "Holds %s of %s power", Math.round(m.stored()), Math.round(m.capacity()));
             case RESEARCH -> {

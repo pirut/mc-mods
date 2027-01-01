@@ -6,12 +6,14 @@ import io.github.pirut.clamorworks.core.heat.Reactor;
 import io.github.pirut.clamorworks.core.plate.Plate;
 import io.github.pirut.clamorworks.core.plate.Tuning;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 
-/** Tuning plates, the heat network, the ember reactor and endless research. */
+/** Tuning plates, the heat network, the ember reactor, how pipes share out what they hold, and endless research. */
 final class HeatChecks {
     // ------------------------------------------------------------------ plates
 
@@ -353,6 +355,100 @@ final class HeatChecks {
         Check.that(run(5, 1, 4, 3, 1, 80_000)[2] == 0, "one exchanger can't hold a reactor at full drive");
         Check.that(run(3, 5, 5, 3, 1, 80_000)[1] < 0.05, "five cool it out of tune");
         Check.that(run(4, 3, 3, 3, 0, 80_000)[2] == 0, "steam nobody takes is no cooling");
+    }
+
+    /** Everybody on a pipe gets the same, as far as they want it, and nobody is always last. */
+    static void sharing() {
+        Check.equal("[10, 10, 10]", Arrays.toString(FluidNet.share(30, new int[] {200, 200, 200}, 0)), "one pipe, three stills");
+        Check.equal("[5, 13, 12]", Arrays.toString(FluidNet.share(30, new int[] {5, 200, 200}, 1)), "what one doesn't need goes to the others");
+        Check.equal("[5, 0, 7]", Arrays.toString(FluidNet.share(100, new int[] {5, 0, 7}, 0)), "nobody gets more than they want");
+        Random r = new Random(4);
+        for (int round = 0; round < 20_000; round++) {
+            int[] wants = new int[r.nextInt(9)];
+            long all = 0;
+            for (int i = 0; i < wants.length; i++) all += wants[i] = r.nextInt(4) == 0 ? 0 : r.nextInt(r.nextBoolean() ? 8 : 200);
+            int amount = r.nextInt(600), sum = 0, most = 0;
+            int[] got = FluidNet.share(amount, wants, r.nextInt());
+            for (int i = 0; i < wants.length; i++) {
+                Check.that(got[i] >= 0 && got[i] <= wants[i], "no more than it wants");
+                sum += got[i];
+                most = Math.max(most, got[i]);
+            }
+            Check.equal(Math.min(all, amount), (long) sum, "all of it goes out, and no more than that");
+            for (int i = 0; i < wants.length; i++) Check.that(got[i] == wants[i] || got[i] >= most - 1, "whoever is left wanting got as much as anybody");
+        }
+        // Too little for one each: over time it still comes out even
+        int[] total = new int[7];
+        for (int turn = 0; turn < 7000; turn++) {
+            int[] got = FluidNet.share(3, new int[] {9, 9, 9, 9, 9, 9, 9}, turn);
+            for (int i = 0; i < 7; i++) total[i] += got[i];
+        }
+        for (int t : total) Check.equal(3000, t, "odd units go round");
+    }
+
+    /**
+     * The plant of the demo world as its machines run it: steam shared out every 4 ticks, a tank in every machine, two turbines beside two
+     * steam engines of 60. Returns {the least part of the demand met once it runs, the reactor's degrees at the end, its song}.
+     */
+    private static double[] beside(double demand, int engines, int ticks) {
+        HeatNet<String> net = new HeatNet<>();
+        HeatNet.Node<String> core = net.add("reactor", Reactor.MASS, 600);
+        List<HeatNet.Node<String>> row = row(net, 3);
+        net.link(core, row.get(0));
+        HeatNet.Node<String> x = net.add("exchanger", Exchange.MASS, 600);
+        net.link(row.get(2), x);
+        Reactor r = new Reactor();
+        r.restore(new double[] {2, 2, 0.2, 1, 0, 0, 0, 0, 0});
+        FluidNet pipe = new FluidNet(5 * FluidNet.PIPE);
+        int tank = MachineSpec.TURBINE.tank(), made = 0;
+        int[] steam = new int[2];
+        double[] offered = new double[2], owed = new double[2];
+        double part = 0, hot = 200, least = 1, eats = MachineSpec.TURBINE.speed();
+        for (int t = 0; t < ticks; t++) {
+            if (r.empty()) r.load(false);
+            if (r.tick(core.temp(), false) == Reactor.Event.CRACKED) return new double[] {least, core.temp(), 0};
+            net.heat(core, r.made());
+            part += MachineSpec.HEAT_EXCHANGER.speed() * Exchange.pace(x.temp());
+            int n = Math.min((int) part, MachineSpec.HEAT_EXCHANGER.tank() - made);
+            part = Math.min(1, part - n);
+            made += n;
+            double warm = Math.min(n, hot);
+            hot -= warm;
+            net.heat(x, -(warm * Exchange.FROM_HOT + (n - warm) * Exchange.FROM_COLD));
+            net.tick();
+            if (t % 4 == 1) made -= pipe.push(Fluid.DRY_STEAM, Math.min(200, made));
+            if (t % 4 == 0) {
+                int[] got = FluidNet.share(pipe.amount(), new int[] {Math.min(200, tank - steam[0]), Math.min(200, tank - steam[1])}, t / 4);
+                for (int i = 0; i < 2; i++) steam[i] += pipe.pull(Fluid.DRY_STEAM, got[i]);
+            }
+            double supply = engines * MachineSpec.STEAM_ENGINE.powerMake();
+            for (int i = 0; i < 2; i++) supply += MachineSpec.TURBINE.powerMake() * (offered[i] = PowerNet.ease(steam[i], eats));
+            PowerNet.Result power = PowerNet.solve(demand, supply, 0, 0);
+            for (int i = 0; i < 2; i++) {
+                owed[i] += eats * offered[i] * power.used();
+                int used = Math.min((int) owed[i], steam[i]);
+                owed[i] = Math.min(1, owed[i] - used);
+                steam[i] -= used;
+                hot = Math.min(1200, hot + used * Exchange.BACK);
+            }
+            if (t > 4000) least = Math.min(least, power.satisfaction());
+        }
+        return new double[] {least, core.temp(), r.song()};
+    }
+
+    /** The demo world's plant: enough power with everything running, and no hotter for it once the chests are full. */
+    static void demo() {
+        StringBuilder line = new StringBuilder("      demo plant (demand -> least of it met, degrees):");
+        for (double demand : new double[] {414, 463}) {
+            double[] got = beside(demand, 2, 72_000);
+            line.append(String.format(Locale.ROOT, " [%.0f -> %.2f, %.0f]", demand, got[0], got[1]));
+            Check.that(got[0] > 0.97 && got[2] > 0.95, "the demo's plant has enough at " + demand + ": " + Arrays.toString(got));
+        }
+        // Wanting more than there is, it gives what it can, without dropping out between two rounds of steam
+        double[] over = beside(530, 0, 20_000);
+        line.append(String.format(Locale.ROOT, "; overloaded, no engines: [530 -> %.2f, %.0f]", over[0], over[1]));
+        System.out.println(line);
+        Check.that(over[0] > 0.6, "an overloaded turbine runs evenly: " + over[0]);
     }
 
     /** Ember in, ember out: washing never gives back all of it, whatever the plates, but it makes the lode last. */

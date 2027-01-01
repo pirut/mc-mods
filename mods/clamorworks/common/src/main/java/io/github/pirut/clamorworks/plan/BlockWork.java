@@ -41,7 +41,8 @@ final class BlockWork {
     static boolean fits(ServerLevel level, BlockPos pos, BlockState state) {
         if (state.getBlock() instanceof BigBlock big) return BigBlock.fits(level, pos, big.footRadius(), big.footHeight());
         BlockPos second = Parts.second(state, pos);
-        return level.getBlockState(pos).canBeReplaced() && (second == null || level.getBlockState(second).canBeReplaced());
+        // Above the top of the world, or over the edge of what is loaded, there is no place for the second half
+        return level.getBlockState(pos).canBeReplaced() && (second == null || level.isLoaded(second) && level.getBlockState(second).canBeReplaced());
     }
 
     /** What is in the way of a block: each once, by the position that stands for it. */
@@ -72,8 +73,11 @@ final class BlockWork {
     static boolean place(ServerLevel level, BlockPos pos, BlockState state) {
         BlockState s = state;
         if (s.hasProperty(BlockStateProperties.WATERLOGGED)) s = s.setValue(BlockStateProperties.WATERLOGGED, level.getFluidState(pos).getType() == Fluids.WATER);
-        s = Block.updateFromNeighbourShapes(s, level, pos);
-        if (s.isAir() || !level.setBlock(pos, s, Block.UPDATE_ALL)) return false;
+        // What is two blocks big (doors, beds, tall plants) turns to air when it is asked before its other half is there. It can stand
+        // here, or nobody would have come: then it goes down as planned
+        BlockState fitted = Block.updateFromNeighbourShapes(s, level, pos);
+        if (fitted.is(s.getBlock())) s = fitted;
+        if (!level.setBlock(pos, s, Block.UPDATE_ALL)) return false;
         // Doors and beds put their other half down here. Nobody in particular placed it, so blocks that look at who did leave it alone
         s.getBlock().setPlacedBy(level, pos, s, null, new ItemStack(s.getBlock()));
         SoundType sound = s.getSoundType();

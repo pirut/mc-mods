@@ -85,8 +85,8 @@ public final class Waking {
     private static final double CHIPPER = 10, RAM = 34, LOBBER = 27, MONOLITH = 260;
 
     /**
-     * The attack that comes once the nests have taken in {@code absorbed} Din. The level decides the size: 10 to 25 while it is Slate, 60 to
-     * 150 half way up, 200 to 400 near the top; more Din than {@link #fill} adds a little. The same numbers always give the same attack, and a
+     * The attack that comes once the nests have taken in {@code absorbed} Din. The level decides the size: 15 to 35 while it is Slate, 90 to
+     * 220 half way up, 300 to 600 near the top; more Din than {@link #fill} adds a little. The same numbers always give the same attack, and a
      * higher level or more Din never gives fewer of any kind. Empty below {@link #WAVE_MIN}.
      */
     public Wave wave(double absorbed, long seed) {
@@ -96,20 +96,20 @@ public final class Waking {
     public static Wave wave(double level, double absorbed, long seed) {
         level = clamp(level);
         if (!(absorbed >= WAVE_MIN)) return new Wave(0, 0, 0, 0, grade(level));
-        double heads = (10 + 250 * Math.pow(level, 2.2)) * Math.max(0.9, Math.min(1.25, Math.pow(absorbed / 90, 0.2)));
+        double heads = (16 + 312 * Math.pow(level, 2.05)) * Math.max(0.9, Math.min(1.25, Math.pow(absorbed / 90, 0.2)));
         return mix(level, heads, new SplittableRandom(seed));
     }
 
-    /** Those that stand idle round a field of {@code geodes} geodes: 30 to 80 for the usual 6 to 20. */
+    /** Those that stand idle round a field of {@code geodes} geodes: 50 to 120 for the usual 6 to 20. */
     public static Wave guard(double level, int geodes, long seed) {
         level = clamp(level);
         if (geodes <= 0) return new Wave(0, 0, 0, 0, grade(level));
-        return mix(level, Math.min(20, geodes) * (2.2 + 0.5 * level) + Math.min(16, 3 * geodes), new SplittableRandom(seed));
+        return mix(level, Math.min(20, geodes) * 2.1 + Math.min(38.5, 7 * geodes), new SplittableRandom(seed));
     }
 
-    /** Chippers, and the more awake they are, the more big ones among them (those come on top of {@code heads}). */
+    /** Chippers, and the more awake they are, the more big ones among them (those come on top of {@code heads}): at the end three in ten of all. */
     private static Wave mix(double level, double heads, SplittableRandom r) {
-        double rams = 0.11 * ramp(level, 0.12, 0.6), lobbers = 0.09 * ramp(level, 0.3, 0.75), monoliths = 0.02 * ramp(level, 0.55, 1);
+        double rams = 0.22 * ramp(level, 0.12, 0.85), lobbers = 0.17 * ramp(level, 0.3, 0.9), monoliths = 0.035 * ramp(level, 0.55, 1);
         return new Wave(some(heads, r), some(heads * rams, r), some(heads * lobbers, r),
                 some(heads * monoliths, r), grade(level));
     }

@@ -52,6 +52,31 @@ public final class FluidNet {
         return n;
     }
 
+    /**
+     * Shares out what there is among everybody who wants some: each gets the same, and what one doesn't need goes to the others.
+     *
+     * @param turn who gets the odd units first; count it up from round to round, so that it is somebody else's turn each time
+     * @return how much each gets: never more than it wants, and all of {@code amount} unless everybody has enough
+     */
+    public static int[] share(int amount, int[] wants, int turn) {
+        int[] out = new int[wants.length];
+        int open = 0;
+        for (int w : wants) if (w > 0) open++;
+        int first = wants.length == 0 ? 0 : Math.floorMod(turn, wants.length);
+        while (amount > 0 && open > 0) {
+            int each = Math.max(1, amount / open);
+            open = 0;
+            for (int k = 0; k < wants.length && amount > 0; k++) {
+                int i = (first + k) % wants.length, n = Math.min(Math.min(each, wants[i] - out[i]), amount);
+                if (n <= 0) continue;
+                out[i] += n;
+                amount -= n;
+                if (out[i] < wants[i]) open++;
+            }
+        }
+        return out;
+    }
+
     /** Replaces the contents (load). */
     public void set(Fluid f, int newAmount) {
         amount = f == null ? 0 : Math.max(0, Math.min(newAmount, capacity));

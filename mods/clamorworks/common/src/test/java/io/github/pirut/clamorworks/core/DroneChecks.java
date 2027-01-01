@@ -15,10 +15,12 @@ import io.github.pirut.clamorworks.core.drone.Flight;
 import io.github.pirut.clamorworks.core.drone.Role;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.TreeMap;
 
 /** Drones: nothing lost, nothing promised twice, everything asked for delivered, the same every time, and thousands at once. */
@@ -68,6 +70,8 @@ final class DroneChecks {
         int bed = 1000, scrapped, legs;
         long log = 7, time, nextBox = 1, nextTower = 1_000_000;
         boolean notHere;
+        /** Looks as if it could be built, and then can't; and what can be told from afar. */
+        final Set<Site<String>> never = new HashSet<>(), notNow = new HashSet<>();
 
         Box box(Role role, double x, double z, int slots) {
             Spot<String> s = grid.addSpot(nextBox, role, x, 64.5, z);
@@ -158,11 +162,12 @@ final class DroneChecks {
 
         @Override
         public boolean ready(Site<String> site) {
-            return true;
+            return !notNow.contains(site);
         }
 
         @Override
         public Done work(Site<String> site, int room, DroneGrid.Out<String> out) {
+            if (never.contains(site)) return Done.LATER;
             if (site.task == Task.REMOVE) {
                 // A chest with things in it, and then the chest
                 int[] left = (int[]) site.tag;
@@ -445,6 +450,85 @@ final class DroneChecks {
         Check.equal(0, w.grid.drones().size(), "home");
     }
 
+    /** What can't be done keeps nobody busy, and nothing else waiting. */
+    static void stuckSites() {
+        World w = new World();
+        w.tower(0.5, 0.5, 30, 0, 2);
+        Box supply = w.box(Role.SUPPLY, 10.5, 0.5, 27);
+        supply.add("belt", 64);
+        supply.add("cog", 8);
+        Site<String> door = new Site<>(Task.PLACE, -6, 64, 4, "belt", 1, "door"), roof = new Site<>(Task.PLACE, -6, 66, 4, "belt", 1, "roof");
+        w.never.add(door);
+        w.notNow.add(roof);
+        w.grid.addSite(door);
+        w.grid.addSite(roof);
+        for (int i = 0; i < 30; i++) w.grid.addSite(new Site<>(Task.PLACE, i * 0.5 - 8, 64, 7, "belt", 1, i));
+        w.look();
+        w.run(1500);
+        Check.equal(30, w.built.size(), "all that can be built, though the first in line can't");
+        Check.equal(2, w.grid.nets().get(0).sites(), "two left");
+
+        // Nothing but those two: five minutes of it
+        int before = w.legs, tries = door.fails();
+        for (int i = 0, busy = 0; i < 6000; i++) {
+            w.run(1);
+            if (!w.grid.drones().isEmpty()) busy++;
+            if (i == 5999) Check.that(busy < 2500, "at rest most of the time: " + busy);
+        }
+        Check.that(door.fails() > tries && door.fails() <= 7, "tried again, but not often: " + tries + ", " + door.fails());
+        Check.that(w.legs - before < 30, "few flights: " + (w.legs - before));
+        Check.equal(0, roof.fails(), "nobody flies to what is known not to work");
+        Check.equal(34, supply.count("belt") + carried(w, "belt"), "nothing used up");
+        w.run(1200);
+        Check.equal(0, w.grid.drones().size(), "home");
+        Check.that(w.grid.nets().get(0).stuck() == door, "the lowest is the one to tell about");
+        Check.that(door.notBefore() > w.time && door.notBefore() <= w.time + 4800, "and when the next try is");
+
+        // Something else with the same item isn't held up by it
+        Site<String> other = new Site<>(Task.PLACE, -3, 64, 4, "belt", 1, "other");
+        w.grid.addSite(other);
+        w.run(400);
+        Check.that(other.gone(), "built at once");
+        // The way is free: known from afar at once, otherwise with the next try
+        w.notNow.clear();
+        w.run(500);
+        Check.that(roof.gone(), "the roof");
+        w.never.clear();
+        w.run(5200);
+        Check.that(door.gone(), "and the door");
+        Check.equal(0, w.grid.siteCount(), "nothing left");
+        Check.that(w.grid.nets().get(0).stuck() == null, "nothing to tell");
+
+        // Taken back while it waits; and nets that change in the meantime
+        Site<String> a = new Site<>(Task.PLACE, -6, 64, 4, "cog", 1, "a"), b = new Site<>(Task.PLACE, -7, 64, 4, "cog", 1, "b");
+        w.never.add(a);
+        w.never.add(b);
+        w.grid.addSite(a);
+        w.grid.addSite(b);
+        w.run(2000);
+        w.grid.removeSite(a);
+        Check.equal(1, w.grid.nets().get(0).sites(), "one of two");
+        Check.that(w.grid.nets().get(0).stuck() != a, "forgotten");
+        Tower<String> t = w.tower(40.5, 0.5, 30, 0, 1);
+        w.run(20);
+        int fails = b.fails();
+        Check.that(fails > 1 && w.grid.nets().size() == 1, "another tower");
+        w.grid.removeTower(t.id);
+        w.beds.remove(t);
+        w.never.clear();
+        w.run(6000);
+        Check.that(b.gone() && b.fails() == fails, "done with the next try");
+        Check.equal(7, supply.count("cog"), "one used");
+        Check.equal(0, w.grid.nets().get(0).sites(), "the count is right");
+        w.books("stuck");
+    }
+
+    private static int carried(World w, String item) {
+        int n = 0;
+        for (Drone<String> d : w.grid.drones()) for (Load<String> l : d.cargo()) if (l.item.equals(item)) n += l.n;
+        return n;
+    }
+
     static void walkers() {
         World w = new World();
         w.tower(0.5, 0.5, 60, 2, 0);
@@ -577,10 +661,14 @@ final class DroneChecks {
                             s = new Site<>(Task.PLACE, r.nextInt(100), 64, r.nextInt(60), ITEMS[r.nextInt(5)], 1 + r.nextInt(2), null);
                         }
                         sites.add(s);
+                        if (r.nextInt(5) == 0) w.never.add(s);
+                        else if (r.nextInt(5) == 0) w.notNow.add(s);
                         w.grid.addSite(s);
                     }
                 }
                 case 7 -> {
+                    if (r.nextBoolean()) w.never.clear();
+                    if (r.nextBoolean()) w.notNow.clear();
                     if (!sites.isEmpty()) w.grid.removeSite(sites.remove(r.nextInt(sites.size())));
                 }
                 default -> {

@@ -14,7 +14,7 @@ public final class SkarnConfig {
     private static final String[][] SETTINGS = {
             {"skarn", "true", "true: loud works wake the Skarn. false: a peaceful factory, no nests and no attacks."},
             {"swarm", "1.0", "How many Skarn come, compared to normal: 0.5 is half as many, 2 twice as many. 0 to 5."},
-            {"swarm_cap", "500", "The most Skarn that are out for an attack at any one time. Lower it if the server can't keep up. 0 to 2000."},
+            {"swarm_cap", "800", "The most Skarn that are out for an attack at any one time. Lower it if the server can't keep up. 0 to 3000."},
             {"reactor_blast", "false", "true: an ember reactor that cracks blows up what is built round it. false: it only burns who stands near."},
             {"train_chunks", "stations", "Which land trains keep loaded. stations: where one is loading or about to arrive. always: all along its way. never: none. They run on either way."},
             {"train_chunk_cap", "200", "The most chunks kept loaded for trains. 0 to 2000."},
@@ -22,7 +22,7 @@ public final class SkarnConfig {
 
     private static boolean skarn = true;
     private static double swarm = 1;
-    private static int cap = 500;
+    private static int cap = 800;
 
     /** False: geodes don't appear in new chunks, and the ones there are never wake. */
     public static boolean skarn() {
@@ -43,7 +43,7 @@ public final class SkarnConfig {
         Path file = Loader.get().configDir().resolve("clamorworks.properties");
         Properties p = PropertiesFile.read(file, (path, e) -> Clamorworks.LOG.warn("Could not read {}; using the defaults", path, e));
         skarn = PropertiesFile.bool(p, "skarn", true);
-        cap = Mth.clamp(PropertiesFile.integer(p, "swarm_cap", 500), 0, 2000);
+        cap = Mth.clamp(PropertiesFile.integer(p, "swarm_cap", 800), 0, 3000);
         try {
             swarm = Mth.clamp(Double.parseDouble(PropertiesFile.string(p, "swarm", "1")), 0, 5);
         } catch (NumberFormatException e) {

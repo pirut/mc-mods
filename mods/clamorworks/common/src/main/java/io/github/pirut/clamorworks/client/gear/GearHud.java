@@ -47,6 +47,11 @@ public final class GearHud {
         if (left > 0) left--;
     }
 
+    /** While somebody fires, nothing else belongs at the crosshair. */
+    public static boolean firing() {
+        return Feel.busy();
+    }
+
     static int charge() {
         return charge;
     }
