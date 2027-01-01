@@ -170,6 +170,8 @@ public final class ServerCubeWorld extends CubeWorld {
     private static final AtomicInteger SYNC_THREADS = new AtomicInteger();
     /** Cubes {@link #loadNow} is making, so a nested call for the same cube waits on the same work. */
     private final Long2ObjectOpenHashMap<CompletableFuture<Ready>> syncLoads = new Long2ObjectOpenHashMap<>();
+    /** More tries for cubes whose generator asked {@link #loadNow} to ask again ({@link CubeGenerator#askAgain}). */
+    private final SyncRetries syncRetries = new SyncRetries(System::nanoTime, Cubic.LOGGER::warn);
     @Nullable private final int[] spawnBands;
 
     /**
@@ -718,7 +720,8 @@ public final class ServerCubeWorld extends CubeWorld {
      * while the server thread runs the tasks generation may wait on (see {@link CubeGenerator}), through
      * {@code MinecraftServer.managedBlock}: the server's own queue (where {@link #serverExecutor} posts) and every
      * level's chunk source queue. It never waits for a worker pool slot, and stops waiting when the server is asked
-     * to stop.
+     * to stop. A generator that only asks to be asked again ({@link CubeGenerator#askAgain}) is, for a second at most
+     * ({@link SyncRetries}).
      */
     @Nullable public Cube loadNow(int x, int y, int z) {
         if (closed) return null;
@@ -834,18 +837,58 @@ public final class ServerCubeWorld extends CubeWorld {
         try (var draining = serverTasks.draining(this::pollChunkSources)) {
             ServerTasks.await(server.getServer(), draining, all::isDone, () -> !admitting());
         }
+        Map<Long, Ready> asked = null;
         for (int i = 0; i < waits.size(); i++) {
             long key = waited.getLong(i);
             if (syncLoads.get(key) == waits.get(i)) syncLoads.remove(key);
             Ready result = waits.get(i).isCompletedExceptionally() ? null : waits.get(i).getNow(null);
             if (result == null || closed || cubes.containsKey(key)) continue;
+            if (!refusing() && askedAgain(result) != null) {
+                if (asked == null) asked = new LinkedHashMap<>();
+                asked.put(key, result);
+                continue;
+            }
             // A worker asked for the same cube earlier gives a stale copy now: it is dropped when it comes, and the
             // request stays out till then, so no newer one can finish first.
             pending.supersede(key);
             adoptReady(result);
         }
+        if (asked != null) syncRetries.run(asked, asking);
         return allLoaded(keys);
     }
+
+    /** The failure by which a generator asked to be asked again ({@link CubeGenerator#askAgain}), or null. */
+    @Nullable private Throwable askedAgain(Ready result) {
+        return result.section != null ? null : SyncRetries.find(result.failure, generator::askAgain);
+    }
+
+    /** Server thread. The tries after the first of {@link #loadAllNow}, made on the sync workers as the first is. */
+    private final SyncRetries.Host<Ready> asking = new SyncRetries.Host<>() {
+        @Override public boolean stopped() { return refusing(); }
+        @Override public void await(java.util.function.BooleanSupplier done) { awaitServerTasks(() -> done.getAsBoolean() || refusing()); }
+        @Override public boolean loaded(long key) { return cubes.containsKey(key); }
+        @Override @Nullable public CompletableFuture<Ready> attempt(long key) {
+            CompletableFuture<Ready> load = syncLoads.get(key);
+            if (load != null) return load;
+            // A task run in the pause may have loaded and unloaded the cube: its save lands before it is read.
+            if (!untouchedSettled(key, untouchedStores, ServerCubeWorld.this::readoptPending)) return null;
+            load = CompletableFuture.supplyAsync(() -> produceWaiting(key, CubeKey.x(key), CubeKey.y(key), CubeKey.z(key)), syncWorkers);
+            syncLoads.put(key, load);
+            return load;
+        }
+        // Left out of syncLoads even while it runs: a later load must not take an answer from before its time.
+        @Override public void ended(long key, CompletableFuture<Ready> attempt) { if (syncLoads.get(key) == attempt) syncLoads.remove(key); }
+        @Override @Nullable public Throwable askedAgain(Ready result) { return ServerCubeWorld.this.askedAgain(result); }
+        @Override public void adopt(long key, Ready result) {
+            pending.supersede(key);
+            adoptReady(result);
+        }
+        @Override public void gaveUp(long key, Ready result) {
+            pending.supersede(key);
+            failures++;
+            recordToldFailure(failureRetries, key, ticks, result.failure);
+        }
+    };
 
     /**
      * Any thread. Whether new cubes may be generated: not once the server has been asked to stop (before its stop
@@ -1662,6 +1705,13 @@ public final class ServerCubeWorld extends CubeWorld {
     @Nullable private CompoundTag owedTag(long key) {
         CubeExtras owed = owedExtras.get(key);
         return owed == null || owed.isEmpty() ? null : owed.save();
+    }
+
+    /** As {@link #recordNearFailure}, for a failure told in the log already: no line of its own. */
+    static FailureRetries.RetryState recordToldFailure(FailureRetries failureRetries, long key, int currentTick, @Nullable Throwable failure) {
+        FailureRetries.RetryState state = failureRetries.recordFailure(key, currentTick, failure);
+        if (failure != null) PerfFailures.record(PerfFailures.Stage.NEAR_GENERATION, FailureRetries.rootCause(failure));
+        return state;
     }
 
     /** Records a near-cube generation failure under {@link PerfFailures.Stage#NEAR_GENERATION} with backoff and rate-limited logging. */

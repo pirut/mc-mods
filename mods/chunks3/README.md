@@ -78,6 +78,7 @@ The rest of the API:
 | `ServerCubeWorld.generateFresh(keys)` | Cubes as the generator makes them unvisited, neither loaded nor saved (WorldEdit's `//regen` uses it), waiting out pending data |
 | `CubeGenerator.prepareAround(PlayerMotion)` | Called on the server thread every `prepareAroundTicks()` ticks for each player, with their cube, velocity, look and the reach cubes are made in, so data can be fetched ahead of them in 3D. Must not block; costs nothing when left out |
 | `CubeGenerator.missingData(...)` | Failures it claims are retried sooner (5 s doubling to 60 s) than other failures (30 s to 5 min) |
+| `CubeGenerator.askAgain(...)` | Failures it claims only ask to be asked again in a moment (data on its way, with no future to give): `loadNow` then tries up to 20 times within a second, running the server's tasks in between, rather than give no cube |
 | `portal.CubicPortals`, `portal.PortalIndex` | The cubic world's portal blocks, frames and reciprocal frame links |
 | `util.DataWaits` | A generator that downloads its data marks the waits, so the far workers start other columns meanwhile |
 | `/cubes enter`, `leave`, `where`, `status`, `light`, `find`, `locate`, `structures` | Debug commands |

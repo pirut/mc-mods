@@ -40,6 +40,8 @@ shows most of the Earth-side glue.
   clients as `FarScale` (it was `EarthScale`).
 - `EarthGenerator.missingData(failure)` returns true for `MissingTerrainException`, so the engine retries a
   cube instead of failing it.
+- `EarthGenerator.askAgain(failure)` returns true for `TerrainNotYetException`, which the server thread gets instead of
+  a wait, so `loadNow` tries again for a second at most.
 
 ## Since build 74 (ported up to build 87)
 
