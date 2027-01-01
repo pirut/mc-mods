@@ -21,6 +21,14 @@ public final class FarColumn {
      * or water height; from 0 up to one voxel.
      */
     public final short[] drops = new short[256];
+    /** Blocks of water past which more looks no different; the ground under deeper water may be raised to this far below it. */
+    public static final int DEEPEST = 32;
+    /**
+     * For each voxel column (x + 16 z), how many blocks of water stand over its ground, as the two really stand rather
+     * than in whole voxels: 0 where there is none or it is not known, 255 for that many and more. Null when no voxel
+     * column has any, and from a generator that does not say; the water then goes by its voxels.
+     */
+    @javax.annotation.Nullable public byte[] depths;
 
     /**
      * Which cube columns under this column players have edited (see the far server's edit signals), so a generator

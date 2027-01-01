@@ -209,7 +209,7 @@ public final class OverworldGenerator extends SurfaceGenerator {
      */
     @Override protected void farGrid(int level, int x0, int z0, boolean preview, int[] ground, int[] water, Surface[] surfaces) {
         int v = 1 << level, width = 16 * v, half = v >> 1;
-        int seaFloor = SEA - width;
+        int seaFloor = SEA - Math.max(width, FarColumn.DEEPEST);
         if (preview) {
             farGridPreview(level, v, half, x0, z0, seaFloor, ground, water, surfaces);
         } else if (level >= MULTISAMPLE_LEVEL) {
