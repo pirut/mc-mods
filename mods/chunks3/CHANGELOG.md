@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- A far distance past the default now only moves the edge of the far terrain: it no longer also makes every level
-  sharper, which made twice the distance cost about four times the columns. A saved distance above 11 has its
-  sharpness moved up once to keep the picture it had, with a new choice, Sharpest+, between Sharpest and Extreme.
+- A far distance past the default (11, about 94 km) now only moves the edge of the far terrain. It no longer also makes
+  every level sharper, which made twice the distance cost about four times the columns. If you had saved a farther
+  distance, you keep that distance, the land inside it is now as sharp as at the default distance, and it is much faster.
+  A higher far terrain sharpness brings the old picture back.
 
 ## 0.1.0-beta.16
 

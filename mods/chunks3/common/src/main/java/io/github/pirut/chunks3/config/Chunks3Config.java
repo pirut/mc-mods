@@ -91,7 +91,7 @@ public final class Chunks3Config {
      * powerful computers.
      */
     public enum Sharpness {
-        FAST(1.0), BALANCED(1.3), SHARP(1.6), SHARPEST(2.0), SHARPEST_PLUS(Far.EXTREME_SCALE), EXTREME(3.0), ULTRA(4.0);
+        FAST(1.0), BALANCED(1.3), SHARP(1.6), SHARPEST(2.0), EXTREME(3.0), ULTRA(4.0);
 
         public final double scale;
 
@@ -152,11 +152,6 @@ public final class Chunks3Config {
     public static final IntValue CHUNK_LOADER_CUBES = new IntValue("chunkLoaderCubeLimit", DEFAULT_CHUNK_LOADER_CUBES, 0, 262_144);
 
     private static final String FILE = "chunks3-client.properties", SERVER_FILE = "chunks3-server.properties";
-    /**
-     * Written to the settings file. A file without it is from when a distance past the default also widened every
-     * level, and has its sharpness moved to match once (see {@link #keptSharpness}).
-     */
-    private static final String VERSION = "settingsVersion", CURRENT = "2";
     private static Path file;
     /** The command-line values, taken before this class sets any property. */
     private static final Properties COMMAND_LINE = new Properties();
@@ -180,11 +175,10 @@ public final class Chunks3Config {
     public static synchronized void load(Path configDir) {
         file = configDir.resolve(FILE);
         Properties saved = new Properties();
-        boolean found = Files.isRegularFile(file), read = false;
+        boolean found = Files.isRegularFile(file);
         if (found) {
             try (Reader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
                 saved.load(in);
-                read = true;
             } catch (IOException | IllegalArgumentException failure) {
                 Cubic.LOGGER.warn("Could not read {}; the defaults stand", file, failure);
             }
@@ -200,31 +194,8 @@ public final class Chunks3Config {
             String value = saved.getProperty(toggle.key());
             EngineToggles.set(toggle, value == null ? toggle.defaultValue() : Boolean.parseBoolean(value.trim()));
         }
-        boolean old = read && !saved.containsKey(VERSION);
-        if (old) FAR_SHARPNESS.set(keptSharpness(FAR_SHARPNESS.get(), FAR_DETAIL.get()));
         apply();
         if (!found) save();
-        else if (old) {
-            // The file keeps its own distance where the command line's stands in for this start only.
-            int detail = FAR_DETAIL.get();
-            FAR_DETAIL.set(readInt(saved, FAR_DETAIL, null));
-            save();
-            FAR_DETAIL.set(detail);
-        }
-    }
-
-    /**
-     * The sharpness that keeps a setting from before version 2 as sharp as it was: then the normal choices scaled the
-     * whole distance, up to {@link Far#NORMAL_DETAIL} columns, now no more of it than {@link Far#DEFAULT_DETAIL}. The
-     * first choice with the middle it had, or the next one wider; {@code sharpness} itself where nothing changed.
-     */
-    static Sharpness keptSharpness(Sharpness sharpness, int detail) {
-        int reached = Math.clamp(detail, 4, Far.MAX_DETAIL);
-        if (reached <= Far.DEFAULT_DETAIL || sharpness.scale > Far.EXTREME_SCALE) return sharpness;
-        long had = Math.clamp(Math.round(Math.min(reached, Far.NORMAL_DETAIL) * sharpness.scale), 4, Far.NORMAL_DETAIL);
-        for (Sharpness choice : Sharpness.values())
-            if (Far.hole(choice.scale, reached) >= had) return choice;
-        return sharpness;
     }
 
     /**
@@ -347,10 +318,8 @@ public final class Chunks3Config {
                 + " (the default) about " + distanceKm(Far.DEFAULT_DETAIL) + " km, " + Far.NORMAL_DETAIL + " about " + distanceKm(Far.NORMAL_DETAIL)
                 + " km, past that the extreme range. Applies at once.");
         lines.add(FAR_DETAIL.key + "=" + FAR_DETAIL.get());
-        lines.add("# How close coarser far levels take over: fast, balanced, sharp, sharpest, sharpest_plus, extreme or ultra. Default balanced. Applies at once.");
+        lines.add("# How close coarser far levels take over: fast, balanced, sharp, sharpest, extreme or ultra. Default balanced. Applies at once.");
         lines.add(FAR_SHARPNESS.key + "=" + FAR_SHARPNESS.get().name().toLowerCase(Locale.ROOT));
-        lines.add("# Which version of these settings this is; leave it as it is.");
-        lines.add(VERSION + "=" + CURRENT);
         lines.add("# Smooth far ground from 32-block voxels out, instead of blocks: off (the default) or on. Applies as a world opens.");
         lines.add(FAR_SMOOTH.key + "=" + FAR_SMOOTH.get().name().toLowerCase(Locale.ROOT));
         lines.add("# A frame rate to hold (0 for off): far sharpness steps down while the game runs slower than this.");

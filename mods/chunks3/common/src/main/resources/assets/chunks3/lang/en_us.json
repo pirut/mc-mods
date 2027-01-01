@@ -26,7 +26,6 @@
   "chunks3.configuration.farSharpness.balanced": "Balanced",
   "chunks3.configuration.farSharpness.sharp": "Sharp",
   "chunks3.configuration.farSharpness.sharpest": "Sharpest",
-  "chunks3.configuration.farSharpness.sharpest_plus": "Sharpest+",
   "chunks3.configuration.farSharpness.extreme": "Extreme",
   "chunks3.configuration.farSharpness.ultra": "Ultra",
   "chunks3.configuration.farTargetFps": "Frame rate to hold",
