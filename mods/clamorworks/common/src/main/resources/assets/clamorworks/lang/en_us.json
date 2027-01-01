@@ -1279,6 +1279,7 @@
   "clamorworks.train.nothing": "Nothing to hitch on here. Push the other car closer",
   "clamorworks.train.on_rail": "Put it on a rail",
   "clamorworks.train.parked": "Parked",
+  "clamorworks.train.per_second": "blocks/s",
   "clamorworks.train.rolling": "On the way to %s",
   "clamorworks.train.split": "Unhitched: %s cars here, %s there",
   "clamorworks.train.stop": "Stop",

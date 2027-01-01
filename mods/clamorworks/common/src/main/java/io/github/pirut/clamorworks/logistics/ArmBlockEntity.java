@@ -11,6 +11,7 @@ import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.ItemPort;
 import io.github.pirut.clamorworks.world.PowerNode;
 import io.github.pirut.clamorworks.world.SignalPort;
+import io.github.pirut.clamorworks.world.Stacks;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -357,7 +358,7 @@ public final class ArmBlockEntity extends BlockEntity implements PowerNode, Buil
     @Override
     public void pasteSettings(CompoundTag in, Mirror mirror, Rotation rotation) {
         // One nobody can see or take out again must not be there
-        if (level != null) setFilter(kind().filtered() ? ItemStack.parseOptional(level.registryAccess(), in.getCompound("filter")) : ItemStack.EMPTY);
+        if (level != null) setFilter(kind().filtered() ? Stacks.quietly(level.registryAccess(), in.getCompound("filter")) : ItemStack.EMPTY);
     }
 
     /** Takes one piece of fuel, unless it has plenty. What is left of it, such as a bucket, is up to whoever gives it. */

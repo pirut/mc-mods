@@ -35,6 +35,7 @@ public final class CoreChecks {
         ALL.put("fluids", NetChecks::fluids);
         ALL.put("pole wires", PoleChecks::string);
         ALL.put("pole switches", PoleChecks::switches);
+        ALL.put("pole areas", PoleChecks::covers);
         ALL.put("pole wires by hand", PoleChecks::byHand);
         ALL.put("arm hands", PoleChecks::hands);
         ALL.put("din", NetChecks::din);

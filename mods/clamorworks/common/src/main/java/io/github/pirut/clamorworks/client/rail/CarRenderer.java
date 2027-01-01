@@ -52,7 +52,7 @@ public final class CarRenderer<E extends CarEntity> extends EntityRenderer<E> {
         super(context);
         cart = new MinecartModel<>(context.bakeLayer(ModelLayers.MINECART));
         blocks = context.getBlockRenderDispatcher();
-        shadowRadius = 0.7f;
+        shadowRadius = 0.5f;
         options.skipBaked = false;
         options.hidden = hidden;
         options.boneTint = tint;

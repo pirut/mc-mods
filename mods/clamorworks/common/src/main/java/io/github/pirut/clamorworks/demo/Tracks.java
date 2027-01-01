@@ -104,7 +104,10 @@ abstract class Tracks extends Part {
         net().settle();
         BlockPos front = site.at(x, 0, z);
         Train t = RailWorld.of(level).build(front, site.turn(way), cars.toArray(CarKind[]::new));
-        if (t == null || t.cars().size() != cars.size()) throw new IllegalStateException("no room for all of the " + name + " at " + front);
+        if (t == null || t.cars().size() != cars.size()) {
+            if (t != null) net().remove(t);
+            throw new IllegalStateException("no room for all of the " + name + " at " + front);
+        }
         t.name = name;
         return t;
     }

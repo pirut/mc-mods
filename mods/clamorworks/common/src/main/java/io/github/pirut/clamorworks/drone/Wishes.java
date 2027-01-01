@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.drone;
 
+import io.github.pirut.clamorworks.world.Stacks;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -96,7 +97,7 @@ public final class Wishes implements Container {
         for (int k = 0; k < Math.min(SIZE, list.size()); k++) {
             CompoundTag t = list.getCompound(k);
             int i = t.getByte("at");
-            ItemStack s = i < 0 || i >= SIZE ? ItemStack.EMPTY : ItemStack.parseOptional(registries, t.getCompound("item"));
+            ItemStack s = i < 0 || i >= SIZE ? ItemStack.EMPTY : Stacks.quietly(registries, t.getCompound("item"));
             if (s.isEmpty()) continue;
             what[i] = s.copyWithCount(1);
             n[i] = Mth.clamp(t.getInt("n"), 1, MOST);

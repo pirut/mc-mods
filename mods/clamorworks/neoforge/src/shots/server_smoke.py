@@ -23,6 +23,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 NEOFORGE = os.path.normpath(os.path.join(HERE, '../..'))
 ROOT = os.path.normpath(os.path.join(NEOFORGE, '../../..'))
 LOADER = os.environ.get('CLAMORWORKS_LOADER', 'neoforge')
+sys.path.insert(0, os.path.join(ROOT, 'mods/clamorworks/shots'))
+import traces  # noqa: E402
+
 RUN = os.path.join(NEOFORGE, 'run') if LOADER == 'neoforge' else os.path.join(ROOT, 'mods/clamorworks/fabric/run-server')
 PORT, RCON_PORT = 25599, 25598
 START_LIMIT_S, STOP_LIMIT_S, WORKS_LIMIT_S, RECIPES_LIMIT_S = 900, 120, 420, 420
@@ -38,13 +41,8 @@ LODE_LIMIT = 240
 # Seconds for an attack to walk from the nearest nests to the start of the world
 WAVE_LIMIT_S = 240
 
-# The game says this about every modded entity type; it means nothing.
-NOISE = re.compile(r'No data fixer registered')
-ERROR = re.compile(r'[/\[]ERROR\]|^\s*(?:Caused by: |Exception in thread "[^"]+" )?[\w.$]+(?:Exception|Error)(?:[: ]|$)')
-OURS = re.compile(r'clamorworks|pirut', re.IGNORECASE)
-# Data packs report broken recipes, loot tables and tags at these loggers without always naming a class of ours.
+# In what a command answers
 BAD = re.compile(r'Unknown|Incorrect|unexpected error|not loaded', re.IGNORECASE)
-DATA = re.compile(r"Parsing error loading|Couldn't parse|Couldn't load|Failed to parse|Unbound values|Missing data pack", re.IGNORECASE)
 
 
 class Rcon:
@@ -93,16 +91,6 @@ def prepare(seed, again):
     with open(os.path.join(RUN, 'server.properties'), 'w') as f:
         f.writelines(f'{k}={v}\n' for k, v in props.items())
     return password
-
-
-def errors(lines):
-    out = []
-    for i, line in enumerate(lines):
-        if NOISE.search(line) or not (ERROR.search(line) or DATA.search(line)):
-            continue
-        if OURS.search('\n'.join(lines[i:i + 15])):
-            out.append(line.strip()[:400])
-    return list(dict.fromkeys(out))
 
 
 def demo(rcon, proc, problems):
@@ -338,8 +326,12 @@ def serve(seed, log_path, mode, work, again=False):
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)
     reader.join(10)
-    problems += errors(lines)
+    logged = traces.first_lines(lines)
+    problems += logged
     if problems: print('\n'.join(lines[-80:]))
+    if logged:
+        print('--- errors that name the mod')
+        traces.show(lines)
     return problems
 
 

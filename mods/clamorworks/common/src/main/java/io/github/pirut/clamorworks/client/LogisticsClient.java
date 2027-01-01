@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.client;
 import io.github.pirut.clamorworks.client.logistics.ArmRenderer;
 import io.github.pirut.clamorworks.client.logistics.BeltRenderer;
 import io.github.pirut.clamorworks.client.logistics.ItemDraw;
+import io.github.pirut.clamorworks.client.logistics.PoleRange;
 import io.github.pirut.clamorworks.client.logistics.PostRenderer;
 import io.github.pirut.clamorworks.client.logistics.TankRenderer;
 import io.github.pirut.clamorworks.logistics.ArmBlockEntity;
@@ -16,11 +17,14 @@ import net.minecraft.world.level.Level;
 
 /** The client side of belts, arms, posts and pipes: renderers, and the client's own run of the belts. */
 public final class LogisticsClient {
+    private static final PoleRange POLES = new PoleRange();
+
     public static void init() {
         LogisticsContent.onBeltMessage(tag -> {
             Level level = Minecraft.getInstance().level;
             if (level != null) BeltWorld.receive(level, tag);
         });
+        WorldDraw.seeThrough(POLES::draw);
     }
 
     public static void register(ClientSink sink) {
@@ -36,6 +40,7 @@ public final class LogisticsClient {
         BeltWorld.keepClient(level);
         BeltWorld.of(level).clientTick();
         ItemDraw.tick();
+        POLES.tick();
     }
 
     private LogisticsClient() {}

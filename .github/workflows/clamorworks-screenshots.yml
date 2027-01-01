@@ -84,8 +84,10 @@ jobs:
           grep '\[shots\]' "$out/client.log" || true
           echo '--- facts'
           cat "$out/facts.txt" || true
+          echo '--- warnings that name the mod'
+          grep -nE 'clamorworks' "$out/client.log" | grep -E 'WARN' | cut -c 1-300 | head -n 60 || true
           echo '--- errors that name the mod'
-          grep -nE 'clamorworks' "$out/client.log" | grep -E 'ERROR|WARN|Exception' | head -n 100 || true
+          python3 mods/clamorworks/shots/traces.py "$out/client.log" || true
           cat "$out/done" || { echo "::error::the screenshot run did not finish"; exit 1; }
           echo
           missing="(Exception loading blockstate definition|Unable to load model|Missing textures in model).*clamorworks|No model file for"

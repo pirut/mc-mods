@@ -5,6 +5,7 @@ import io.github.pirut.clamorworks.core.belt.BeltPath;
 import io.github.pirut.clamorworks.world.Builder;
 import io.github.pirut.clamorworks.world.ItemPort;
 import io.github.pirut.clamorworks.world.SignalPort;
+import io.github.pirut.clamorworks.world.Stacks;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Predicate;
@@ -282,7 +283,7 @@ public final class BeltBlockEntity extends BlockEntity implements ItemPort, Buil
         if (level == null || !(getBlockState().getBlock() instanceof DividerBlock)) return;
         // In a mirror left is right
         boolean swap = mirror != Mirror.NONE;
-        setRules(ItemStack.parseOptional(level.registryAccess(), in.getCompound("filter")), side(in, "first_out", -1, swap), side(in, "filter_out", 0, swap),
+        setRules(Stacks.quietly(level.registryAccess(), in.getCompound("filter")), side(in, "first_out", -1, swap), side(in, "filter_out", 0, swap),
                 side(in, "first_in", -1, swap));
     }
 

@@ -9,6 +9,7 @@ import io.github.pirut.clamorworks.logistics.BeltBlockEntity;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.SignalPort;
+import io.github.pirut.clamorworks.world.Stacks;
 import io.github.pirut.lib.Net;
 import java.util.ArrayList;
 import java.util.List;
@@ -87,7 +88,7 @@ public final class LogicNet {
         Net.toServer(DIVIDER_SET, (player, t) -> {
             BlockPos pos = BlockPos.of(t.getLong("pos"));
             if (!near(player, pos) || !(player.level().getBlockEntity(pos) instanceof BeltBlockEntity belt)) return;
-            belt.setRules(ItemStack.parseOptional(player.registryAccess(), t.getCompound("filter")), t.getByte("out"), t.getByte("sort"), t.getByte("in"));
+            belt.setRules(Stacks.quietly(player.registryAccess(), t.getCompound("filter")), t.getByte("out"), t.getByte("sort"), t.getByte("in"));
         });
         Net.toServer(ASK_PAGE, (player, t) -> Net.send(player, PAGE, LedgerData.of(player.server).page(t)));
         Net.toServer(ASK_MAP, WorksMap::answer);

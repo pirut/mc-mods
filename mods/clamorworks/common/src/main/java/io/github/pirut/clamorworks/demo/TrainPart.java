@@ -16,7 +16,7 @@ import net.minecraft.world.level.block.state.properties.RailShape;
 /**
  * Two loops of the game's own rails that cross each other twice, with two stations each and signals before and after the crossings. One
  * train brings iron from barrel to barrel, loaded and unloaded by arms; the other brings oil from a well to the tanks. Round both of them goes a third
- * line, half of it high-speed rail: the same short train shows what either kind is good for.
+ * line, most of it high-speed rail: the same short train shows what either kind is good for.
  */
 final class TrainPart extends Tracks {
     private static final String YARD = "Iron Yard", WORKS = "Works", WELL = "Oil Well", TANKS = "Tanks", GATE = "Gate", LOOKOUT = "Lookout";
@@ -78,10 +78,11 @@ final class TrainPart extends Tracks {
             loop(Blocks.RAIL, -10, 30, 12, 42);
             loop(Blocks.RAIL, -33, 33, -1, 49);
         }
-        // Its far and its right side
+        // Its far and its right side, and most of the left: behind the Lookout the train has room to get going
         Block fast = block("high_speed_rail");
         for (int x = -33; x <= 33; x++) rail(fast, x, 0, 49, x == -33 ? RailShape.SOUTH_EAST : x == 33 ? RailShape.SOUTH_WEST : RailShape.EAST_WEST);
         for (int z = 0; z < 49; z++) rail(fast, 33, 0, z, RailShape.NORTH_SOUTH);
+        for (int z = 11; z < 49; z++) rail(fast, -33, 0, z, RailShape.NORTH_SOUTH);
         // Before each crossing one that asks whether the train gets out again, behind it a plain one
         post("chain_signal", -12, 22, RIGHT);
         post("rail_signal", -8, 22, RIGHT);
@@ -100,7 +101,7 @@ final class TrainPart extends Tracks {
         station(WELL, -2, 42, LEFT, DyeColor.BLACK, 1);
         station(TANKS, 22, 12, RIGHT, DyeColor.BROWN, 2);
         station(GATE, 10, -1, LEFT, DyeColor.LIGHT_BLUE, 0);
-        station(LOOKOUT, -33, 20, AHEAD, DyeColor.CYAN, 0);
+        station(LOOKOUT, -33, 10, AHEAD, DyeColor.CYAN, 0);
         // The railway first has to find its rails
         later(40, this::trains);
     }

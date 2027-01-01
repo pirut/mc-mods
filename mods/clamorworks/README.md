@@ -57,7 +57,7 @@ Keys, all of which can be changed: **H** how it's made: a page for the item unde
 | Stone, Iron, Diamond Belt Divider | one belt in, three out |
 | Burner, Swing, Long, Quick Arm | moves items. Burns fuel; runs on power; reaches two blocks; twice as fast, with a filter. Research lets them carry two, then three |
 | Bulk Arm | moves 12 of one kind at a swing, 15 a second, with a filter. Research makes that 18, then 24. For trains, big chests and fast belts |
-| Power Pole, Tall Power Pole | power within 3 or 5 blocks, wires up to 8 or 20. Redstone or a signal cable switches one off |
+| Power Pole, Tall Power Pole | power within 3 or 5 blocks, wires up to 8 or 20. Hold one to see what it would power. Redstone or a signal cable switches one off |
 | Pipe, Pipe Tunnel, Tank | one fluid per connected run |
 | Burner Drill, Ore Drill | mines lodes and Minecraft's own ore below it: 3 by 3 and 4 deep on fuel, or 5 by 5 and 8 deep on power |
 | Furnace, Blast Furnace, Smoker | Minecraft's own: arms put ore and fuel in and take the result out, from any side |
@@ -184,14 +184,13 @@ For operators, all but `/clamorworks lodes`.
 ## Known gaps
 
 - This is a first alpha. It is tested by short automatic runs. Nobody has played a whole game yet.
-- Oil cracking and spent-cell washing have been checked by calculation, not run in a game.
 - Skarn walk past a train on their way to the works; they don't hunt trains on purpose.
 - Busy, unplanned railways can jam. Signals keep trains from ever hitting each other, not from waiting on each other.
 - The balance of research, waves and noise comes from calculation and short test runs, not from long play.
 - The Fabric client has been compiled but not played. NeoForge is the tested one. Servers of both start and run.
 - Recipes and research are built in. Datapacks can't change them, and recipe viewers such as JEI don't show the fabricator's.
 - Hoppers and our arms reach into every machine. Other mods' item pipes and cables don't yet.
-- Nothing makes sure there is a lode near spawn. In a bad spot, walk a few hundred blocks.
+- The four lodes near the start of a world lie on the sea bed if there is no land near by.
 - Lodes, oil seeps and nests are added to normal Overworld terrain. They are untested in Earth Platform worlds and other cubic worlds.
 - An item that comes onto a belt from the side is only seen once it has reached its lane.
 

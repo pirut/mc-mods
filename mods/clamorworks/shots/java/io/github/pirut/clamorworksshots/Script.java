@@ -24,9 +24,11 @@ import io.github.pirut.clamorworks.machine.MachineNet;
 import io.github.pirut.clamorworks.plan.PlanNet;
 import io.github.pirut.clamorworks.rail.CarEntity;
 import io.github.pirut.clamorworks.rail.RailWorld;
+import io.github.pirut.clamorworks.rail.TrainView;
 import io.github.pirut.clamorworks.skarn.SkarnEntity;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
 import io.github.pirut.clamorworks.skarn.Swarm;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -74,6 +76,7 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -157,6 +160,7 @@ final class Script implements Runnable {
             rules.getRule(GameRules.RULE_DAYLIGHT).set(false, server);
             rules.getRule(GameRules.RULE_WEATHER_CYCLE).set(false, server);
             rules.getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
+            rules.getRule(GameRules.RULE_ANNOUNCE_ADVANCEMENTS).set(false, server);
             level.setDayTime(MORNING);
             level.setWeatherParameters(1000000, 0, false, false);
             p.getInventory().clearContent();
@@ -323,9 +327,16 @@ final class Script implements Runnable {
     }
 
     private void screen(String name, Step open) {
+        screen(name, open, Script::aside);
+    }
+
+    /** {@code then}: what is done once it is open, like putting the pointer somewhere. */
+    private void screen(String name, Step open, Step then) {
         step("screen " + name, () -> {
             open.run();
             waitFor("the screen of " + name, 20_000, () -> client(() -> mc().screen != null));
+            Thread.sleep(300);
+            then.run();
             Thread.sleep(900);
             mod.shot("31-screen-" + name, true);
             close();
@@ -448,11 +459,14 @@ final class Script implements Runnable {
                 car(q, CarKind.CARGO).interact(q, InteractionHand.MAIN_HAND);
             });
         });
-        step("riding the train", () -> ride("98-riding-the-train", () -> Thread.sleep(3000)));
+        step("riding the train", () -> ride("98-riding-the-train", 8, () -> waitFor("it to go", 90_000, () -> ask(q -> own(q) > 0.6))));
     }
 
-    /** In the seat of the nearest engine, seen from behind. {@code when}: waits for the moment to take the picture. */
-    private void ride(String name, Step when) throws Exception {
+    /**
+     * In the seat of the nearest engine, seen from behind. {@code when}: waits until it is about time for the picture, which is then the first
+     * frame in which the train goes so fast, in blocks a second as the rider reads it.
+     */
+    private void ride(String name, double speed, Step when) throws Exception {
         server(q -> {
             if (!q.startRiding(car(q, CarKind.ENGINE), true)) throw new IllegalStateException("nobody gets into the engine");
         });
@@ -463,7 +477,7 @@ final class Script implements Runnable {
                 return null;
             });
             when.run();
-            mod.shot(name, true);
+            mod.shot(name, true, () -> riding() >= speed);
         } finally {
             client(() -> {
                 mc().options.setCameraType(CameraType.FIRST_PERSON);
@@ -486,7 +500,7 @@ final class Script implements Runnable {
         works(p, 300);
         world("99-express", 0, 24, -12, 0, 0, 16);
         fov(NEAR);
-        world("99-high-speed-rail-straight", 13, 1.8, 24.5, 6, 0.1, 28);
+        world("99-high-speed-rail-straight", 22, 1.8, 24.5, 30, 0.1, 28);
         world("99-high-speed-rail-corner", 36, 3, 23.5, 39.5, 0, 27.5);
         world("99-high-speed-rail-slope", -35.5, 2.6, 7, -40, 0.9, 12);
         world("99-gun-car", -13, 3.4, 19.5, -17, 1.2, 24);
@@ -499,8 +513,15 @@ final class Script implements Runnable {
         });
         step("train at high speed", () -> {
             look(0, 4, 19, 2, 0.5, 28);
-            waitFor("the express", 90_000, () -> ask(q -> fastest(q) > 1.1 && front(q, site.at(-14, 0, 28), 9, false)));
-            mod.shot("99-train-at-high-speed", false);
+            caught("99-train-at-high-speed", 5, 0, 28);
+        });
+        step("cars on the corner", () -> {
+            look(36, 3, 23.5, 39.5, 0, 27.5);
+            caught("99-cars-on-the-corner", 40, 0, 23);
+        });
+        step("cars on the slope", () -> {
+            look(-35.5, 2.6, 7, -40, 0.9, 12);
+            caught("99-cars-on-the-slope", -40, 2, 16);
         });
         step("pole switched off", () -> {
             fov(WIDE);
@@ -523,16 +544,72 @@ final class Script implements Runnable {
             // The engine of the gun car is further from here
             look(-33, 5, 21, -34, 0.5, 28);
             standing(-34, 28);
-            ride("99-riding-at-high-speed", () -> {
-                waitFor("high speed", 90_000, () -> ask(q -> fastest(q) > 1.3));
-                facts.put("rider_speed", String.format(Locale.ROOT, "%.1f", ask(Script::fastest) * 20));
+            ride("99-riding-at-high-speed", 30, () -> {
+                waitFor("high speed", 90_000, () -> ask(q -> own(q) > 1.3));
+                facts.put("rider_speed", String.format(Locale.ROOT, "%.1f", ask(Script::own) * 20));
             });
         });
+        step("pole in hand", this::poleInHand);
     }
 
-    /** Blocks a tick of the fastest train there is. */
-    private static double fastest(ServerPlayer p) {
-        return RailWorld.of(p.serverLevel()).net.trains().stream().mapToDouble(Train::speed).max().orElse(0);
+    /** Client: blocks a second of the train the player sits on, as the readout has it. */
+    private static double riding() {
+        TrainView train = mc().player.getVehicle() instanceof CarEntity car ? TrainView.of(car.trainId()) : null;
+        return train == null ? 0 : train.perSecond();
+    }
+
+    /** What a pole would reach: on the plain floor, beside two machines of which it reaches one, and in a yard with poles of its own. */
+    private void poleInHand() throws Exception {
+        fov(WIDE);
+        hold("line_post");
+        look(24, 6, 8, 20, 0, 18);
+        Thread.sleep(1800);
+        mod.shot("99-pole-in-hand-floor", true);
+        List<BlockPos> kilns = List.of(site.at(23, 0, 20), site.at(27, 0, 23));
+        Block kiln = BuiltInRegistries.BLOCK.get(Clamorworks.id("arc_kiln"));
+        server(q -> kilns.forEach(k -> q.serverLevel().setBlockAndUpdate(k, kiln.defaultBlockState())));
+        try {
+            Thread.sleep(2000);
+            mod.shot("99-pole-in-hand-machines", true);
+        } finally {
+            server(q -> kilns.forEach(k -> q.serverLevel().removeBlock(k, false)));
+        }
+        hold("pylon");
+        look(-36, 5.5, 14, -27, 0, 22);
+        Thread.sleep(1800);
+        mod.shot("99-pole-in-hand-yard", true);
+        empty();
+    }
+
+    /** Blocks a tick of the train the player rides on. */
+    private static double own(ServerPlayer p) {
+        Train t = p.getVehicle() instanceof CarEntity c ? RailWorld.of(p.serverLevel()).net.train(c.trainId()) : null;
+        return t == null ? 0 : t.speed();
+    }
+
+    /**
+     * A picture of a train that is gone before one could take it: holds the game still when its front is near a rail. What the client shows is two or
+     * three blocks behind that at high speed.
+     */
+    private void caught(String name, int x, int y, int z) throws Exception {
+        BlockPos at = site.at(x, y, z);
+        long end = System.currentTimeMillis() + 120_000;
+        while (!ask(q -> {
+            if (!front(q, at, 2.6, false)) return false;
+            q.server.tickRateManager().setFrozen(true);
+            return true;
+        })) {
+            if (System.currentTimeMillis() > end) throw new IllegalStateException("timed out waiting for a train at " + x + " " + z);
+            Thread.sleep(15);
+        }
+        try {
+            Thread.sleep(300);
+            mod.shot(name, false);
+        } finally {
+            server(q -> {
+                q.server.tickRateManager().setFrozen(false);
+            });
+        }
     }
 
     /** The nearest car of a kind. */
@@ -582,15 +659,22 @@ final class Script implements Runnable {
         fov(NEAR);
         world("95-drone-tower", 5, 5, 9, 0, 2, 16);
         world("96-tagged-chest", 1.2, 1.5, 2.4, 0, 0.4, 5);
-        screen("drone-request", () -> use(site.at(0, 0, 5), Direction.SOUTH, 0.6, 1.8, 2.5));
-        screen("drone-tower", () -> {
+        screen("drone-request", () -> use(site.at(0, 0, 5), Direction.SOUTH, 0.6, 1.8, 2.5), () -> {
+            // The iron, to see what it costs
+            click(0);
+            aside();
+        });
+        Step tower = () -> {
             look(4, 3, 11, 0, 1, 16);
-            BlockPos tower = site.at(0, 0, 16);
+            BlockPos at = site.at(0, 0, 16);
             server(q -> {
-                if (!(q.serverLevel().getBlockEntity(tower) instanceof net.minecraft.world.MenuProvider m)) throw new IllegalStateException("no tower");
+                if (!(q.serverLevel().getBlockEntity(at) instanceof net.minecraft.world.MenuProvider m)) throw new IllegalStateException("no tower");
                 q.openMenu(m);
             });
-        });
+        };
+        screen("drone-tower", tower);
+        // The lines about the cost are in the middle
+        screen("drone-tower-note", tower, Script::middle);
         step("plan in hand", () -> {
             look(-3, 3.5, 4, -7, 1, 11);
             server(q -> {
@@ -750,7 +834,11 @@ final class Script implements Runnable {
         } finally {
             mod.use = false;
         }
-        server(q -> discard(q, site.at(48, 0, 0), 60));
+        server(q -> {
+            discard(q, site.at(48, 0, 0), 60);
+            // Or the next picture is of flames
+            for (BlockPos p : BlockPos.betweenClosed(site.at(20, -4, -12), site.at(76, 6, 54))) if (q.serverLevel().getBlockState(p).is(Blocks.FIRE)) q.serverLevel().removeBlock(p.immutable(), false);
+        });
     }
 
     private static ItemStack stack(String id, int n) {
@@ -923,10 +1011,7 @@ final class Script implements Runnable {
             waitFor("the chest", 20_000, () -> client(() -> mc().screen instanceof AbstractContainerScreen<?>));
             double[] was = client(() -> new double[] {mc().mouseHandler.xpos(), mc().mouseHandler.ypos()});
             try {
-                client(() -> {
-                    point(mc().getWindow().getScreenWidth() / 2.0, mc().getWindow().getScreenHeight() / 2.0);
-                    return null;
-                });
+                middle();
                 Thread.sleep(900);
                 mod.shot("44-item-pointed-at", true);
                 client(() -> {
@@ -935,6 +1020,7 @@ final class Script implements Runnable {
                     return null;
                 });
                 waitFor("the page", 10_000, () -> client(() -> mc().screen instanceof HandbookScreen));
+                aside();
                 Thread.sleep(900);
                 mod.shot("44-how-its-made-page", true);
             } finally {
@@ -950,6 +1036,7 @@ final class Script implements Runnable {
             look(0, 60, 0, 0, 90, 10);
             key(GLFW.GLFW_KEY_H);
             waitFor("the list", 10_000, () -> client(() -> mc().screen instanceof HandbookScreen));
+            aside();
             Thread.sleep(900);
             mod.shot("44-how-its-made-list", true);
             close();
@@ -958,6 +1045,39 @@ final class Script implements Runnable {
 
     /** The slot of a chest of six rows that is in the middle of the window. */
     private static final int MIDDLE_SLOT = 49;
+
+    /** Into the corner, where it points at nothing. Like {@link #middle}, only while a screen is open: else it would turn the player. */
+    private static void aside() throws Exception {
+        client(() -> {
+            point(2, 2);
+            return null;
+        });
+    }
+
+    private static void middle() throws Exception {
+        client(() -> {
+            point(mc().getWindow().getScreenWidth() / 2.0, mc().getWindow().getScreenHeight() / 2.0);
+            return null;
+        });
+    }
+
+    /** A left click on a slot of the open screen. */
+    private static void click(int slot) throws Exception {
+        client(() -> {
+            if (!(mc().screen instanceof AbstractContainerScreen<?> s)) throw new IllegalStateException("no screen with slots");
+            Slot at = s.getMenu().slots.get(slot);
+            double x = corner(s, "leftPos") + at.x + 8, y = corner(s, "topPos") + at.y + 8;
+            s.mouseClicked(x, y, 0);
+            s.mouseReleased(x, y, 0);
+            return null;
+        });
+    }
+
+    private static int corner(AbstractContainerScreen<?> s, String name) throws ReflectiveOperationException {
+        Field f = AbstractContainerScreen.class.getDeclaredField(name);
+        f.setAccessible(true);
+        return f.getInt(s);
+    }
 
     /** Moves the pointer, in the window's own pixels. What the system says about it is for the game's ears only. */
     private static void point(double x, double y) throws ReflectiveOperationException {
@@ -1168,9 +1288,9 @@ final class Script implements Runnable {
             if (root == null) throw new IllegalStateException("the client knows no Clamorworks tab");
             mc().setScreen(new AdvancementsScreen(known));
             known.setSelectedTab(root, true);
-            mc().getToasts().clear();
             return null;
         });
+        aside();
         Thread.sleep(1200);
         mod.shot(name, true);
         close();
@@ -1314,6 +1434,7 @@ final class Script implements Runnable {
         });
         waitFor("the screen of " + name, 20_000, () -> client(() -> mc().player.containerMenu instanceof MachineMenu
                 && mc().screen instanceof AbstractContainerScreen<?>));
+        aside();
         Thread.sleep(900);
     }
 

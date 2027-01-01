@@ -33,6 +33,7 @@ import io.github.pirut.clamorworks.plan.Settings;
 import io.github.pirut.clamorworks.world.Builder;
 import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.SignalPort;
+import io.github.pirut.clamorworks.world.Stacks;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -392,7 +393,7 @@ public final class Stamp {
         List<Component> out = new ArrayList<>();
         for (int i = 0; i < items.size(); i++) {
             CompoundTag t = items.getCompound(i);
-            ItemStack s = ItemStack.parseOptional(level.registryAccess(), t.getCompound("item"));
+            ItemStack s = Stacks.quietly(level.registryAccess(), t.getCompound("item"));
             if (!s.isEmpty()) out.add(Component.literal(t.getInt("n") + " ").append(s.getHoverName()));
         }
         if (out.isEmpty()) return Txt.of("paste.asks_nothing", "its tag, nothing chosen");
@@ -439,7 +440,7 @@ public final class Stamp {
                     : ModItems.stack(r.out().get(0).item(), 1).getHoverName());
         }
         if (own.contains("filter")) {
-            ItemStack s = ItemStack.parseOptional(level.registryAccess(), own.getCompound("filter"));
+            ItemStack s = Stacks.quietly(level.registryAccess(), own.getCompound("filter"));
             if (!s.isEmpty()) out.add(state.getBlock() instanceof DividerBlock ? Txt.of("paste.sorts", "sorts out %s", s.getHoverName()) : Txt.of("paste.only", "only %s", s.getHoverName()));
         }
         if (own.contains("first_out") || own.contains("first_in")) out.add(Txt.of("paste.ways", "which way comes first"));

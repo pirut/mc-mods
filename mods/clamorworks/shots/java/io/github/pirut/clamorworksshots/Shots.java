@@ -7,6 +7,8 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -29,6 +31,7 @@ public final class Shots {
     private boolean started;
     private volatile String pendingName;
     private volatile boolean pendingGui, pendingKick;
+    private volatile BooleanSupplier pendingWhen;
     private volatile CompletableFuture<Void> pendingDone;
     private int frames;
     private float lastPitch;
@@ -93,8 +96,17 @@ public final class Shots {
         // A gun throws the view up in the tick it goes off: that is the frame with the flash in it
         boolean kicked = pitch < lastPitch - 0.05f;
         lastPitch = pitch;
-        if (++frames < 4 || pendingKick && !kicked && frames < 400) return;
+        // Nothing may pop up over a screen
+        if (pendingGui) mc.getToasts().clear();
         CompletableFuture<Void> done = pendingDone;
+        try {
+            if (++frames < 4 || pendingWhen == null && pendingKick && !kicked && frames < 400 || pendingWhen != null && !pendingWhen.getAsBoolean()) return;
+        } catch (Throwable t) {
+            pendingName = null;
+            mc.options.hideGui = false;
+            done.completeExceptionally(t);
+            return;
+        }
         pendingName = null;
         try {
             Screenshot.grab(out.toFile(), name + ".png", mc.getMainRenderTarget(), m -> {});
@@ -113,13 +125,30 @@ public final class Shots {
 
     /** With {@code kick} it waits for the gun in the player's hand to go off. */
     void shot(String name, boolean gui, boolean kick) throws Exception {
+        pendingKick = kick;
+        pendingWhen = null;
+        take(name, gui);
+    }
+
+    /** Takes the first frame in which something holds: it is asked on the client's thread, after each one. */
+    void shot(String name, boolean gui, BooleanSupplier when) throws Exception {
+        pendingKick = false;
+        pendingWhen = when;
+        take(name, gui);
+    }
+
+    private void take(String name, boolean gui) throws Exception {
         CompletableFuture<Void> done = new CompletableFuture<>();
         frames = 0;
         pendingDone = done;
         pendingGui = gui;
-        pendingKick = kick;
         pendingName = name;
-        done.get(120, TimeUnit.SECONDS);
+        try {
+            done.get(120, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            pendingName = null;
+            throw new IllegalStateException("the moment for " + name + " never came");
+        }
         LOG.info("[shots] saved {}", name);
     }
 }

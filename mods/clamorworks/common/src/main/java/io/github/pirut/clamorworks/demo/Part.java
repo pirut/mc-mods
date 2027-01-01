@@ -15,6 +15,7 @@ import io.github.pirut.clamorworks.logistics.PowerGrid;
 import io.github.pirut.clamorworks.machine.MachineBlockEntity;
 import io.github.pirut.clamorworks.skarn.LodeBlock;
 import io.github.pirut.clamorworks.skarn.SkarnEntity;
+import io.github.pirut.clamorworks.world.Chunks;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -67,7 +68,10 @@ public abstract class Part {
     public BlockPos post;
 
     private final List<BlockPos> joints = new ArrayList<>();
+    /** Two corners of the floor. */
+    private BlockPos near, far;
     private String trouble;
+    private boolean excused;
 
     protected Part(Site site) {
         this.site = site;
@@ -111,11 +115,26 @@ public abstract class Part {
         return trouble;
     }
 
+    /** Whether all of its land is there now. It may not be: a player can build something and stand, or walk, far away from it. */
+    protected final boolean there() {
+        if (near == null) return true;
+        for (int x = Math.min(near.getX(), far.getX()) >> 4; x <= Math.max(near.getX(), far.getX()) >> 4; x++) {
+            for (int z = Math.min(near.getZ(), far.getZ()) >> 4; z <= Math.max(near.getZ(), far.getZ()) >> 4; z++) if (Chunks.now(level, x, z) == null) return false;
+        }
+        return true;
+    }
+
     private void safely(Runnable run) {
         try {
             run.run();
         } catch (RuntimeException | LinkageError e) {
             if (trouble != null) return;
+            // Without its land anything may fail: that says nothing about the part
+            if (!there()) {
+                if (!excused) Clamorworks.LOG.info("The {} part of the demo can't do everything while its land is away: {}", id(), e.toString());
+                excused = true;
+                return;
+            }
             trouble = String.valueOf(e.getMessage());
             Clamorworks.LOG.error("The {} part of the demo ran into trouble", id(), e);
         }
@@ -193,6 +212,8 @@ public abstract class Part {
                 level.setBlock(site.at(x, -1, z), edge ? BRICKS : FLOOR, QUIET);
             }
         }
+        near = site.at(x0, 0, z0);
+        far = site.at(x1, 0, z1);
         AABB box = new AABB(site.point(x0 - 1, -1, z0 - 1), site.point(x1 + 1, height, z1 + 1));
         // Items, old cars and drones; not players, nor what they ride
         for (Entity e : level.getEntities((Entity) null, box, e -> !(e instanceof Player) && !e.hasPassenger(Player.class::isInstance))) {
@@ -465,13 +486,22 @@ public abstract class Part {
         }
     }
 
-    /** Once the blocks have settled, and somebody is near enough for anything to go on here. What goes wrong then is this part's trouble alone. */
+    /**
+     * Once the blocks have settled: when all of the part's land has been there for so many ticks without a break. Until then it waits, for ever
+     * if need be. What goes wrong then is this part's trouble alone.
+     */
     protected final void later(int ticks, Runnable run) {
-        Demos.later(level.getServer(), ticks, () -> {
+        later(ticks, ticks, run);
+    }
+
+    private void later(int left, int ticks, Runnable run) {
+        int pause = Math.min(left, 10);
+        Demos.later(level.getServer(), pause, () -> {
             // Another one may have been built in the meantime
             if (Demos.standing(id()) != this) return;
-            if (level.isLoaded(site.origin())) safely(run);
-            else later(40, run);
+            if (!there()) later(ticks, ticks, run);
+            else if (left > pause) later(left - pause, ticks, run);
+            else safely(run);
         });
     }
 }

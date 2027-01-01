@@ -51,6 +51,15 @@ public final class PoleGraph {
         return a != b && distSqr(a, b) <= r * r;
     }
 
+    /**
+     * Whether a pole that powers {@code supply} blocks around it reaches any part of something: as far up and down as to the sides.
+     *
+     * @param radius blocks it stands out to each side of its middle. @param height blocks it is high
+     */
+    public static boolean covers(int poleX, int poleY, int poleZ, int supply, int x, int y, int z, int radius, int height) {
+        return Math.abs(x - poleX) <= supply + radius && Math.abs(z - poleZ) <= supply + radius && y <= poleY + supply && y + height - 1 >= poleY - supply;
+    }
+
     public static boolean cut(Pole a, Pole b) {
         return a.cutFrom(b) || b.cutFrom(a);
     }

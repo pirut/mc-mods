@@ -141,6 +141,21 @@ final class PoleChecks {
         Check.that(a.wires.contains(b), "nobody else touched");
     }
 
+    /** Block by block: a pole covers a machine if one of the machine's blocks lies in its cube. */
+    static void covers() {
+        Random r = new Random(3);
+        for (int i = 0; i < 4000; i++) {
+            int supply = r.nextBoolean() ? 3 : 5, x = r.nextInt(17) - 8, y = r.nextInt(17) - 8, z = r.nextInt(17) - 8, radius = r.nextInt(3), height = 1 + r.nextInt(6);
+            boolean want = false;
+            for (int a = x - radius; a <= x + radius; a++) {
+                for (int b = y; b < y + height; b++) {
+                    for (int c = z - radius; c <= z + radius; c++) want |= Math.abs(a) <= supply && Math.abs(b) <= supply && Math.abs(c) <= supply;
+                }
+            }
+            Check.equal(want, PoleGraph.covers(40, 7, -9, supply, 40 + x, 7 + y, z - 9, radius, height), "covered");
+        }
+    }
+
     static void hands() {
         Check.equal(1, Hand.size(1, 1, 0), "one by one");
         Check.equal(3, Hand.size(1, 1, 2), "three with everything");

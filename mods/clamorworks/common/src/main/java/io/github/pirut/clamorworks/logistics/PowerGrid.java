@@ -300,9 +300,7 @@ public final class PowerGrid {
 
     private static boolean covers(PostBlockEntity post, BlockPos pos, int radius, int height) {
         BlockPos p = post.getBlockPos();
-        int r = post.kind().supply;
-        return Math.abs(pos.getX() - p.getX()) <= r + radius && Math.abs(pos.getZ() - p.getZ()) <= r + radius
-                && pos.getY() <= p.getY() + r && pos.getY() + height - 1 >= p.getY() - r;
+        return PoleGraph.covers(p.getX(), p.getY(), p.getZ(), post.kind().supply, pos.getX(), pos.getY(), pos.getZ(), radius, height);
     }
 
     private List<BlockEntity> look(PostBlockEntity post) {

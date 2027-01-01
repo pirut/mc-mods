@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.client.rail;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
 import io.github.pirut.clamorworks.client.PartModel;
 import io.github.pirut.clamorworks.rail.StationPostBlock;
@@ -11,18 +12,23 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
 
 /** A station post's pennant in the station's colour, and its name over it for who is near: white, with a mark in that colour before it. */
 public final class StationRenderer implements BlockEntityRenderer<StationPostBlockEntity> {
-    private static final double NEAR = 28;
-    private static final int PLATE = 0xB0141418;
+    private static final double NEAR = 32;
+    /** From here on the name grows with the distance, or nobody could read it. */
+    private static final double CLOSE = 9, MOST = 2.5;
+    private static final int PLATE = 0xC0141418, HEIGHT = 9;
 
     private final Font font;
     private final PartModel model = PartModel.get("station_post");
@@ -49,15 +55,26 @@ public final class StationRenderer implements BlockEntityRenderer<StationPostBlo
 
         Minecraft mc = Minecraft.getInstance();
         Vec3 eye = mc.gameRenderer.getMainCamera().getPosition();
-        if (Vec3.atCenterOf(be.getBlockPos()).distanceToSqr(eye) > NEAR * NEAR) return;
+        double far = Math.sqrt(Vec3.atCenterOf(be.getBlockPos()).distanceToSqr(eye));
+        if (far > NEAR) return;
         Component name = Component.empty().append(Component.literal("\u25A0 ").withStyle(s -> s.withColor(color))).append(be.name());
         ps.pushPose();
-        ps.translate(0.5, 2.25, 0.5);
+        // Its lower edge stays right above the lantern
+        ps.translate(0.5, 2.05, 0.5);
         ps.mulPose(mc.getEntityRenderDispatcher().cameraOrientation());
-        ps.scale(0.025f, -0.025f, 0.025f);
-        float x = -font.width(name) / 2f;
-        // As bright at night as by day: it is there to be read
-        font.drawInBatch(name, x, 0, 0xFFFFFFFF, false, ps.last().pose(), buf, Font.DisplayMode.NORMAL, PLATE, LightTexture.FULL_BRIGHT);
+        float size = 0.025f * (float) Mth.clamp(far / CLOSE, 1, MOST);
+        ps.scale(size, -size, size);
+        int w = font.width(name);
+        float x = -w / 2f;
+        // The plate by itself and the letters in front of it, as the game draws its text displays: in one go they lie at the same depth and cover each
+        // other. As bright at night as by day: it is there to be read
+        Matrix4f at = ps.last().pose();
+        VertexConsumer plate = buf.getBuffer(RenderType.textBackground());
+        plate.addVertex(at, x - 2, -HEIGHT - 2, 0).setColor(PLATE).setLight(LightTexture.FULL_BRIGHT);
+        plate.addVertex(at, x - 2, 1, 0).setColor(PLATE).setLight(LightTexture.FULL_BRIGHT);
+        plate.addVertex(at, x + w + 1, 1, 0).setColor(PLATE).setLight(LightTexture.FULL_BRIGHT);
+        plate.addVertex(at, x + w + 1, -HEIGHT - 2, 0).setColor(PLATE).setLight(LightTexture.FULL_BRIGHT);
+        font.drawInBatch(name, x, -HEIGHT, 0xFFFFFFFF, false, at, buf, Font.DisplayMode.POLYGON_OFFSET, 0, LightTexture.FULL_BRIGHT);
         ps.popPose();
     }
 
