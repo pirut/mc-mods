@@ -167,7 +167,7 @@ class FarWaterHandoverGlTest {
         return step;
     }
 
-    /** At the edge the water matches near water; well beyond it, unless {@code beyond} is null, it has taken on the sky. */
+    /** At the edge the water matches near water; well beyond it, unless seen from so low that it is all in a few rows of pixels, it has taken on the sky. */
     private static void edge(float up, int alpha, String name) throws IOException { edge(up, 128, alpha, 4, name); }
 
     private static void edge(float up, float reach, int alpha, int most, String name) throws IOException {
@@ -190,7 +190,7 @@ class FarWaterHandoverGlTest {
                     + "%d/255 in %d pixels at the edge, %d/255 in %d pixels well beyond%n", NAMES[b], up, alpha, worst, edge, farthest, outer);
             assertTrue(edge > 500 && outer > 500, "both distances show");
             assertTrue(worst <= most, NAMES[b] + " water steps by " + worst + " at the edge");
-            assertTrue(farthest > 20, "far out the water still takes on the sky");
+            if (up >= 40) assertTrue(farthest > 20, "far out the water still takes on the sky");
         }
     }
 
@@ -221,6 +221,22 @@ class FarWaterHandoverGlTest {
         System.out.printf("FAR_WATER_HANDOVER %.0f up: under the camera %.0f,%.0f,%.0f, at %.0f blocks %.0f,%.0f,%.0f%n",
                 up, middle[0], middle[1], middle[2], 2 * reach, rim[0], rim[1], rim[2]);
         for (int c = 0; c < 3; c++) assertEquals(rim[c], middle[c], 8, "a patch of other water follows the camera");
+    }
+
+    /** Over a bright bank from a height no blocks' water reaches up to: a gray-green disc of near water's look lay under the camera in turquoise. */
+    @Test void noDiscLiesUnderTheCameraOverABank() throws IOException {
+        float reach = 192;
+        Matrix4f view = view(90);
+        for (float up : new float[] {150, 200, 288}) {
+            float[] across = across(view, up);
+            ByteBuffer pixels = frame(view, up, reach, false, BEDS[1], ALPHA);
+            float edge = 0;
+            for (float a : across) edge = Math.max(edge, a);
+            double[] middle = mean(pixels, across, 0, 40), rim = mean(pixels, across, edge - 30, edge);
+            System.out.printf("FAR_WATER_HANDOVER %.0f up over a bank: under the camera %.0f,%.0f,%.0f, at %.0f blocks %.0f,%.0f,%.0f%n",
+                    up, middle[0], middle[1], middle[2], edge, rim[0], rim[1], rim[2]);
+            for (int c = 0; c < 3; c++) assertEquals(rim[c], middle[c], 10, "a disc follows the camera");
+        }
     }
 
     private static double[] mean(ByteBuffer pixels, float[] across, float from, float to) {

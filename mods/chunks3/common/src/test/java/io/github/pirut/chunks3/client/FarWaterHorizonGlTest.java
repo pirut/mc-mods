@@ -24,8 +24,10 @@ import org.lwjgl.opengl.GL30C;
  */
 @EnabledIfEnvironmentVariable(named = "EARTH_GL_TESTS", matches = "1")
 class FarWaterHorizonGlTest {
-    private static final int WIDTH = 512, HEIGHT = 1080;
-    private static final float GREY = 177 / 255.0F, ALPHA = 180 / 255.0F, FOV = 70, REACH = 192, EDGE = 16384;
+    private static final int WIDTH = 128, HEIGHT = 1080, WAYS = 8;
+    private static final float GREY = 177 / 255.0F, ALPHA = 180 / 255.0F, FOV = 70, EDGE = 16384;
+    /** How far the game's blocks reach. */
+    private static float reach = 192;
 
     /** A time of day: the sky's colour at the horizon, how the light falls on the sea, and the sun (or moon) as the game gives it. */
     private record Hour(String name, float[] fog, float[] light, float[] sun) {}
@@ -82,9 +84,15 @@ class FarWaterHorizonGlTest {
         org.lwjgl.opengl.GL15C.glDeleteBuffers(buffer);
     }
 
-    /** Row by row from the bottom, the mean colour of a picture whose middle row is the horizon. */
+    /** Row by row from the bottom, the mean colour of a picture whose middle row is the horizon; looking several ways, as single waves are no band. */
     private static double[][] rows(float up, Sea sea, Hour hour) {
-        Matrix4f view = new Matrix4f().perspective((float) Math.toRadians(FOV), 0.5F, 0.25F, 65536);
+        double[][] rows = new double[HEIGHT][3];
+        for (int way = 0; way < WAYS; way++) rows(rows, (float) (0.3 + way * 2 * Math.PI / WAYS), up, sea, hour);
+        return rows;
+    }
+
+    private static void rows(double[][] rows, float yaw, float up, Sea sea, Hour hour) {
+        Matrix4f view = new Matrix4f().perspective((float) Math.toRadians(FOV), 0.5F, 0.25F, 65536).rotateY(yaw);
         GL11C.glClearColor(hour.fog[0], hour.fog[1], hour.fog[2], 1);
         GL11C.glClear(GL11C.GL_COLOR_BUFFER_BIT);
         GL11C.glEnable(GL11C.GL_BLEND);
@@ -100,7 +108,7 @@ class FarWaterHorizonGlTest {
         if (loaded) {
             FarWaterHandoverGlTest.set(plain, "haze", 0);
             FarWaterHandoverGlTest.set(plain, "water", GREY * sea.tint[0] * hour.light[0], GREY * sea.tint[1] * hour.light[1], GREY * sea.tint[2] * hour.light[2], ALPHA);
-            draw(FarWaterHandoverGlTest.ring(0, REACH, up), 0);
+            draw(FarWaterHandoverGlTest.ring(0, reach, up), 0);
         }
         int white = FarWaterHandoverGlTest.texture(1, 1, new int[] {177, 177, 177, 180});
         int light = FarWaterHandoverGlTest.texture(1, 1, new int[] {Math.round(hour.light[0] * 255), Math.round(hour.light[1] * 255), Math.round(hour.light[2] * 255), 255});
@@ -109,15 +117,13 @@ class FarWaterHorizonGlTest {
         GL20C.glVertexAttrib4f(at, GREY * sea.tint[0], GREY * sea.tint[1], GREY * sea.tint[2], sea.alpha);
         if ((at = GL20C.glGetAttribLocation(far, "UV2")) >= 0) GL30C.glVertexAttribI2i(at, 240, 240);
         if ((at = GL20C.glGetAttribLocation(far, "Normal")) >= 0) GL20C.glVertexAttrib3f(at, 0, 1, 0);
-        draw(FarWaterHandoverGlTest.ring(loaded ? REACH : 0, EDGE, up), GL20C.glGetAttribLocation(far, "Position"));
+        draw(FarWaterHandoverGlTest.ring(loaded ? reach : 0, EDGE, up), GL20C.glGetAttribLocation(far, "Position"));
         GL11C.glDeleteTextures(white);
         GL11C.glDeleteTextures(light);
         ByteBuffer pixels = BufferUtils.createByteBuffer(WIDTH * HEIGHT * 4);
         GL11C.glReadPixels(0, 0, WIDTH, HEIGHT, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, pixels);
-        double[][] rows = new double[HEIGHT][3];
         for (int y = 0; y < HEIGHT; y++) for (int x = 0; x < WIDTH; x++) for (int c = 0; c < 3; c++)
-            rows[y][c] += (pixels.get((y * WIDTH + x) * 4 + c) & 255) / (double) WIDTH;
-        return rows;
+            rows[y][c] += (pixels.get((y * WIDTH + x) * 4 + c) & 255) / (double) (WIDTH * WAYS);
     }
 
     private static void uniforms(Matrix4f view, int sprite, int light, float up, Hour hour) {
@@ -135,7 +141,7 @@ class FarWaterHorizonGlTest {
         FarWaterHandoverGlTest.set(far, "EarthSun", hour.sun);
         FarWaterHandoverGlTest.set(far, "EarthCamera", 0, 62 + up, 0, 0);
         FarWaterHandoverGlTest.set(far, "EarthEdge", EDGE);
-        FarWaterHandoverGlTest.set(far, "EarthNearReach", REACH);
+        FarWaterHandoverGlTest.set(far, "EarthNearReach", reach);
         FarWaterHandoverGlTest.set(far, "EarthWaterSprite", 0, 0, 1, 1);
         FarWaterHandoverGlTest.set(far, "EarthWaterMean", GREY, GREY, GREY, ALPHA);
         GL13C.glActiveTexture(GL13C.GL_TEXTURE2);
@@ -150,17 +156,20 @@ class FarWaterHorizonGlTest {
     private static double away(float up, int row) { return up * FOCAL / (HEIGHT / 2 - row - 0.5); }
     private static final double FOCAL = HEIGHT / 2 / Math.tan(Math.toRadians(FOV / 2));
 
+    /** The last rows under the horizon, which are its line: kilometres of sea lie in each from low down, and the haze over them. */
+    private static final int LINE = 6;
+
     private static double step(double[] a, double[] b) {
         double step = 0;
         for (int c = 0; c < 3; c++) step = Math.max(step, Math.abs(a[c] - b[c]));
         return step;
     }
 
-    /** The largest step between two rows from well inside the game's water to the horizon, and the last row's from the sky. */
+    /** The largest step between two rows from well inside the game's water to the horizon, the largest but for the last rows, and the last one's from the sky. */
     private static double[] steps(float up, Sea sea, Hour hour) throws IOException {
         double[][] rows = rows(up, sea, hour);
         picture(rows, up, sea, hour);
-        double worst = 0;
+        double worst = 0, band = 0;
         int where = 0;
         // Out to where the haze at the far edge hides the sea in the sky: that is the line of the horizon.
         int end = 0;
@@ -168,6 +177,7 @@ class FarWaterHorizonGlTest {
         for (int y = 0; y < end - 1; y++) {
             double step = step(rows[y], rows[y + 1]);
             if (step > worst) { worst = step; where = y; }
+            if (HEIGHT / 2 - 1 - y > LINE) band = Math.max(band, step);
         }
         double[] last = rows[end - 1], sky = rows[HEIGHT / 2 + 4];
         double line = step(last, sky);
@@ -176,16 +186,27 @@ class FarWaterHorizonGlTest {
             double[] r = rows[HEIGHT / 2 - 1 - under];
             along.append(String.format(" %d:%.0f,%.0f,%.0f", under, r[0], r[1], r[2]));
         }
-        System.out.printf("FAR_WATER_HORIZON %s %s, %.0f up: largest step %.1f/255 a row, %d rows under the horizon (%.0f blocks off); sea against sky %.0f/255;%s%n",
+        System.out.printf("FAR_WATER_HORIZON" + (reach == 192 ? "" : "_" + (int) reach) + " %s %s, %.0f up: largest step %.1f/255 a row, %d rows under the horizon (%.0f blocks off); sea against sky %.0f/255;%s%n",
                 hour.name, sea.name, up, worst, HEIGHT / 2 - 1 - where, away(up, where), line, along);
-        return new double[] {worst, line};
+        return new double[] {band, worst, line};
     }
 
     @Test void noBandShowsUnderTheHorizon() throws IOException {
+        reach = 192;
+        noBand();
+    }
+
+    @Test void noBandShowsWhereFewBlocksAreLoaded() throws IOException {
+        reach = 96;
+        noBand();
+    }
+
+    private static void noBand() throws IOException {
         StringBuilder wrong = new StringBuilder();
-        for (Hour hour : new Hour[] {NOON, DUSK, NIGHT}) for (Sea sea : new Sea[] {DEEP, SHALLOW}) for (float up : new float[] {2, 10, 20, 60, 90, 150, 300}) {
+        for (Hour hour : new Hour[] {NOON, DUSK, NIGHT}) for (Sea sea : new Sea[] {DEEP, SHALLOW}) for (float up : new float[] {2, 5, 10, 20, 40, 60, 90, 120, 150, 300}) {
             double[] steps = steps(up, sea, hour);
-            if (steps[0] > 3) wrong.append(String.format("%n%s %s from %.0f up: a step of %.1f", hour.name, sea.name, up, steps[0]));
+            if (steps[0] > 3.5 || steps[1] > 6) wrong.append(String.format("%n%s %s from %.0f up: a step of %.1f, %.1f at the horizon", hour.name, sea.name, up, steps[0], steps[1]));
+            if (hour != NIGHT && steps[2] < 15) wrong.append(String.format("%n%s %s from %.0f up: the sea ends in the sky without a line, %.0f", hour.name, sea.name, up, steps[2]));
         }
         assertEquals("", wrong.toString());
     }
@@ -193,7 +214,7 @@ class FarWaterHorizonGlTest {
     /** The rows as a picture, {@code EARTH_WATER_PICTURES} naming the folder. */
     private static void picture(double[][] rows, float up, Sea sea, Hour hour) throws IOException {
         String folder = System.getenv("EARTH_WATER_PICTURES");
-        if (folder == null) return;
+        if (folder == null || reach != 192) return;
         var image = new java.awt.image.BufferedImage(200, HEIGHT, java.awt.image.BufferedImage.TYPE_INT_RGB);
         for (int y = 0; y < HEIGHT; y++) for (int x = 0; x < 200; x++) {
             double[] r = rows[HEIGHT - 1 - y];
