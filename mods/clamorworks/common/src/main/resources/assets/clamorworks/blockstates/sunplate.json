@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "clamorworks:block/sunplate"
+    },
+    "facing=east": {
+      "model": "clamorworks:block/sunplate",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "clamorworks:block/sunplate",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "clamorworks:block/sunplate",
+      "y": 270
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "clamorworks:block/bolt_turret"
+    },
+    "facing=east": {
+      "model": "clamorworks:block/bolt_turret",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "clamorworks:block/bolt_turret",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "clamorworks:block/bolt_turret",
+      "y": 270
+    }
+  }
+}

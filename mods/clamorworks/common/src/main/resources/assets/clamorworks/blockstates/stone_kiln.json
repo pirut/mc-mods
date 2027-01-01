@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "clamorworks:block/stone_kiln"
+    },
+    "facing=east": {
+      "model": "clamorworks:block/stone_kiln",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "clamorworks:block/stone_kiln",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "clamorworks:block/stone_kiln",
+      "y": 270
+    }
+  }
+}

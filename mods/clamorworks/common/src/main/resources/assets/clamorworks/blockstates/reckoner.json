@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "clamorworks:block/reckoner"
+    },
+    "facing=east": {
+      "model": "clamorworks:block/reckoner",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "clamorworks:block/reckoner",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "clamorworks:block/reckoner",
+      "y": 270
+    }
+  }
+}
