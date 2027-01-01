@@ -57,7 +57,7 @@ public final class LogicView {
             when = set == null || set.when() == null ? null : Txt.of("screen.runs_while", "Runs while %s", Names.of(set.when()));
         }
         Screen now = Minecraft.getInstance().screen;
-        LogicScreen s = now instanceof LogicScreen l ? l : now instanceof PickScreen p ? p.back : null;
+        LogicScreen s = now instanceof LogicScreen l ? l : now instanceof PickScreen p && p.back instanceof LogicScreen b ? b : null;
         if (s != null && s.pos.equals(pos)) s.live(tag);
     }
 
