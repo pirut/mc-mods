@@ -12,7 +12,7 @@ class Gui {
   icon(id, x, y) { const p = ITEM_PIC.get(id); if (p) this.g.drawImage(p, x, y); else this.box(x + 3, y + 3, 10, 10, C.MID); }
   panel(title) { this.fill(0, 0, this.w, this.h, C.INK); this.fill(1, 1, this.w - 2, this.h - 2, C.PAPER); this.text(title, 8, 7, C.INK); this.fill(0, 18, this.w, 1, C.INK); }
   cell(x, y, id, n) { this.box(x - 1, y - 1, 19, 19, C.INK); if (id) this.stack(x, y, id, n); }
-  stack(x, y, id, n) { this.icon(id, x, y); if (n > 1) { const s = String(n), w = textWidth(s); this.fill(x + 16 - w, y + 8, w + 1, 9, C.PAPER); this.text(s, x + 17 - w, y + 9, C.INK); } }
+  stack(x, y, id, n) { this.icon(id, x, y); if (n > 1) { const s = String(n), X = x + 17 - textWidth(s); for (const [a, b] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) this.text(s, X + a, y + 9 + b, C.PAPER); this.text(s, X, y + 9, C.INK); } }
   block(x, y, w, name, value, f) { this.text(name, x, y, C.MID); this.text(value, x, y + 10, C.INK); this.fill(x, y + 27, w, 1, C.INK); this.fill(x, y + 22, Math.round(w * clamp(f, 0, 1)), 5, C.INK); }
   inventory(H, items = {}) { for (let r = 0; r < 4; r++) for (let c = 0; c < 9; c++) { const it = items[(r === 3 ? 'h' : r) + ',' + c]; this.cell(8 + 18 * c, r === 3 ? H - 24 : H - 82 + 18 * r, it?.[0], it?.[1]); } }
   wrap(s, x, y, w, c, lines = 9) { let line = '', n = 0; for (const word of s.split(' ')) { const t = line ? line + ' ' + word : word; if (textWidth(t) > w) { this.text(line, x, y, c); if (++n >= lines) return; y += 10; line = word; } else line = t; } this.text(line, x, y, c); }

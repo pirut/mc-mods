@@ -2,7 +2,7 @@
 import os
 from PIL import Image
 from artkit import Px, CLEAR, tone
-from cwlib import ASSETS, rng, save_tex, write_json
+from cwlib import ASSETS, save_tex, write_json
 
 
 def hexa(h): return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4)) + (255,)

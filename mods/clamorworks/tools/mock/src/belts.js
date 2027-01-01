@@ -148,13 +148,14 @@ function diveModel(c) { for (const n of c.kind === 'out' ? ['_dive_exit', '_dive
 /** The moving band, x 2..14 at y = 4 px. Its picture slides one pixel per 16 units, which is exactly how fast the items go. */
 function beltSurface(world, c, kind, sink = 0) {
   const tex = `${c.tier}_surface`, sp = c.speed, n = kind === 'left' || kind === 'right' ? 6 : kind === 'in' || kind === 'out' ? 8 : 1, rows = [];
+  const ta = kind === 'out' ? .4 : 0, tb = kind === 'in' ? .6 : 1, T = i => ta + (tb - ta) * i / n; // a dive's ramp stops where it meets the ground
   for (let i = 0; i <= n; i++) {
-    const t = i / n;
+    const t = T(i);
     if (kind === 'left' || kind === 'right') { const a = t * Math.PI / 2, s = Math.sin(a), k = Math.cos(a), P = r => kind === 'left' ? [r * s, 4, r * k] : [16 - r * s, 4, r * k]; rows.push(kind === 'left' ? [P(2), P(14)] : [P(14), P(2)]); }
     else { const y = beltPoint(c, 0, t, 0)[1] - sink * 16 / 16; rows.push([[2, y, 16 - 16 * t], [14, y, 16 - 16 * t]]); }
   }
   for (let i = 0; i < n; i++) {
-    const W = (p, u, v) => { const w = toWorld(c, [p[0], p[1], p[2], 0, 0]); return [w[0], w[1], w[2], u, v]; }, v0 = 16 - 16 * i / n, v1 = 16 - 16 * (i + 1) / n;
+    const W = (p, u, v) => { const w = toWorld(c, [p[0], p[1], p[2], 0, 0]); return [w[0], w[1], w[2], u, v]; }, v0 = 16 - 16 * T(i), v1 = 16 - 16 * T(i + 1);
     const pts = [W(rows[i][0], 2, v0), W(rows[i][1], 14, v0), W(rows[i + 1][1], 14, v1), W(rows[i + 1][0], 2, v1)];
     const a = pts[0], b = pts[1], d = pts[3], ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
     let nn = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]; const l = Math.hypot(...nn) || 1; nn = nn.map(q => q / l); if (nn[1] < 0) nn = nn.map(q => -q);

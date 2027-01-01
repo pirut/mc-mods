@@ -50,11 +50,6 @@ class Px:
                 if c is not None: self.p[y][x] = c
         return self
 
-    def blit(self, o, x0, y0):
-        for y in range(o.h):
-            for x in range(o.w):
-                if o.p[y][x][3]: self.set(x0 + x, y0 + y, o.p[y][x])
-
     def image(self):
         im = Image.new('RGBA', (self.w, self.h))
         im.putdata([c for row in self.p for c in row])
@@ -471,9 +466,8 @@ class Mk(Model):
             out.append(e)
         return out
 
-    def save(self, block_model=True, particle='concrete', cutout=False, item=True, fit=None, lift=0.0):
+    def save(self, block_model=True, particle='concrete', item=True, fit=None, lift=0.0):
         """Writes the cw_model, the chunk model of the baked bones and the item model."""
-        self.cutout = cutout
         if particle in MATS: particle = tex(particle)
         super().save(block_model, particle)
         if item: self.save_item(fit, lift, particle)
@@ -483,7 +477,6 @@ class Mk(Model):
         for e in els:
             assert min(e['from']) >= -16 and max(e['to']) <= 32, f'{self.id}: baked box outside -16..32: {e["from"]} {e["to"]}'
         o = {'parent': 'block/block', 'ambientocclusion': False, 'textures': {'particle': f'clamorworks:block/{particle}', **texs}}
-        if self.cutout: o['render_type'] = 'minecraft:cutout'
         o['elements'] = els
         write_json(f'models/block/{self.id}.json', o, compact=True)
 
@@ -500,7 +493,6 @@ class Mk(Model):
             e['from'], e['to'] = put(e['from']), put(e['to'])
             if 'rotation' in e: e['rotation']['origin'] = put(e['rotation']['origin'])
         o = {'parent': 'block/block', 'textures': {'particle': f'clamorworks:block/{particle}', **texs}}
-        if getattr(self, 'cutout', False): o['render_type'] = 'minecraft:cutout'
         o['elements'] = els
         write_json(f'models/item/{id or self.id}.json', o, compact=True)
 

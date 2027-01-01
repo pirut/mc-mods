@@ -96,8 +96,9 @@ function thumb(id) { // one small picture a frame, drawn by the same renderer
 // ---- loop
 let prev = 0; const perf = window.__perf = { frames: 0, cpu: 0 };
 function frame(t) {
-  requestAnimationFrame(frame); const dt = Math.min(.1, (t - prev) / 1000); prev = t; if (!scene || document.hidden || !(onScreen || stage.classList.contains('full'))) return;
-  if (queue.length) thumb(queue.shift());
+  requestAnimationFrame(frame); const dt = Math.min(.1, (t - prev) / 1000); prev = t; if (!scene || document.hidden) return;
+  if (queue.length) { thumb(queue.shift()); wake(); } // the list fills even while the stage is scrolled away
+  if (!(onScreen || stage.classList.contains('full'))) return;
   const w = cam.want; let move = false; for (const k of ['yaw', 'pitch', 'zoom', 'tx', 'ty', 'tz']) { const d = w[k] - cam[k]; if (Math.abs(d) > .0005) { cam[k] += d * Math.min(1, dt * 14); move = true; } else cam[k] = w[k]; }
   if (paused && !move && !dirty) return; if (dirty) dirty--; const c0 = performance.now();
   const W = gl.clientWidth, H = gl.clientHeight, d = Math.min(2, devicePixelRatio || 1); if (gl.width !== Math.round(W * d) || gl.height !== Math.round(H * d)) { renderer.setPixelRatio(d); renderer.setSize(W, H, false); scene.view.d = fitBox(scene.view.now, cam.yaw, cam.pitch, W / H).d; }

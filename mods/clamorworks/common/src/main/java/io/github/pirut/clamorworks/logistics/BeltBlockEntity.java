@@ -31,13 +31,11 @@ public final class BeltBlockEntity extends BlockEntity implements ItemPort {
 
     // Kept by BeltWorld
     int slot = -1;
-    int sentVersion, sentTick = -100;
+    int sentVersion = -1, sentTick = -100;
     /** A change has not been sent yet, to keep the number of messages down. */
     boolean waited;
     /** Clients have nothing wrong to show: what was last sent is how it still is. */
     boolean settled = true;
-    /** Clients know this cell as empty. */
-    boolean blank = true;
     boolean listened, askListeners = true;
     int signal;
 

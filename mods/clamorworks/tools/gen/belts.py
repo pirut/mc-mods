@@ -212,14 +212,14 @@ def pad(m, w, s, drop):
 
 def burner_arm():
     """One heavy beam on a short post, its concrete counterweight never leaving it; a slit of fire in the block below."""
-    m = Arm('burner_arm', 14, 4, 17, 5, lift=9, tuck=5, turn_y=9)
+    m = Arm('burner_arm', 15, 4, 17, 5, lift=6, tuck=4, turn_y=9)
     for a, c, s in (((1, 0, 1), (15, 3, 15), ''), ((1, 6, 1), (15, 9, 15), '')): m.box(m.base, a, c, 'concrete', s, marks={'n': [(6, 1, 8, 2, 'signal')]} if a[1] == 0 else None)
     m.box(m.base, (3, 3, 3), (13, 6, 13), 'void', 'ud')
     fire = m.bone('fire', 'root')
     m.box(fire, (4, 4, 2.8), (12, 5, 3), 'light', 's', 'a'); m.box(fire, (4, 4, 13), (12, 5, 13.2), 'light', 'n', 'a')
-    m.box(m.turn, (5.5, 9, 6), (10.5, 15.5, 10), 'steel')
-    m.box(m.lower, (4, 12.5, 6.8), (5.5, 19.5, 9.2), 'steel'); m.box(m.lower, (10.5, 12.5, 6.8), (12, 19.5, 9.2), 'steel')
-    y = 18
+    m.box(m.turn, (5.5, 9, 6), (10.5, 16.5, 10), 'steel')
+    m.box(m.lower, (4, 13.5, 6.8), (5.5, 20.5, 9.2), 'steel'); m.box(m.lower, (10.5, 13.5, 6.8), (12, 20.5, 9.2), 'steel')
+    y = 19
     m.box(m.upper, (6, y - 9, 7), (10, y + 18, 9), 'steel')
     m.box(m.upper, (4, y - 12, 4.5), (12, y - 5, 11.5), 'concrete')
     pad(m, y + 17, 3, 5)
@@ -240,13 +240,13 @@ def swing_arm():
 
 
 def long_arm():
-    """The same bars doubled, twice as long, on a square pier. Reaches two blocks."""
+    """The same bars doubled, twice as long, on a square pier, with a slab of counterweight on each side. Reaches two blocks."""
     m = Arm('long_arm', 18, 19, 20, 6, reach=32, lift=13, tuck=11, turn_y=14)
     m.box(m.base, (1, 0, 1), (15, 3, 15), 'concrete', marks={'n': [(6, 1, 8, 2, 'signal')]}); m.box(m.base, (4, 3, 4), (12, 14, 12), 'pale', 'd')
     m.box(m.turn, (6, 14, 5), (10, 20.5, 11), 'steel')
     e, w = 37, 57
     for x in (4, 10): m.box(m.lower, (x, 15.5, 6), (x + 2, e + 2, 10), 'steel')
-    m.box(m.lower, (3.5, 9, 4.5), (12.5, 15.5, 11.5), 'concrete')
+    for x in (1.5, 12): m.box(m.lower, (x, 10, 4), (x + 2.5, 19, 12), 'concrete')
     m.box(m.upper, (6, e - 2, 6), (10, w + 2, 10), 'steel')
     for z in (5.8, 10): m.box(m.upper, (7.5, e + 1, z), (8.5, w, z + .2), 'light', 's' if z < 8 else 'n', 'a')
     pad(m, w, 4, 6)

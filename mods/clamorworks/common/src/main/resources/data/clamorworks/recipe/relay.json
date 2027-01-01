@@ -1,0 +1,28 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "clamorworks:wire_coil"
+    },
+    {
+      "item": "clamorworks:wire_coil"
+    },
+    {
+      "item": "clamorworks:wire_coil"
+    },
+    {
+      "item": "clamorworks:wire_coil"
+    },
+    {
+      "item": "clamorworks:cog"
+    },
+    {
+      "item": "minecraft:coal"
+    }
+  ],
+  "result": {
+    "id": "clamorworks:relay",
+    "count": 2
+  }
+}

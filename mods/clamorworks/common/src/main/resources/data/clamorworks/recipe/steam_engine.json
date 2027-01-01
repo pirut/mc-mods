@@ -1,0 +1,37 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "minecraft:iron_block"
+    },
+    {
+      "item": "clamorworks:cog"
+    },
+    {
+      "item": "clamorworks:cog"
+    },
+    {
+      "item": "clamorworks:cog"
+    },
+    {
+      "item": "clamorworks:cog"
+    },
+    {
+      "item": "clamorworks:pipe"
+    },
+    {
+      "item": "clamorworks:pipe"
+    },
+    {
+      "item": "clamorworks:wire_coil"
+    },
+    {
+      "item": "clamorworks:wire_coil"
+    }
+  ],
+  "result": {
+    "id": "clamorworks:steam_engine",
+    "count": 1
+  }
+}

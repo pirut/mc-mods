@@ -1,0 +1,37 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "clamorworks:relay"
+    },
+    {
+      "item": "clamorworks:relay"
+    },
+    {
+      "item": "clamorworks:relay"
+    },
+    {
+      "item": "clamorworks:cog"
+    },
+    {
+      "item": "clamorworks:cog"
+    },
+    {
+      "item": "minecraft:glass"
+    },
+    {
+      "item": "minecraft:glass"
+    },
+    {
+      "item": "minecraft:redstone"
+    },
+    {
+      "item": "minecraft:redstone"
+    }
+  ],
+  "result": {
+    "id": "clamorworks:reckoner",
+    "count": 1
+  }
+}

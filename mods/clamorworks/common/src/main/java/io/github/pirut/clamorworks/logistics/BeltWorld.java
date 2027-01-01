@@ -36,10 +36,10 @@ public final class BeltWorld {
     /** Ticks between two messages about changes to one cell, in the long run; this many may come at once. */
     private static final int SEND_GAP = 4, SEND_BURST = 3;
     private static final int REFRESH_EVERY = 60;
-    /** How far off a client may be before it is put right, in belt units. */
+    /** How far off items may be before a client that has run ahead of a message is put right, in belt units. */
     private static final int TOLERANCE = 24;
-    /** Ticks a client tries to stay behind, so that messages come in time. */
-    private static final int BEHIND = 2;
+    /** Ticks a client tries to stay behind, so that messages come in time. A new belt's block is sent a tick after the message about it. */
+    private static final int BEHIND = 3;
     /** A client this many ticks off starts over instead of catching up. */
     private static final int LOST = 40;
 
@@ -167,7 +167,6 @@ public final class BeltWorld {
                 BeltGraph.Cell<ItemStack> cell = be.cell();
                 int count = cell.count(0) + cell.count(1);
                 boolean moving = count > 0 && (cell.count(0) > 0 && cell.moving(0) || cell.count(1) > 0 && cell.moving(1));
-                if (count > 0) be.blank = false;
                 if (moving) {
                     be.settled = false;
                     active = true;
@@ -189,8 +188,6 @@ public final class BeltWorld {
                     continue;
                 }
                 be.sentVersion = version;
-                if (be.blank) continue;
-                be.blank = count == 0;
                 if (players == null) players = Sync.watching(level, area.chunk);
                 if (players.isEmpty()) continue;
                 out.add(players, be.getBlockPos(), cell);
@@ -326,12 +323,14 @@ public final class BeltWorld {
     }
 
     /**
-     * Makes a cell like the server's. Items that are already where they should be are left alone, so nothing twitches.
+     * Makes a cell like the server's. Items that are already where they should be are left alone, so nothing twitches: nearly always
+     * that is all but the one that was put on or taken off.
      *
-     * @param late ticks that passed here since the contents were true; what may have crossed an edge in them is no mistake
+     * @param late ticks that passed here since the contents were true. At 0 they must match to the unit, or the two would drift apart
+     *             at the next divider; else what is a little off, or may have crossed an edge since, is no mistake
      */
     private static void putRight(BeltGraph.Cell<ItemStack> cell, BeltLoad load, int late) {
-        int slack = TOLERANCE + late * cell.spec.speed();
+        int slack = late == 0 ? 0 : TOLERANCE + late * cell.spec.speed();
         for (int lane = 0; lane < 2; lane++) {
             int[] pos = load.pos[lane];
             List<ItemStack> items = load.items.get(lane);

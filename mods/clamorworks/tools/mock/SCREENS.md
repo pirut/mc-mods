@@ -30,7 +30,7 @@ Every machine screen is made of these and nothing else.
 **Panel, W x H.** `(0,0,W,H)` INK, `(1,1,W-2,H-2)` PAPER. Title at (8, 7) INK. Rule `(0,18,W,1)` INK.
 
 **Cell, item at (x, y).** 1 px INK outline of `(x-1, y-1, 19, 19)`. Cells side by side share the line between them (pitch 18). Hover:
-`(x, y, 17, 17)` PALE under the item. Count text as in vanilla but INK, no shadow, on a PAPER box 1 px larger than the text.
+`(x, y, 17, 17)` PALE under the item. Count text right-aligned at x+17, top at y+9: drawn four times in PAPER, shifted 1 px left, right, up and down, then once in INK. No shadow.
 
 **Result cell, item at (x, y).** 1 px INK outline of `(x-5, y-5, 27, 27)`.
 
