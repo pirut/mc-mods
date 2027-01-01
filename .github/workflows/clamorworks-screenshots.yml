@@ -71,6 +71,11 @@ jobs:
           grep -nE 'clamorworks' "$out/client.log" | grep -E 'ERROR|WARN|Exception' | head -n 100 || true
           cat "$out/done" || { echo "::error::the screenshot run did not finish"; exit 1; }
           echo
+          missing="(Exception loading blockstate definition|Unable to load model|Missing textures in model).*clamorworks|No model file for"
+          if grep -qE "$missing" "$out/client.log"; then
+            grep -oE "($missing).{0,80}" "$out/client.log" | sort -u | head -n 40
+            echo "::error::models or textures are missing, see above"; exit 1
+          fi
           grep -q '^ok' "$out/done" || exit 1
       - name: Upload screenshots, facts and log
         if: always()

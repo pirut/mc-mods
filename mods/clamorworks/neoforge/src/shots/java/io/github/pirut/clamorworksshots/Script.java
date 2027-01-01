@@ -37,6 +37,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -52,6 +53,8 @@ import net.minecraft.world.phys.Vec3;
  */
 final class Script implements Runnable {
     private static final int MORNING = 700, NIGHT = 17000;
+    /** Field of view for parts of the works, and for what needs more room. */
+    private static final int NEAR = 48, WIDE = 70;
     /** Where the wave of the attack comes from. */
     private static final int WAVE_X = 80, WAVE_Z = 34;
 
@@ -108,7 +111,7 @@ final class Script implements Runnable {
         long built = System.currentTimeMillis();
 
         step("items", this::items);
-        world("01-loops", 0, 15, -12, 0, 0, 9);
+        world("01-loops", 0, 17, -12, 0, 0, 10);
 
         step("running", () -> {
             waitFor("the demo to work", 480_000, () -> "true".equals(ask(p -> DemoCommand.facts(site)).get("works")));
@@ -116,12 +119,19 @@ final class Script implements Runnable {
         });
         step("facts", this::checkFacts);
 
-        world("02-overview", 52, 44, -24, 2, 0, 32);
-        world("03-overview-front", 1, 40, -30, 1, 0, 34);
+        step("overview", () -> {
+            // The whole platform has to be drawn once; after that the camera only needs a moment
+            look(52, 44, -24, 2, 0, 34);
+            Thread.sleep(6000);
+            mod.shot("02-overview", false);
+        });
+        world("03-overview-front", 1, 42, -32, 1, 0, 32);
+        fov(NEAR);
         step("belts", () -> {
-            look(0, 4.5, 2.5, 0, 0, 8);
+            look(0, 4.5, 1.5, 0, 0, 8);
             long a = beltTick();
             mod.shot("04-belts-a", false);
+            Thread.sleep(200);
             long b = beltTick();
             mod.shot("05-belts-b", false);
             facts.put("belt_ticks_between_frames", String.valueOf(b - a));
@@ -138,11 +148,11 @@ final class Script implements Runnable {
         world("14-reckoner", 23, 5, 21, 28, 1.5, 28.5);
         world("15-power", -38, 12, 51, -17, 1, 64);
         world("16-flywheel-and-sunplates", 10, 8, 54, 9, 0.5, 64);
-        world("17-crude", 27, 8, 51, 34, 1.5, 62);
+        world("17-crude", 28, 8, 49, 35, 1.5, 63);
         world("18-by-hand", -33, 3.5, 47, -32, 0.7, 52);
-        world("19-diamond-fabricator", 34, 4.5, 2, 38, 1, 8);
+        world("19-diamond-fabricator", 34, 4.5, 1, 38, 1, 8);
         world("20-defence", 35, 7, 12, 44, 0.5, 32);
-        world("21-great-bell", -33, 5, -3, -38, 3, 8);
+        world("21-great-bell", -32, 5, -5, -38, 3, 8);
 
         for (String name : new String[] {"burner_drill", "bore_copper_1", "stone_kiln", "arc_kiln_copper_1", "fabricator_cards", "fabricator_clips",
                 "diamond_fabricator", "mixer", "still", "boiler_1", "steam_engine_1", "flywheel", "great_bell"}) {
@@ -175,6 +185,7 @@ final class Script implements Runnable {
             });
         });
 
+        fov(WIDE);
         step("zoo", this::zoo);
         step("attack", this::attack);
         step("bell", this::bell);
@@ -328,6 +339,8 @@ final class Script implements Runnable {
         Vec3 d = at.subtract(eye);
         float yaw = (float) Math.toDegrees(Math.atan2(-d.x, d.z)), pitch = (float) -Math.toDegrees(Math.atan2(d.y, Math.sqrt(d.x * d.x + d.z * d.z)));
         server(p -> {
+            // Slimes that were there before spawning was turned off
+            p.serverLevel().getEntitiesOfClass(Mob.class, p.getBoundingBox().inflate(200), m -> !(m instanceof SkarnEntity)).forEach(Mob::discard);
             p.getAbilities().flying = true;
             p.onUpdateAbilities();
             p.connection.teleport(eye.x, eye.y - p.getEyeHeight(), eye.z, yaw, pitch);
@@ -372,6 +385,13 @@ final class Script implements Runnable {
             return null;
         });
         Thread.sleep(250);
+    }
+
+    private static void fov(int degrees) throws Exception {
+        client(() -> {
+            mc().options.fov().set(degrees);
+            return null;
+        });
     }
 
     private static void time(int of) throws Exception {

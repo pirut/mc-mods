@@ -1,16 +1,80 @@
-"""Item icons (16x16), their models, and the mod icon: flat pictograms in concrete, steel and ink, one accent at most."""
-import os
+"""Item icons (16x16), their models, and the mod icon. Drawn the way Minecraft draws items: a dark outline in the item's own
+hue, light from the top left, four to six tones, a glint. Every icon is built from a few solid shapes laid over each other."""
+import math, os
 from PIL import Image
-from artkit import Px, CLEAR, tone
-from cwlib import ASSETS, save_tex, write_json
+from artkit import CLEAR, MATS, Px, RAMP, clusters, tone
+from cwlib import ASSETS, rng, save_tex, write_json
+
+RAMP.update({
+    'steel': ['20242e', '39404e', '596375', '808b9c', 'aeb9c4', 'e4edf0'], 'gold': ['4f2d0c', '8a5514', 'c08524', 'e6b53c', 'fbdf74', 'fffbd0'],
+    'pitch': ['060508', '121018', '211d2b', '383346', '615b78', 'b9b4d0'], 'amber': ['54210c', '8f430f', 'cc711a', 'f0a132', 'ffd172', 'fff6cf'],
+    'sulfur': ['574609', '8c7414', 'c2a829', 'ead64b', 'fbf08c', 'ffffe0'], 'volt': ['2c1850', '4d2c8a', '7d4fd0', 'ab83f2', 'd6bdff', 'f8efff'],
+    'star': ['5b5f78', '8b93ab', 'bfc8d6', 'e3eaee', 'fbfcf0', 'ffffff'], 'leather': ['2b140b', '4c2614', '733d20', '98572f', 'bb7743', 'd99c66'],
+})
 
 
-def hexa(h): return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4)) + (255,)
+class Icon(Px):
+    def __init__(self, name, size=16):
+        super().__init__(size, size)
+        self.r = rng('item ' + name)
+
+    def part(self, mask, ramp, base=3, outline=True, grain=.35):
+        """One solid: mask is a set of pixels or a test of pixel centres. Outlined in its own dark tones (darker at the lower
+        right), lit along the inside of the upper left edge, shaded along the inside of the lower right edge."""
+        n = self.w
+        m = mask if isinstance(mask, set) else {(x, y) for x in range(n) for y in range(n) if mask(x + .5, y + .5)}
+        m = {(x, y) for x, y in m if 0 <= x < n and 0 <= y < n}
+        inside = lambda x, y: (x, y) in m
+        rim = {p for p in m if not all(inside(p[0] + a, p[1] + b) for a, b in ((0, -1), (-1, 0), (0, 1), (1, 0)))} if outline else set()
+        g = clusters(self.r, n, n, grain, 3, .5)
+        for x, y in sorted(m):
+            tl, br = not inside(x - 1, y) or not inside(x, y - 1), not inside(x + 1, y) or not inside(x, y + 1)
+            if (x, y) in rim: t = .2 if br else 1.2
+            else:
+                core = m - rim
+                tl, br = (x - 1, y) not in core or (x, y - 1) not in core, (x + 1, y) not in core or (x, y + 1) not in core
+                t = base + (1.1 if tl and not br else -.9 if br and not tl else 0) + g[y][x]
+            self.set(x, y, tone(ramp, t))
+        return self
+
+    def dots(self, pts, ramp, t):
+        for x, y in pts: self.set(x, y, tone(ramp, t))
+        return self
+
+    def rows(self, x0, y0, art, key):
+        """Hand-placed pixels: key maps a character to (ramp, tone)."""
+        for j, row in enumerate(art):
+            for i, ch in enumerate(row):
+                if ch in key: self.set(x0 + i, y0 + j, tone(*key[ch]))
+        return self
 
 
-INK, STEEL, STEEL_LT, STEEL_DK = tone('ink', 0), tone('steel', 1), tone('steel', 2), tone('steel', 0)
-STONE, PALE, WHITE, GREY = tone('concrete', 2), tone('concrete', 4), tone('paper', 0), tone('concrete', 1)
-SIGNAL, LIGHT = tone('signal', 0), tone('light', 0)
+def rect(x0, y0, x1, y1): return {(x, y) for x in range(x0, x1) for y in range(y0, y1)}
+
+
+def disc(cx, cy, r): return lambda x, y: math.hypot(x - cx, y - cy) < r
+
+
+def capsule(x0, y0, x1, y1, r):
+    def f(x, y):
+        dx, dy = x1 - x0, y1 - y0
+        k = max(0, min(1, ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy)))
+        return math.hypot(x - x0 - k * dx, y - y0 - k * dy) < r
+    return f
+
+
+def poly(*pts):
+    def f(x, y):
+        c = False
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1]):
+            if (y0 > y) != (y1 > y) and x < (x1 - x0) * (y - y0) / (y1 - y0) + x0: c = not c
+        return c
+    return f
+
+
+def either(*fs): return lambda x, y: any(f(x, y) for f in fs)
+
+
 ITEMS = {}
 
 
@@ -19,167 +83,207 @@ def item(f):
     return f
 
 
-def block(px, x0, y0, x1, y1, c, foot=None):
-    """A flat block, its lowest row a tone darker."""
-    px.rect(x0, y0, x1, y1, c)
-    if foot: px.rect(x0, y1 - 1, x1, y1, foot)
+@item
+def cog(i):
+    """An iron wheel with eight square teeth and a copper bush."""
+    i.part((rect(3, 3, 13, 13) | rect(6, 0, 10, 16) | rect(0, 6, 16, 10) | rect(1, 1, 5, 5) | rect(11, 1, 15, 5) | rect(1, 11, 5, 15) | rect(11, 11, 15, 15)), 'metal', 2.9)
+    i.part(rect(5, 5, 11, 11), 'copper', 3); i.part(rect(7, 7, 9, 9), 'deep', .6, outline=False)
 
 
 @item
-def cog(p):
-    """A wheel of square teeth round a square hole."""
-    p.rect(4, 4, 12, 12, STEEL); p.rect(6, 1, 10, 15, STEEL); p.rect(1, 6, 15, 10, STEEL)
-    for x in (2, 11):
-        for y in (2, 11): p.rect(x, y, x + 3, y + 3, STEEL)
-    p.rect(6, 6, 10, 10, CLEAR)
+def wire_coil(i):
+    """Copper wire wound on a wooden bobbin, the loose end hanging out."""
+    i.part(rect(4, 3, 12, 13), 'copper', 3)
+    for y in range(4, 12):
+        for x in range(5, 11): i.set(x, y, tone('copper', (4, 2.4)[(y + x // 5) % 2] - (1 if x > 9 else 0)))
+    i.part(rect(2, 1, 14, 4), 'planks', 3.2); i.part(rect(2, 12, 14, 15), 'planks', 3.2)
+    i.dots([(12, 8), (13, 9), (14, 10)], 'copper', 3.4); i.dots([(12, 9), (13, 10), (14, 11)], 'copper', 1)
 
 
 @item
-def wire_coil(p):
-    """One wire wound into a square."""
-    for a, b, c, d in ((1, 1, 15, 3), (13, 1, 15, 15), (1, 13, 15, 15), (1, 5, 3, 15), (1, 5, 11, 7), (9, 5, 11, 11), (5, 9, 11, 11)): p.rect(a, b, c, d, STEEL)
-    p.rect(1, 1, 3, 3, SIGNAL)
+def relay(i):
+    """An iron arm over a copper winding, on a slab of dark stone; the contact sparks."""
+    i.part(rect(0, 11, 16, 15), 'deep', 3.2); i.part(rect(2, 5, 9, 12), 'copper', 3)
+    for x in range(3, 8):
+        for y in range(6, 11): i.set(x, y, tone('copper', (4, 2.2)[x % 2] - (.9 if y > 9 else 0)))
+    i.part(rect(11, 6, 15, 12), 'metal', 2.8); i.part(rect(1, 1, 15, 5), 'metal', 3.1)
+    i.dots([(12, 5), (13, 5)], 'glow', 4); i.dots([(11, 5), (14, 5)], 'glow', 2)
 
 
 @item
-def relay(p):
-    """Two contacts and the bar that joins them."""
-    block(p, 1, 9, 6, 15, STEEL, INK); block(p, 10, 9, 15, 15, STEEL, INK)
-    p.rect(2, 7, 5, 9, STEEL_LT); p.rect(11, 7, 14, 9, STEEL_LT)
-    block(p, 1, 2, 15, 5, STONE, GREY); p.rect(7, 5, 9, 7, GREY)
+def logic_core(i):
+    """A tile of deep stone in an iron rim with a diamond eye."""
+    i.part(rect(1, 1, 15, 15), 'metal', 2.8); i.part(rect(3, 3, 13, 13), 'deep', 2.6)
+    i.part(rect(5, 5, 11, 11), 'diamond', 3); i.dots([(7, 7)], 'diamond', 5)
+    for x, y in ((8, 3), (8, 12), (3, 8), (12, 8), (7, 3), (7, 12), (3, 7), (12, 7)): i.set(x, y, tone('diamond', 3 if x + y < 15 else 2))
 
 
 @item
-def logic_core(p):
-    """Nine cells, one awake."""
-    block(p, 1, 1, 15, 15, INK)
-    for i in range(3):
-        for j in range(3): p.rect(3 + 4 * i, 3 + 4 * j, 5 + 4 * i, 5 + 4 * j, SIGNAL if i == j == 1 else STONE)
-    p.rect(6, 6, 10, 10, SIGNAL)
+def steel_ingot(i):
+    """A heavy bar, seen from one corner."""
+    i.part(poly((0, 9), (9, 2), (16, 5), (16, 9), (7, 15.5), (0, 13)), 'steel', 2.4)
+    for x in range(16):
+        for y in range(16):
+            if poly((1.6, 9), (9, 3.2), (14.6, 5.3), (7, 11))(x + .5, y + .5): i.set(x, y, tone('steel', 4 + (.9 if x + y < 11 else 0) - (.7 if x > 10 else 0)))
+    i.dots([(8, 6), (9, 6), (8, 7), (7, 7)], 'steel', 2)
 
 
 @item
-def steel_ingot(p):
-    """A short length of beam, end on."""
-    block(p, 2, 2, 14, 6, STEEL_LT, STEEL); p.rect(6, 6, 10, 10, STEEL); block(p, 2, 10, 14, 14, STEEL_LT, STEEL_DK)
+def motor(i):
+    """Copper windings between two iron bells, a shaft to the side, a stone foot."""
+    i.part(rect(2, 12, 13, 16), 'deep', 3); i.part(rect(11, 6, 16, 10), 'steel', 3)
+    i.part(rect(4, 2, 11, 13), 'copper', 3)
+    for x in range(5, 10):
+        for y in range(3, 12): i.set(x, y, tone('copper', (3.9, 2.3)[(x + y) % 2] + (.5 if y < 6 else -.8 if y > 9 else 0)))
+    i.part(rect(1, 1, 5, 14), 'metal', 3); i.part(rect(9, 1, 13, 14), 'metal', 3)
 
 
 @item
-def motor(p):
-    """A round rotor in a square housing, the shaft out to the side."""
-    block(p, 1, 2, 12, 14, STONE, GREY)
-    p.rect(3, 5, 10, 11, STEEL); p.rect(4, 4, 9, 12, STEEL); p.rect(6, 7, 8, 9, WHITE); p.rect(12, 6, 15, 10, STEEL)
+def tar(i):
+    """A black, heavy glob that shines."""
+    i.part(lambda x, y: ((x - 8) / 7.6) ** 2 + ((y - 11) / 4.4) ** 2 < 1 or ((x - 7.5) / 5.4) ** 2 + ((y - 7.5) / 5.9) ** 2 < 1, 'pitch', 1.9, grain=.5)
+    i.dots([(5, 4), (6, 3), (5, 5)], 'pitch', 5); i.dots([(7, 3), (4, 6), (6, 4), (3, 10)], 'pitch', 4); i.dots([(10, 11), (11, 10), (12, 12)], 'pitch', 3)
 
 
 @item
-def tar(p):
-    """Black, and running."""
-    for a, b, c, d in ((1, 2, 15, 7), (2, 7, 5, 12), (7, 7, 10, 15), (12, 7, 14, 10)): p.rect(a, b, c, d, INK)
+def resin(i):
+    """An amber tear with a bubble in it."""
+    i.part(lambda x, y: math.hypot(x - 8, y - 10) < 5.7 or (y < 10 and y > 0 and abs(x - 8) < y * .58), 'amber', 3)
+    i.dots([(8, 11), (9, 12), (9, 11), (10, 11), (9, 10), (10, 10), (8, 12)], 'amber', 4); i.dots([(5, 9), (6, 8)], 'amber', 5); i.dots([(10, 9)], 'amber', 1.6)
 
 
 @item
-def resin(p):
-    """One drop, set hard."""
-    c, d = hexa('b9842f'), hexa('8f6220')
-    for a, b, e, f in ((7, 1, 9, 15), (6, 3, 10, 15), (5, 5, 11, 15), (4, 8, 12, 14), (3, 9, 13, 13)): p.rect(a, b, e, f, c)
-    for a, b, e, f in ((8, 1, 9, 15), (8, 3, 10, 15), (8, 5, 11, 15), (8, 8, 12, 14), (8, 9, 13, 13)): p.rect(a, b, e, f, d)
+def sulfur(i):
+    """A cluster of yellow crystals on a bit of stone."""
+    i.part(rect(1, 12, 15, 16) | rect(3, 11, 13, 12), 'tuff', 2.6)
+    for a, b, c, d, e in (((1, 13), (1, 7), (3, 4), (6, 7), (6, 13)), ((10, 13), (10, 8), (13, 5), (15.5, 8), (15, 13)), ((5, 14), (5, 4), (8, 0), (11, 4), (11, 14))):
+        i.part(poly(a, b, c, d, e), 'sulfur', 3)
+        for y in range(int(c[1]) + 3, int(e[1]) - 1): i.set(int(c[0]) + 1, y, tone('sulfur', 2))
+    i.dots([(7, 4), (7, 5), (3, 8), (12, 9)], 'sulfur', 5)
 
 
 @item
-def sulfur(p):
-    """Three square crystals."""
-    y, d = hexa('d8c44a'), hexa('a8952c')
-    for x0, y0, x1 in ((1, 8, 5), (6, 2, 10), (11, 6, 15)):
-        p.rect(x0, y0, x1, 15, y); p.rect((x0 + x1) // 2, y0, x1, 15, d)
+def cell(i):
+    """A copper jar with iron ends and a glowing window."""
+    i.part(rect(6, 0, 10, 4), 'metal', 3.2); i.part(rect(3, 4, 13, 14), 'copper', 3); i.part(rect(2, 2, 14, 6), 'metal', 3); i.part(rect(2, 12, 14, 16), 'metal', 2.8)
+    i.part(rect(6, 6, 10, 12), 'glow', 3); i.dots([(7, 7), (7, 8)], 'glow', 5); i.dots([(4, 9)], 'green', 2); i.dots([(4, 10), (11, 11)], 'green', 1)
 
 
 @item
-def cell(p):
-    """A sealed block with a slit that shows the charge."""
-    p.rect(6, 1, 10, 3, STONE); block(p, 3, 3, 13, 15, STEEL, INK); p.rect(7, 5, 9, 13, LIGHT)
+def frame(i):
+    """A braced iron machine frame with bolted stone corners."""
+    i.part(either(capsule(4, 12, 12, 4, 1.5), capsule(4, 4, 12, 12, 1.5)), 'steel', 3)
+    i.part(rect(1, 1, 15, 15) - rect(5, 5, 11, 11), 'metal', 3)
+    for x in (0, 11):
+        for y in (0, 11): i.part(rect(x, y, x + 5, y + 5), 'deep', 3.2); i.dots([(x + 2, y + 2)], 'metal', 4)
+
+
+def bolts(i, xs, w, top, shaft, tip, clip, band):
+    for x in xs:
+        i.part(rect(x, top + 2, x + w, 13), shaft, 3); i.part(rect(x, top + 1, x + w, top + 6) | rect(x + 1, top, x + w - 1, top + 1), tip, 3)
+    i.part(rect(0, 10, 16, 15), clip, 3); i.dots([(x + w // 2, 12) for x in xs], band, 4); i.dots([(x + w // 2, 13) for x in xs], band, 1)
 
 
 @item
-def frame(p):
-    """A cross-braced window."""
-    block(p, 1, 1, 15, 15, STEEL, INK)
-    for x in (4, 9):
-        for y in (4, 9): p.rect(x, y, x + 3, y + 3, CLEAR)
-
-
-def bolts(p, xs, w, top, body, tip, clip):
-    for x in xs: p.rect(x, top, x + w, 12, body); p.rect(x, top, x + w, top + 3, tip)
-    block(p, 1, 11, 15, 15, clip, INK if clip == STEEL else GREY)
+def bolt_clip(i):
+    """Four iron bolts in a wooden clip."""
+    bolts(i, (1, 4, 8, 11), 4, 1, 'planks', 'metal', 'planks', 'metal')
 
 
 @item
-def bolt_clip(p): bolts(p, (2, 7, 12), 2, 2, STEEL, STEEL, STONE)
+def hard_clip(i):
+    """Three diamond-tipped bolts in a clip of deep stone."""
+    bolts(i, (0, 5, 10), 6, 0, 'steel', 'diamond', 'deep', 'diamond')
 
 
-@item
-def hard_clip(p): bolts(p, (1, 6, 11), 4, 1, INK, WHITE, STEEL)
-
-
-CARDS = {  # edge colour and holes (x0, y0, x1, y1) in a 10 x 14 card
-    'brass': ('b8892f', [(3, 4, 7, 8)]),
-    'verdigris': ('3f9183', [(2, 3, 8, 5), (2, 7, 8, 9)]),
-    'iron': ('6c757c', [(2, 3, 4, 5), (6, 3, 8, 5), (2, 7, 4, 9), (6, 7, 8, 9)]),
-    'tar': ('111111', [(2, 2, 4, 10), (6, 2, 8, 10)]),
-    'volt': ('9b7be0', [(6, 2, 8, 4), (4, 4, 6, 7), (2, 7, 4, 10)]),
-    'star': ('e0c56a', [(4, 2, 6, 10), (1, 5, 9, 7)]),
+CARDS = {  # material of the edge, its tone, holes in a 10 x 8 field
+    'brass': ('gold', 2.9, ['..........', '.##....##.', '.##....##.', '..........', '..........', '....##....', '....##....', '..........']),
+    'verdigris': ('green', 1.9, ['..........', '.########.', '..........', '..........', '.########.', '..........', '..........', '..........']),
+    'iron': ('metal', 2.9, ['.##....##.', '.##....##.', '..........', '..........', '.##....##.', '.##....##.', '..........', '..........']),
+    'tar': ('pitch', 2.4, ['.##.##.##.', '.##.##.##.', '.##.##.##.', '.##.##.##.', '.##.##.##.', '.##.##.##.', '..........', '..........']),
+    'volt': ('volt', 3, ['......##..', '.....##...', '....##....', '...#####..', '.....##...', '....##....', '...##.....', '..........']),
+    'star': ('star', 3, ['....##....', '....##....', '.########.', '..######..', '...####...', '..##..##..', '..#....#..', '..........']),
 }
 
 
-def card(edge, holes):
-    """A plain paper card with a cut corner, square holes, and a thin edge of its material along the foot."""
-    def paint(p):
-        p.rect(2, 0, 14, 15, STONE); p.rect(3, 1, 13, 15, WHITE)
-        for k in range(3): p.rect(11 + k, k, 14, k + 1, CLEAR); p.set(10 + k, k, STONE) if k else None
-        p.set(12, 2, STONE); p.set(13, 3, STONE); p.rect(2, 13, 14, 16, hexa(edge))
-        for a, b, c, d in holes: p.rect(3 + a, 1 + b, 3 + c, 1 + d, INK)
-    return paint
+def card(ramp, t, holes):
+    """A stiff paper card with a clipped corner, its holes, and a bound edge of the material it is named for."""
+    def draw(i):
+        i.part(rect(2, 1, 14, 15) - {(13, 1), (12, 1), (13, 2)}, 'paper', 3, grain=.25)
+        for y, row in enumerate(holes):
+            for x, ch in enumerate(row):
+                if ch == '#': i.set(3 + x, 3 + y, tone('leather', .3 if y and holes[y - 1][x] == '#' else 0))
+                elif y and holes[y - 1][x] == '#': i.set(3 + x, 3 + y, tone('paper', 4.4))
+        i.part(rect(1, 11, 15, 16), ramp, t); i.dots([(3, 13), (12, 13)], ramp, t + 1.9); i.dots([(4, 13), (13, 13)], ramp, t - 1.5)
+    return draw
 
 
 for _n, _c in CARDS.items(): ITEMS[_n + '_card'] = card(*_c)
 
 
 @item
-def bell_cast(p):
-    """A square steel bell."""
-    p.rect(6, 1, 10, 3, STEEL_DK); p.rect(4, 3, 12, 11, STEEL); p.rect(4, 3, 12, 4, STEEL_LT); block(p, 2, 10, 14, 13, STEEL, INK); p.rect(7, 13, 9, 15, INK)
+def bell_cast(i):
+    """A raw bell, rough from the mould, with a mould seam and its clapper."""
+    i.part(rect(6, 13, 10, 16), 'metal', 2.4); i.part(rect(6, 0, 10, 4), 'gold', 2.6)
+    i.part(rect(4, 2, 12, 6) | rect(3, 4, 13, 11) | rect(1, 10, 15, 14), 'gold', 3)
+    i.dots([(5, 4), (5, 5), (4, 6), (4, 7), (5, 8), (4, 8)], 'gold', 5); i.dots([(8, y) for y in range(3, 11)], 'gold', 2); i.dots([(x, 10) for x in range(4, 12)], 'gold', 1.6)
 
 
 @item
-def spanner(p):
-    """A flat bar with a square jaw."""
-    p.rect(6, 5, 10, 15, STEEL); p.rect(3, 1, 6, 8, STEEL); p.rect(10, 1, 13, 8, STEEL); p.rect(5, 5, 11, 8, STEEL); p.rect(7, 12, 9, 14, PALE)
+def spanner(i):
+    """An iron spanner with a wrapped grip."""
+    i.part(capsule(3, 13, 10, 6, 1.9), 'metal', 3)
+    i.part(lambda x, y: math.hypot(x - 11.2, y - 4.8) < 4.8 and not ((x - 11.2) - (y - 4.8) > -.4 and abs((x - 11.2) + (y - 4.8)) < 1.5), 'metal', 3)
+    i.part(capsule(3, 13, 6.4, 9.6, 2.1), 'leather', 3); i.dots([(3, 11), (5, 10), (4, 13), (6, 11)], 'leather', 1)
 
 
 @item
-def tuning_fork(p):
-    """Two tines and a stem."""
-    p.rect(3, 1, 5, 9, STEEL); p.rect(11, 1, 13, 9, STEEL); p.rect(3, 8, 13, 10, STEEL); p.rect(7, 10, 9, 15, STEEL); p.rect(7, 13, 9, 15, SIGNAL)
+def tuning_fork(i):
+    """An iron fork on a copper stem."""
+    i.part(either(capsule(4.6, 7.4, 10.6, 1.4, 1.25), capsule(8.6, 11.4, 14.6, 5.4, 1.25), capsule(4.6, 7.4, 8.6, 11.4, 1.45)), 'metal', 3.2)
+    i.part(capsule(2.2, 13.8, 5.6, 10.4, 1.7), 'copper', 3)
 
 
 def icon():
-    """128x128, painted at 32: a wall with one tall opening, a square bell hanging in it, a belt at its foot."""
-    p = Px(32, 32, tone('concrete', 3))
-    for y in range(0, 32, 4): p.rect(0, y, 32, y + 1, tone('concrete', 2.8))
-    p.rect(0, 0, 32, 1, tone('concrete', 4)); p.rect(3, 9, 4, 10, tone('concrete', 1.4)); p.rect(28, 9, 29, 10, tone('concrete', 1.4))
-    p.rect(8, 4, 24, 25, tone('void', 0))
-    p.rect(15, 4, 17, 9, STEEL_LT)                                                       # the hanger
-    p.rect(11, 9, 21, 17, tone('concrete', .1)); p.rect(11, 9, 21, 10, tone('concrete', 1.6)); p.rect(9, 17, 22, 19, tone('concrete', 1)); p.rect(15, 19, 17, 21, STEEL_LT)
-    p.rect(22, 6, 23, 24, LIGHT)                                                         # the slit
-    p.rect(0, 25, 32, 26, tone('concrete', 4)); p.rect(0, 26, 32, 31, STEEL_DK); p.rect(0, 28, 32, 29, tone('concrete', 3)); p.rect(0, 31, 32, 32, tone('concrete', 1))
-    for x in (4, 20): p.rect(x, 27, x + 1, 30, WHITE)
-    p.rect(9, 25, 14, 30, SIGNAL)
+    """128x128, painted at 64 and doubled: a gold bell in a stone arch over a diamond belt, on a wall of dark brick."""
+    n, p = 64, Px(64, 64)
+    lay = lambda m, x0, y0, w, h, soft=(1, 1): _lay(p, m, x0, y0, w, h, soft)
+    lay('deep_bricks', 0, 0, n, n)
+    lay('dark', 14, 12, 36, 36); lay('tuff_bricks', 6, 10, 8, 38); lay('tuff_bricks', 50, 10, 8, 38); lay('stone', 2, 2, 60, 10); lay('iron', 28, 10, 8, 6)
+    half = lambda y: 6 + 7 * min(1, max(0, (y - 16) / 6)) ** .6 + 5 * max(0, (y - 26) / 14) ** 2.4
+    for y in range(16, 41):
+        h = int(half(y))
+        for x in range(32 - h, 32 + h):
+            u = (x + .5 - 32) / h
+            t = 2.9 + (1.9 if -.62 < u < -.3 else .9 if -.75 < u < -.15 else 0) - (1.6 if u > .62 else .8 if u > .3 else 0) + (.9 if y in (22, 36) else -1 if y in (23, 37) else 0)
+            if x in (32 - h, 31 + h) or y in (16, 40): t = .3 if u > 0 or y == 40 else 1.1
+            p.set(x, y, tone('gold', t))
+    lay('iron', 29, 41, 6, 5)
+    lay('belt', 0, 48, n, 6); lay('deep', 0, 54, n, 8); lay('diamond', 0, 52, n, 3)
+    for x in range(4, 64, 16):
+        for k in range(3): lay('diamond', x + k * 4, 57, 2, 2)
+    for x0 in range(2, 64, 16): lay('diamond', x0, 48, 5, 4)
+    lay('copper', 38, 42, 9, 7)
+    for k in range(n):  # a dark border
+        for q in (0, 63): p.set(k, q, tone('deep', 0)); p.set(q, k, tone('deep', 0))
     p.image().resize((128, 128), Image.NEAREST).save(os.path.join(ASSETS, 'icon.png'))
+
+
+def _lay(p, m, x0, y0, w, h, soft):
+    """Paints a block material straight onto the icon, with its edges lit."""
+    c = MATS[m](w, h, x0 % 16, y0 % 16, rng(f'icon {m} {x0} {y0}'))
+    for x in range(w): c.add(x, 0, soft[0]); c.add(x, h - 1, -soft[1])
+    for y in range(h): c.add(0, y, soft[0] * .7); c.add(w - 1, y, -soft[1] * .8)
+    q = c.px()
+    for y in range(h):
+        for x in range(w): p.set(x0 + x, y0 + y, q.p[y][x])
 
 
 def build():
     for name, paint in ITEMS.items():
-        p = Px(16, 16)
-        paint(p)
-        save_tex(name, p.image(), 'item')
-        write_json(f'models/item/{name}.json', {'parent': 'item/generated', 'textures': {'layer0': f'clamorworks:item/{name}'}})
+        i = Icon(name)
+        paint(i)
+        save_tex(name, i.image(), 'item')
+        parent = 'item/handheld' if name in ('spanner', 'tuning_fork') else 'item/generated'
+        write_json(f'models/item/{name}.json', {'parent': parent, 'textures': {'layer0': f'clamorworks:item/{name}'}})
     icon()

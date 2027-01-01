@@ -151,7 +151,7 @@ function topOf(id, x, z, turns = 0) { // the highest point of a post, where its 
 function worksScene() {
   const w = new World({ ...DAY }), B = new Belts(), jobs = [], arms = [], mach = [], fx = new Fx(), F = tall() ? 3 : 2; // fronts look at the camera
   const pond = (x, z) => x < 3 && z > 15 && z < 19 && x > -4, onLode = (x, z) => x < 5 && x >= 0 && ((z > 0 && z < 6) || (z > 6 && z < 12) || (z > 12 && z < 16 && x < 3));
-  island(w, 0, 0, 24, 18, 4, (x, z) => x < 5 || z > 17 ? null : works(x, z), { hole: (x, z) => pond(x, z) || onLode(x, z), bare: (x, z) => onLode(x, z) || z > 15 }); tree(w, 26, 3, 5); tree(w, 26, 11, 4); tree(w, 7, -3, 4); tree(w, 20, -3, 5); const sky = clouds(w, 12, 9, 25, 11);
+  island(w, 0, 0, 24, 18, 4, (x, z) => x < 5 || z > 17 ? null : works(x, z), { hole: (x, z) => pond(x, z) || onLode(x, z), bare: (x, z) => (x >= 0 && x < 6 && z >= 0) || z > 15 }); tree(w, 26, 3, 5); tree(w, 26, 11, 4); tree(w, 7, -3, 4); tree(w, 20, -3, 5); const sky = clouds(w, 12, 9, 25, 11);
   // the ground the bores stand on
   const patch = (x0, z0, x1, z1, id) => { for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const n = id + '_' + [3, 2, 3, 1, 2, 0][(x * 5 + z * 3) % 6]; if (DATA.models[n]) w.place(n, x, -1, z, (x * 7 + z) % 4, { anim: 'idle' }); } };
   patch(0, 1, 4, 5, 'lode_iron'); patch(0, 7, 4, 11, 'lode_copper'); patch(0, 13, 2, 15, 'lode_coal');

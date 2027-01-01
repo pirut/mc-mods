@@ -14,7 +14,7 @@ const errors = window.__errors = [];
 
 // ---- stage
 const SCENES = [
-  { id: 'belts', name: 'Belts', make: beltsScene, text: 'Three speeds, two lanes. Corners, a side feed, a divider, a dive, a hump and four arms.' },
+  { id: 'belts', name: 'Belts', make: beltsScene, text: 'Stone, iron and diamond belts, each twice as fast as the last. Two lanes, a side feed, a divider, a dive, a hump and four arms.' },
   { id: 'works', name: 'Works', make: worksScene, text: 'Bores, kilns, fabricators, and a reckoner that eats the cards. A lit window means it is working.' },
   { id: 'attack', name: 'Attack', make: attackScene, text: 'The works were too loud. All four grades come at once here; in the game a wave is one grade.' },
   { id: 'models', name: 'Models', make: () => viewerScene(pick), text: 'Every model in the mod. Pick one below.' },

@@ -18,6 +18,7 @@ RAMP = {  # the guide's ramps with one more shadow and one more light at the end
     'metal': ['55565e', *PAL['metal'], 'fafaf6'], 'copper': ['4e231f', *PAL['copper'], 'f6b98f'], 'green': ['33695c', *PAL['green'], '98d3b4'],
     'planks': ['2a1a0f', *PAL['planks'], 'a58352'], 'belt': ['121011', *PAL['belt'], '4f4a47', '68615b'], 'glow': ['6e2a12', *PAL['glow'], 'fffbe6'],
     'diamond': ['0e4a50', '1f7a78', '2fb5ab', '5de0d3', 'b5fff4', 'f0fffb'],
+    'felt': ['3c2022', '55302f', '6f423d', '89564c', 'a26d5f', 'bb8878'], 'night': ['0e1424', '16203a', '203056', '2f4a7c', '4f78ac', '9cc4e0'],
     'paper': ['8f8468', 'b5a985', 'd6cba6', 'ece3c4', 'f8f3df'],
 }
 
@@ -176,6 +177,12 @@ def iron(w, h, ox, oy, r):
 
 
 @mat(1)
+def plate(w, h, ox, oy, r):
+    """Plain worn iron without frames: wheels."""
+    return blocks_of(w, h, ox, oy, r, 'metal', 2.7, .6, 0, 4096, 6)
+
+
+@mat(1)
 def diamond(w, h, ox, oy, r):
     """Diamond plate: the same frame, clear cyan, with slanting glints."""
     c = blocks_of(w, h, ox, oy, r, 'diamond', 2.5, .4, -.3)
@@ -220,8 +227,9 @@ def copper(w, h, ox, oy, r):
         for x in range(w):
             bx, by = (ox + x) % 16, (oy + y) % 16
             t = 2.9 + g[y][x]
-            if w > 8 and bx == 15 or h > 8 and by == 15: t = 1.2
-            elif w > 8 and bx == 0 or h > 8 and by == 0: t += .8
+            big = w > 8 and h > 8
+            if big and 15 in (bx, by): t = 1.2
+            elif big and 0 in (bx, by): t += .8
             c.put(x, y, t)
     for _ in range(w * h // 46):  # verdigris, in little steps that hang from an edge
         x, y = r.randrange(w), r.choice((0, h - 1, r.randrange(h)))
@@ -270,7 +278,7 @@ def fire(w, h, ox, oy, r):
     for x in range(w):
         for y in range(h):
             k = (h - y) / h                        # 1 at the top
-            t = 5.2 - 4.6 * k / max(.35, (tops[x] + tops[max(0, x - 1)]) / 2 + .35)
+            t = 4.5 - 4.0 * k / max(.35, (tops[x] + tops[max(0, x - 1)]) / 2 + .35)
             c.put(x, y, t + r.uniform(-.35, .35))
     return c
 
@@ -294,6 +302,72 @@ def bars(w, h, ox, oy, r):
         k = (ox + x) % 4
         for y in range(h):
             if k in (1, 2): c.put(x, y, (3.4 if k == 1 else 1.8) + r.uniform(-.3, .3), 'metal')
+    return c
+
+
+@mat(.8)
+def cells(w, h, ox, oy, r):
+    """Sun glass: night-blue panes of 6 px in thin iron strips, a glint in each."""
+    c = Tones(w, h, 'night', 2)
+    for y in range(h):
+        for x in range(w):
+            bx, by = x % 8, y % 8
+            if bx in (0, 7) or by in (0, 7): c.put(x, y, (2.3 if bx == 0 or by == 0 else .9) + r.uniform(-.3, .3), 'metal')
+            else: c.put(x, y, 1.5 + (1 if bx == 1 or by == 1 else 0) + (1.9 if bx + by in (6, 7) and bx < 5 else 0) + r.uniform(-.3, .3))
+    return c
+
+
+@mat(.6)
+def felt(w, h, ox, oy, r):
+    """Thick felt: soft tufts."""
+    c, g = Tones(w, h, 'felt', 2.6), clusters(r, w, h, .6, 2, 1)
+    for y in range(h):
+        for x in range(w): c.put(x, y, 2.6 + g[y][x] + (.35 if (x // 2 + y // 2) % 2 else -.25))
+    return c
+
+
+@mat(0)
+def felt_panel(w, h, ox, oy, r):
+    """Felt buttoned into a wooden frame."""
+    c, f = MATS['planks'](w, h, ox, oy, r), MATS['felt'](w, h, ox, oy, r)
+    for k in range(16):
+        for d, v in ((0, 1), (15, -1.2)): c.add(k, d, v); c.add(d, k, v * .8)
+    for y in range(2, 14):
+        for x in range(2, 14):
+            c.put(x, y, f.t[y][x] - (1.5 if y == 2 or x == 2 else 0) + (.8 if y == 13 or x == 13 else 0), 'felt')
+    for x in (4, 10):
+        for y in (4, 10):
+            c.put(x, y, 4.2, 'copper'); c.put(x + 1, y, 3, 'copper'); c.put(x, y + 1, 2.4, 'copper'); c.put(x + 1, y + 1, 1, 'copper')
+            for q in range(-1, 3): c.add(x + q, y + 2, -1); c.add(x + 2, y + q, -.8)
+    return c
+
+
+@mat(0)
+def bulwark(w, h, ox, oy, r):
+    """Courses of dark stone held by an iron strap and its bolts."""
+    c = MATS['deep_bricks'](w, h, ox, oy, r)
+    for x in range(16):
+        c.add(x, 5, -1.3); c.add(x, 10, -1.2)
+    c.plate(0, 6, 16, 10, 'metal', 2.3, r, .5, 1.2, 1.3)
+    for y in range(6, 10): c.put(0, y, c.t[y][1]); c.put(15, y, c.t[y][14])
+    for x in (2, 12): c.plate(x, 7, x + 2, 9, 'deep', 2.4, r, 0, 1.6, 1.2)
+    return c
+
+
+@mat(1)
+def bulwark_top(w, h, ox, oy, r):
+    c = blocks_of(w, h, ox, oy, r, 'deep', 3.1, .5, -.4)
+    for x in (2, 12):
+        for y in (2, 12): c.plate(x, y, x + 2, y + 2, 'metal', 2.8, r, 0, 1.3, 1.4)
+    return c
+
+
+@mat(0)
+def fluid(w, h, ox, oy, r):
+    """Near white liquid, for code to tint: long slow ripples."""
+    c, g = Tones(w, h, 'metal', 3.9), clusters(r, w, h, .8, 9, .5)
+    for y in range(h):
+        for x in range(w): c.put(x, y, 3.9 + g[y][x] * .9)
     return c
 
 
@@ -342,14 +416,17 @@ def tiles(m, w, h, ox=0, oy=0, edge='udlr', marks=()):
     if key not in _tiles:
         r, soft = rng(f'{m}:{w}x{h}'), SOFT[m]
         c = MATS[m](w, h, ox, oy, r)
-        for x0, y0, x1, y1, k in marks:  # an inlay sits in the face: dark line above and left, light below and right
+        for x0, y0, x1, y1, k in marks:  # a plate throws a shadow right and down; a hole is lit on its lower lip
             X0, Y0, X1, Y1 = x0, h - y1, x1, h - y0
-            if k.startswith('hole'):     # the same the other way round: a recess
+            if k in ('hole', 'slot'):
                 for y in range(Y0, Y1):
                     for x in range(X0, X1): c.put(x, y, 1.4 if y == Y0 or x == X0 else .5 + r.uniform(-.2, .3), 'deep')
                 for x in range(X0, X1): c.add(x, Y1, .9)
+                if k == 'slot':          # a punched card stands in it
+                    for y in range(Y0 + 2, Y1):
+                        for x in range(X0 + 1, X1): c.put(x, y, 3.4 - (1.2 if x == X1 - 1 else 0) - (1.9 if (x + y * 2) % 5 == 0 and y > Y0 + 2 else 0), 'paper')
                 continue
-            ramp, t = {'copper': ('copper', 3.1), 'iron': ('metal', 3), 'deep': ('deep', 3), 'planks': ('planks', 3), 'stone': ('stone', 3), 'diamond': ('diamond', 3)}[k]
+            ramp, t = {'iron': ('metal', 3)}.get(k, (k, 3))
             c.plate(X0, Y0, X1, Y1, ramp, t, r)
             for x in range(X0, X1 + 1): c.add(x, Y1, -1.2)
             for y in range(Y0, Y1): c.add(X1, y, -.9)
@@ -424,8 +501,8 @@ class Mk(Model):
     """Model with material tiles. tex is a material name, '@name' for a ready texture, or a dict with keys n s w e u d,
     side, top, all. skip, glow: strings of face letters ('du'; 'a' = all)."""
 
-    def box(self, bone, a, b, tex, skip='', glow='', rot=None, org=None, edge='udlr', marks=None):
-        """edge: where the side faces really end (leave out the sides where another box carries on).
+    def box(self, bone, a, b, tex, skip='', glow='', rot=None, org=None, edge='udlr', marks=None, flat='udlr'):
+        """edge: where the side faces really end (leave out the sides where another box carries on); flat: the same for top and bottom.
         marks: {face letter: [(x0, y0, x1, y1, material), ...]}, inlays in face pixels from the lower left corner."""
         a, b = [list(map(float, p)) for p in (a, b)]
         a, b = [min(p, q) for p, q in zip(a, b)], [max(p, q) for p, q in zip(a, b)]
@@ -447,7 +524,7 @@ class Mk(Model):
             ox = {'north': -b[0], 'south': a[0], 'west': a[2], 'east': -b[2], 'up': a[0], 'down': a[0]}[f]
             oy = {'up': a[2], 'down': -b[2]}.get(f, -b[1])
             top = h
-            for row in tiles(m, iw, ih, fl(ox), fl(oy), 'udlr' if f in ('up', 'down') else edge, marks.get(f[0], ())):
+            for row in tiles(m, iw, ih, fl(ox), fl(oy), flat if f in ('up', 'down') else edge, marks.get(f[0], ())):
                 left, th = 0, 0
                 for name, tw, th in row:
                     x1, y0 = min(w, left + tw), max(0, top - th)
@@ -469,17 +546,19 @@ class Mk(Model):
                               ('w', (x1, y0, z0), (x1, y1, z1), 'e'), ('u', (x0, y0, z0), (x1, y0, z1), 'd'), ('d', (x0, y1, z0), (x1, y1, z1), 'u')):
             if wall not in open: self.box(bone, p, q, {f: back if back and f == 'n' else tex}, 'nsweud'.replace(f, ''), edge='')
 
-    def wheel(self, bone, c, axis, r, d, side, cap):
-        """A chunky stepped octagon, as Minecraft would build a wheel: a wide slab, and a narrower one on every side of it.
-        r and the step are whole pixels."""
+    def wheel(self, bone, c, axis, r, d, tex, marks=None):
+        """A chunky stepped wheel, as Minecraft would build one: five slabs, whole pixels. marks: inlays for the middle slab."""
         x, y, z = c
-        q = round(r * .55)
-        for lo, hi, hide in (((-r, -q), (r, q), ''), ((-q, q), (q, r), 'lo'), ((-q, -r), (q, -q), 'hi')):
-            h = d / 2
-            if axis == 'z': a, b, caps, drop = (x + lo[0], y + lo[1], z - h), (x + hi[0], y + hi[1], z + h), 'ns', {'lo': 'd', 'hi': 'u'}
-            elif axis == 'x': a, b, caps, drop = (x - h, y + lo[1], z + lo[0]), (x + h, y + hi[1], z + hi[0]), 'we', {'lo': 'd', 'hi': 'u'}
-            else: a, b, caps, drop = (x + lo[0], y - h, z + lo[1]), (x + hi[0], y + h, z + hi[1]), 'ud', {'lo': 'n', 'hi': 's'}
-            self.box(bone, a, b, {**{k: cap for k in caps}, 'all': side}, drop.get(hide, ''))
+        h, cuts = d / 2, [(r, round(.42 * r)), (round(.76 * r), round(.76 * r)), (round(.42 * r), r)]
+        for k, (w, v) in enumerate(cuts):
+            for s in (1, -1) if k else (0,):
+                lo, hi = (-v, v) if not s else sorted((s * cuts[k - 1][1], s * v))
+                # lo, hi run up the wheel's face (towards the south for a lying wheel), w to both sides
+                a, b = {'z': ((x - w, y + lo, z - h), (x + w, y + hi, z + h)), 'x': ((x - h, y + lo, z - w), (x + h, y + hi, z + w)),
+                        'y': ((x - w, y - h, z + lo), (x + w, y + h, z + hi))}[axis]
+                outer = 'lr' + ('' if not s else ('d' if s > 0 else 'u') if axis == 'y' else ('u' if s > 0 else 'd'))
+                hide = '' if not s else ('n' if s > 0 else 's') if axis == 'y' else ('d' if s > 0 else 'u')
+                self.box(bone, a, b, tex, hide, edge='udlr' if axis == 'y' else outer, flat=outer if axis == 'y' else 'udlr', marks=None if k else marks)
 
     def face(self, bone, f, a, b, name, uv, turn=0, glow=False):
         """One face with its own UV rectangle (u0, v0, u1, v1) from a ready texture, turned clockwise by turn degrees."""
