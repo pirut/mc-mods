@@ -107,11 +107,18 @@ public final class FlameTurretBlockEntity extends DefenceBlockEntity {
         if (Math.abs(oil - shownOil) > TANK / 16) markStale();
     }
 
+    /** Looks from just outside its own blocks, which would hide everything from it. */
+    private static boolean sees(ServerLevel level, Vec3 from, LivingEntity e) {
+        Vec3 to = Targets.middle(e), way = to.subtract(from);
+        double d = way.length();
+        return d < 1.5 || Targets.clear(level, from.add(way.scale(1.2 / d)), to);
+    }
+
     private void look(ServerLevel level) {
         Vec3 from = pivot();
         LivingEntity t = foe;
-        if (t == null || !t.isAlive() || t.level() != level || Targets.gap(from, t.getBoundingBox()) > RANGE - 0.5 || !Targets.clear(level, from, Targets.middle(t))) {
-            t = oil < OIL || !allowed() ? null : Targets.nearest(level, from, RANGE - 0.5, e -> Targets.clear(level, from, Targets.middle(e)));
+        if (t == null || !t.isAlive() || t.level() != level || Targets.gap(from, t.getBoundingBox()) > RANGE - 0.5 || !sees(level, from, t)) {
+            t = oil < OIL || !allowed() ? null : Targets.nearest(level, from, RANGE - 0.5, e -> sees(level, from, e));
         }
         if (oil < OIL && age % 60 == 0 && Targets.nearest(level, from, RANGE, e -> true) != null) {
             Works.alert(level, worldPosition, Works.Alert.NO_AMMO, getBlockState().getBlock().getName());
