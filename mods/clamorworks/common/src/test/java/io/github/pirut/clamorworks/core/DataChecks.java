@@ -13,14 +13,14 @@ import java.util.TreeMap;
 /** Recipes, technology and the machine table. */
 final class DataChecks {
     /** Every item and block of the spec that a player makes. */
-    private static final String MADE = "canvas_belt link_belt glide_belt canvas_dive link_dive glide_dive canvas_divider link_divider glide_divider "
+    private static final String MADE = "stone_belt iron_belt diamond_belt stone_dive iron_dive diamond_dive stone_divider iron_divider diamond_divider "
             + "burner_arm swing_arm long_arm quick_arm line_post pylon pipe tank "
-            + "burner_drill bore stone_kiln arc_kiln bench_fabricator line_fabricator prime_fabricator mixer still intake_pump seep_jack boiler "
+            + "burner_drill bore stone_kiln arc_kiln stone_fabricator iron_fabricator diamond_fabricator mixer still intake_pump seep_jack boiler "
             + "steam_engine sunplate flywheel reckoner great_bell bulwark felt_panel bolt_turret lens_turret "
             + "cog wire_coil relay logic_core steel_ingot motor tar resin sulfur cell frame bolt_clip hard_clip "
             + "brass_card verdigris_card iron_card tar_card volt_card star_card bell_cast spanner tuning_fork";
     /** Found in the world: dug, sheared, or left by a broken geode. The vanilla furnace, table, bucket and blocks are made by hand from these. */
-    private static final String FOUND = "minecraft:raw_iron minecraft:raw_copper minecraft:raw_gold minecraft:coal minecraft:cobblestone minecraft:stone "
+    private static final String FOUND = "minecraft:raw_iron minecraft:raw_copper minecraft:raw_gold minecraft:coal minecraft:diamond minecraft:cobblestone minecraft:stone "
             + "minecraft:sand minecraft:redstone minecraft:stick minecraft:string minecraft:white_wool minecraft:furnace minecraft:crafting_table "
             + "clamorworks:skarn_shard";
     private static final Map<String, Ing> VANILLA = Map.of("minecraft:bucket", new Ing("minecraft:iron_ingot", 3),

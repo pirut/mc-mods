@@ -49,7 +49,7 @@ public final class MachineContent {
 
     public static final Reg<CreativeModeTab> TAB = Reg.of(Registries.CREATIVE_MODE_TAB, "main", () -> Platform.get().creativeTab()
             .title(Component.translatableWithFallback("itemGroup.clamorworks", "Clamorworks"))
-            .icon(() -> new ItemStack(block(MachineSpec.PRIME_FABRICATOR)))
+            .icon(() -> new ItemStack(block(MachineSpec.DIAMOND_FABRICATOR)))
             .displayItems((parameters, out) -> {
                 for (Reg<? extends Item> r : LogisticsContent.ITEMS) out.accept(r.get());
                 for (Reg<? extends Item> r : ITEMS) out.accept(r.get());

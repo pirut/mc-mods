@@ -223,7 +223,7 @@ public final class DemoCommand {
         public final Direction ahead;
         /** Every belt, dive and divider. */
         public final List<BlockPos> belts = new ArrayList<>();
-        /** The boxes at the ends of the lines. */
+        /** The barrels at the ends of the lines. */
         public final List<BlockPos> boxes = new ArrayList<>();
         /** Controllers of the machines, by a short name. */
         public final Map<String, BlockPos> machines = new LinkedHashMap<>();
@@ -261,7 +261,7 @@ public final class DemoCommand {
     }
 
     private static Block block(String id) {
-        return BuiltInRegistries.BLOCK.get(Clamorworks.id(id));
+        return BuiltInRegistries.BLOCK.getOptional(Clamorworks.id(id)).orElseThrow(() -> new IllegalStateException("no block " + id));
     }
 
     /** Puts things at a {@link Site}. */
@@ -296,11 +296,11 @@ public final class DemoCommand {
             work.putDouble("tuned", 1);
             tag.put("work", work);
             machine("great_bell", "great_bell", -38, 8, BACK).loadWithComponents(tag, level.registryAccess());
-            MachineBlockEntity prime = machine("prime_fabricator", "prime_fabricator", 38, 8, BACK);
-            prime.choose("relay");
-            fill(prime, "wire_coil", 64);
-            fill(prime, "cog", 64);
-            fill(prime, "minecraft:coal", 64);
+            MachineBlockEntity diamond = machine("diamond_fabricator", "diamond_fabricator", 38, 8, BACK);
+            diamond.choose("relay");
+            fill(diamond, "wire_coil", 64);
+            fill(diamond, "cog", 64);
+            fill(diamond, "minecraft:coal", 64);
 
             pylons();
             for (BlockPos p : pipes) level.setBlock(p, Block.updateFromNeighbourShapes(level.getBlockState(p), level, p), Block.UPDATE_ALL);
@@ -309,9 +309,9 @@ public final class DemoCommand {
 
         /** One closed loop of each tier, full of items: a dive in front, a bridge behind, four curves. */
         private void loops() {
-            loop("canvas", -28, 4, "minecraft:iron_ingot", "minecraft:copper_ingot");
-            loop("link", -7, 6, "cog", "wire_coil");
-            loop("glide", 14, 8, "relay", "brass_card");
+            loop("stone", -28, 4, "minecraft:iron_ingot", "minecraft:copper_ingot");
+            loop("iron", -7, 6, "cog", "wire_coil");
+            loop("diamond", 14, 8, "relay", "brass_card");
         }
 
         private void loop(String tier, int x, int reach, String left, String right) {
@@ -337,16 +337,16 @@ public final class DemoCommand {
             lode("lode_copper", -35, -29, 17, 27);
             machine("bore", "bore_copper_1", -32, 24, BACK);
             machine("bore", "bore_copper_2", -32, 20, AHEAD);
-            belt("canvas", false, -33, 22, -9, 22);
-            bridge("canvas", -25, 22, -20, RIGHT);
+            belt("stone", false, -33, 22, -9, 22);
+            bridge("stone", -25, 22, -20, RIGHT);
 
             lode("lode_iron", -35, -29, 35, 45);
             machine("bore", "bore_iron_1", -32, 42, BACK);
             machine("bore", "bore_iron_2", -32, 38, AHEAD);
-            belt("canvas", false, -33, 40, -9, 40);
-            dive("canvas", -25, 40, -20, 40, RIGHT);
+            belt("stone", false, -33, 40, -9, 40);
+            dive("stone", -25, 40, -20, 40, RIGHT);
             // Something for the dive to go under
-            for (int x = -24; x <= -21; x++) for (int z = 39; z <= 41; z++) for (int y = 0; y < 3; y++) pale(x, y, z);
+            for (int x = -24; x <= -21; x++) for (int z = 39; z <= 41; z++) for (int y = 0; y < 3; y++) bricks(x, y, z);
 
             lode("lode_coal", -1, 5, 50, 56);
             machine("bore", "bore_coal", 2, 53, BACK);
@@ -362,17 +362,17 @@ public final class DemoCommand {
                 machine("arc_kiln", "arc_kiln_iron_" + (x == -16 ? 1 : 2), x, 37, BACK);
                 arm("swing_arm", x, 35, BACK);
             }
-            belt("canvas", false, -16, 28, -2, 28, -2, 30);
-            belt("canvas", false, -16, 34, -2, 34, -2, 32);
-            belt("link", false, -3, 31, 32, 31);
-            belt("canvas", false, 2, 51, 2, 37, 21, 37);
+            belt("stone", false, -16, 28, -2, 28, -2, 30);
+            belt("stone", false, -16, 34, -2, 34, -2, 32);
+            belt("iron", false, -3, 31, 32, 31);
+            belt("stone", false, 2, 51, 2, 37, 21, 37);
 
-            fabricator("bench_fabricator", "fabricator_cards", 6, "brass_card");
+            fabricator("stone_fabricator", "fabricator_cards", 6, "brass_card");
             arm("swing_arm", 7, 32, BACK);
-            fabricator("bench_fabricator", "fabricator_cogs", 14, "cog");
+            fabricator("stone_fabricator", "fabricator_cogs", 14, "cog");
             arm("swing_arm", 16, 34, RIGHT);
             box(17, 34);
-            fabricator("line_fabricator", "fabricator_clips", 22, "bolt_clip");
+            fabricator("iron_fabricator", "fabricator_clips", 22, "bolt_clip");
             arm("swing_arm", 23, 36, AHEAD);
 
             arm("swing_arm", 28, 30, BACK);
@@ -381,14 +381,14 @@ public final class DemoCommand {
             fill(reckoner, "verdigris_card", 64);
             fill(reckoner, "iron_card", 64);
 
-            divider("link", 33, 31, RIGHT);
-            belt("link", false, 34, 31, 35, 31);
+            divider("iron", 33, 31, RIGHT);
+            belt("iron", false, 34, 31, 35, 31);
             arm("swing_arm", 36, 31, RIGHT);
             box(37, 31);
-            put(33, 0, 32, "link_belt", AHEAD);
+            put(33, 0, 32, "iron_belt", AHEAD);
             arm("swing_arm", 33, 33, AHEAD);
             box(33, 34);
-            put(33, 0, 30, "link_belt", BACK);
+            put(33, 0, 30, "iron_belt", BACK);
             arm("swing_arm", 33, 29, BACK);
             box(33, 28);
             site.belts.add(site.at(33, 0, 32));
@@ -406,7 +406,7 @@ public final class DemoCommand {
         private void byHand() {
             lode("lode_iron", -37, -35, 51, 53);
             fuel(machine("burner_drill", "burner_drill", -36, 52, RIGHT));
-            belt("canvas", false, -35, 52, -32, 52);
+            belt("stone", false, -35, 52, -32, 52);
             burner(-31, 52);
             fuel(machine("stone_kiln", "stone_kiln", -30, 52, BACK));
             burner(-29, 52);
@@ -453,10 +453,10 @@ public final class DemoCommand {
 
         /** The clip belt splits along the turrets; a wall in front of them. */
         private void defence() {
-            belt("canvas", false, 23, 37, 39, 37);
-            divider("canvas", 40, 37, RIGHT);
-            belt("canvas", false, 40, 38, 40, 47);
-            belt("canvas", false, 40, 36, 40, 21);
+            belt("stone", false, 23, 37, 39, 37);
+            divider("stone", 40, 37, RIGHT);
+            belt("stone", false, 40, 38, 40, 47);
+            belt("stone", false, 40, 36, 40, 21);
             for (int z : new int[] {21, 27, 41, 47}) {
                 arm("swing_arm", 41, z, RIGHT);
                 put(42, 0, z, "bolt_turret", RIGHT);
@@ -525,7 +525,7 @@ public final class DemoCommand {
             for (int x = x0; x <= x1; x++) {
                 for (int z = z0; z <= z1; z++) {
                     boolean edge = x == x0 || x == x1 || z == z0 || z == z1;
-                    level.setBlock(site.at(x, -1, z), edge ? PALE : FLOOR, QUIET);
+                    level.setBlock(site.at(x, -1, z), edge ? BRICKS : FLOOR, QUIET);
                 }
             }
             AABB box = new AABB(site.point(x0 - 1, -1, z0 - 1), site.point(x1 + 1, height, z1 + 1));
@@ -533,8 +533,8 @@ public final class DemoCommand {
             level.getEntitiesOfClass(SkarnEntity.class, box).forEach(SkarnEntity::discard);
         }
 
-        private void pale(int x, int y, int z) {
-            level.setBlock(site.at(x, y, z), PALE, Block.UPDATE_ALL);
+        private void bricks(int x, int y, int z) {
+            level.setBlock(site.at(x, y, z), BRICKS, Block.UPDATE_ALL);
         }
 
         /** Our block by id, turned if it can be. */
@@ -563,7 +563,7 @@ public final class DemoCommand {
 
         private void box(int x, int z) {
             BlockPos p = site.at(x, 0, z);
-            level.setBlock(p, Blocks.WHITE_SHULKER_BOX.defaultBlockState(), Block.UPDATE_ALL);
+            level.setBlock(p, Blocks.BARREL.defaultBlockState().setValue(BlockStateProperties.FACING, Direction.UP), Block.UPDATE_ALL);
             site.boxes.add(p);
         }
 
@@ -604,7 +604,7 @@ public final class DemoCommand {
         private void bridge(String tier, int x0, int z, int x1, Direction to) {
             int dx = Integer.signum(x1 - x0);
             for (int x = x0 + dx; x != x1; x += dx) {
-                pale(x, 0, z);
+                bricks(x, 0, z);
                 site.belts.remove(site.at(x, 0, z));
                 site.belts.add(put(x, 1, z, tier + "_belt", to));
             }
@@ -642,7 +642,7 @@ public final class DemoCommand {
         }
     }
 
-    private static final BlockState FLOOR = Blocks.SMOOTH_STONE.defaultBlockState(), PALE = Blocks.WHITE_CONCRETE.defaultBlockState();
+    private static final BlockState FLOOR = Blocks.SMOOTH_STONE.defaultBlockState(), BRICKS = Blocks.STONE_BRICKS.defaultBlockState();
     /** Brass cards in the reckoner before any have been made. */
     private static final int CARDS_AT_START = 5;
 
@@ -700,7 +700,7 @@ public final class DemoCommand {
         int cards = 0;
         if (level.getBlockEntity(site.machines.get("reckoner")) instanceof MachineBlockEntity m) cards = m.getItem(0).getCount();
         // Each unit of the demo's research eats one; what is there beyond those it started with came over the belts
-        int arrived = Mth.ceil(units - site.unitsBefore) + cards - CARDS_AT_START;
+        int arrived = Mth.ceil(units - site.unitsBefore - 1e-6) + cards - CARDS_AT_START;
         out.put("cards_arrived", String.valueOf(arrived));
         out.put("din", number(Din.at(level, site.at(0, 0, 31))));
         boolean works = belts[0] == site.belts.size() && belts[1] > 200 && boxed > 0 && arrived > 0 && power.satisfaction() > 0.5;

@@ -14,8 +14,8 @@ const errors = window.__errors = [];
 
 // ---- stage
 const SCENES = [
-  { id: 'belts', name: 'Belts', make: beltsScene, text: 'Three speeds, two lanes. Corners, a side feed, a divider, a dive, a hump, four arms.' },
-  { id: 'works', name: 'Works', make: worksScene, text: 'Bores, kilns, fabricators, and a reckoner that eats the cards. Light means working.' },
+  { id: 'belts', name: 'Belts', make: beltsScene, text: 'Three speeds, two lanes. Corners, a side feed, a divider, a dive, a hump and four arms.' },
+  { id: 'works', name: 'Works', make: worksScene, text: 'Bores, kilns, fabricators, and a reckoner that eats the cards. A lit window means it is working.' },
   { id: 'attack', name: 'Attack', make: attackScene, text: 'The works were too loud. All four grades come at once here; in the game a wave is one grade.' },
   { id: 'models', name: 'Models', make: () => viewerScene(pick), text: 'Every model in the mod. Pick one below.' },
 ];
@@ -35,7 +35,7 @@ function show(id, keep = false) {
 const clampCam = () => { const w = cam.want, v = scene.view; w.pitch = Math.min(86, Math.max(sceneId === 'models' ? -12 : 12, w.pitch)); w.zoom = Math.min(7, Math.max(.6, w.zoom)); const r = v.r; for (const [k, i] of [['tx', 0], ['ty', 1], ['tz', 2]]) w[k] = Math.min(v.target[i] + r, Math.max(v.target[i] - r, w[k])); };
 const FOV = 26;
 /** Target and distance that put a whole box on the stage, seen from yaw and pitch. */
-function fitBox(b, yaw, pitch, aspect, room = aspect > 1.5 && b[3] - b[0] > 8 ? 1.03 : .97) {
+function fitBox(b, yaw, pitch, aspect, room = aspect > 1.5 && b[3] - b[0] > 8 ? 1.08 : .97) {
   const y = yaw * D2R, p = pitch * D2R, R = [Math.cos(y), 0, -Math.sin(y)], F = [-Math.sin(y) * Math.cos(p), -Math.sin(p), -Math.cos(y) * Math.cos(p)], U = [-Math.sin(y) * Math.sin(p), Math.cos(p), -Math.cos(y) * Math.sin(p)];
   const T = [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2], tv = Math.tan(FOV / 2 * D2R) * room, th = tv * aspect, dot = (a, q) => a[0] * q[0] + a[1] * q[1] + a[2] * q[2]; let d = 1;
   for (let n = 0; n < 8; n++) {
@@ -72,7 +72,7 @@ $('full').addEventListener('click', () => setFull(!stage.classList.contains('ful
 
 // ---- the model list
 const thumbs = new Map(), queue = []; let group = groupOf(pick.id);
-const ORDER = Object.keys(DATA.models).filter(id => !/_item$|^lode_.*_[012]$|^pipe_arm/.test(id)).sort((a, b) => { const R = ['canvas', 'link', 'glide'], r = s => R.findIndex(t => s.startsWith(t + '_')); return r(a) - r(b) || a.localeCompare(b); });
+const ORDER = Object.keys(DATA.models).filter(id => !/_item$|^lode_.*_[012]$|^pipe_arm/.test(id)).sort((a, b) => { const R = ['stone', 'iron', 'diamond'], r = s => /_(belt|dive|divider|fabricator)/.test(s) ? R.findIndex(t => s.startsWith(t + '_')) : 9; return r(a) - r(b) || a.localeCompare(b); });
 function choose(id) { pick.id = id; pick.anim = null; if (!hasGrades(id)) pick.grade = 0; show('models'); }
 const hasGrades = id => model(id).tex.some(t => t.endsWith('_g0'));
 function drawViewer() {

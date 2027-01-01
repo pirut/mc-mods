@@ -26,7 +26,7 @@ const itemLayer = n => LAYER_OF.get('item/' + (ITEM_ALIAS[n] ?? n)) ?? LAYER_OF.
 
 // ---- models
 const PLACEHOLDER_SIZE = { bore: [3, 3, 3], mixer: [3, 3, 3], still: [3, 4, 3], great_bell: [5, 6, 5], tank: [3, 3, 3], seep_jack: [3, 3, 3], reckoner: [3, 2, 3],
-  arc_kiln: [3, 2, 3], bench_fabricator: [3, 2, 3], line_fabricator: [3, 2, 3], prime_fabricator: [3, 2, 3], boiler: [3, 2, 3], steam_engine: [3, 2, 3],
+  arc_kiln: [3, 2, 3], stone_fabricator: [3, 2, 3], iron_fabricator: [3, 2, 3], diamond_fabricator: [3, 2, 3], boiler: [3, 2, 3], steam_engine: [3, 2, 3],
   flywheel: [3, 2, 3], geode: [3, 2, 3], sunplate: [3, 1, 3], burner_drill: [1, 2, 1], stone_kiln: [1, 2, 1], bolt_turret: [1, 2, 1], lens_turret: [1, 2, 1], pylon: [1, 3, 1], line_post: [1, 2, 1] };
 
 function placeholder(id) {

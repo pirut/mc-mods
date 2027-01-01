@@ -1,1 +1,8 @@
-{"parent":"block/block","textures":{"particle":"clamorworks:block/lode_copper_2_side","t0":"clamorworks:block/lode_copper_2_top","t1":"clamorworks:block/lode_bed","t2":"clamorworks:block/lode_copper_2_side"},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"uv":[0,0,16,16],"texture":"#t0","cullface":"up"},"down":{"uv":[0,0,16,16],"texture":"#t1","cullface":"down"},"north":{"uv":[0,0,16,16],"texture":"#t2","cullface":"north"},"south":{"uv":[0,0,16,16],"texture":"#t2","cullface":"south"},"west":{"uv":[0,0,16,16],"texture":"#t2","cullface":"west"},"east":{"uv":[0,0,16,16],"texture":"#t2","cullface":"east"}}},{"from":[3,16,3],"to":[7,17,8],"faces":{"up":{"uv":[3,3,7,8],"texture":"#t0"},"north":{"uv":[4,4,6,5],"texture":"#t0"},"south":{"uv":[4,4,6,5],"texture":"#t0"},"west":{"uv":[4,4,6,5],"texture":"#t0"},"east":{"uv":[4,4,6,5],"texture":"#t0"}}},{"from":[9,16,9],"to":[15,16.5,14],"faces":{"up":{"uv":[9,9,15,14],"texture":"#t0"},"north":{"uv":[10,10,14,10.5],"texture":"#t0"},"south":{"uv":[10,10,14,10.5],"texture":"#t0"},"west":{"uv":[10,10,14,10.5],"texture":"#t0"},"east":{"uv":[10,10,14,10.5],"texture":"#t0"}}}]}
+{
+  "parent": "block/cube_bottom_top",
+  "textures": {
+    "top": "clamorworks:block/lode_copper_2_top",
+    "side": "clamorworks:block/lode_copper_2_side",
+    "bottom": "clamorworks:block/lode_bed"
+  }
+}

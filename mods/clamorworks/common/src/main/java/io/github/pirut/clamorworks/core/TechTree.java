@@ -25,9 +25,9 @@ public final class TechTree {
     static {
         // Brass cards only: an evening by hand.
         add("opening_bars", "Opening Bars", "One belt in, three belts out. The works find a rhythm.",
-                "canvas_divider", "", "brass", 5, 60, "", 0, 2);
+                "stone_divider", "", "brass", 5, 60, "", 0, 2);
         add("under_the_boards", "Under the Boards", "Let a belt duck below whatever is in its way.",
-                "canvas_dive", "opening_bars", "brass", 8, 80, "", 2, 0);
+                "stone_dive", "opening_bars", "brass", 8, 80, "", 2, 0);
         add("deeper_bite", "A Deeper Bite", "A powered bore takes a wider mouthful of the lode, and says so loudly.",
                 "bore", "opening_bars", "brass", 10, 80, "", 1, 3);
         add("spare_elbow", "The Spare Elbow", "An extra joint lets an arm reach over its neighbour.",
@@ -52,12 +52,12 @@ public final class TechTree {
                 "iron_card", "carbon_bath honest_patina millstones", "brass verdigris", 32, 150, "", 3, 4);
         add("steady_hands", "Steady Hands", "A motor at the wrist. The arm stops trembling and starts hurrying.",
                 "quick_arm", "turning_force spare_elbow", "brass verdigris", 36, 160, "arm_speed 0.15", 4, 1);
-        add("linked_up", "Linked Up", "Canvas wears thin. Copper links run at twice the pace.",
-                "link_belt", "turning_force under_the_boards", "brass verdigris", 45, 160, "", 4, 0);
+        add("iron_stride", "Iron Stride", "Stone rolls. Iron runs. Belts at twice the pace.",
+                "iron_belt", "turning_force under_the_boards", "brass verdigris", 45, 160, "", 4, 0);
 
         // Iron.
         add("second_shift", "Second Shift", "A fabricator that keeps going while the first one rests.",
-                "line_fabricator", "turning_force heavy_type", "brass verdigris iron", 40, 200, "", 5, 3);
+                "iron_fabricator", "turning_force heavy_type", "brass verdigris iron", 40, 200, "", 5, 3);
         add("black_water", "Black Water", "Something thick and dark wells up from below. Boil it and see.",
                 "still", "turning_force heavy_type", "brass verdigris iron", 50, 200, "", 4, 3);
         add("white_heat", "White Heat", "No fire, no smoke: only a spark too bright to look at.",
@@ -78,20 +78,20 @@ public final class TechTree {
         // Tar.
         add("second_cut", "The Second Cut", "Run the still slow for tar, or steam it for vapor.",
                 "tar", "tar_press", "verdigris iron tar", 70, 260, "", 7, 3);
-        add("thinking_brass", "Thinking Brass", "Relays by the dozen behind one pane of glass, and now it counts.",
+        add("counting_house", "Counting House", "Relays by the dozen behind one pane of glass, and now they count.",
                 "logic_core", "sour_bath tar_press", "verdigris iron tar", 90, 280, "", 7, 2);
         add("bottled_thunder", "Bottled Thunder", "Acid, copper and a lid that had better be tight.",
                 "cell", "sour_bath sun_and_wheel", "brass verdigris iron", 90, 280, "", 7, 1);
-        add("good_bones", "Good Bones", "Enamelled steel ribs, light enough for one person to lift.",
+        add("good_bones", "Good Bones", "Steel ribs, light enough for one person to lift.",
                 "frame", "tar_press white_heat", "verdigris iron tar", 95, 280, "", 7, 4);
         add("volt_press", "Volt Press", "A card that holds a charge remembers more than holes.",
-                "volt_card", "thinking_brass bottled_thunder good_bones", "verdigris iron tar", 110, 320, "", 8, 3);
+                "volt_card", "counting_house bottled_thunder good_bones", "verdigris iron tar", 110, 320, "", 8, 3);
 
         // Volt.
-        add("on_the_glide", "On the Glide", "Slats that barely touch the rail. Mind your fingers.",
-                "glide_belt", "volt_press linked_up", "verdigris iron tar volt", 120, 360, "", 10, 1);
+        add("cut_and_polished", "Cut and Polished", "Diamond rails. Nothing else on the works keeps up.",
+                "diamond_belt", "volt_press iron_stride", "verdigris iron tar volt", 120, 360, "", 10, 1);
         add("third_shift", "Third Shift", "The fabricator that makes the others look like they are thinking about it.",
-                "prime_fabricator", "volt_press", "iron tar volt", 130, 380, "", 9, 3);
+                "diamond_fabricator", "volt_press", "iron tar volt", 130, 380, "", 9, 3);
         add("burning_glass", "Burning Glass", "Gather enough light in one point and rock runs like wax.",
                 "lens_turret", "volt_press hard_points", "verdigris iron tar volt", 120, 360, "turret_damage 0.2", 9, 5);
         add("star_press", "Star Press", "Ground Skarn glitters in the punch holes. It still hums.",
@@ -104,7 +104,7 @@ public final class TechTree {
         add("bell_metal", "Bell Metal", "Copper, gold and a pinch of Skarn, poured slowly.",
                 "bell_cast", "star_press third_shift", "iron tar volt star", 200, 520, "", 10, 3);
         add("the_great_bell", "The Great Bell", "One clear note, loud enough to tell the whole land it may rest.",
-                "great_bell", "bell_metal on_the_glide", "brass verdigris iron tar volt star", 260, 600, "", 11, 2);
+                "great_bell", "bell_metal cut_and_polished", "brass verdigris iron tar volt star", 260, 600, "", 11, 2);
 
         ALL = List.copyOf(BY_ID.values());
     }

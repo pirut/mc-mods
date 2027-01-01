@@ -242,6 +242,13 @@ public final class ArmBlockEntity extends BlockEntity implements PowerNode {
         };
     }
 
+    /** 1 while it swings, then down to 0 in half a second: how brightly its lamp or fire burns. */
+    public float activity(float partialTick) {
+        if (level == null || shown == IDLE) return 0;
+        double still = BeltWorld.of(level).clock(partialTick) - shown.start - shown.length;
+        return (float) Mth.clamp(1 - still / 10, 0, 1);
+    }
+
     /** What hangs on the hand in the pose {@link #swing} gave last. */
     public ItemStack shownItem() {
         return shown.carried;

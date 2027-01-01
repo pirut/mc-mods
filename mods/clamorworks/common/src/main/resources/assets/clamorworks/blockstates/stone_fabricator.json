@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "clamorworks:block/stone_fabricator"
+    },
+    "facing=east": {
+      "model": "clamorworks:block/stone_fabricator",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "clamorworks:block/stone_fabricator",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "clamorworks:block/stone_fabricator",
+      "y": 270
+    }
+  }
+}

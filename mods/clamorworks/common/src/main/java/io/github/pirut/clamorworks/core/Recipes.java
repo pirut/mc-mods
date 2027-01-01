@@ -15,9 +15,9 @@ import java.util.Set;
 public final class Recipes {
     /** Our own items and blocks that appear in recipes; any other name below is a vanilla one. */
     private static final Set<String> OWN = new HashSet<>(Arrays.asList((
-            "canvas_belt link_belt glide_belt canvas_dive link_dive glide_dive canvas_divider link_divider glide_divider "
+            "stone_belt iron_belt diamond_belt stone_dive iron_dive diamond_dive stone_divider iron_divider diamond_divider "
             + "burner_arm swing_arm long_arm quick_arm line_post pylon pipe tank "
-            + "burner_drill bore stone_kiln arc_kiln bench_fabricator line_fabricator prime_fabricator mixer still intake_pump seep_jack "
+            + "burner_drill bore stone_kiln arc_kiln stone_fabricator iron_fabricator diamond_fabricator mixer still intake_pump seep_jack "
             + "boiler steam_engine sunplate flywheel reckoner great_bell bulwark felt_panel bolt_turret lens_turret "
             + "cog wire_coil relay logic_core steel_ingot motor tar resin sulfur cell frame bolt_clip hard_clip skarn_shard "
             + "brass_card verdigris_card iron_card tar_card volt_card star_card bell_cast spanner tuning_fork").split(" ")));
@@ -43,7 +43,7 @@ public final class Recipes {
         craft("relay", null, 70, "4 wire_coil, 1 cog, 1 coal", "2 relay");
         craft("sand", "millstones", 45, "2 stone", "3 sand");
         craft("motor", "turning_force", 130, "1 steel_ingot, 3 cog, 5 wire_coil", "1 motor");
-        craft("logic_core", "thinking_brass", 220, "4 relay, 2 glass, 2 resin, 1 gold_ingot", "1 logic_core");
+        craft("logic_core", "counting_house", 220, "4 relay, 2 glass, 2 resin, 1 gold_ingot", "1 logic_core");
         craft("frame", "good_bones", 260, "4 steel_ingot, 5 copper_ingot, 3 resin, 2 glass", "1 frame");
 
         // Punch cards.
@@ -55,15 +55,15 @@ public final class Recipes {
         craft("star_card", "star_press", 600, "4 skarn_shard, 2 logic_core, 2 cell, 2 gold_ingot, 1 frame", "3 star_card");
 
         // Belts, arms, wires and pipes.
-        craft("canvas_belt", null, 50, "3 stick, 2 cog, 1 string", "10 canvas_belt");
-        craft("canvas_divider", "opening_bars", 60, "2 canvas_belt, 3 cog, 1 relay", "1 canvas_divider");
-        craft("canvas_dive", "under_the_boards", 70, "4 canvas_belt, 8 cobblestone, 1 cog", "2 canvas_dive");
-        craft("link_belt", "linked_up", 60, "4 copper_ingot, 3 cog, 1 steel_ingot", "6 link_belt");
-        craft("link_dive", "linked_up", 90, "5 link_belt, 6 stone, 2 steel_ingot", "2 link_dive");
-        craft("link_divider", "linked_up", 90, "2 link_belt, 2 relay, 1 motor", "1 link_divider");
-        craft("glide_belt", "on_the_glide", 120, "4 resin, 2 motor, 1 frame", "8 glide_belt");
-        craft("glide_dive", "on_the_glide", 140, "5 glide_belt, 8 stone, 1 frame", "2 glide_dive");
-        craft("glide_divider", "on_the_glide", 140, "2 glide_belt, 2 motor, 1 logic_core", "1 glide_divider");
+        craft("stone_belt", null, 50, "4 cobblestone, 2 cog, 1 string", "10 stone_belt");
+        craft("stone_divider", "opening_bars", 60, "2 stone_belt, 3 cog, 1 relay", "1 stone_divider");
+        craft("stone_dive", "under_the_boards", 70, "4 stone_belt, 8 cobblestone, 1 cog", "2 stone_dive");
+        craft("iron_belt", "iron_stride", 60, "5 iron_ingot, 3 cog, 1 steel_ingot", "6 iron_belt");
+        craft("iron_dive", "iron_stride", 90, "5 iron_belt, 6 stone, 2 steel_ingot", "2 iron_dive");
+        craft("iron_divider", "iron_stride", 90, "2 iron_belt, 2 relay, 1 motor", "1 iron_divider");
+        craft("diamond_belt", "cut_and_polished", 120, "3 diamond, 3 resin, 2 motor", "8 diamond_belt");
+        craft("diamond_dive", "cut_and_polished", 140, "5 diamond_belt, 8 stone, 1 diamond, 1 frame", "2 diamond_dive");
+        craft("diamond_divider", "cut_and_polished", 140, "2 diamond_belt, 2 motor, 1 diamond, 1 logic_core", "1 diamond_divider");
         craft("burner_arm", null, 50, "2 cog, 2 stick, 1 iron_ingot", "1 burner_arm");
         craft("swing_arm", null, 70, "3 cog, 2 stick, 1 relay, 1 copper_ingot", "2 swing_arm");
         craft("long_arm", "spare_elbow", 60, "1 swing_arm, 4 copper_ingot, 3 stick", "1 long_arm");
@@ -78,9 +78,9 @@ public final class Recipes {
         craft("bore", "deeper_bite", 240, "10 stone, 6 cog, 3 relay, 2 iron_block", "1 bore");
         craft("stone_kiln", null, 80, "1 furnace, 4 cobblestone, 3 copper_ingot", "1 stone_kiln");
         craft("arc_kiln", "white_heat", 260, "18 stone, 16 wire_coil, 7 steel_ingot, 4 relay", "1 arc_kiln");
-        craft("bench_fabricator", null, 120, "1 crafting_table, 3 cog, 3 iron_ingot, 2 relay", "1 bench_fabricator");
-        craft("line_fabricator", "second_shift", 200, "1 bench_fabricator, 4 steel_ingot, 3 glass, 2 motor", "1 line_fabricator");
-        craft("prime_fabricator", "third_shift", 420, "6 resin, 4 motor, 4 cell, 3 frame, 3 logic_core", "1 prime_fabricator");
+        craft("stone_fabricator", null, 120, "1 crafting_table, 4 cobblestone, 2 cog, 2 relay", "1 stone_fabricator");
+        craft("iron_fabricator", "second_shift", 200, "1 stone_fabricator, 2 iron_block, 3 steel_ingot, 2 motor", "1 iron_fabricator");
+        craft("diamond_fabricator", "third_shift", 420, "1 iron_fabricator, 8 diamond, 4 cell, 3 logic_core, 2 frame", "1 diamond_fabricator");
         craft("mixer", "stirring_rods", 220, "6 steel_ingot, 5 pipe, 4 glass, 2 motor", "1 mixer");
         craft("still", "black_water", 320, "20 stone, 14 pipe, 9 steel_ingot, 8 glass", "1 still");
         craft("intake_pump", null, 60, "3 pipe, 2 cog, 1 bucket", "1 intake_pump");
@@ -113,6 +113,7 @@ public final class Recipes {
         mix(Category.CHEM, "acid", "sour_bath", 100, "3 sulfur", "140 WATER", "", "110 ACID");
         mix(Category.CHEM, "gold_rinse", "sour_bath", 160, "7 raw_copper", "35 ACID", "1 gold_ingot, 4 copper_ingot", null);
         mix(Category.CHEM, "red_salt", "sour_bath", 110, "2 copper_ingot, 1 sulfur", "20 ACID", "3 redstone", null);
+        mix(Category.CHEM, "pressed_diamond", "volt_press", 400, "24 coal, 2 sulfur", "60 VAPOR", "1 diamond", null);
         mix(Category.CHEM, "cell", "bottled_thunder", 150, "2 copper_ingot, 2 coal, 1 glass", "45 ACID", "2 cell", null);
 
         // Still.
@@ -125,8 +126,8 @@ public final class Recipes {
             BY_CATEGORY.put(c, ALL.stream().filter(r -> r.category() == c).toList());
         }
         List<Recipe> hand = new ArrayList<>();
-        for (String id : ("burner_drill stone_kiln canvas_belt burner_arm swing_arm cog wire_coil relay brass_card reckoner line_post pipe boiler "
-                + "steam_engine intake_pump bench_fabricator bolt_turret bolt_clip bulwark spanner tuning_fork").split(" ")) {
+        for (String id : ("burner_drill stone_kiln stone_belt burner_arm swing_arm cog wire_coil relay brass_card reckoner line_post pipe boiler "
+                + "steam_engine intake_pump stone_fabricator bolt_turret bolt_clip bulwark spanner tuning_fork").split(" ")) {
             hand.add(BY_ID.get(id));
         }
         HAND = Collections.unmodifiableList(hand);

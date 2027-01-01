@@ -20,7 +20,7 @@ NEOFORGE = os.path.normpath(os.path.join(HERE, '../..'))
 ROOT = os.path.normpath(os.path.join(NEOFORGE, '../../..'))
 RUN = os.path.join(NEOFORGE, 'run')
 PORT, RCON_PORT = 25599, 25598
-START_LIMIT_S, STOP_LIMIT_S, DEMO_S = 900, 120, 60
+START_LIMIT_S, STOP_LIMIT_S, WORKS_LIMIT_S = 900, 120, 300
 
 # The game says this about every modded entity type; it means nothing.
 NOISE = re.compile(r'No data fixer registered')
@@ -69,7 +69,6 @@ def prepare():
         'online-mode': 'false', 'server-ip': '127.0.0.1', 'server-port': PORT, 'level-name': 'smoke', 'level-seed': 'clamor',
         'enable-rcon': 'true', 'rcon.port': RCON_PORT, 'rcon.password': password, 'broadcast-rcon-to-ops': 'false',
         'view-distance': '6', 'simulation-distance': '6', 'max-tick-time': '-1', 'spawn-protection': '0',
-        'pause-when-empty-seconds': '0',
     }
     with open(os.path.join(RUN, 'server.properties'), 'w') as f:
         f.writelines(f'{k}={v}\n' for k, v in props.items())
@@ -123,17 +122,23 @@ def main():
                 time.sleep(1)
         if rcon is None:
             raise AssertionError('RCON never accepted a connection')
-        # 200 is well above the terrain, so the demo's platform cuts nothing.
-        rcon.cmd('forceload add -48 -96 111 31')
-        time.sleep(15)
+        # High above the terrain, so the demo's platform cuts nothing. It lies north of the spot: x -46..48, z -78..-2.
+        rcon.cmd('forceload add -64 -96 63 15')
+        time.sleep(20)
         answer = rcon.cmd('execute positioned 0 200 0 rotated 180 0 run clamorworks demo')
         if re.search(r'Unknown|Incorrect|error|not loaded', answer, re.IGNORECASE):
             raise AssertionError(f'the demo command failed: {answer}')
-        time.sleep(DEMO_S)
-        facts = rcon.cmd('clamorworks demo check')
-        # The answer also goes to the log, so a cut-off RCON answer loses nothing.
+        # Ore has to travel the whole line before the first card reaches the reckoner
+        end, facts = time.monotonic() + WORKS_LIMIT_S, ''
+        while 'works=true' not in facts and time.monotonic() < end and proc.poll() is None:
+            time.sleep(10)
+            facts = rcon.cmd('clamorworks demo check')
         if 'works=true' not in facts:
             problems.append(f'the demo is not running as it should: {facts}')
+        for command in ('clamorworks din', 'clamorworks tech the_great_bell', 'execute positioned 0 200 0 run clamorworks wave 5'):
+            answer = rcon.cmd(command)
+            if re.search(r'Unknown|Incorrect|unexpected error', answer, re.IGNORECASE): problems.append(f'{command}: {answer}')
+        time.sleep(5)
         rcon.cmd('save-all')
         try:
             rcon.cmd('stop')
@@ -145,7 +150,7 @@ def main():
             raise AssertionError(f'the server was still running {STOP_LIMIT_S} s after stop')
         if proc.returncode != 0:
             problems.append(f'Gradle ended with {proc.returncode}')
-    except AssertionError as e:
+    except (AssertionError, RuntimeError, OSError) as e:
         problems.append(str(e))
     finally:
         if proc.poll() is None:

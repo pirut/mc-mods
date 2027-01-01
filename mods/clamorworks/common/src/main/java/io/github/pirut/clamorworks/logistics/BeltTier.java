@@ -1,10 +1,10 @@
 package io.github.pirut.clamorworks.logistics;
 
-/** Canvas, Link, Glide. Speed is in belt units a tick (256 units to a block); reach is the blocks between two dive ends. */
+/** Stone, iron, diamond. Speed is in belt units a tick (256 units to a block); reach is the blocks between two dive ends. */
 public enum BeltTier {
-    CANVAS("canvas", 16, 4),
-    LINK("link", 32, 6),
-    GLIDE("glide", 64, 8);
+    STONE("stone", 16, 4),
+    IRON("iron", 32, 6),
+    DIAMOND("diamond", 64, 8);
 
     public final String id;
     public final int speed;

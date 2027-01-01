@@ -25,7 +25,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 /** Takes a belt from behind and deals its items out to the front, left and right. An item set on it only goes to the front. */
 public final class DividerBlock extends FlowBlock {
     /** Up to the lid. */
-    private static final VoxelShape SHAPE = box(0, 0, 0, 16, 12.5, 16);
+    private static final VoxelShape SHAPE = box(0, 0, 0, 16, 14, 16);
 
     private final MapCodec<DividerBlock> codec;
 

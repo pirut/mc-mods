@@ -41,7 +41,7 @@ public final class BeltBlockEntity extends BlockEntity implements ItemPort {
 
     // Client, dividers: how long their works have been turning
     private double workedAt;
-    private float worked;
+    private float worked, glow;
 
     public BeltBlockEntity(BlockPos pos, BlockState state) {
         super(LogisticsContent.BELT.get(), pos, state);
@@ -197,7 +197,13 @@ public final class BeltBlockEntity extends BlockEntity implements ItemPort {
         double passed = now - workedAt;
         workedAt = now;
         if (moving && passed > 0 && passed < 5) worked = (worked + (float) passed) % 24000;
+        if (passed > 0) glow = (float) Math.max(0, Math.min(1, glow + (moving ? passed * 0.5 : passed * -0.1)));
         return worked;
+    }
+
+    /** Client, dividers: 1 while something moves through it, then down to 0 in half a second. */
+    public float glow() {
+        return glow;
     }
 
     // ------------------------------------------------------------------ arms

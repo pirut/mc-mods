@@ -20,15 +20,15 @@ NS = 'clamorworks'
 # ---------------------------------------------------------------------------------------------------------- names
 # id -> (name, tip). The tip is one short line shown under the name.
 BLOCKS = {
-    'canvas_belt': ('Canvas Belt', 'Two lanes, 10 items a second.'),
-    'link_belt': ('Link Belt', 'Two lanes, 20 items a second.'),
-    'glide_belt': ('Glide Belt', 'Two lanes, 40 items a second.'),
-    'canvas_dive': ('Canvas Dive', 'Takes a belt underground, up to 4 blocks.'),
-    'link_dive': ('Link Dive', 'Takes a belt underground, up to 6 blocks.'),
-    'glide_dive': ('Glide Dive', 'Takes a belt underground, up to 8 blocks.'),
-    'canvas_divider': ('Canvas Divider', 'Splits a belt three ways. Use an item on it to send that item straight on.'),
-    'link_divider': ('Link Divider', 'Splits a belt three ways. Use an item on it to send that item straight on.'),
-    'glide_divider': ('Glide Divider', 'Splits a belt three ways. Use an item on it to send that item straight on.'),
+    'stone_belt': ('Stone Belt', 'Two lanes, 10 items a second.'),
+    'iron_belt': ('Iron Belt', 'Two lanes, 20 items a second.'),
+    'diamond_belt': ('Diamond Belt', 'Two lanes, 40 items a second.'),
+    'stone_dive': ('Stone Dive', 'Takes a belt underground, up to 4 blocks.'),
+    'iron_dive': ('Iron Dive', 'Takes a belt underground, up to 6 blocks.'),
+    'diamond_dive': ('Diamond Dive', 'Takes a belt underground, up to 8 blocks.'),
+    'stone_divider': ('Stone Divider', 'Splits a belt three ways. Use an item on it to send that item straight on.'),
+    'iron_divider': ('Iron Divider', 'Splits a belt three ways. Use an item on it to send that item straight on.'),
+    'diamond_divider': ('Diamond Divider', 'Splits a belt three ways. Use an item on it to send that item straight on.'),
     'burner_arm': ('Burner Arm', 'Moves items from back to front. Burns fuel.'),
     'swing_arm': ('Swing Arm', 'Moves items from back to front. Redstone stops it.'),
     'long_arm': ('Long Arm', 'Moves items from back to front, two blocks each way.'),
@@ -41,9 +41,9 @@ BLOCKS = {
     'bore': ('Bore', 'Mines a lode, 5 by 5. Loud.'),
     'stone_kiln': ('Stone Kiln', 'Smelts. Burns fuel.'),
     'arc_kiln': ('Arc Kiln', 'Smelts two and a half times as fast, on power.'),
-    'bench_fabricator': ('Bench Fabricator', 'Makes one recipe over and over. Half speed.'),
-    'line_fabricator': ('Line Fabricator', 'Makes one recipe over and over.'),
-    'prime_fabricator': ('Prime Fabricator', 'Makes one recipe over and over. Double speed.'),
+    'stone_fabricator': ('Stone Fabricator', 'Makes one recipe over and over. Half speed.'),
+    'iron_fabricator': ('Iron Fabricator', 'Makes one recipe over and over.'),
+    'diamond_fabricator': ('Diamond Fabricator', 'Makes one recipe over and over. Double speed.'),
     'mixer': ('Mixer', 'Works with fluids.'),
     'still': ('Still', 'Splits crude into tar and vapor.'),
     'intake_pump': ('Intake Pump', 'Place it on or beside water.'),
@@ -144,6 +144,7 @@ def language():
 
 
 def loot_tables():
+    shutil.rmtree(os.path.join(DATA, f'{NS}/loot_table/blocks'), ignore_errors=True)  # so a renamed block leaves nothing behind
     for id in BLOCKS:
         path = f'{NS}/loot_table/blocks/{id}.json'
         if id in NO_LOOT:

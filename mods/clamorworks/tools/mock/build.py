@@ -61,10 +61,16 @@ def main():
         except ValueError as e:
             warn.append(f'{os.path.basename(path)}: unreadable ({e})'); continue
         models[m['id']] = m
+    for new, old in (('stone', 'canvas'), ('iron', 'link'), ('diamond', 'glide'), ('stone', 'bench'), ('iron', 'line'), ('diamond', 'prime')):  # TEMPORARY until the art has the new ids
+        for i in [i for i in models if re.match(old + '_(belt|dive|divider|fabricator)', i)]:
+            m = models.pop(i); n = new + i[len(old):]; models.setdefault(n, {**m, 'id': n})
     used = {q['t'] for m in models.values() for b in m['bones'] for q in b['quads']}
     used |= {t[:-3] + g for t in used if t.endswith('_g0') for g in ('_g1', '_g2', '_g3')}
-    used |= {f'{t}_surface' for t in ('canvas', 'link', 'glide')}
+    used |= {f'{t}_surface' for t in ('stone', 'iron', 'diamond')}
     blocks, items = {}, {}
+    for n, o in (('stone', 'canvas'), ('iron', 'link'), ('diamond', 'glide')):  # TEMPORARY
+        f = os.path.join(ASSETS, 'textures', 'block', '%s_surface.png')
+        if not os.path.exists(f % n) and os.path.exists(f % o): blocks[n + '_surface'] = tile(Image.open(f % o)); used.discard(n + '_surface')
     for t in sorted(used):
         p = os.path.join(ASSETS, 'textures', 'block', t + '.png')
         if os.path.exists(p): blocks[t] = tile(Image.open(p))

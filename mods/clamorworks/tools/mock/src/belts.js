@@ -1,6 +1,6 @@
 // A small belt simulation with the rules of core.belt: 256 units to a block, 64 between items, two lanes, 20 ticks a second.
 const UNIT = 256, GAP = 64, GATE = 112, DX = [0, 1, 0, -1], DZ = [-1, 0, 1, 0], LANE = 3; // lanes run 3 px either side of the middle
-const SPEED = { canvas: 16, link: 32, glide: 64 };
+const SPEED = { stone: 16, iron: 32, diamond: 64 };
 const ITEM_SIZE = 6.2 / 16, DIVE_DEPTH = 9;
 
 /** Where an item lies in a cell, in pixels facing north: [x, y, z, heading clockwise from north, pitch]. */
@@ -29,7 +29,7 @@ class Belts {
   constructor() { this.cells = new Map(); this.list = []; this.hidden = []; this.moved = 0; }
   get(x, y, z) { return this.cells.get(x + ',' + y + ',' + z); }
   put(x, y, z, dir, o = {}) {
-    const c = { x, y, z, dir, kind: 'belt', slope: 0, tier: 'canvas', shape: 'straight', lanes: [[], []], outs: [null, null, null], turn: [0, 0], ...o };
+    const c = { x, y, z, dir, kind: 'belt', slope: 0, tier: 'stone', shape: 'straight', lanes: [[], []], outs: [null, null, null], turn: [0, 0], ...o };
     c.speed = SPEED[c.tier]; this.cells.set(x + ',' + y + ',' + z, c); this.list.push(c); return c;
   }
   /** A run of belts from a list of corners [x, y, z]; slopes are added where y changes. */

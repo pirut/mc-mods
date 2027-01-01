@@ -140,12 +140,12 @@ final class Script implements Runnable {
         world("16-flywheel-and-sunplates", 10, 8, 54, 9, 0.5, 64);
         world("17-crude", 27, 8, 51, 34, 1.5, 62);
         world("18-by-hand", -33, 3.5, 47, -32, 0.7, 52);
-        world("19-prime-fabricator", 34, 4.5, 2, 38, 1, 8);
+        world("19-diamond-fabricator", 34, 4.5, 2, 38, 1, 8);
         world("20-defence", 35, 7, 12, 44, 0.5, 32);
         world("21-great-bell", -33, 5, -3, -38, 3, 8);
 
         for (String name : new String[] {"burner_drill", "bore_copper_1", "stone_kiln", "arc_kiln_copper_1", "fabricator_cards", "fabricator_clips",
-                "prime_fabricator", "mixer", "still", "boiler_1", "steam_engine_1", "flywheel", "great_bell"}) {
+                "diamond_fabricator", "mixer", "still", "boiler_1", "steam_engine_1", "flywheel", "great_bell"}) {
             step("screen " + name, () -> {
                 open(name);
                 mod.shot("30-screen-" + name.replace('_', '-'), true);

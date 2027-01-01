@@ -34,6 +34,7 @@ public final class BeltRenderer implements BlockEntityRenderer<BeltBlockEntity> 
     /** Per tier: atlas u0, u1, v0, v1 of the surface. */
     private final float[][] sheet = new float[BeltTier.values().length][];
     private int reloads = -1;
+    private final PartModel.Options options = new PartModel.Options();
     private final boolean[] exits = new boolean[3];
 
     public BeltRenderer(BlockEntityRendererProvider.Context context) {
@@ -55,7 +56,8 @@ public final class BeltRenderer implements BlockEntityRenderer<BeltBlockEntity> 
         boolean divider = cell.spec.kind() == BeltGraph.Kind.DIVIDER;
         if (away < SURFACE_RANGE) {
             double moved = world.clock(partialTick) * cell.spec.speed() / BeltGraph.UNIT;
-            surface(b, BeltTracks.surface(kind, dir), sheet(tier), (float) (moved - Math.floor(moved)));
+            int s = divider ? BeltTracks.CROSSING : kind;
+            surface(b, BeltTracks.surface(s, dir), BeltTracks.margin(s), sheet(tier), (float) (moved - Math.floor(moved)));
         }
         int n0 = cell.count(0), n1 = cell.count(1);
         if (n0 + n1 > 0 && away < ITEM_RANGE) {
@@ -70,7 +72,8 @@ public final class BeltRenderer implements BlockEntityRenderer<BeltBlockEntity> 
             float time = be.workTime(world.clock(partialTick), moving) / 20 * (block.tier.speed / 32f);
             ps.pushPose();
             turn(ps, dir);
-            dividers[tier].render(ps, buf, light, overlay, "work", time, null);
+            options.glow = be.glow();
+            dividers[tier].render(ps, buf, light, overlay, "work", time, options);
             ps.popPose();
         }
     }
@@ -94,8 +97,8 @@ public final class BeltRenderer implements BlockEntityRenderer<BeltBlockEntity> 
     }
 
     /** The texture is the 16x16 pattern twice each way, so a window one pattern long can slide over it without a seam. */
-    private static void surface(Brush b, float[] rows, float[] uv, float offset) {
-        float u0 = uv[0] + (uv[1] - uv[0]) * (2 / 32f), u1 = uv[0] + (uv[1] - uv[0]) * (14 / 32f), dv = (uv[3] - uv[2]) / 2;
+    private static void surface(Brush b, float[] rows, float margin, float[] uv, float offset) {
+        float u0 = uv[0] + (uv[1] - uv[0]) * margin / 32, u1 = uv[0] + (uv[1] - uv[0]) * (16 - margin) / 32, dv = (uv[3] - uv[2]) / 2;
         for (int i = 0; i + BeltTracks.ROW < rows.length; i += BeltTracks.ROW) {
             int j = i + BeltTracks.ROW;
             float va = uv[2] + dv * (1 - rows[i + 6] + offset), vb = uv[2] + dv * (1 - rows[j + 6] + offset);

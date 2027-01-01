@@ -61,7 +61,7 @@ public final class DinScreen extends Screen {
         for (int i = 0; i < KEY.length; i++) {
             Ui.sunken(g, 148, 25 + 16 * i, 10, 10, LAND[0]);
             mark(g, 149, 26 + 16 * i, KEY[i]);
-            Ui.text(g, String.valueOf(KEY[i]), 161, 27 + 16 * i, Theme.LABEL);
+            Ui.text(g, String.valueOf(KEY[i]), 160, 27 + 16 * i, Theme.LABEL);
         }
         DinMap map = SkarnClient.dinMap();
         if (map != null) map(g, map, player);

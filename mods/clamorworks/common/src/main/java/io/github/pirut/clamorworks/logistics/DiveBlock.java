@@ -22,8 +22,8 @@ public final class DiveBlock extends FlowBlock {
 
     /** The belt, and the hood over the half that goes underground. Index: {@link #dir} of the way from the belt to the hood. */
     private static final VoxelShape[] HOODED = {
-            Shapes.or(FLAT, box(0, 0, 0, 16, 13, 9)), Shapes.or(FLAT, box(7, 0, 0, 16, 13, 16)),
-            Shapes.or(FLAT, box(0, 0, 7, 16, 13, 16)), Shapes.or(FLAT, box(0, 0, 0, 9, 13, 16))};
+            Shapes.or(FLAT, box(0, 0, 0, 16, 14, 9)), Shapes.or(FLAT, box(7, 0, 0, 16, 14, 16)),
+            Shapes.or(FLAT, box(0, 0, 7, 16, 14, 16)), Shapes.or(FLAT, box(0, 0, 0, 9, 14, 16))};
 
     private final MapCodec<DiveBlock> codec;
 

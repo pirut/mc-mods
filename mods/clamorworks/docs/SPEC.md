@@ -27,9 +27,9 @@ it shipped with the game, just heavier and plainer than its neighbours.
   (fresh, with a little green), spruce-like planks for decks, handles and belts' sides. Warm and a bit worn, not white and grey.
 - **Still brutalist:** big simple masses, one strong void, one main moving part, little ornament. 15 to 45 boxes a 3x3 machine.
 - **Light means working:** a warm furnace/lamp glow (2-4 px wide windows, not hairlines) on a part that is off when idle. Front mark: a small copper plate.
-- **Tiers** by material and count, as Minecraft does: Canvas/Bench = planks and stone, one stud; Link/Line = iron, two studs;
-  Glide/Prime = copper and deep stone, three studs.
-- **Belts:** chunky side rails (planks / iron / copper), a dark woven surface with bold 2-3 px chevron-free bars that read as motion, visible roller ends.
+- **Tiers are stone, iron and diamond** (JR), by name, recipe and material: cobble and stone brick; framed iron plate; deep stone with diamond-cyan
+  plates (1f7a78/2fb5ab/5de0d3/b5fff4). Readable at a glance, like the tools.
+- **Belts:** chunky side rails (stone / iron / diamond), a dark woven surface with bold 2-3 px chevron-free bars that read as motion, visible roller ends.
 - **Skarn:** built like Minecraft mobs: a few axis-aligned cuboids per limb, pixel stone textures, and a face: two glowing eye slots plus the seam. Body parts stay
   boxes; no shards or facets. Grades: Slate (blue-grey, amber) -> Clay (red-brown, white) -> Chalk (bone white, crimson) -> Obsidian (near black, green).
 - **Items:** 16x16 icons with the shading, outline and hue-shift of Minecraft items, readable at inventory size.
@@ -47,9 +47,9 @@ Footprint is `radius` (0 = 1x1, 1 = 3x3, 2 = 5x5) x height in blocks. The contro
 ### Logistics
 | id | notes |
 | --- | --- |
-| canvas_belt, link_belt, glide_belt | speed 16 / 32 / 64 units per tick (256 units = 1 block), 2 lanes, 4 items per lane per block: 10 / 20 / 40 items a second. Slopes up/down one block |
-| canvas_dive, link_dive, glide_dive | belt goes underground; up to 4 / 6 / 8 blocks between the ends. Blockstate `exit=true/false` |
-| canvas_divider, link_divider, glide_divider | 1 block: in from behind, out front/left/right in turn, lanes kept; optional filter item always goes front |
+| stone_belt, iron_belt, diamond_belt | speed 16 / 32 / 64 units per tick (256 units = 1 block), 2 lanes, 4 items per lane per block: 10 / 20 / 40 items a second. Slopes up/down one block |
+| stone_dive, iron_dive, diamond_dive | belt goes underground; up to 4 / 6 / 8 blocks between the ends. Blockstate `exit=true/false` |
+| stone_divider, iron_divider, diamond_divider | 1 block: in from behind, out front/left/right in turn, lanes kept; optional filter item always goes front |
 | burner_arm, swing_arm, long_arm, quick_arm | moves items from behind it to in front of it. long reaches 2. Redstone stops an arm. Swing time 40 / 24 / 24 / 12 ticks. Filter slot on quick_arm |
 | line_post, pylon | power poles. Wire reach 8 / 20 blocks, supply square radius 3 / 5. Auto-connect when placed |
 | pipe, tank (r1 h3) | fluids. One fluid per connected network |
@@ -61,7 +61,7 @@ Footprint is `radius` (0 = 1x1, 1 = 3x3, 2 = 5x5) x height in blocks. The contro
 | bore | 1x3 | 6 | mines lodes in 5x5 under it |
 | stone_kiln | 0x2 | fuel | smelts |
 | arc_kiln | 1x2 | 12 | smelts, 2.5x |
-| bench_fabricator, line_fabricator, prime_fabricator | 1x2 | 5/10/20 | crafts a chosen recipe; speed 0.5/1/2 |
+| stone_fabricator, iron_fabricator, diamond_fabricator | 1x2 | 5/10/20 | crafts a chosen recipe; speed 0.5/1/2 |
 | mixer | 1x3 | 14 | chemistry (fluids) |
 | still | 1x4 | 24 | refines crude into vapor + tar |
 | intake_pump | 0x1 | none | water, placed next to water |

@@ -8,6 +8,8 @@ final class BeltTracks {
     static final int STRAIGHT = 0, LEFT = 1, RIGHT = 2, UP = 3, DOWN = 4, DIVE_IN = 5, DIVE_OUT = 6,
             /** Through a divider and out on one side. */
             TURN_LEFT = 7, TURN_RIGHT = 8;
+    /** The surface inside a divider, which is narrower. */
+    static final int CROSSING = TURN_LEFT;
     private static final int KINDS = 9;
 
     /** Floats per point of a track: x, y, z, forward x, y, z, right x, z. */
@@ -19,7 +21,9 @@ final class BeltTracks {
     /** Floats per row of a surface: left edge x, y, z, right edge x, y, z, and how far along it is (0..1). */
     static final int ROW = 7;
     private static final int CURVE_STEPS = 6;
-    private static final float LEFT_EDGE = 2 / 16f, RIGHT_EDGE = 14 / 16f, Y = (float) BeltPath.SURFACE;
+    private static final float Y = (float) BeltPath.SURFACE;
+    /** Where along its block a dive's belt begins to go down: 10 pixels in, as its model has it. */
+    private static final double BRINK = 10 / 16.0, STEEP = 0.65;
 
     private static final float[][] TRACKS = new float[KINDS * 8][], SURFACES = new float[KINDS * 4][];
 
@@ -83,7 +87,7 @@ final class BeltTracks {
                 if (kind == DIVE_IN || kind == DIVE_OUT) {
                     double down = ramp(kind, t);
                     out[1] -= (float) down;
-                    if (down > 0) out[4] = kind == DIVE_IN ? -26.6f : 26.6f;
+                    if (down > 0) out[4] = (float) Math.toDegrees(Math.atan(kind == DIVE_IN ? -STEEP : STEEP));
                 } else if (kind == TURN_LEFT || kind == TURN_RIGHT) {
                     // A quarter circle round the corner between the way in and the side it leaves on
                     boolean left = kind == TURN_LEFT;
@@ -97,12 +101,17 @@ final class BeltTracks {
         }
     }
 
-    /** How far below the belt a dive's ramp is: half a pixel for each pixel under the hood. */
+    /** How far a dive's belt has gone down. */
     private static double ramp(int kind, double t) {
-        return Math.max(0, kind == DIVE_IN ? t - 0.5 : 0.5 - t) * 0.5;
+        return Math.max(0, (kind == DIVE_IN ? t : 1 - t) - BRINK) * STEEP;
     }
 
     // ------------------------------------------------------------------ surfaces
+
+    /** From the side of the block to the side of the surface, in pixels; its texture starts as far in. */
+    static float margin(int kind) {
+        return kind == CROSSING ? 3 : kind == LEFT || kind == RIGHT ? 2 : 1.5f;
+    }
 
     static float[] surface(int kind, int dir) {
         int i = kind * 4 + dir;
@@ -117,15 +126,15 @@ final class BeltTracks {
                 for (int i = 0; i <= CURVE_STEPS; i++) s[i] = i / (double) CURVE_STEPS;
                 yield s;
             }
-            case DIVE_IN -> new double[] {0, 0.5, 0.87};
-            case DIVE_OUT -> new double[] {0.13, 0.5, 1};
+            case DIVE_IN -> new double[] {0, BRINK, 0.87};
+            case DIVE_OUT -> new double[] {0.13, 1 - BRINK, 1};
             default -> new double[] {0, 1};
         };
         float[] out = new float[steps.length * ROW];
         for (int i = 0; i < steps.length; i++) {
             float t = (float) steps[i];
-            edge(kind, dir, t, LEFT_EDGE, out, i * ROW);
-            edge(kind, dir, t, RIGHT_EDGE, out, i * ROW + 3);
+            edge(kind, dir, t, margin(kind) / 16, out, i * ROW);
+            edge(kind, dir, t, 1 - margin(kind) / 16, out, i * ROW + 3);
             out[i * ROW + 6] = t;
         }
         return out;

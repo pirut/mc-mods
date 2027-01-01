@@ -19,6 +19,7 @@ public final class ArmRenderer implements BlockEntityRenderer<ArmBlockEntity> {
     private static final float[] NORTH = {0, 0, 0, 0, 0, -1, 1, 0};
 
     private final PartModel[] models = new PartModel[ArmKind.values().length];
+    private final PartModel.Options options = new PartModel.Options();
     private final Brush brush = new Brush();
 
     public ArmRenderer(BlockEntityRendererProvider.Context context) {
@@ -33,7 +34,8 @@ public final class ArmRenderer implements BlockEntityRenderer<ArmBlockEntity> {
         ItemStack item = be.shownItem();
         ps.pushPose();
         BeltRenderer.turn(ps, facing.get2DDataValue() + 2 & 3);
-        model.render(ps, buf, light, overlay, "swing", swing, null);
+        options.glow = be.activity(partialTick);
+        model.render(ps, buf, light, overlay, "swing", swing, options);
         if (!item.isEmpty() && model.bone("swing", swing, "hold", ps, null)) {
             ItemDraw.reloads();
             ItemDraw.Look look = ItemDraw.look(item);

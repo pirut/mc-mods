@@ -84,9 +84,9 @@ public final class LogisticsContent {
     private static BlockBehaviour.Properties beltProperties(BeltTier tier) {
         BlockBehaviour.Properties p = BlockBehaviour.Properties.of().strength(0.6f, 3).noOcclusion().pushReaction(PushReaction.BLOCK);
         return switch (tier) {
-            case CANVAS -> p.mapColor(MapColor.SAND).sound(SoundType.WOOD);
-            case LINK -> p.mapColor(MapColor.WARPED_STEM).sound(SoundType.COPPER);
-            case GLIDE -> p.mapColor(MapColor.COLOR_PURPLE).sound(SoundType.COPPER_GRATE);
+            case STONE -> p.mapColor(MapColor.STONE).sound(SoundType.STONE);
+            case IRON -> p.mapColor(MapColor.METAL).sound(SoundType.METAL);
+            case DIAMOND -> p.mapColor(MapColor.DIAMOND).sound(SoundType.METAL);
         };
     }
 

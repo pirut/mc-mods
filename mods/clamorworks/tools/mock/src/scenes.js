@@ -55,7 +55,7 @@ const crate = ids => { let n = 0; return { take: () => { const id = ids[n++ % id
 
 // ---- the land: a piece of Minecraft-like ground floating in the sky, drawn block by block
 const DAY = { sky: [.77, .78, .81], sun: [.25, .24, .2], fog: [.66, .82, .98], skyTop: [.4, .63, .95] };
-const NIGHT = { sky: [.2, .23, .35], sun: [.09, .1, .15], fog: [.075, .09, .17], skyTop: [.02, .025, .06] };
+const NIGHT = { sky: [.24, .27, .4], sun: [.09, .1, .15], fog: [.075, .09, .17], skyTop: [.02, .025, .06] };
 const pickOf = (x, z, n) => ((x * 73856093 ^ z * 19349663) >>> 3) % n;
 /** Ground over x0..x1, z0..z1 (blocks) plus a ragged grass rim. floorAt(x, z) gives the top texture, or nothing for grass. */
 function island(w, x0, z0, x1, z1, rim, floorAt, o = {}) {
@@ -82,8 +82,8 @@ function lamp(w, x, z, r = 7, k = 1) { w.box(x + .4375, 0, z + .4375, x + .5625,
 /** Square clouds drifting below the island, each on a bone of its own. */
 function clouds(w, cx, cz, R, n = 9) {
   const C = []; for (let i = 0; i < n; i++) {
-    const a = i / n * 6.283 + .4, d = R * (1.05 + rand() * .55), bone = w.nBones++, x = Math.cos(a) * d, z = Math.sin(a) * d, y = -9 - rand() * 7, S = 3, W = 3 + Math.floor(rand() * 3), D = 2 + Math.floor(rand() * 2), on = (p, q) => p >= 0 && q >= 0 && p < W && q < D && !((p === 0 || p === W - 1) && (q === 0 || q === D - 1) && (p + q + i) % 2);
-    for (let p = 0; p < W; p++) for (let q = 0; q < D; q++) if (on(p, q)) { const X = (p - W / 2) * S, Z = (q - D / 2) * S, f = (n, pts) => w.quad('mock_cloud', pts.map((v, j) => [X + v[0] * S, v[1] * 2, Z + v[2] * S, j === 1 || j === 2 ? 16 : 0, j < 2 ? 16 : 0]), n, bone);
+    const a = i / n * 6.283 + .4, d = R * (.9 + rand() * .9), bone = w.nBones++, x = Math.cos(a) * d, z = Math.sin(a) * d, y = -20 - rand() * 10, S = 2, W = 4 + Math.floor(rand() * 4), D = 2 + Math.floor(rand() * 3), on = (p, q) => p >= 0 && q >= 0 && p < W && q < D && !((p === 0 || p === W - 1) && (q === 0 || q === D - 1) && (p + q + i) % 2);
+    for (let p = 0; p < W; p++) for (let q = 0; q < D; q++) if (on(p, q)) { const X = (p - W / 2) * S, Z = (q - D / 2) * S, f = (n, pts) => w.quad('mock_cloud', pts.map((v, j) => [X + v[0] * S, v[1] * 1.5, Z + v[2] * S, j === 1 || j === 2 ? 16 : 0, j < 2 ? 16 : 0]), n, bone);
       f([0, 1, 0], [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]]); if (!on(p, q - 1)) f([0, 0, -1], [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]]); if (!on(p, q + 1)) f([0, 0, 1], [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]); if (!on(p - 1, q)) f([-1, 0, 0], [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]]); if (!on(p + 1, q)) f([1, 0, 0], [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]]); }
     C.push({ bone, x: cx + x, y, z: cz + z });
   }
@@ -102,21 +102,21 @@ const drain = (belts, c) => () => { for (const L of c.lanes) while (L.length && 
 // ------------------------------------------------------------------------------------------------ 1. belts
 function beltsScene() {
   const w = new World({ ...DAY }), B = new Belts(), jobs = [], arms = [];
-  island(w, 0, 0, 14, 13, 4, works, { bare: (x, z) => z > 13 && x > 2 && x < 9 }); tree(w, -3, 1, 5); tree(w, 16, 10, 4); tree(w, 5, -4, 4); const sky = clouds(w, 7, 6, 17);
+  island(w, 0, 0, 14, 13, 4, works, { bare: (x, z) => z > 13 && x > 2 && x < 9 }); tree(w, 0, -3, 5); tree(w, 17, 4, 4); tree(w, 9, -4, 4); const sky = clouds(w, 7, 6, 17);
   const src = (x, z, d, tier, ids, den) => { const c = B.put(x, 0, z, d, { tier, kind: 'out' }); jobs.push(feeder(B, c, ids, den)); return c; };
   const sink = (x, z, d, tier) => { const c = B.put(x, 0, z, d, { tier, kind: 'in' }); jobs.push(drain(B, c)); return c; };
-  // glide: across the back half, ducking under the link trunk
-  src(13, 5, 3, 'glide', ['relay', 'cell', 'relay', 'motor'], [.8, .62]); B.run([[12, 0, 5], [11, 0, 5]], 'glide'); B.dive(10, 0, 5, 3, 4, 'glide'); B.run([[5, 0, 5], [1, 0, 5]], 'glide'); sink(0, 5, 3, 'glide');
-  // canvas: both lanes full, two corners, then onto one lane of the trunk
-  src(0, 10, 1, 'canvas', [['iron_ingot'], ['cog']], [1, .82]); B.run([[1, 0, 10], [5, 0, 10], [5, 0, 8], [7, 0, 8]], 'canvas');
-  // link trunk: copper on the right lane only until the canvas belt joins
-  src(8, 12, 0, 'link', ['wire_coil', 'copper_ingot'], [0, .9]); B.run([[8, 0, 11], [8, 0, 4]], 'link');
-  B.put(8, 0, 3, 0, { tier: 'link', kind: 'div' });
-  B.run([[8, 0, 2], [8, 0, 1], [12, 0, 1]], 'link'); sink(13, 1, 1, 'link');
-  B.run([[9, 0, 3], [12, 0, 3]], 'link');
-  B.run([[7, 0, 3], [3, 0, 3]], 'link'); B.cells.delete('3,0,3'); B.list = B.list.filter(c => !(c.x === 3 && c.z === 3));
-  B.put(3, 0, 3, 2, { tier: 'link' }); B.put(3, 0, 4, 2, { tier: 'link', slope: 1 }); B.put(3, 1, 5, 2, { tier: 'link' }); B.put(3, 0, 6, 2, { tier: 'link', slope: -1 });
-  B.run([[3, 0, 7], [1, 0, 7]], 'link'); sink(0, 7, 3, 'link');
+  // diamond: across the back half, ducking under the iron trunk
+  src(13, 5, 3, 'diamond', ['relay', 'cell', 'relay', 'motor'], [.8, .62]); B.run([[12, 0, 5], [11, 0, 5]], 'diamond'); B.dive(10, 0, 5, 3, 4, 'diamond'); B.run([[5, 0, 5], [1, 0, 5]], 'diamond'); sink(0, 5, 3, 'diamond');
+  // stone: both lanes full, two corners, then onto one lane of the trunk
+  src(0, 10, 1, 'stone', [['iron_ingot'], ['cog']], [1, .82]); B.run([[1, 0, 10], [5, 0, 10], [5, 0, 8], [7, 0, 8]], 'stone');
+  // iron trunk: copper on the right lane only until the stone belt joins
+  src(8, 12, 0, 'iron', ['wire_coil', 'copper_ingot'], [0, .9]); B.run([[8, 0, 11], [8, 0, 4]], 'iron');
+  B.put(8, 0, 3, 0, { tier: 'iron', kind: 'div' });
+  B.run([[8, 0, 2], [8, 0, 1], [12, 0, 1]], 'iron'); sink(13, 1, 1, 'iron');
+  B.run([[9, 0, 3], [12, 0, 3]], 'iron');
+  B.run([[7, 0, 3], [3, 0, 3]], 'iron'); B.cells.delete('3,0,3'); B.list = B.list.filter(c => !(c.x === 3 && c.z === 3));
+  B.put(3, 0, 3, 2, { tier: 'iron' }); B.put(3, 0, 4, 2, { tier: 'iron', slope: 1 }); B.put(3, 1, 5, 2, { tier: 'iron' }); B.put(3, 0, 6, 2, { tier: 'iron', slope: -1 });
+  B.run([[3, 0, 7], [1, 0, 7]], 'iron'); sink(0, 7, 3, 'iron');
   B.link(); B.build(w);
   const box = (x, z) => w.box(x + .0625, 0, z + .0625, x + .9375, .875, z + .9375, { side: 'mock_crate', up: 'mock_crate_top' }, 'd');
   const arm = (id, x, z, d, from, to, o) => arms.push(new Arm(w, x, z, d, id, from, to, o)), at = (x, z, ax, az) => armOnBelt(B, B.get(x, 0, z), ax, az);
@@ -151,9 +151,9 @@ function topOf(id, x, z, turns = 0) { // the highest point of a post, where its 
 function worksScene() {
   const w = new World({ ...DAY }), B = new Belts(), jobs = [], arms = [], mach = [], fx = new Fx(), F = tall() ? 3 : 2; // fronts look at the camera
   const pond = (x, z) => x < 3 && z > 15 && z < 19 && x > -4, onLode = (x, z) => x < 5 && x >= 0 && ((z > 0 && z < 6) || (z > 6 && z < 12) || (z > 12 && z < 16 && x < 3));
-  island(w, 0, 0, 24, 18, 4, (x, z) => x < 5 || z > 17 ? null : works(x, z), { hole: pond, bare: (x, z) => onLode(x, z) || z > 15 }); tree(w, -3, 6, 5); tree(w, 26, 9, 5); tree(w, 7, -3, 4); tree(w, 20, -3, 5); const sky = clouds(w, 12, 9, 25, 11);
+  island(w, 0, 0, 24, 18, 4, (x, z) => x < 5 || z > 17 ? null : works(x, z), { hole: (x, z) => pond(x, z) || onLode(x, z), bare: (x, z) => onLode(x, z) || z > 15 }); tree(w, 26, 3, 5); tree(w, 26, 11, 4); tree(w, 7, -3, 4); tree(w, 20, -3, 5); const sky = clouds(w, 12, 9, 25, 11);
   // the ground the bores stand on
-  const patch = (x0, z0, x1, z1, id) => { for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const n = id + '_' + [3, 2, 3, 1, 2, 0][(x * 5 + z * 3) % 6]; if (DATA.models[n]) w.place(n, x, -.98, z, (x * 7 + z) % 4, { anim: 'idle' }); } };
+  const patch = (x0, z0, x1, z1, id) => { for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const n = id + '_' + [3, 2, 3, 1, 2, 0][(x * 5 + z * 3) % 6]; if (DATA.models[n]) w.place(n, x, -1, z, (x * 7 + z) % 4, { anim: 'idle' }); } };
   patch(0, 1, 4, 5, 'lode_iron'); patch(0, 7, 4, 11, 'lode_copper'); patch(0, 13, 2, 15, 'lode_coal');
   const put = (id, x, z, d, M, o = {}) => { const i = w.place(id, x, 0, z, d, { anim: 'work', ...o }); if (M) { M.inst = i; M.speed = o.rate ?? 1; mach.push(M); } return i; };
   const arm = (id, x, z, d, from, to, o) => arms.push(new Arm(w, x, z, d, id, from, to, o)), at = (x, z, ax, az) => armOnBelt(B, B.get(x, 0, z), ax, az);
@@ -164,12 +164,12 @@ function worksScene() {
   put('arc_kiln', 9, 3, F, kI); put('arc_kiln', 9, 9, F, kC);
   // recipes as in core.Recipes: cog = 3 iron + 1 coal -> 4, relay = 4 wire coil + 1 cog + 1 coal -> 2, brass card = 3 copper + 1 iron + 1 coal -> 2
   const fCog = new Works({ iron_ingot: 3, coal: 1 }, 'cog', 40, { start: 1, n: 4, cap: 5 }), fRelay = new Works({ wire_coil: 4, cog: 1, coal: 1 }, 'relay', 70, { start: 1, n: 2 }), fCard = new Works({ copper_ingot: 3, iron_ingot: 1, coal: 1 }, 'brass_card', 55, { start: 1, n: 2 }), rk = new Works({ brass_card: 1 }, null, 60, { start: 2 });
-  put('bench_fabricator', 15, 5, F, fCog); put('line_fabricator', 15, 11, F, fRelay); put('prime_fabricator', 21, 12, F, fCard); put('reckoner', 21, 6, F, rk);
+  put('stone_fabricator', 15, 5, F, fCog); put('iron_fabricator', 15, 11, F, fRelay); put('diamond_fabricator', 21, 12, F, fCard); put('reckoner', 21, 6, F, rk);
 
-  B.run([[4, 0, 3], [6, 0, 3]], 'canvas'); B.run([[4, 0, 9], [6, 0, 9]], 'canvas'); B.run([[2, 0, 14], [4, 0, 14]], 'canvas');
+  B.run([[4, 0, 3], [6, 0, 3]], 'stone'); B.run([[4, 0, 9], [6, 0, 9]], 'stone'); B.run([[2, 0, 14], [4, 0, 14]], 'stone');
   const line = (x, z1, tier, ids, den) => { jobs.push(feeder(B, B.put(x, 0, 0, 2, { tier, kind: 'out' }), ids, den)); B.run([[x, 0, 1], [x, 0, z1 - 1]], tier); jobs.push(drain(B, B.put(x, 0, z1, 2, { tier, kind: 'in' }))); };
-  line(12, 16, 'link', [['iron_ingot', 'copper_ingot', 'iron_ingot'], ['wire_coil', 'coal', 'wire_coil']], [.34, .8]); line(18, 14, 'glide', [['copper_ingot', 'copper_ingot', 'iron_ingot'], ['coal', 'copper_ingot', 'iron_ingot']], [.6, .6]);
-  B.run([[14, 0, 8], [16, 0, 8]], 'canvas'); B.run([[20, 0, 9], [22, 0, 9]], 'canvas');
+  line(12, 16, 'iron', [['iron_ingot', 'copper_ingot', 'iron_ingot'], ['wire_coil', 'coal', 'wire_coil']], [.34, .8]); line(18, 14, 'diamond', [['copper_ingot', 'copper_ingot', 'iron_ingot'], ['coal', 'copper_ingot', 'iron_ingot']], [.6, .6]);
+  B.run([[14, 0, 8], [16, 0, 8]], 'stone'); B.run([[20, 0, 9], [22, 0, 9]], 'stone');
   B.link(); B.build(w);
   const spill = (M, c) => { let l = 0; return () => { if (M.done && B.spawn(M.out, c, l, 24)) { M.done--; l ^= 1; } }; };
   jobs.push(spill(oreI, B.get(4, 0, 3)), spill(oreC, B.get(4, 0, 9)), spill(coal, B.get(2, 0, 14)));
@@ -215,7 +215,7 @@ function attackScene() {
     if (pb !== undefined) m.bones.forEach((b, j) => { if (under(j)) for (const q of b.quads) { let sx = 0, sy = 0, sz = 0; for (let v = 5; v < 25; v += 5) { sx += q[v] / 4; sy += q[v + 1] / 4; sz += q[v + 2] / 4; } if (sz < best && q[4] < -.5) { best = sz; tip = [8, sy, sz]; } } });
     return { i, x, z, yb, pb, tip, yaw: 0, pitch: 0, cool: k * 7, lens: id === 'lens_turret', flash: w.light(x + .5, 2, z - .3, 4, [1.3, .95, .5]), fire: 9, range: id === 'lens_turret' ? 12.5 : 15 };
   }); T.forEach(t => t.flash.k = 0);
-  w.place('line_fabricator', 7, 0, 21, 2, { anim: 'work' }); w.place('steam_engine', 18, 0, 21, 2, { anim: 'work' });
+  w.place('iron_fabricator', 7, 0, 21, 2, { anim: 'work' }); w.place('steam_engine', 18, 0, 21, 2, { anim: 'work' });
   for (const [x, z] of [[12, 21], [3, 20], [22, 20]]) w.place('line_post', x, 0, z, 0);
   const ps = [[3, 20], [12, 21], [22, 20]].map(([x, z]) => topOf('line_post', x, z)); w.wire(ps[0], ps[1], .7); w.wire(ps[1], ps[2], .7);
   for (const [x, z] of [[2, 17], [11, 17], [14, 17], [23, 17], [12, 23], [3, 23], [22, 23]]) lamp(w, x, z, 7.5);
@@ -290,12 +290,12 @@ function groupOf(id) {
 const NAMES = { geode: 'Geode', great_bell: 'Great bell', lode_iron_3: 'Iron lode', lode_copper_3: 'Copper lode', lode_coal_3: 'Coal lode', lode_stone_3: 'Stone lode', pipe_core: 'Pipe', seep: 'Crude seep' };
 const nameOf = id => NAMES[id] ?? (s => s[0].toUpperCase() + s.slice(1))(id.replace(/^skarn_/, '').replace(/_/g, ' '));
 function standWorld(id, grade, o = {}) {
-  const w = new World({ ...DAY, sunDir: [.5, .78, -.5], maxItems: 8, maxFx: 16, ...o }), m = model(id), lo = m.lo, hi = m.hi;
+  const w = new World({ ...DAY, skyTop: o.bare ? null : DAY.skyTop, sunDir: [.5, .78, -.5], maxItems: 8, maxFx: 16, ...o }), m = model(id), lo = m.lo, hi = m.hi;
   const span = Math.max(hi[0] - 8, 8 - lo[0], hi[2] - 8, 8 - lo[2]) / 16, R = Math.min(3, Math.max(.5, Math.ceil(span * 2 - .2) / 2)) + .25, y0 = Math.min(0, lo[1] / 16);
   const gy = 0;
   if (!o.bare) { const r = Math.ceil(R - .76); for (let x = -r; x <= r; x++) for (let z = -r; z <= r; z++) w.box(x, gy - 1, z, x + 1, gy, z + 1, { up: pickOf(x + 9, z + 9, 2) ? 'mock_grass_a' : 'mock_grass_b', side: 'mock_grass_side' }, (x > -r ? 'w' : '') + (x < r ? 'e' : '') + (z > -r ? 'n' : '') + (z < r ? 's' : '') + 'd'); }
   const inst = w.place(id, 0, 0, 0, 0, { grade, free: false });
-  const t = /^(canvas|link|glide)_(belt_(straight|left|right|up|down)|dive.*|divider.*)$/.exec(id);
+  const t = /^(stone|iron|diamond)_(belt_(straight|left|right|up|down)|dive.*|divider.*)$/.exec(id);
   if (t) { const k = t[3] ?? (t[2].startsWith('divider') ? 'straight' : /exit|out/.test(t[2]) ? 'out' : 'in'); const c = { x: 0, y: 0, z: 0, dir: 0, tier: t[1], speed: SPEED[t[1]], kind: k === 'in' || k === 'out' ? k : 'belt', slope: k === 'up' ? 1 : k === 'down' ? -1 : 0, shape: k === 'left' || k === 'right' ? k : 'straight' }; beltSurface(w, c, k, t[2].startsWith('divider') ? .02 : 0); }
   w.finish(); const r = Math.max(R * 1.3, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 32);
   return { world: w, inst, m, box: [Math.min(.5 - R, lo[0] / 16) - .6, gy - .4, Math.min(.5 - R, lo[2] / 16) - .6, Math.max(.5 + R, hi[0] / 16) + .6, hi[1] / 16 + 1, Math.max(.5 + R, hi[2] / 16) + .6], view: { fit: [Math.min(.5 - R * .9, lo[0] / 16), gy - .2, Math.min(.5 - R * .9, lo[2] / 16), Math.max(.5 + R * .9, hi[0] / 16), hi[1] / 16, Math.max(.5 + R * .9, hi[2] / 16)], tight: [lo[0] / 16, lo[1] / 16, lo[2] / 16, hi[0] / 16, hi[1] / 16, hi[2] / 16], yaw: 205, pitch: 26, r } };

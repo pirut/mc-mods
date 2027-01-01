@@ -126,7 +126,7 @@ def water():
     im = grain('water', ['2f5a94', '3767a5', '4073b3', '4a7fbf', '6b9bd2'], [3, 7, 7, 4, 1], stretch=(4, 1), rough=.15); return im
 
 
-def cloud(): return grain('cloud', ['f1f5fa', 'f8fafd', 'ffffff'], [2, 4, 9], stretch=(4, 2), rough=.1)
+def cloud(): return grain('cloud', ['dfeafa', 'e8f0fb', 'eff5fc'], [2, 4, 9], stretch=(4, 2), rough=.1)
 
 
 def planks():
@@ -135,6 +135,17 @@ def planks():
         y = k * 4 + 3; j = r.randrange(2, 14)
         for x in range(16): im.putpixel((x, y), rgb(PLANK[0])); im.putpixel((x, y - 3), rgb(PLANK[4] if r.random() < .7 else PLANK[3]))
         for q in range(3): im.putpixel((j, y - q - 1), rgb(PLANK[1]))
+    return im
+
+
+def deep_tiles():
+    """Dark tiles behind the loom; the game uses its own deepslate tiles there."""
+    im = grain('deep tiles', ['33333a', '3d3d45', '474750', '52525c'], [2, 6, 6, 2], stretch=(2, 1), rough=.3)
+    for y in range(16):
+        for x in range(16):
+            j = (x + (4 if (y // 4) % 2 else 0)) % 8
+            if y % 4 == 3 or j == 7: im.putpixel((x, y), rgb('1f1f24'))
+            elif y % 4 == 0: im.putpixel((x, y), rgb('5e5f68'))
     return im
 
 
@@ -203,6 +214,7 @@ def items():
         'bucket': _paint(['.aaaaaaaa.', 'abbbbbbbba', 'acddddddba', 'accccccbba', '.acccccba.', '.accccbba.', '..accccba.', '..accbba..', '...aaaa...'], dict(a='53575b', b='c9cccb', c='9da1a2', d='33373a')),
         'stick': _paint(['..........ab', '.........abc', '........abc.', '.......abc..', '......abc...', '.....abc....', '....abc.....', '...abc......', '..abc.......', '.abc........', 'abc.........', 'bc..........'], dict(a='a9774a', b='80562f', c='4f331c')),
         'string': _paint(['a.........aa', '.aa......a..', '...a....a...', '....aaaa....', '...a....a...', '..a......a..', '..a.....a...', '...aaaaa....'], dict(a='e9e6da')),
+        'diamond': _paint(['..aaaaaaaa..', '.abbccccbba.', 'abbccddccbba', 'addddddddeea', '.addccbdeea.', '..adcbbeea..', '...adbeea...', '....adea....', '.....aa.....'], dict(a='17585c', b='d9fffb', c='8cf0e6', d='4fd0c8', e='2c9a98')),
         'glass': _paint(['aaaaaaaaaaaa'] + ['a..b.......a', 'a.b.......ba', 'ab.......b.a', 'a.......b..a'] * 2 + ['aaaaaaaaaaaa'], dict(a='b9d6d8', b='e9f6f6')),
     }
 
@@ -210,4 +222,4 @@ def items():
 def blocks():
     return {'mock_grass_a': grass_top('a'), 'mock_grass_b': grass_top('b'), 'mock_grass_side': grass_side(), 'mock_dirt': dirt(), 'mock_stone': stone(), 'mock_tile_a': tile('a'), 'mock_tile_b': tile('b'), 'mock_tile_c': tile('c'),
             'mock_gravel': gravel(), 'mock_log': log(), 'mock_log_top': log_top(), 'mock_leaves': leaves(), 'mock_blades': blades(), 'mock_flower_a': flower(['e6e6e6', 'ffffff'], 'f0c040'), 'mock_flower_b': flower(['d0563c', 'e27052'], '2b2b31'),
-            'mock_water': water(), 'mock_cloud': cloud(), 'mock_planks': planks(), 'mock_crate': crate(), 'mock_crate_top': crate(True), 'mock_lantern': lantern(), 'mock_wire': flat('2b292a', '3a3738')}
+            'mock_water': water(), 'mock_cloud': cloud(), 'mock_planks': planks(), 'mock_crate': crate(), 'mock_crate_top': crate(True), 'mock_lantern': lantern(), 'mock_deep_tiles': deep_tiles(), 'mock_wire': flat('2b292a', '3a3738')}
