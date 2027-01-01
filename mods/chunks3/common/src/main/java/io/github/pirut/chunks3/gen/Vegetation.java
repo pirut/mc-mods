@@ -193,7 +193,7 @@ final class Vegetation {
             } else if (top == GRASS && jungle && Math.floorMod(region, 10) == 1 && patch < 8) plant = state(Blocks.MELON);
             else if (taiga && Math.floorMod(region, 8) == 2 && patch < 8)
                 plant = state(Blocks.SWEET_BERRY_BUSH).setValue(SweetBerryBushBlock.AGE, 1 + (int) Math.floorMod(r >>> 40, 3));
-            else if (top == GRASS && !snowy && !jungle && Math.floorMod(region, 90) == 3 && patch < 6) plant = state(Blocks.PUMPKIN);
+            else if (top == GRASS && !snowy && !jungle && Math.floorMod(region, 90) == 3 && patch < 6 && gen.pumpkins(x, z)) plant = state(Blocks.PUMPKIN);
             else if (roll < s.grass()) {
                 boolean fern = s.ferns() && roll % 3 == 0, tall = Math.floorMod(r >>> 24, 6) == 0;
                 plant = fern ? state(tall ? Blocks.LARGE_FERN : Blocks.FERN) : state(tall ? Blocks.TALL_GRASS : Blocks.SHORT_GRASS);
