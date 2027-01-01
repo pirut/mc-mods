@@ -2,6 +2,14 @@ plugins {
     id 'mcmods.fabric'
 }
 
+// Asked for in the one place that has it: Maven Central, asked first otherwise, turns busy CI runners away (429)
+repositories {
+    exclusiveContent {
+        forRepository { maven { url = 'https://maven.fabricmc.net/' } }
+        filter { includeGroup 'teamreborn' }
+    }
+}
+
 dependencies {
     // javax.annotation.Nullable, which NeoForge brings along and Fabric does not.
     compileOnly 'com.google.code.findbugs:jsr305:3.0.2'

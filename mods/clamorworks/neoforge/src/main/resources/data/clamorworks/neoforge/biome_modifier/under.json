@@ -1,0 +1,11 @@
+{
+  "type": "neoforge:add_features",
+  "biomes": "#minecraft:is_nether",
+  "features": [
+    "clamorworks:cinder_nest",
+    "clamorworks:lode_quartz",
+    "clamorworks:lode_glow",
+    "clamorworks:lode_ancient"
+  ],
+  "step": "underground_decoration"
+}

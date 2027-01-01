@@ -3,11 +3,10 @@ package io.github.pirut.clamorworks.client.skarn;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import io.github.pirut.clamorworks.client.PartModel;
-import io.github.pirut.clamorworks.skarn.SkarnKind;
 import java.util.Arrays;
-import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
@@ -34,33 +33,39 @@ final class SkarnMesh {
     /** Blocks squared: a far model's faces below this belong to the step it is not making, which is shrunk to nothing. */
     private static final double SHRUNK = 1e-3;
 
-    private static final Map<SkarnKind, SkarnMesh> ALL = new EnumMap<>(SkarnKind.class), FAR = new EnumMap<>(SkarnKind.class);
+    /** By model; those without their cracks have a {@code -} behind its name. */
+    private static final Map<String, SkarnMesh> ALL = new HashMap<>();
     private static TextureAtlasSprite stamp;
 
     /** One pose: 4 corners of 3 numbers, and a normal, for each face. Faces with no normal are not drawn. */
     private record Frame(float[] xyz, float[] normal) {}
 
     private final PartModel model;
-    private final boolean far;
+    private final boolean far, whole;
     private final Map<String, Frame[]> frames = new HashMap<>();
     /** Per grade, 4 corners of 2 for each face: the same in every pose. */
     private final float[][] uv = new float[4][];
     private boolean[] glow = new boolean[0];
     private int[] all = new int[0], large = new int[0];
 
-    private SkarnMesh(String id, boolean far) {
+    private SkarnMesh(String id, boolean far, boolean whole) {
         model = PartModel.get(id);
         this.far = far;
+        this.whole = whole;
     }
 
-    static SkarnMesh of(SkarnKind kind) {
-        return ALL.computeIfAbsent(kind, k -> new SkarnMesh(k.id, false));
+    /** @param whole the bones called {@link #CRACKS}, if it has any, are left out */
+    static SkarnMesh of(String model, boolean whole) {
+        return ALL.computeIfAbsent(whole ? model + "-" : model, k -> new SkarnMesh(model, false, whole));
     }
 
     /** The one for {@link #drawFar}. */
-    static SkarnMesh far(SkarnKind kind) {
-        return FAR.computeIfAbsent(kind, k -> new SkarnMesh(k.id + "_far", true));
+    static SkarnMesh far(String model) {
+        return ALL.computeIfAbsent(model + "_far", k -> new SkarnMesh(k, true, true));
     }
+
+    /** What only shows on one that is badly hurt. */
+    static final Set<String> CRACKS = Set.of("cracks");
 
     /** Once a client tick: after a resource reload, everything is made anew. */
     static void check() {
@@ -68,7 +73,6 @@ final class SkarnMesh {
         if (now == stamp) return;
         stamp = now;
         ALL.clear();
-        FAR.clear();
     }
 
     float length(String anim) {
@@ -164,6 +168,7 @@ final class SkarnMesh {
         Pen pen = new Pen();
         PartModel.Options o = new PartModel.Options();
         o.grade = grade;
+        if (whole) o.hidden = CRACKS;
         model.render(new PoseStack(), type -> pen, 0, OverlayTexture.NO_OVERLAY, anim, time, o);
         int faces = pen.n / 4;
         float[] xyz = Arrays.copyOf(pen.xyz, faces * 12), normal = new float[faces * 3];

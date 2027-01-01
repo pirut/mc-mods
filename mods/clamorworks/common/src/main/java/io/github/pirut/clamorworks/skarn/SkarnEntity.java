@@ -708,6 +708,18 @@ public abstract class SkarnEntity extends Monster {
         stir += ((went > 0.008 && !isDeadOrDying() ? 1 : 0) - stir) * 0.25f;
         if (hurtTime > 0) hurtTime--;
         if (isDeadOrDying()) tickDeath();
+        still = tuned() && stir < 0.02f && hurtTime == 0 && tickCount - strikeSeen > 60 ? still + 1 : 0;
+        settledO = settled;
+        settled = Mth.approach(settled, still > 60 ? 1 : 0, 1 / 6f);
+    }
+
+    /** Client: how long a tuned one has had nothing to do, and how far it has settled down, 0..1. */
+    private int still;
+    private float settled, settledO;
+
+    /** Client: 0 on its guard, 1 at rest. Only tuned ones ever rest. */
+    public float resting(float partialTick) {
+        return Mth.lerp(partialTick, settledO, settled);
     }
 
     /** Client: the last footfall it was heard with. */

@@ -17,7 +17,7 @@ import net.minecraft.world.inventory.InventoryMenu;
 
 /**
  * Draws any Skarn. The few that are right in front get the whole {@link PartModel}, with one animation easing into the next; all others
- * come ready-made from a {@link SkarnMesh}, and from a little way off as its far model.
+ * come ready-made from a {@link SkarnMesh}, and from a little way off as its far model. Those of the Nether and the tuned ones have models of their own.
  */
 public final class SkarnRenderer extends EntityRenderer<SkarnEntity> {
     private static final float EASE_IN = 0.12f, EASE_OUT = 0.18f;
@@ -31,13 +31,14 @@ public final class SkarnRenderer extends EntityRenderer<SkarnEntity> {
     private static double picture;
 
     private final SkarnKind kind;
-    private final PartModel model;
+    /** Plain, of the Nether, tuned. */
+    private final String[] models;
     private final PartModel.Options options = new PartModel.Options();
 
     public SkarnRenderer(EntityRendererProvider.Context context, SkarnKind kind) {
         super(context);
         this.kind = kind;
-        this.model = PartModel.get(kind.id);
+        models = new String[] {kind.id, kind.id + "_cinder", kind == SkarnKind.RAM ? "guard_ram" : kind == SkarnKind.MONOLITH ? "guard_monolith" : kind.id};
         this.shadowRadius = kind.width * 0.55f;
     }
 
@@ -53,6 +54,13 @@ public final class SkarnRenderer extends EntityRenderer<SkarnEntity> {
         ps.pushPose();
         // The model looks north; a body yaw of 0 looks south
         ps.mulPose(Axis.YP.rotationDegrees(180 - Mth.rotLerp(partialTick, e.yBodyRotO, e.yBodyRot)));
+        float flat = e.deathTime > 0 ? 0 : e.lying(partialTick);
+        if (flat > 0) {
+            // Thrown on its back, over its heels
+            ps.translate(0, 0, kind.width * 0.5);
+            ps.mulPose(Axis.XP.rotationDegrees(84 * flat * flat * (3 - 2 * flat)));
+            ps.translate(0, 0, -kind.width * 0.5);
+        }
         ps.translate(-0.5, 0, -0.5);
         int overlay = OverlayTexture.pack(OverlayTexture.u(0), OverlayTexture.v(e.hurtTime > 0));
         float idle = (e.isAsleep() ? 0 : (e.tickCount + partialTick) / 20f) + (e.getId() * 7 % 40) / 20f;
@@ -66,8 +74,21 @@ public final class SkarnRenderer extends EntityRenderer<SkarnEntity> {
         if (e.hasCustomName()) super.render(e, entityYaw, partialTick, ps, buf, light);
     }
 
+    private String model(SkarnEntity e) {
+        return models[e.cinder() ? 1 : e.tuned() ? 2 : 0];
+    }
+
+    /** Only the plain ones come in four grades. */
+    private static int grade(SkarnEntity e) {
+        return e.cinder() || e.tuned() ? 0 : e.grade();
+    }
+
+    private static boolean badly(SkarnEntity e) {
+        return e.getHealth() < e.getMaxHealth() * 0.5f;
+    }
+
     private void ready(SkarnEntity e, float partialTick, PoseStack ps, MultiBufferSource buf, int light, int overlay, float idle, double d) {
-        SkarnMesh mesh = SkarnMesh.of(kind);
+        SkarnMesh mesh = SkarnMesh.of(model(e), !badly(e));
         VertexConsumer out = buf.getBuffer(RenderType.entityCutoutNoCull(InventoryMenu.BLOCK_ATLAS));
         String anim = "idle";
         float time = idle, strike = d < STRIKES * STRIKES ? e.strikeSeconds(partialTick) : -1;
@@ -81,18 +102,22 @@ public final class SkarnRenderer extends EntityRenderer<SkarnEntity> {
             time = strike;
             loops = false;
         } else if (!close) {
-            SkarnMesh.far(kind).drawFar(ps, out, walks ? e.walkSeconds(partialTick) : -1, e.grade(), light, overlay);
+            SkarnMesh.far(model(e)).drawFar(ps, out, walks ? e.walkSeconds(partialTick) : -1, grade(e), light, overlay);
             return;
         } else if (walks) {
             anim = "walk";
             time = e.walkSeconds(partialTick);
+        } else if (e.resting(partialTick) > 0.5f) {
+            anim = "rest";
         }
-        mesh.draw(ps, out, anim, time, loops, close ? 1 : 2, !close, e.grade(), light, overlay);
+        mesh.draw(ps, out, anim, time, loops, close ? 1 : 2, !close, grade(e), light, overlay);
     }
 
     private void whole(SkarnEntity e, float partialTick, PoseStack ps, MultiBufferSource buf, int light, int overlay, float idle) {
         PartModel.Options o = options;
-        o.grade = e.grade();
+        PartModel model = PartModel.get(model(e));
+        o.grade = grade(e);
+        o.hidden = badly(e) ? null : SkarnMesh.CRACKS;
         o.alpha = 1;
         o.mixAnim = null;
         o.mix = 0;
@@ -122,6 +147,10 @@ public final class SkarnRenderer extends EntityRenderer<SkarnEntity> {
                 o.mixAnim = "walk";
                 o.mixTime = walk;
                 o.mix = pace;
+            } else if (e.resting(partialTick) > 0) {
+                o.mixAnim = "rest";
+                o.mixTime = idle;
+                o.mix = e.resting(partialTick);
             }
         }
         model.render(ps, buf, light, overlay, anim, time, o);

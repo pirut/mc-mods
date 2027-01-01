@@ -19,6 +19,7 @@ import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.tags.BiomeTags;
 
 public final class ClamorworksFabric implements ModInitializer {
     /** Things that others are made of come first: an item may come with a component, a block item needs its block, a tab icon its item. */
@@ -46,6 +47,9 @@ public final class ClamorworksFabric implements ModInitializer {
         SkarnContent.attributes(FabricDefaultAttributeRegistry::register);
         for (SkarnContent.Placed p : SkarnContent.placedFeatures()) {
             BiomeModifications.addFeature(BiomeSelectors.foundInOverworld(), p.step(), p.key());
+        }
+        for (SkarnContent.Placed p : SkarnContent.netherFeatures()) {
+            BiomeModifications.addFeature(BiomeSelectors.tag(BiomeTags.IS_NETHER), p.step(), p.key());
         }
     }
 
