@@ -41,6 +41,7 @@ class FarWaterHandoverGlTest {
     private static long window;
 
     @BeforeAll static void open() {
+        far = near = 0;
         assertTrue(GLFW.glfwInit());
         GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, GLFW.GLFW_FALSE);
         GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR, 3);
@@ -60,7 +61,7 @@ class FarWaterHandoverGlTest {
         GLFW.glfwTerminate();
     }
 
-    private static String source(String name) throws IOException {
+    static String source(String name) throws IOException {
         try (InputStream in = FarWaterHandoverGlTest.class.getResourceAsStream("/assets/chunks3/shaders/core/" + name)) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
@@ -292,7 +293,7 @@ class FarWaterHandoverGlTest {
         if (at >= 0) GL20C.glVertexAttrib3f(at, 0, 1, 0);
     }
 
-    private static void set(int program, String name, float... v) {
+    static void set(int program, String name, float... v) {
         int at = GL20C.glGetUniformLocation(program, name);
         if (at < 0) return;
         if (v.length == 1) GL20C.glUniform1f(at, v[0]);
@@ -300,12 +301,12 @@ class FarWaterHandoverGlTest {
         else GL20C.glUniform4f(at, v[0], v[1], v[2], v[3]);
     }
 
-    private static void matrix(int program, String name, Matrix4f m) {
+    static void matrix(int program, String name, Matrix4f m) {
         GL20C.glUniformMatrix4fv(GL20C.glGetUniformLocation(program, name), false, m.get(BufferUtils.createFloatBuffer(16)));
     }
 
     /** Triangles on the water's plane, {@code up} below the camera, between two circles round its foot. */
-    private static float[] ring(float inner, float outer, float up) {
+    static float[] ring(float inner, float outer, float up) {
         int sides = 360;
         float[] out = new float[sides * 18];
         for (int i = 0, at = 0; i < sides; i++) {
@@ -320,20 +321,20 @@ class FarWaterHandoverGlTest {
         return out;
     }
 
-    private static int buffer(float[] data) {
+    static int buffer(float[] data) {
         int buffer = GL15C.glGenBuffers();
         GL15C.glBindBuffer(GL15C.GL_ARRAY_BUFFER, buffer);
         GL15C.glBufferData(GL15C.GL_ARRAY_BUFFER, data, GL15C.GL_STATIC_DRAW);
         return buffer;
     }
 
-    private static void attribute(int at, int buffer) {
+    static void attribute(int at, int buffer) {
         GL15C.glBindBuffer(GL15C.GL_ARRAY_BUFFER, buffer);
         GL20C.glEnableVertexAttribArray(at);
         GL20C.glVertexAttribPointer(at, 3, GL11C.GL_FLOAT, false, 0, 0);
     }
 
-    private static int texture(int width, int height, int[] texel) {
+    static int texture(int width, int height, int[] texel) {
         int texture = GL11C.glGenTextures();
         GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, texture);
         ByteBuffer data = null;

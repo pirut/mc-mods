@@ -28,6 +28,9 @@ out vec4 fragColor;
 #define EARTH_NEAR_HEIGHT 96.0
 #endif
 
+// How much of the far look comes in per radian between the edge of the game's blocks and the horizon.
+#define EARTH_LOW_LOOK 6.0
+
 float earth_waterHash(vec2 p) {
     vec2 q = fract(p * vec2(0.1031, 0.1030));
     q += dot(q, q.yx + 33.33);
@@ -122,10 +125,17 @@ void main() {
     vec3 baseWater = baseSample.rgb * vertexColor.rgb * ColorModulator.rgb;
 
     // Far water is vanilla water where the game's blocks end, and only takes on depth, sky reflection and glint further
-    // out. They fill a circle around the player, so far up and down and no further: from above, the far look begins at
-    // that circle too, and from higher up, where no blocks' water lies under the player, over all of it.
-    vec2 beyond = max(vec2(length(earthFrom.xz) - nearReach, abs(earthFrom.y) - EARTH_NEAR_HEIGHT), 0.0);
-    float farWater = smoothstep(0.0, max(384.0 - nearReach, nearReach), length(beyond));
+    // out. They fill a circle around the player, so far up and down and no further: from higher up no blocks' water lies
+    // under the player, and all of it has the far look.
+    float run = length(earthFrom.xz), rise = abs(earthFrom.y);
+    float overBlocks = smoothstep(EARTH_NEAR_HEIGHT, EARTH_NEAR_HEIGHT * 1.5, rise);
+    // From low over the water everything past the blocks lies in a few rows of pixels under the horizon, and near water
+    // reflects nothing: the whole far look would be a pale band there. So it comes in evenly by the angle under the
+    // horizon too (the blocks' edge at 0, the horizon at 1), and the fewer rows there are for it, the less comes in.
+    float toHorizon = 1.0 - nearReach / max(run, nearReach);
+    float ramp = clamp(min((run - nearReach) / max(384.0 - nearReach, nearReach), toHorizon * 1.25), 0.0, 1.0);
+    float hold = mix(min(rise / length(vec2(nearReach, rise)) * EARTH_LOW_LOOK, 1.0), 1.0, overBlocks);
+    float farWater = mix(ramp * ramp * (3.0 - 2.0 * ramp) * hold, 1.0, overBlocks);
 
     // Beer-Lambert depth absorption decoded from the quantized vertex alpha (0..32 m water column depth).
     // Far out, shallow warm sandbars keep crisp turquoise contrast and >=0.72 opacity so 1-2 block shallows read as water.
@@ -191,7 +201,7 @@ void main() {
     float fog = vertexDistance <= FogStart ? 0.0
             : vertexDistance < FogEnd ? smoothstep(FogStart, FogEnd, vertexDistance) : 1.0;
     if (atmo > 0.0) {
-        fog = max(fog, atmo * (1.0 - exp(-dist / 18000.0)) * 0.65);
+        fog = max(fog, atmo * (1.0 - exp(-dist / 18000.0)) * 0.65 * hold * hold);
     }
     if (EarthHaze > 0.0 && dist > 1.0) {
         vec3 rayDir = earthFrom / dist;
@@ -205,7 +215,7 @@ void main() {
         float edgeScale = clamp(12000.0 / max(farEdge, 1024.0), 0.35, 2.2);
         vec3 betaR = vec3(0.000038, 0.000080, 0.000168) * edgeScale;
         float betaM = 0.000052 * edgeScale;
-        vec3 tau = (betaR * rayleighPath + vec3(betaM * miePath)) * startMask;
+        vec3 tau = (betaR * rayleighPath + vec3(betaM * miePath)) * startMask * hold * hold;
         vec3 airTrans = exp(-tau);
         float cosTheta = dot(rayDir, sun.xyz);
         float g = 0.72;
