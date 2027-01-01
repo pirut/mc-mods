@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A far distance past the default (11, about 94 km) now only moves the edge of the far terrain. It no longer also makes
+  every level sharper, which made twice the distance cost about four times the columns. If you had saved a farther
+  distance, you keep that distance, the land inside it is now as sharp as at the default distance, and it is much faster.
+  A higher far terrain sharpness brings back about the old picture.
+
 ## 0.1.0-beta.16
 
 - Chunks3: zero depth lines at any altitude and shallow water LOD fixes (#205)

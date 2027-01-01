@@ -22,7 +22,7 @@ Earth's own (its map data, clouds and flight) left out. Each port from Earth che
 
 | Flag | Default | What it does | Read in |
 | --- | --- | --- | --- |
-| `chunks3.far.detail` | 11 | How far fine far terrain reaches, 4 to 48 (past 24 is the extreme range). Same as the `detail` setting. It is the value the game starts with: the settings file never overrides it, but the pause menu's far view slider and Sodium's Distance option still change it while playing | `Far.detail()` |
+| `chunks3.far.detail` | 11 | How far the far terrain reaches, 4 to 48 (past 24 is the extreme range). Past 11 only the edge moves: how sharp each level is follows the sharpness setting alone. Same as the `detail` setting. It is the value the game starts with: the settings file never overrides it, but the pause menu's far view slider and Sodium's Distance option still change it while playing | `Far.detail()` |
 | `chunks3.far.blockHole` | 12 | Widest middle level 1 gives level 0 (1x1x1 single-block LOD), in level-1 columns (6 to 16), capping level-0 memory under high sharpness settings | `Far.MAX_BLOCK_HOLE` |
 | `chunks3.far.nearBlocksLod` | on | Automatically refines the inner far-terrain ring outside near cubes down to level 0 (1x1x1 single blocks) when close to the ground and moving slowly; `false` stops at level 1 | `FarRenderer` |
 | `chunks3.far.textured` | from settings | Far levels drawn with block textures; coarser ones use flat colors. Same as the `texturedLevels` setting | `FarRenderer` |
