@@ -2,9 +2,10 @@ name: Clamorworks screenshots
 
 # Runs Clamorworks for real on GitHub-hosted runners:
 #  - screenshots: a NeoForge client (Xvfb + Mesa llvmpipe) with the CI-only clamorworksshots driver
-#    (mods/clamorworks/neoforge/src/shots) builds the /clamorworks demo works, checks that it runs (facts.txt) and saves
-#    a screenshot of each part, each screen, the Skarn and an attack.
-#  - server: a dedicated server starts with the mod, builds the same demo over RCON and stops, with no errors.
+#    (mods/clamorworks/neoforge/src/shots) builds every part of /clamorworks demo, checks that each works (facts.txt) and
+#    saves screenshots of them, of each screen, of the Skarn, and of 400 of them attacking by day and by night.
+#  - server: a dedicated server of each loader starts with the mod, builds the same over RCON, checks each part, times a
+#    swarm of 400 and stops, with no errors.
 # Runs when a pull request has the screenshots:clamorworks label, or by hand.
 
 on:
@@ -25,7 +26,7 @@ jobs:
       group: clamorworks-screenshots-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,7 +62,7 @@ jobs:
             soundCategory_master:0.0 maxFps:60 enableVsync:false guiScale:2 bobView:false \
             > mods/clamorworks/neoforge/run-shots/options.txt
           export CLAMORWORKS_SHOTS_OUT="$out"
-          timeout 40m xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew --no-daemon --console=plain \
+          timeout 55m xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew --no-daemon --console=plain \
             :clamorworks:neoforge:runShotsClient > "$out/client.log" 2>&1 || true
           tail -n 80 "$out/client.log"
           grep '\[shots\]' "$out/client.log" || true
@@ -85,15 +86,33 @@ jobs:
           path: ${{ runner.temp }}/clamorworks-shots/
           retention-days: 30
           if-no-files-found: warn
-      - name: Print the screenshots into the log (base64 JPEGs, 720 px wide), for tools that can read logs but not artifacts
+      # Base64 JPEGs, 640 px wide, for tools that can read logs but not artifacts. Two steps, so that no log gets too long
+      - name: Print the screenshots into the log, first half
         if: always()
         run: |
           shopt -s nullglob
           small="${{ runner.temp }}/clamorworks-small"
           mkdir -p "$small"
-          for f in "${{ runner.temp }}"/clamorworks-shots/screenshots/*.png; do
+          files=("${{ runner.temp }}"/clamorworks-shots/screenshots/*.png)
+          half=$(( (${#files[@]} + 1) / 2 ))
+          for f in "${files[@]:0:half}"; do
             name="$(basename "$f" .png).jpg"
-            convert "$f" -resize '720x720>' -strip -quality 72 "$small/$name" || continue
+            convert "$f" -resize '640x640>' -strip -quality 70 "$small/$name" || continue
+            echo "BEGIN-SHOT $name"
+            base64 -w 0 "$small/$name"; echo
+            echo "END-SHOT"
+          done
+      - name: Print the screenshots into the log, second half
+        if: always()
+        run: |
+          shopt -s nullglob
+          small="${{ runner.temp }}/clamorworks-small"
+          mkdir -p "$small"
+          files=("${{ runner.temp }}"/clamorworks-shots/screenshots/*.png)
+          half=$(( (${#files[@]} + 1) / 2 ))
+          for f in "${files[@]:half}"; do
+            name="$(basename "$f" .png).jpg"
+            convert "$f" -resize '640x640>' -strip -quality 70 "$small/$name" || continue
             echo "BEGIN-SHOT $name"
             base64 -w 0 "$small/$name"; echo
             echo "END-SHOT"
@@ -112,7 +131,7 @@ jobs:
       group: clamorworks-server-${{ matrix.loader }}-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -126,7 +145,7 @@ jobs:
         run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-central-mirror.gradle ~/.gradle/init.d/
       - name: Build
         run: ./gradlew --console=plain :clamorworks:${{ matrix.loader }}:classes
-      - name: Start a dedicated server, build the demo, stop
+      - name: Start a dedicated server, build and check every part of the demo, send a swarm, stop
         env:
           CLAMORWORKS_LOADER: ${{ matrix.loader }}
         run: python3 mods/clamorworks/neoforge/src/shots/server_smoke.py "${{ runner.temp }}/clamorworks-server.log"
