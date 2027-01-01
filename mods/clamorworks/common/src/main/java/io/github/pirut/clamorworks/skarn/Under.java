@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.skarn;
 
 import io.github.pirut.clamorworks.Clamorworks;
+import io.github.pirut.clamorworks.world.Lands;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -44,7 +45,7 @@ final class Under {
         if (nether == null) return null;
         long square = NestFields.square(x, z);
         NestFields.Plan p = at(nether, ChunkPos.getX(square), ChunkPos.getZ(square));
-        return p != null && Math.hypot(p.x() - x, p.z() - z) <= NestFields.WIDE + 12 ? p : null;
+        return p != null && Math.hypot(p.x() - x, p.z() - z) <= NestFields.WIDE + 12 ? as(level, nether, p) : null;
     }
 
     /** Every field whose middle lies within {@code blocks} of a place. */
@@ -56,16 +57,21 @@ final class Under {
         for (int sx = ChunkPos.getX(from); sx <= ChunkPos.getX(to); sx++) {
             for (int sz = ChunkPos.getZ(from); sz <= ChunkPos.getZ(to); sz++) {
                 NestFields.Plan p = at(nether, sx, sz);
-                if (p != null && Math.hypot(p.x() - x, p.z() - z) <= blocks) out.add(p);
+                if (p != null && Math.hypot(p.x() - x, p.z() - z) <= blocks) out.add(as(level, nether, p));
             }
         }
         return out;
     }
 
+    /** A field as it lies in the level that was asked about: one with several lands has its Nether at other heights than the game's own. */
+    private static NestFields.Plan as(ServerLevel level, ServerLevel nether, NestFields.Plan p) {
+        return level == nether ? p : p.at(0, p.y() - nether.getMinBuildHeight() + Lands.lowest(level, Lands.BELOW), 0);
+    }
+
     /** The place in nether land under the start of the world, where its first portals lead: nests keep away from it. */
     static BlockPos calm(ServerLevel nether) {
         BlockPos start = Home.start(nether.getServer().overworld());
-        double scale = nether.dimensionType().coordinateScale();
+        double scale = Home.scale(nether);
         return BlockPos.containing(start.getX() / scale, 64, start.getZ() / scale);
     }
 

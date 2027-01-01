@@ -201,7 +201,7 @@ jobs:
       group: clamorworks-worlds-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:

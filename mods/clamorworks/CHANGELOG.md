@@ -19,6 +19,9 @@ First version.
 - Works in tall worlds: Earth Platform, Axis Mundi and the Cubic worlds of Chunks3.
 - **Sounds of its own**, with subtitles: each machine, train, gun and kind of Skarn can be told by ear, and what is loud in Din is loud.
 - **The Skarn**: four kinds in four grades, in waves of up to hundreds.
+- **Cinder Skarn** in the Nether, with nests round quartz, glowstone and ancient lodes. Fireproof, and at home on every floor of a cave.
+- Nests close to a line go for its **trains**, rails and signals.
+- **Netherite clips**: 16 damage a bolt.
 - **Howler**: a turret that is loaded with the noise of your own works and shouts it back at packs of Skarn.
 - **Mother Seams** in the far Nether, each with a **Colossus** under it. He leaves a Seam Heart to everyone who helped to bring him down.
 - **Stone Guards**: Rams and Monoliths of your own that guard a place, follow you or walk a patrol.

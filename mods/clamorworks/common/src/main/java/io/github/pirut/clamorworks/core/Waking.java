@@ -42,6 +42,20 @@ public final class Waking {
         return ticks < FIRST_DAYS ? WAKES_AT_FIRST : WAKES_AT;
     }
 
+    /**
+     * The same for the Cinder Skarn, for whom an echo is nothing new: they stir from so much on at any time, and take in only a part of what the others would.
+     * Noise reaches them so well that they would be wide awake within an evening.
+     */
+    public static final double WAKES_AT_BELOW = 12, DULL = 0.5;
+
+    public static double wakesAt(double ticks, boolean nether) {
+        return nether ? WAKES_AT_BELOW : wakesAt(ticks);
+    }
+
+    public static double feels(double loud, boolean nether) {
+        return nether ? DULL * feels(loud) : feels(loud);
+    }
+
     /** What a nest takes in, in each second of this much noise, if it is loud enough for it to stir. */
     public static double feels(double loud) {
         return loud > 0 ? FEELS * Math.pow(loud, GROWS) : 0;

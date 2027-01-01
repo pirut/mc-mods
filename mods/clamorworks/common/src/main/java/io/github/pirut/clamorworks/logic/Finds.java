@@ -16,6 +16,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 /** Where the ground holds something: lodes and oil, as far as the Works Map knows the land. For the tuning fork and {@code /clamorworks lodes}. */
@@ -81,6 +82,19 @@ public final class Finds {
                 LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
                 if (chunk == null || Lands.cubic(level) && !level.isLoaded(new BlockPos(cx * 16 + 8, surface(level, cx * 16 + 8, cz * 16 + 8, from), cz * 16 + 8))) {
                     whole = false;
+                    continue;
+                }
+                if (!Lands.cubic(level) && level.dimensionType().hasCeiling()) {
+                    // In caves it may lie on any floor
+                    LevelChunkSection[] parts = chunk.getSections();
+                    for (int p = 0; p < parts.length; p++) {
+                        if (parts[p].hasOnlyAir() || !parts[p].maybeHas(s -> kind(s) == kind)) continue;
+                        for (int i = 0; i < 4096; i++) {
+                            if (kind(parts[p].getBlockState(i & 15, i >> 8, i >> 4 & 15)) != kind) continue;
+                            BlockPos at = new BlockPos(cx * 16 + (i & 15), (chunk.getMinSection() + p) * 16 + (i >> 8), cz * 16 + (i >> 4 & 15));
+                            if (best == null || at.distSqr(from) < best.distSqr(from)) best = at;
+                        }
+                    }
                     continue;
                 }
                 for (int i = 0; i < 256; i++) {

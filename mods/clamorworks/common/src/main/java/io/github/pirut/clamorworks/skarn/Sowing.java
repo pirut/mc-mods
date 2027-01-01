@@ -6,6 +6,7 @@ import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.Lands;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -13,6 +14,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
@@ -86,6 +88,7 @@ final class Sowing extends SavedData {
         Sowing s = level.getDataStorage().computeIfAbsent(new SavedData.Factory<>(Sowing::new, Sowing::load, DataFixTypes.LEVEL), NAME);
         for (CompoundTag t : s.saved) s.homes.add(new Home(level, new BlockPos(t.getInt("x"), 64, t.getInt("z")), t.contains("lodes") ? spots(t.getIntArray("lodes")) : null));
         s.saved.clear();
+        s.tell(level);
         return s;
     }
 
@@ -99,6 +102,24 @@ final class Sowing extends SavedData {
     }
 
     // ------------------------------------------------------------------ where people began
+
+    /** The first start of each level, for other threads than the server's own, which alone may touch saved data. */
+    private static final Map<ServerLevel, BlockPos> FIRST = Collections.synchronizedMap(new WeakHashMap<>());
+
+    private void tell(ServerLevel level) {
+        if (!homes.isEmpty() && !FIRST.containsKey(level)) FIRST.put(level, homes.get(0).start);
+    }
+
+    /** Where {@link #first} is. Any thread. */
+    static BlockPos start(ServerLevel level) {
+        if (level.getServer().isSameThread()) return of(level).first(level).start;
+        BlockPos known = FIRST.get(level);
+        return known != null ? known : middle(level.getSharedSpawnPos());
+    }
+
+    private static BlockPos middle(BlockPos at) {
+        return new BlockPos((at.getX() >> 4 << 4) + 8, 64, (at.getZ() >> 4 << 4) + 8);
+    }
 
     /** The first place where anybody began; the spawn point if nobody has yet. */
     Home first(ServerLevel level) {
@@ -117,7 +138,8 @@ final class Sowing extends SavedData {
     }
 
     private void begin(ServerLevel level, BlockPos at) {
-        homes.add(new Home(level, new BlockPos((at.getX() >> 4 << 4) + 8, 64, (at.getZ() >> 4 << 4) + 8), null));
+        homes.add(new Home(level, middle(at), null));
+        tell(level);
         setDirty();
     }
 

@@ -2,8 +2,12 @@ package io.github.pirut.clamorworks.skarn;
 
 import io.github.pirut.clamorworks.core.HomeLodes;
 import io.github.pirut.clamorworks.world.Lands;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
@@ -55,6 +59,61 @@ public final class LodeScan {
             out.put(id(lode), "at:" + s.x() + "," + y + "," + s.z() + ";away:" + away + ";blocks:" + there + "/" + planned + ";" + (dry ? "dry" : "wet"));
         }
         return out;
+    }
+
+    /** How many fields of the Nether are looked at, and how far off; each means making some forty chunks. */
+    private static final int FIELDS = 2, AROUND = 600;
+
+    /**
+     * The same for the Nether: goes to the nearest nests that the world should have there and counts their geodes and the lode in the middle, and finds a
+     * cave floor near the place to start from ("camp"). Takes some seconds, as all of that land has to be made.
+     */
+    public static Map<String, String> below(ServerLevel level, BlockPos at) {
+        Map<String, String> out = new LinkedHashMap<>();
+        List<NestFields.Plan> plans = new ArrayList<>(Under.around(level, at.getX(), at.getZ(), AROUND));
+        plans.sort(Comparator.comparingDouble(p -> Math.hypot(p.x() - at.getX(), p.z() - at.getZ())));
+        out.put("cinder_nests", String.valueOf(plans.size()));
+        for (int i = 0; i < Math.min(FIELDS, plans.size()); i++) {
+            NestFields.Plan p = plans.get(i);
+            for (int cx = p.x() - NestFields.WIDE - 8 >> 4; cx <= p.x() + NestFields.WIDE + 8 >> 4; cx++) {
+                for (int cz = p.z() - NestFields.WIDE - 8 >> 4; cz <= p.z() + NestFields.WIDE + 8 >> 4; cz++) if (!Lands.cubic(level)) level.getChunk(cx, cz);
+            }
+            int geodes = 0, lode = 0, planned = 0, r = p.lodeRadius();
+            String what = "none";
+            for (int g = 0; g < p.size(); g++) if (find(level, p.geodes()[g * 2], p.y(), p.geodes()[g * 2 + 1], 26, SkarnContent.GEODE.get()) != null) geodes++;
+            for (int x = -r; x <= r; x++) {
+                for (int z = -r; z <= r; z++) {
+                    if (x * x + z * z > r * r * 0.64) continue;
+                    planned++;
+                    Block b = find(level, p.x() + x, p.y(), p.z() + z, 5, null);
+                    if (b == null) continue;
+                    lode++;
+                    what = id(b);
+                }
+            }
+            out.put("nest_" + i, "at:" + p.x() + "," + p.y() + "," + p.z() + ";geodes:" + geodes + "/" + p.size() + ";" + what + ":" + lode + "/" + planned);
+        }
+        level.getChunk(at);
+        for (int i = 0; i < 400; i++) {
+            double a = i * 2.4, d = Math.sqrt(i) * 2;
+            int x = at.getX() + (int) (Math.cos(a) * d), z = at.getZ() + (int) (Math.sin(a) * d);
+            level.getChunk(x >> 4, z >> 4);
+            int y = Ground.cave(level, x, z, at.getY(), 50, 6);
+            if (y == Ground.NONE) continue;
+            out.put("camp", x + "," + (y + 1) + "," + z);
+            break;
+        }
+        return out;
+    }
+
+    /** {@code what}, or any lode if that is null, in a column near a height; else null. */
+    @Nullable
+    private static Block find(ServerLevel level, int x, int y, int z, int reach, @Nullable Block what) {
+        for (int dy = -reach; dy <= reach; dy++) {
+            Block b = level.getBlockState(new BlockPos(x, y + dy, z)).getBlock();
+            if (what == null ? b instanceof LodeBlock : b == what) return b;
+        }
+        return null;
     }
 
     private static String id(Block block) {

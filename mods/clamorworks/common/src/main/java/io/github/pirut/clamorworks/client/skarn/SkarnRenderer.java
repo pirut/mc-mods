@@ -13,7 +13,9 @@ import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.inventory.InventoryMenu;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Draws any Skarn. The few that are right in front get the whole {@link PartModel}, with one animation easing into the next; all others
@@ -31,6 +33,8 @@ public final class SkarnRenderer extends EntityRenderer<SkarnEntity> {
     private static double picture;
 
     private final SkarnKind kind;
+    /** What the one being drawn does while it hangs on a train; else null. */
+    private String hang;
     /** Plain, of the Nether, tuned. */
     private final String[] models;
     private final PartModel.Options options = new PartModel.Options();
@@ -52,6 +56,15 @@ public final class SkarnRenderer extends EntityRenderer<SkarnEntity> {
             whole = 0;
         }
         ps.pushPose();
+        Entity car = e.heldCar();
+        hang = null;
+        if (car != null) {
+            // Drawn where its car is drawn. The body trails towards the end of the train
+            Vec3 at = e.hangsAt(car, partialTick);
+            ps.translate(at.x - Mth.lerp(partialTick, e.xOld, e.getX()), at.y - Mth.lerp(partialTick, e.yOld, e.getY()), at.z - Mth.lerp(partialTick, e.zOld, e.getZ()));
+            double gx = car.getX() - car.xOld, gz = car.getZ() - car.zOld, fx = car.getX() - at.x, fz = car.getZ() - at.z;
+            hang = gx * gx + gz * gz < 0.01 ? "hang" : fz * gx - fx * gz < 0 ? "hang_left" : "hang_right";
+        }
         // The model looks north; a body yaw of 0 looks south
         ps.mulPose(Axis.YP.rotationDegrees(180 - Mth.rotLerp(partialTick, e.yBodyRotO, e.yBodyRot)));
         float flat = e.deathTime > 0 ? 0 : e.lying(partialTick);
@@ -97,6 +110,8 @@ public final class SkarnRenderer extends EntityRenderer<SkarnEntity> {
             anim = "death";
             time = (e.deathTime + partialTick) / 20f;
             loops = false;
+        } else if (hang != null) {
+            anim = hang;
         } else if (strike >= 0 && strike < mesh.length("attack")) {
             anim = "attack";
             time = strike;
@@ -129,6 +144,9 @@ public final class SkarnRenderer extends EntityRenderer<SkarnEntity> {
             anim = "death";
             time = (e.deathTime + partialTick) / 20f;
             o.alpha = Mth.clamp((kind.deathTicks - e.deathTime - partialTick) / FADE, 0.02f, 1);
+        } else if (hang != null) {
+            anim = hang;
+            time = idle;
         } else if (strike >= 0 && strike < strikeLength) {
             anim = "attack";
             time = strike;

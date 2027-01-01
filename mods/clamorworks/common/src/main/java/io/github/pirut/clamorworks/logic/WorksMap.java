@@ -309,7 +309,7 @@ final class WorksMap {
                 skarn.forEachSpire((pos, grade) -> {
                     if (pos.getX() >= x0 && pos.getX() < x1 && pos.getZ() >= z0 && pos.getZ() < z1 && spires.size() < 3000) spires.addAll(IntArrayList.of(pos.getX(), pos.getZ()));
                 });
-                tag.putInt("grade", skarn.grade());
+                tag.putInt("grade", skarn.cinder() ? 4 : skarn.grade());
             });
             tag.putIntArray("nests", nests.toIntArray());
             tag.putIntArray("spires", spires.toIntArray());

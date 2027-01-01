@@ -57,6 +57,43 @@ public final class Growth {
         return out.size() > 6 ? out.subList(0, 6) : out;
     }
 
+    // ------------------------------------------------------------------ the Nether
+
+    /** The Cinder Skarn aren't taken by surprise: before anybody has built down there they are this much as awake as the Skarn above. */
+    public static final double AS_ABOVE = 0.45;
+    /** How awake those above are when a works goes up in the Nether, at the soonest and late. */
+    public static final double[] ABOVE = {0.4, 0.75};
+    /** Ticks from the word that they have heard somebody to the first attack down there: time to put up what one has brought. */
+    public static final int NOTICE_BELOW = 24_000;
+    /** Noise of a works there in each hour: what is made there wants it loud. */
+    private static final double[] BELOW = {80, 250, 500, 500, 900, 1300, 1300, 1700, 1700, 1700, 2000, 2000};
+    public static final int HOURS_BELOW = BELOW.length;
+
+    public static double[] below() {
+        return BELOW.clone();
+    }
+
+    /**
+     * What is wrong with the attacks on a works in the Nether, where noise carries far and nests lie near. They come soon, already as a band and not as a
+     * few, and grow faster than above; but whoever comes with the turrets of the day can hold his first hours there.
+     *
+     * @param above how awake the Skarn of the open land were when it was begun
+     */
+    public static List<String> faultsBelow(List<Attack> all, double above) {
+        List<String> out = new ArrayList<>();
+        if (all.isEmpty()) return List.of("nobody ever attacks");
+        begins(out, "first", all.get(0), 0.1, 1.6, 20, 90);
+        int soon = 0, late = 0;
+        for (Attack a : all) {
+            if (a.hours < 3) soon = Math.max(soon, a.size);
+            late = Math.max(late, a.size);
+            if (a.size > 600) out.add("too_many:" + a.size);
+        }
+        if (soon > 190) out.add("already_" + soon + "_by_hour_3");
+        if (late < 170) out.add("only_" + late + "_by_hour_" + HOURS_BELOW);
+        return out;
+    }
+
     /** The first attack of at least this grade and this size, or null. */
     public static Attack first(List<Attack> all, int grade, int size) {
         for (Attack a : all) if (a.grade >= grade && a.size >= size) return a;

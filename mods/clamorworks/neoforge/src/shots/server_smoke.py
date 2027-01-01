@@ -46,6 +46,8 @@ LODES = ('lode_iron', 'lode_copper', 'lode_coal', 'lode_stone')
 LODE_LIMIT = 240
 # Seconds for an attack to walk from the nearest nests to the start of the world
 WAVE_LIMIT_S = 240
+# The same in the Nether, where the way through the caves is longer and partly has to be dug
+CINDER_LIMIT_S = 300
 
 # More lines for server.properties: worlds_smoke.py asks for other kinds of worlds
 MORE = {}
@@ -211,6 +213,41 @@ def first_wave(rcon, seed, problems):
     rcon.cmd(f'forceload remove {land}')
 
 
+def cinder(rcon, problems, level='minecraft:the_nether', height=64):
+    """The Nether: its nests stand on the floors of real caves, each with its lode, attacks grow there as core/Growth.java wants it, and those who
+    come find their way through the caves to a works."""
+    there = f'execute in {level} positioned {{}} run clamorworks '
+    answer = rcon.cmd(there.format(f'0 {height} 0') + 'lodes check')
+    nests = re.findall(r'at:\S+?;geodes:(\d+)/(\d+);(\w+):(\d+)/(\d+)', answer)
+    if not nests: problems.append(f'no nests in the Nether: {answer}')
+    for geodes, planned, lode, blocks, whole in nests:
+        if int(geodes) < int(planned) * 0.4: problems.append(f'only {geodes} of {planned} geodes of a nest in the Nether are there')
+        if int(blocks) < int(whole) * 0.4: problems.append(f'only {blocks} of {whole} blocks of the {lode} of a nest in the Nether are there')
+    camp = re.search(r'camp=(-?\d+),(-?\d+),(-?\d+)', answer)
+    if not camp:
+        problems.append(f'no cave floor near the middle of the Nether: {answer}')
+        return
+    x, y, z = (int(v) for v in camp.groups())
+    answer = rcon.cmd(there.format(f'{x} {y} {z}') + 'forecast')
+    if 'forecast_below=true' not in answer: problems.append(f'attacks in the Nether do not come as they should: {answer}')
+    land = f'{x - 64} {z - 64} {x + 64} {z + 64}'
+    rcon.cmd(f'execute in {level} positioned {x} {y} {z} run forceload add {land}')
+    time.sleep(10)
+    sent = int(re.search(r'sent=(\d+)|$', rcon.cmd(there.format(f'{x} {y} {z}') + 'forecast send'))[1] or 0)
+    end, seen, near = time.monotonic() + CINDER_LIMIT_S, 0, 0
+    # There is nothing to break, so whoever gets there looks round and lies down soon: never all of them at once
+    enough = max(3, sent * 0.1)
+    while sent and near < enough and time.monotonic() < end:
+        time.sleep(3)
+        answer = rcon.cmd(there.format(f'{x} {y} {z}') + 'din')
+        seen = max(seen, int(re.search(r'skarn=(\d+)|$', answer)[1] or 0))
+        near = max(near, int(re.search(r'near=(\d+)|$', answer)[1] or 0))
+    print(f'the Nether: {sent} set out, {seen} came up, {near} at the works at {x}, {y}, {z}', flush=True)
+    if sent < 5: problems.append(f'the nests of the Nether sent {sent} Skarn')
+    elif near < enough: problems.append(f'of {sent} Cinder Skarn {seen} came up and only {near} found the works at {x} {y} {z}')
+    rcon.cmd(f'execute in {level} run forceload remove {land}')
+
+
 def settings(rcon, problems):
     """A preset, a single value and back, from the console: each has to be there at once, and in the file."""
     def now():
@@ -291,6 +328,7 @@ def everything(rcon, proc, problems, lines):
     others(rcon, proc, problems)
     teams(rcon, proc, problems)
     below(rcon, proc, problems)
+    cinder(rcon, problems)
     choir(rcon, proc, problems)
 
 

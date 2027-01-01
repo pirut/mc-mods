@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.skarn;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.gear.GearDamage;
 import io.github.pirut.clamorworks.world.Hum;
+import io.github.pirut.clamorworks.world.Hurtable;
 import io.github.pirut.clamorworks.world.Lands;
 import io.github.pirut.clamorworks.world.Nether;
 import io.github.pirut.clamorworks.world.Sounds;
@@ -10,6 +11,7 @@ import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.particles.BlockParticleOption;
+import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -54,6 +56,9 @@ public abstract class SkarnEntity extends Monster {
     private static final EntityDataAccessor<Boolean> ASLEEP = SynchedEntityData.defineId(SkarnEntity.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Boolean> CINDER = SynchedEntityData.defineId(SkarnEntity.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Boolean> TUNED = SynchedEntityData.defineId(SkarnEntity.class, EntityDataSerializers.BOOLEAN);
+    /** The car it hangs on, as its entity's number and one, and where on it: see {@link #hold}. */
+    private static final EntityDataAccessor<Integer> HELD = SynchedEntityData.defineId(SkarnEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Float> GRIP = SynchedEntityData.defineId(SkarnEntity.class, EntityDataSerializers.FLOAT);
     /** Entity events: a strike begins; it is thrown off its feet, and is on them again. */
     private static final byte STRIKE = 4, DOWN = 61, UP = 62;
     /** Ticks a client takes to close the gap to where the server says it is; the server tells every {@link SkarnContent#TELL_EVERY}. */
@@ -105,6 +110,15 @@ public abstract class SkarnEntity extends Monster {
     private int rest;
     @Nullable
     private BlockPos strikeBlock;
+    /** In place of a block or a foe: the car this blow is meant for. */
+    @Nullable
+    private Entity strikeCraft;
+    /** The car of a train it is after; and the one it hangs on, at which side and how far along. */
+    @Nullable
+    Entity craft, held;
+    private float grip;
+    /** Ticks it has hung there. */
+    int hung;
     /** Ticks until it is rubble; -1: not at all. */
     int crumbleIn = -1;
     private float drag = 1;
@@ -221,6 +235,8 @@ public abstract class SkarnEntity extends Monster {
         builder.define(ASLEEP, false);
         builder.define(CINDER, false);
         builder.define(TUNED, false);
+        builder.define(HELD, 0);
+        builder.define(GRIP, 0f);
     }
 
     public int grade() {
@@ -325,6 +341,7 @@ public abstract class SkarnEntity extends Monster {
         if (strike >= 0) rest = kind().restTicks;
         strike = -1;
         strikeBlock = null;
+        strikeCraft = null;
         runX = runZ = wantX = wantZ = 0;
     }
 
@@ -412,8 +429,18 @@ public abstract class SkarnEntity extends Monster {
 
     /** Starts the attack animation. {@code block}: what to hit, or null for its foe. */
     void beginStrike(@Nullable BlockPos block) {
+        beginStrike(block, null);
+    }
+
+    /** The same at a car of a train. */
+    void strikeAt(Entity craft) {
+        beginStrike(null, craft);
+    }
+
+    private void beginStrike(@Nullable BlockPos block, @Nullable Entity craft) {
         strike = 0;
         strikeBlock = block;
+        strikeCraft = craft;
         runX = runZ = 0;
         level().broadcastEntityEvent(this, STRIKE);
         if (kind() != SkarnKind.CHIPPER || random.nextInt(4) == 0) voice().strike().from(this, 1, getVoicePitch());
@@ -431,6 +458,7 @@ public abstract class SkarnEntity extends Monster {
         if (strike >= kind().strikeTicks) {
             strike = -1;
             strikeBlock = null;
+            strikeCraft = null;
             runX = runZ = 0;
             rest = kind().restTicks + random.nextInt(8);
         }
@@ -449,12 +477,85 @@ public abstract class SkarnEntity extends Monster {
     @Nullable
     Vec3 aim() {
         if (strikeBlock != null) return Vec3.atCenterOf(strikeBlock);
+        if (strikeCraft != null) return strikeCraft.getBoundingBox().getCenter();
         return foe == null ? null : foe.position().add(0, foe.getBbHeight() * 0.5, 0);
     }
 
     @Nullable
     BlockPos strikeBlock() {
         return strikeBlock;
+    }
+
+    @Nullable
+    Entity strikeCraft() {
+        return strikeCraft;
+    }
+
+    /** Hits a car with this one's blow, if it is still there. */
+    boolean wreck(ServerLevel level, @Nullable Entity craft, double strength) {
+        if (!(craft instanceof Hurtable h) || !h.intact() || tuned() || !BlockWounds.allowed(level)) return false;
+        boolean broken = h.wreck(level, (float) (getAttributeValue(Attributes.ATTACK_DAMAGE) * strength), this);
+        if (attack != null) {
+            attack.stir = level.getGameTime();
+            if (broken) attack.broke++;
+        }
+        return true;
+    }
+
+    // ------------------------------------------------------------------ hanging on a train
+
+    /** Blocks from the middle of a car to its side; and from there to the middle of a small one, and of a ram, that hangs on it. */
+    private static final double SIDE = 0.5, SMALL = 0.94, LARGE = 1.25;
+
+    /** Bites into the side of a car and goes along with it, on the side where it is. {@code along}: blocks from the car's middle towards its front. */
+    void hold(Entity craft, double along) {
+        float yaw = craft.getYRot() * Mth.DEG_TO_RAD;
+        double left = (getX() - craft.getX()) * Mth.cos(yaw) + (getZ() - craft.getZ()) * Mth.sin(yaw);
+        held = craft;
+        hung = 0;
+        // Side and place in one number: 1 to 2 on the left, -1 to -2 on the right
+        grip = (float) ((left >= 0 ? 1 : -1) * (1.5 + Mth.clamp(along, -0.49, 0.49)));
+        entityData.set(HELD, craft.getId() + 1);
+        entityData.set(GRIP, grip);
+        strike = -1;
+        strikeBlock = null;
+        strikeCraft = null;
+        runX = runZ = 0;
+    }
+
+    /** Lets go, and falls where it is. */
+    void letGo() {
+        held = null;
+        entityData.set(HELD, 0);
+        floorX = Integer.MIN_VALUE;
+        fall = 0;
+    }
+
+    /** Where it hangs on a car that stands at a place and looks some way. */
+    private Vec3 hanging(double x, double y, double z, float yRot, float grip) {
+        float yaw = yRot * Mth.DEG_TO_RAD;
+        double out = Math.signum(grip) * (SIDE + (kind() == SkarnKind.RAM ? LARGE : SMALL)), along = Math.abs(grip) - 1.5;
+        return new Vec3(x + Mth.cos(yaw) * out - Mth.sin(yaw) * along, y, z + Mth.sin(yaw) * out + Mth.cos(yaw) * along);
+    }
+
+    /** Goes along with its car for a tick. */
+    void cling() {
+        Vec3 at = hanging(held.getX(), held.getY(), held.getZ(), held.getYRot(), grip);
+        setPos(at.x, at.y, at.z);
+        setYRot((float) Mth.atan2(held.getZ() - at.z, held.getX() - at.x) * Mth.RAD_TO_DEG - 90);
+    }
+
+    /** Client: the car it hangs on, or null. */
+    @Nullable
+    public Entity heldCar() {
+        int id = entityData.get(HELD);
+        return id == 0 || isDeadOrDying() ? null : level().getEntity(id - 1);
+    }
+
+    /** Client: where it is drawn while it hangs on a car, which may be a tick ahead of it. */
+    public Vec3 hangsAt(Entity car, float partialTick) {
+        return hanging(Mth.lerp(partialTick, car.xOld, car.getX()), Mth.lerp(partialTick, car.yOld, car.getY()), Mth.lerp(partialTick, car.zOld, car.getZ()),
+                Mth.rotLerp(partialTick, car.yRotO, car.getYRot()), entityData.get(GRIP));
     }
 
     /** How close its box should come to what it attacks. */
@@ -507,7 +608,8 @@ public abstract class SkarnEntity extends Monster {
     }
 
     boolean breakBlock(ServerLevel level, @Nullable BlockPos pos, double strength) {
-        if (pos == null) return false;
+        // Those of the players leave what is built alone
+        if (pos == null || tuned()) return false;
         if (cinder()) kindle(level, pos, random.nextInt(kind() == SkarnKind.CHIPPER ? 12 : 3) == 0);
         return world(level).swarm().dig(pos, (float) (kind().blockDamage(grade()) * strength), this);
     }
@@ -691,7 +793,13 @@ public abstract class SkarnEntity extends Monster {
     private void clientTick() {
         yBodyRotO = yBodyRot;
         xRotO = getXRot();
-        if (glide > 0) {
+        Entity car = heldCar();
+        if (car != null) {
+            glide = 0;
+            Vec3 at = hangsAt(car, 1);
+            setPos(at.x, at.y, at.z);
+            setYRot((float) Mth.atan2(car.getZ() - at.z, car.getX() - at.x) * Mth.RAD_TO_DEG - 90);
+        } else if (glide > 0) {
             double k = 1.0 / glide--;
             setPos(Mth.lerp(k, getX(), glideX), Mth.lerp(k, getY(), glideY), Mth.lerp(k, getZ(), glideZ));
             setYRot(Mth.rotLerp((float) k, getYRot(), glideYaw));
@@ -703,11 +811,13 @@ public abstract class SkarnEntity extends Monster {
         walkedO = walked;
         stirO = stir;
         double dx = getX() - xo, dz = getZ() - zo, went = Math.sqrt(dx * dx + dz * dz);
+        if (car != null) went = 0;
         if (went < 2) walked += (float) went;
         tread();
         stir += ((went > 0.008 && !isDeadOrDying() ? 1 : 0) - stir) * 0.25f;
         if (hurtTime > 0) hurtTime--;
         if (isDeadOrDying()) tickDeath();
+        if (cinder() && !isDeadOrDying() && (tickCount + getId()) % 15 == 0) ember(ParticleTypes.SMOKE, getBbHeight() * (kind() == SkarnKind.RAM ? 0.8 : 1), kind() == SkarnKind.MONOLITH ? 0.45 : -0.2, 0.02);
         still = tuned() && stir < 0.02f && hurtTime == 0 && tickCount - strikeSeen > 60 ? still + 1 : 0;
         settledO = settled;
         settled = Mth.approach(settled, still > 60 ? 1 : 0, 1 / 6f);
@@ -722,6 +832,12 @@ public abstract class SkarnEntity extends Monster {
         return Mth.lerp(partialTick, settledO, settled);
     }
 
+    /** Client: smoke and sparks of one that burns inside. {@code ahead}: of the middle of its feet. */
+    private void ember(ParticleOptions what, double up, double ahead, double rises) {
+        float yaw = yBodyRot * Mth.DEG_TO_RAD;
+        level().addParticle(what, getX() - Mth.sin(yaw) * ahead + (random.nextDouble() - 0.5) * 0.2, getY() + up, getZ() + Mth.cos(yaw) * ahead + (random.nextDouble() - 0.5) * 0.2, 0, rises, 0);
+    }
+
     /** Client: the last footfall it was heard with. */
     private int trod;
 
@@ -733,6 +849,7 @@ public abstract class SkarnEntity extends Monster {
         int foot = (int) (walked / kind().stride * (kind() == SkarnKind.RAM ? 4 : 2));
         if (foot == trod) return;
         trod = foot;
+        if (cinder() && !isDeadOrDying()) ember(ParticleTypes.SMALL_FLAME, getBbHeight() * 0.3, 0.3 * getBbWidth(), -0.04);
         if (!down) Hum.tap(level(), blockPosition(), step, 1, getVoicePitch());
     }
 

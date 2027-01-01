@@ -44,7 +44,7 @@ final class BlockWounds {
         return level.getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING);
     }
 
-    /** True for anything a player built with this mod: machines, belts, posts, turrets. Not the ground or the nests. */
+    /** True for anything a player built with this mod: machines, belts, posts, turrets; and for rails. Not the ground or the nests. */
     static boolean isWorks(BlockGetter level, BlockPos pos, BlockState state) {
         Solid s = Solid.of(state);
         if (!s.works || !s.filler(state)) return s.works;

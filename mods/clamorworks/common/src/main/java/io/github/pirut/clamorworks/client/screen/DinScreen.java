@@ -17,7 +17,7 @@ public final class DinScreen extends Screen {
     /** Ground: its main tone and two for the speckles. */
     private static final int[] LAND = {0xFF7F9650, 0xFF758B49, 0xFF8AA25A}, SOFT = {0xFF55753D, 0xFF4B6936, 0xFF618347}, WATER = {0xFF4B6CA8, 0xFF43629B, 0xFF587AB6};
     /** Each grade's stone and its eyes. */
-    private static final int[][] GRADES = {{0xFF5F6B7A, 0xFFFFB347}, {0xFF8E4F3C, 0xFFFFFFFF}, {0xFFD8D3C2, 0xFFC4283C}, {0xFF232128, 0xFF7DFFA8}};
+    private static final int[][] GRADES = {{0xFF5F6B7A, 0xFFFFB347}, {0xFF8E4F3C, 0xFFFFFFFF}, {0xFFD8D3C2, 0xFFC4283C}, {0xFF232128, 0xFF7DFFA8}, {0xFF2B2228, 0xFFFF7A1E}};
 
     private final Screen back;
     private int left, top;
@@ -138,7 +138,7 @@ public final class DinScreen extends Screen {
 
     /** A stone with two eyes, in the grade's colours. */
     private static void nest(GuiGraphics g, int cx, int cy, int grade) {
-        int[] c = GRADES[Mth.clamp(grade, 0, 3)];
+        int[] c = GRADES[Mth.clamp(grade, 0, GRADES.length - 1)];
         Ui.fill(g, cx - 5, cy - 5, 11, 11, Theme.EDGE);
         Ui.raised(g, cx - 4, cy - 4, 9, 9, c[0], Theme.shade(c[0], 0.3f), Theme.shade(c[0], -0.4f));
         Ui.fill(g, cx - 2, cy - 1, 2, 2, c[1]);
@@ -159,6 +159,7 @@ public final class DinScreen extends Screen {
             case 0 -> Txt.of("grade.slate", "Slate");
             case 1 -> Txt.of("grade.clay", "Clay");
             case 2 -> Txt.of("grade.chalk", "Chalk");
+            case 4 -> Txt.of("grade.cinder", "Cinder");
             default -> Txt.of("grade.obsidian", "Obsidian");
         };
     }

@@ -34,7 +34,10 @@ public class SkarnChipper extends SkarnEntity {
 
     @Override
     void land(ServerLevel level) {
-        if (strikeBlock() != null) {
+        if (strikeCraft() != null) {
+            if (gap(getBoundingBox(), strikeCraft().getBoundingBox()) <= kind().reach + 0.3) wreck(level, strikeCraft(), 1);
+            if (random.nextInt(4) == 0) voice().land().from(this, 1, getVoicePitch());
+        } else if (strikeBlock() != null) {
             breakBlock(level, strikeBlock(), 1);
             if (random.nextInt(4) == 0) voice().land().from(this, 1, getVoicePitch());
         } else if (foe != null && gap(getBoundingBox(), foe.getBoundingBox()) <= kind().reach + 0.4) {

@@ -158,7 +158,7 @@ public record DinMap(int centreX, int centreZ, float[] din, byte[] ground, List<
             Spot.put(g, "pos", pos);
             g.putFloat("fill", (float) fill);
             BlockState s = level.isLoaded(pos) ? level.getBlockState(pos) : null;
-            g.putInt("grade", s != null && s.hasProperty(GeodeBlock.GRADE) ? s.getValue(GeodeBlock.GRADE) : world.grade());
+            g.putInt("grade", s != null && s.hasProperty(GeodeBlock.GRADE) ? s.getValue(GeodeBlock.GRADE) : world.cinder() ? SkarnEntity.CINDERS : world.grade());
             geodes.add(g);
         });
         CompoundTag tag = new CompoundTag();
@@ -169,7 +169,7 @@ public record DinMap(int centreX, int centreZ, float[] din, byte[] ground, List<
         tag.put("geodes", geodes);
         tag.putFloat("waking", (float) world.waking());
         tag.putInt("grade", world.grade());
-        tag.putFloat("wakesAt", (float) SkarnWorld.wakesAt(level));
+        tag.putFloat("wakesAt", (float) world.stirsAt());
         tag.putInt("hush", world.hushLeft(level));
         if (player.isHolding(ModItems.TUNING_FORK.get()) && now % FIND_EVERY < ANSWER_EVERY * 2) {
             Finds.Find[] near = Finds.nearest(level, player.blockPosition());

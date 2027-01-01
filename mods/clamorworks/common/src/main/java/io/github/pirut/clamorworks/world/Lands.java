@@ -119,6 +119,15 @@ public final class Lands {
 
     // ------------------------------------------------------------------ how high
 
+    /** The lowest block of a land of a level. */
+    public static int lowest(Level level, int land) {
+        CubeLand e = ENGINES.length == 0 ? null : engine(level);
+        if (e == null) return level.getMinBuildHeight();
+        Shape s = shape(e, level);
+        if (land == OPEN) return s.groundFrom;
+        return land == BELOW ? s.bands.length < 2 ? CubeLand.LOWEST : s.bands[0] : s.bands.length < 2 ? s.to + 1 : s.bands[s.bands.length - 2];
+    }
+
     /** The lowest block of a level: in place of {@code getMinBuildHeight}. */
     public static int bottom(Level level) {
         return cubic(level) ? CubeLand.LOWEST : level.getMinBuildHeight();

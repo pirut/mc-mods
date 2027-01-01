@@ -70,6 +70,7 @@ public final class CoreChecks {
         ALL.put("din", NetChecks::din);
         ALL.put("waking", NetChecks::waking);
         ALL.put("how attacks grow", GrowthChecks::growth);
+        ALL.put("how attacks grow in the Nether", GrowthChecks::below);
         ALL.put("tall worlds: positions", TallChecks::spots);
         ALL.put("tall worlds: ore near the start", TallChecks::ore);
         ALL.put("tall worlds: chunks that are done", TallChecks::marks);

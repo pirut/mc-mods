@@ -15,6 +15,8 @@ import net.minecraft.Util;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
@@ -58,8 +60,9 @@ final class Home {
         return sown(level) ? Sowing.of(level).nearest(level, x, z) : of(level);
     }
 
+    /** The first of them. Any thread. */
     static BlockPos start(ServerLevel level) {
-        return of(level).start;
+        return sown(level) ? Sowing.start(level) : of(level).start;
     }
 
     static BlockPos start(ServerLevel level, BlockPos near) {
@@ -87,6 +90,12 @@ final class Home {
     static ServerLevel nether(ServerLevel level) {
         if (level.dimension() == Level.NETHER) return Lands.cubic(level) || level.getChunkSource().getGenerator() instanceof FlatLevelSource ? null : level;
         return Lands.stacked(level) && source(level) != null ? level.getServer().getLevel(Level.NETHER) : null;
+    }
+
+    /** How many blocks of the Overworld one in the Nether stands for: none but itself where the one lies right under the other. */
+    static double scale(ServerLevel nether) {
+        ServerLevel axis = nether.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, AXIS));
+        return axis != null && Lands.cubic(axis) ? 1 : nether.dimensionType().coordinateScale();
     }
 
     /** Whether there are nests in the open land of a level: those {@link NestFields} plans. */

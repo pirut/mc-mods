@@ -76,7 +76,7 @@ Keys, all of which can be changed: **H** how it's made: a page for the item unde
 | Echo Gate | walk or ride into one and come out of another of your team's, any distance, in either world. Power by distance, out of its own battery. People and what they carry, ride and lead; goods go by train |
 | Great Bell | the end |
 
-Found in the world: iron, copper, coal and stone lodes, ember lodes far out, oil seeps, and Skarn nests.
+Found in the world: iron, copper, coal and stone lodes, ember lodes far out, oil seeps, and Skarn nests. In the Nether: quartz, glowstone and ancient lodes, the last of them netherite scrap; every nest there sits round one.
 
 ## Trains
 
@@ -173,7 +173,17 @@ A cable carries numbers: how much is in a chest, on a belt, in a tank. Click one
 Four kinds come: the small quick **chipper**, the **ram** that charges, the **lobber** that throws shards from afar, and the
 **monolith**, a stone giant.
 
-To play without them, set `skarn=false`, or play on Peaceful.
+**In the Nether** live the **Cinder Skarn**: the same four kinds, in the wastes, the soul valleys and on basalt, never in the fungus woods.
+
+- Fire and lava do nothing to them, and what they hit may burn. Beam turrets hurt them double.
+- They only hear what is loud in the Nether. Noise carries much farther there, so they come soon after a works goes up, and as a band from the first time.
+- They walk on every floor of a cave, climb cliffs and dig through walls. A roof or a ledge over lava is no protection.
+
+**Trains** are heard too. One that runs close past a nest, within some 30 blocks, now and then draws a party: it tears up rails, breaks signals and goes for the
+next train. Guard such a stretch or clear the nest away. Chippers and rams bite into the side of a car that runs past and hang on until they are shot or
+scraped off; lobbers throw at it. Builder drones put the rails back.
+
+To play without them, set `skarn=false`, or play on Peaceful. Those on their way lie down at once.
 
 ## The Colossus and the Stone Guard
 
@@ -257,13 +267,13 @@ For operators, all but `/clamorworks lodes`.
 | `/clamorworks settings` | the screen of settings. From the console it lists them |
 | `/clamorworks settings preset <name>` | `peaceful`, `calm`, `normal`, `brutal` or `swarm` |
 | `/clamorworks settings <name> [value]` | reads or sets a single one |
-| `/clamorworks zoo` | every kind of Skarn in every grade, standing still |
+| `/clamorworks zoo` | every kind of Skarn in every grade, and those of the Nether, standing still |
 | `/clamorworks wave <count> [grade]` | sends Skarn to where you stand. Grade 0 to 3 |
 | `/clamorworks swarm <count> [distance]` | sends up to 1000, from all sides |
 | `/clamorworks tech all`, `none`, `<id>` | research: everything, nothing, or one with all it needs |
 | `/clamorworks lodes` | where the nearest lode of each kind is, as far as the land is known. This one is for every player |
-| `/clamorworks lodes check` | where the four lodes near the spawn should be, and whether they are whole |
-| `/clamorworks forecast` | what would attack works at the start of this world in a day of play, hour by hour, and whether it grows as it should; also with the nests of five other seeds. Takes some seconds |
+| `/clamorworks lodes check` | where the four lodes near the spawn should be, and whether they are whole. In the Nether: the two nearest nests, how many geodes stand, and the lodes in them. Makes that land if it isn't there yet |
+| `/clamorworks forecast` | what would attack works at the start of this world in a day of play, hour by hour, and whether it grows as it should; also with the nests of five other seeds. Takes some seconds. In the Nether: for a works right there, begun early and begun late |
 | `/clamorworks forecast send` | the nearest nests send their attack now |
 | `/clamorworks world` | how this world keeps its land, and what has been put into it |
 | `/clamorworks din` | the Din here, how awake the Skarn are, the nearest nest, and what the swarm costs the server |
@@ -274,7 +284,7 @@ For operators, all but `/clamorworks lodes`.
 ## Known gaps
 
 - This is a first alpha. It is tested by short automatic runs. Nobody has played a whole game yet.
-- Skarn on their way to the works bite cars that stand or creep near them; they don't hunt trains on purpose.
+- How often nests go after trains, and how well the Cinder Skarn find their way through real caves, comes from calculation and made-up caves.
 - Busy, unplanned railways can jam. Signals keep trains from ever hitting each other, not from waiting on each other.
 - The balance of research, waves and noise comes from calculation and short test runs, not from long play.
 - Both loaders are played by automatic runs, in a game window and on a server. Fabric's run in the window takes fewer pictures than NeoForge's.

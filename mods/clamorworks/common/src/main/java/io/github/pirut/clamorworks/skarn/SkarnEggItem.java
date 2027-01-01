@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.skarn;
 
+import io.github.pirut.clamorworks.world.Nether;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
@@ -14,10 +15,13 @@ import net.minecraft.world.level.gameevent.GameEvent;
 /** Places one Skarn of this world's grade. Used on a Skarn of its own kind, it raises that one's grade instead. */
 public class SkarnEggItem extends Item {
     public final SkarnKind kind;
+    /** One of the Nether's, wherever it is put down. The others are what the place makes of them. */
+    private final boolean cinder;
 
-    public SkarnEggItem(SkarnKind kind, Item.Properties properties) {
+    public SkarnEggItem(SkarnKind kind, boolean cinder, Item.Properties properties) {
         super(properties);
         this.kind = kind;
+        this.cinder = cinder;
     }
 
     @Override
@@ -25,7 +29,8 @@ public class SkarnEggItem extends Item {
         if (!(context.getLevel() instanceof ServerLevel level)) return InteractionResult.SUCCESS;
         BlockPos clicked = context.getClickedPos();
         BlockPos at = level.getBlockState(clicked).getCollisionShape(level, clicked).isEmpty() ? clicked : clicked.relative(context.getClickedFace());
-        SkarnEntity e = SkarnEntity.create(level, kind, SkarnWorld.at(level, at).grade(), at.getX() + 0.5, at.getY(), at.getZ() + 0.5,
+        boolean nether = cinder || Nether.at(level, at);
+        SkarnEntity e = SkarnEntity.create(level, kind, SkarnWorld.of(level, nether).grade(), nether, at.getX() + 0.5, at.getY(), at.getZ() + 0.5,
                 level.random.nextFloat() * 360);
         if (e == null) return InteractionResult.FAIL;
         e.setPersistenceRequired();

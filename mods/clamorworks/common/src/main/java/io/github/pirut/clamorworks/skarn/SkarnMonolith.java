@@ -8,6 +8,7 @@ import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
@@ -58,6 +59,7 @@ public class SkarnMonolith extends SkarnEntity {
             // It runs through the ground: whoever is in the air at that moment is spared most of it
             if (gap <= STAMP) blow(e, (e.onGround() ? 1 : 0.35) * (1 - 0.6 * gap / STAMP), 1.1, e.onGround() ? 0.5 : 0);
         }
+        for (Entity c : swarm.craftIn(getBoundingBox().inflate(STAMP, 1, STAMP))) wreck(level, c, c == strikeCraft() ? 1 : 0.5);
         Vec3 aim = aim();
         BlockPos mid = aim == null ? blockPosition() : BlockPos.containing(Mth.lerp(0.5, getX(), aim.x), getY(), Mth.lerp(0.5, getZ(), aim.z));
         BlockPos block = strikeBlock() == null ? null : BigBlock.resolve(level, strikeBlock()).immutable();

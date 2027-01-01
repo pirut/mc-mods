@@ -10,7 +10,9 @@ import io.github.pirut.clamorworks.core.swarm.Front;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.Hurtable;
+import io.github.pirut.clamorworks.world.Hurtable;
 import io.github.pirut.clamorworks.world.Lands;
+import io.github.pirut.clamorworks.world.Nether;
 import io.github.pirut.clamorworks.world.Sounds;
 import io.github.pirut.clamorworks.world.Step;
 import java.util.ArrayList;
@@ -69,6 +71,13 @@ public final class Swarm {
     private static final int CAVE_WORK = 900, FLOORS = 120_000, SOON = 100, LATER = 1200;
     /** Blocks a tick up a cliff, for the quickest. */
     private static final float CLIMBS = 0.13f;
+    /** From how far a marcher goes for a car of a train, and throws at one; and how many hang on one at most (a ram counts twice) or gather round it. */
+    private static final double CARS = 14, THROWS = 24;
+    private static final int HANG = 4, ROUND = 16;
+    /** One that hangs on a train saws at it every so many ticks, as hard as so much of a blow; and lets go of itself after about so many. */
+    private static final int SAW = 16, TIRED = 400;
+    /** Blocks round the place where a train was heard in which its line is taken apart. */
+    private static final int LINE = 13;
     /** Chunks of each field that are looked at in a tick, for land that was loaded since. */
     private static final int GLANCES = 32;
 
@@ -97,7 +106,7 @@ public final class Swarm {
             this.z = z;
             cx = x - FIELD / 2 >> 4;
             cz = z - FIELD / 2 >> 4;
-            for (int i = 0; i < ACROSS * ACROSS; i++) loaded.set(i, land.loaded(cx + i % ACROSS, cz + i / ACROSS));
+            for (int i = 0; i < ACROSS * ACROSS; i++) loaded.set(i, land.loaded(cx + i % ACROSS, cz + i / ACROSS, roofed, y));
         }
 
         /** Land that was asleep when the field was read is read again once it is there: after a restart that is all of it. */
@@ -105,7 +114,7 @@ public final class Swarm {
             for (int k = 0; k < GLANCES; k++) {
                 int i = next, x = cx + i % ACROSS, z = cz + i / ACROSS;
                 next = (next + 1) % (ACROSS * ACROSS);
-                boolean now = land.loaded(x, z);
+                boolean now = land.loaded(x, z, cave != null, y);
                 if (now && !loaded.get(i)) {
                     if (cave != null) stale = true;
                     else field.changed(x << 4, z << 4, (x << 4) + 15, (z << 4) + 15);
@@ -170,6 +179,8 @@ public final class Swarm {
         Warnings.End end = Warnings.End.HELD;
         /** How many of it were killed. */
         int fell;
+        /** A party after a train that ran past: it wants the line, and has had enough after so many blocks of it. 0: an attack like any other. */
+        int enough;
 
         Attack(BlockPos target) {
             this.target = target.immutable();
@@ -203,6 +214,22 @@ public final class Swarm {
             return left[0] + left[1] + left[2] + left[3];
         }
     }
+
+    /** Something that can be wrecked and may be on the move: see {@link Hurtable}. */
+    static final class Craft {
+        final Entity body;
+        final Hurtable h;
+        /** How many are after it, and how many hang on it. */
+        private int round, hang;
+
+        private Craft(Entity body, Hurtable h) {
+            this.body = body;
+            this.h = h;
+        }
+    }
+
+    /** What there is of it in this land, as of the last second. */
+    private final List<Craft> craft = new ArrayList<>();
 
     private static final SkarnEntity[] CLOSE = new SkarnEntity[64];
 
@@ -373,6 +400,12 @@ public final class Swarm {
         a.far++;
     }
 
+    /** Whether an attack on a place, or on something near it, is under way. */
+    boolean attacked(BlockPos target) {
+        for (Attack a : attacks) if (!a.over && a.target.closerThan(target, 40)) return true;
+        return false;
+    }
+
     /** The attack on a place, a new one if there is none near it yet. */
     Attack attackOn(BlockPos target) {
         for (Attack a : attacks) if (!a.over && a.target.closerThan(target, 40)) return a;
@@ -505,6 +538,7 @@ public final class Swarm {
             i.remove();
             gone(s);
         }
+        if (now % 20 == 3) crafts();
         int all = count + loners.size();
         tuned.clear();
         if (all > 0) {
@@ -551,6 +585,35 @@ public final class Swarm {
         took[tookAt] = System.nanoTime() - began + spent;
         spent = 0;
         tookAt = (tookAt + 1) % took.length;
+    }
+
+    /** Once a second, while anybody is about or may be called: what runs on rails here. */
+    private void crafts() {
+        craft.clear();
+        if (players.isEmpty() && level.players().isEmpty() && count == 0) return;
+        for (Entity e : level.getAllEntities()) {
+            if (e instanceof Hurtable h && h.intact() && Nether.at(level, e.blockPosition()) == cinder) craft.add(new Craft(e, h));
+        }
+        if (craft.isEmpty()) return;
+        for (int i = 0; i < count; i++) {
+            SkarnEntity e = units[i];
+            if (e.held == null && e.craft == null) continue;
+            for (Craft c : craft) {
+                if (c.body == e.held) c.hang += e.kind() == SkarnKind.CHIPPER ? 1 : 2;
+                else if (c.body == e.craft) c.round++;
+            }
+        }
+    }
+
+    List<Craft> crafted() {
+        return craft;
+    }
+
+    /** Those whose body touches a box. */
+    List<Entity> craftIn(AABB box) {
+        List<Entity> out = new ArrayList<>();
+        for (Craft c : craft) if (!c.body.isRemoved() && c.body.getBoundingBox().intersects(box)) out.add(c.body);
+        return out;
     }
 
     /** The flow fields get on with their work, and those nobody needs any more go. */
@@ -615,9 +678,27 @@ public final class Swarm {
                 }
             }
         }
+        if (a.enough > 0) {
+            if (a.broke >= a.enough) {
+                a.over = true;
+                return;
+            }
+            for (int x = -LINE; x <= LINE; x++) {
+                for (int z = -LINE; z <= LINE; z++) {
+                    for (int y = -4; y <= 5; y++) {
+                        BlockState s = land.state(a.target.getX() + x, a.target.getY() + y, a.target.getZ() + z);
+                        if (s != null && !s.isAir() && Solid.of(s).line) found.add(a.target.offset(x, y, z));
+                    }
+                }
+            }
+        }
         a.works = found;
         a.route.aim(found);
         if (!found.isEmpty() || !arrived(a)) return;
+        if (a.enough > 0) {
+            a.over = true;
+            return;
+        }
         // Done here. On to the next noise, or that was it
         BlockPos next = world.loudest(a.target, 160);
         if (next != null && !next.closerThan(a.target, 24)) {
@@ -668,12 +749,21 @@ public final class Swarm {
             return;
         }
         if (e.lies()) return;
+        if (e.held != null) {
+            hang(e);
+            return;
+        }
         if (e.mind != null) e.mind.think(e, level);
         if (e.foe != null && !worth(e, e.foe)) e.foe = null;
         if (e.foe == null && !e.tuned()) e.foe = seek(e, e.nest != null ? GUARDS : SEES);
         if (e.foe != null) {
             if (e.attack != null && !e.attack.over) e.crumbleIn = -1;
             hunt(e);
+        }
+        else if (e.attack != null && raid(e)) {
+            // Those whose attack is over have this to do as well, as long as they get anywhere with it
+            if (now - e.attack.stir < 600) e.crumbleIn = -1;
+            else if (e.attack.over && e.crumbleIn < 0) e.crumbleIn = 200 + level.random.nextInt(400);
         }
         else if (e.attack != null) advance(e, e.attack);
         else if (e.nest != null) home(e);
@@ -715,6 +805,75 @@ public final class Swarm {
         return best;
     }
 
+    /** Cars of trains near by: who can catch one goes for it, and who is right beside one that runs past bites into its side. True if it has found one. */
+    private boolean raid(SkarnEntity e) {
+        if (craft.isEmpty() || e.tuned() || !BlockWounds.allowed(level)) {
+            e.craft = null;
+            return false;
+        }
+        boolean throwsAt = e.kind() == SkarnKind.LOBBER;
+        double range = throwsAt ? THROWS : CARS, best = range;
+        Craft to = null;
+        for (Craft c : craft) {
+            if (c.body.isRemoved() || !c.h.intact()) continue;
+            double dx = c.body.getX() - e.getX(), dz = c.body.getZ() - e.getZ(), rise = c.body.getY() - e.getY();
+            if (Math.abs(dx) > range || Math.abs(dz) > range || !throwsAt && (rise > e.kind().height + 1.5 || rise < -6)) continue;
+            double d = Math.sqrt(dx * dx + dz * dz), pace = c.h.pace();
+            if (pace >= Hurtable.CATCHABLE) {
+                if (d < 2.6 && Math.abs(rise) < 1.2 && pace < 1.1 && c.hang < HANG && !e.striking() && (e.kind() == SkarnKind.CHIPPER || e.kind() == SkarnKind.RAM && c.hang < HANG - 1)) {
+                    c.hang += e.kind() == SkarnKind.CHIPPER ? 1 : 2;
+                    e.craft = null;
+                    e.hold(c.body, (level.random.nextDouble() - 0.5));
+                    return true;
+                }
+                // Too fast to run after, but not for a stone
+                if (!throwsAt || pace > 0.9) continue;
+            }
+            // Where enough of them are at work already, the next one is as good
+            if (c.body != e.craft && c.round >= ROUND) d += 10;
+            if (d >= best) continue;
+            best = d;
+            to = c;
+        }
+        if (to == null) {
+            e.craft = null;
+            return false;
+        }
+        if (to.body != e.craft) to.round++;
+        e.craft = to.body;
+        AABB box = to.body.getBoundingBox();
+        double gap = SkarnEntity.gap(e.getBoundingBox(), box);
+        if (e.readyToStrike() && e.inReach(gap, to.body.getY() - e.getY())) {
+            e.strikeAt(to.body);
+            return true;
+        }
+        if (gap <= e.closeTo()) return true;
+        towards(e, to.body.getX() - e.getX(), to.body.getZ() - e.getZ());
+        breach(e);
+        return true;
+    }
+
+    /** On the side of a running train: it saws away at it until it is thrown off, scraped off, tired, or until the car is gone. */
+    private void hang(SkarnEntity e) {
+        e.hung += THINK;
+        Entity car = e.held;
+        if (car.isRemoved() || !(car instanceof Hurtable h) || !h.intact() || car.level() != level || e.hung > TIRED && level.random.nextInt(20) == 0) {
+            e.letGo();
+            return;
+        }
+        BlockState beside = land.state(Mth.floor(e.getX()), Mth.floor(e.getY() + 0.6), Mth.floor(e.getZ()));
+        if (beside != null && Solid.of(beside).top > 0.6f) {
+            // Whatever stands close to the line takes it off again
+            e.letGo();
+            e.hurt(level.damageSources().flyIntoWall(), (float) (6 + 40 * h.pace()));
+            return;
+        }
+        if (e.hung / SAW != (e.hung - THINK) / SAW) {
+            e.wreck(level, car, 0.6);
+            e.chips(1);
+        }
+    }
+
     private void hunt(SkarnEntity e) {
         LivingEntity t = e.foe;
         double gap = SkarnEntity.gap(e.getBoundingBox(), t.getBoundingBox());
@@ -744,6 +903,7 @@ public final class Swarm {
         }
         // And those that never get there don't walk about for ever
         if (a.over && e.crumbleIn < 0) e.crumbleIn = 1200 + level.random.nextInt(600);
+        if (gnaw(e)) return;
         if (cinder) {
             delve(e, a);
             return;
@@ -768,6 +928,22 @@ public final class Swarm {
             return;
         }
         breach(e);
+    }
+
+    /** Rails and signals it comes across get a bite in passing, from one in a few. */
+    private boolean gnaw(SkarnEntity e) {
+        if (e.kind() != SkarnKind.CHIPPER && e.kind() != SkarnKind.RAM || !e.readyToStrike() || !BlockWounds.allowed(level)) return false;
+        int y = Mth.floor(e.getY() + 0.1);
+        for (int i = 0; i < 2; i++) {
+            int x = Mth.floor(e.getX() + e.wantX * i), z = Mth.floor(e.getZ() + e.wantZ * i);
+            BlockState s = land.state(x, y, z);
+            if (s == null || s.isAir() || !Solid.of(s).line) continue;
+            // Half of them stop for it, and then stay until it is through
+            if (((e.getId() * 31 ^ x * 7 ^ z * 13) & 1) == 0) return false;
+            e.beginStrike(new BlockPos(x, y, z));
+            return true;
+        }
+        return false;
     }
 
     /** The same through caves. What is straight ahead may be behind rock or three floors up, so the field leads to the very door. */
@@ -950,6 +1126,11 @@ public final class Swarm {
 
     private void move(SkarnEntity e, int i, long now) {
         SkarnKind k = e.kind();
+        if (e.held != null) {
+            e.setDeltaMovement(Vec3.ZERO);
+            e.cling();
+            return;
+        }
         Vec3 hit = e.getDeltaMovement();
         if (hit != Vec3.ZERO) {
             // Blows and blasts arrive as vanilla motion
@@ -1141,6 +1322,7 @@ public final class Swarm {
     /** One of them was hit. */
     void struck(SkarnEntity e, @Nullable LivingEntity by) {
         if (by instanceof SkarnEntity s && !e.against(s)) return;
+        if (e.held != null && level.random.nextInt(4) == 0) e.letGo();
         if (e.nest != null) e.nest.alarm(this, e.getX(), e.getZ(), 14, by);
         if (by != null && (e.foe == null || e.foe.distanceToSqr(e) > by.distanceToSqr(e)) && worth(e, by)) e.foe = by;
         wake(e, by);

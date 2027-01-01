@@ -30,6 +30,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.util.datafix.DataFixTypes;
@@ -39,6 +40,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.saveddata.SavedData;
@@ -179,6 +181,11 @@ public final class SkarnWorld extends SavedData {
         return Waking.wakesAt(level.getGameTime());
     }
 
+    /** The same for this land. */
+    public double stirsAt() {
+        return Waking.wakesAt(level.getGameTime(), cinder);
+    }
+
     public void setWaking(double level) {
         waking.level = Mth.clamp(level, 0, 1);
         setDirty();
@@ -307,7 +314,7 @@ public final class SkarnWorld extends SavedData {
         if (field == null) {
             // The field as the world planned it, so that all of its geodes find each other whichever is seen first
             NestFields.Plan plan = cinder ? Under.round(level, at.getX(), at.getZ()) : NestFields.round(level.getSeed(), at.getX(), at.getZ(), Home.start(level, at));
-            BlockPos centre = plan == null ? at : new BlockPos(plan.x(), at.getY(), plan.z());
+            BlockPos centre = plan == null ? at : new BlockPos(plan.x(), cinder ? plan.y() : at.getY(), plan.z());
             if (plan != null) surveyed.add(NestFields.square(plan.x(), plan.z()));
             for (NestField n : nests) if (plan != null && n.distance(centre) < 2) field = n;
             if (field == null) nests.add(field = new NestField(centre));
@@ -493,6 +500,12 @@ public final class SkarnWorld extends SavedData {
             BlockWounds.fade(level);
             if (swarm.marching() > 0) setDirty();
         }
+        // Nobody has built down here yet: they are half as much awake as those above, whenever that will be
+        if (cinder && !saidHeard && now % 200 == 30) {
+            ServerLevel above = level.dimension() == Level.NETHER ? level.getServer().overworld() : level;
+            double than = Growth.AS_ABOVE * of(above, false).waking.level;
+            if (waking.level < than) setWaking(than);
+        }
         if (now % 200 == 70) {
             for (ServerPlayer p : level.players()) {
                 BlockPos works = loudest(p.blockPosition(), cinder ? REACH : 200);
@@ -511,7 +524,10 @@ public final class SkarnWorld extends SavedData {
             setDirty();
             break;
         }
-        if (now % 20 == 10 && !level.players().isEmpty()) listen(now, true);
+        if (now % 20 == 10 && !level.players().isEmpty()) {
+            trains(now);
+            listen(now, true);
+        }
         if (now % 1200 == 610) spread();
     }
 
@@ -535,7 +551,7 @@ public final class SkarnWorld extends SavedData {
 
     /** Where a field that nobody has seen lies. Its height only matters in tall worlds, where land may lie a thousand blocks higher than other land. */
     private BlockPos middle(NestFields.Plan plan, BlockPos works) {
-        if (cinder) return new BlockPos(plan.x(), Lands.stacked(level) ? Lands.height(level, Lands.BELOW) : plan.y(), plan.z());
+        if (cinder) return new BlockPos(plan.x(), plan.y(), plan.z());
         return new BlockPos(plan.x(), Lands.expected(level, plan.x(), plan.z(), works.getY(), Lands.cubic(level) ? works.getY() : 64), plan.z());
     }
 
@@ -556,13 +572,18 @@ public final class SkarnWorld extends SavedData {
      *
      * @param noise a second, for each hour
      * @param other 0 for the nests of this world; else those that another seed would have put on the same land
+     * @param awake how awake they are when it begins; below 0: as they are now
      */
-    public Forecast forecast(BlockPos works, double[] noise, int other) {
+    public Forecast forecast(BlockPos works, double[] noise, int other, double awake) {
         double[] loud = new double[noise.length];
         if (asleep()) return new Forecast(List.of(), loud, 0);
         double level0 = waking.level, unrest0 = waking.unrest;
         boolean heard = saidHeard, first = saidFirst;
         List<Truce> rests = new ArrayList<>(truces);
+        if (awake >= 0) {
+            waking.level = awake;
+            waking.unrest = 0;
+        }
         survey(works);
         List<NestField> ours = new ArrayList<>(nests);
         if (other != 0) {
@@ -646,7 +667,7 @@ public final class SkarnWorld extends SavedData {
         DinField field = din().in(cinder);
         waking.timePassed(20);
         truces.removeIf(t -> t.until <= now);
-        double full = waking.fill(), stirs = Waking.wakesAt(now), most = 0;
+        double full = waking.fill(), stirs = Waking.wakesAt(now, cinder), most = 0;
         NestField ready = null;
         for (NestField n : nests) {
             // Through the ground a nest hears large works from far off, all of them together
@@ -657,7 +678,7 @@ public final class SkarnWorld extends SavedData {
                 beside = Math.max(beside, here);
                 if (here >= stirs) field.absorb(n.ears[i], n.ears[i + 1], here * SWALLOWS);
             }
-            double loud = n.rumble + beside, felt = loud < stirs ? 0 : Waking.feels(loud);
+            double loud = n.rumble + beside, felt = loud < stirs ? 0 : Waking.feels(loud, cinder);
             most = Math.max(most, felt);
             // In quiet it forgets, slowly
             n.fill = felt > 0 ? Math.min(full * 4, n.fill + Waking.fills(felt)) : Math.max(0, n.fill - 0.05);
@@ -665,7 +686,7 @@ public final class SkarnWorld extends SavedData {
                 BlockPos works = loudest(n.centre, REACH);
                 if (works != null) {
                     saidHeard = true;
-                    truces.add(new Truce(works, now + NOTICE));
+                    truces.add(new Truce(works, now + (cinder ? Growth.NOTICE_BELOW : NOTICE)));
                     if (foreseen == null) Warnings.heard(level, works, n.centre);
                 }
             }
@@ -679,6 +700,40 @@ public final class SkarnWorld extends SavedData {
         waking.stir(most, 1);
         setDirty();
         if (ready != null) call(ready, now);
+    }
+
+    /**
+     * How near to the middle of a nest a train has to run to be heard there, in blocks; how much of it has to be heard for a party to set out, which
+     * is one long train, or a few short ones one after the other, within some 30 blocks; and ticks from one party of a field to the next.
+     */
+    private static final double EARSHOT = 72, PARTY = 4;
+    private static final int PARTIES = 9000;
+
+    /**
+     * Trains run past. A nest beside a line hears them whatever else makes noise, and now and then sends a party that takes up rails, breaks signals
+     * and is there when the next train comes. A line through land without nests, or some fifty blocks off one, has nothing to fear; one right past a nest
+     * has to be guarded, or the nest cleared away.
+     */
+    private void trains(long now) {
+        if (asleep() || swarm.crafted().isEmpty()) return;
+        for (NestField n : nests) {
+            if (n.size() == 0) continue;
+            for (Swarm.Craft c : swarm.crafted()) {
+                double pace = c.h.pace(), d = pace < 0.06 || c.body.isRemoved() ? EARSHOT : n.distance(c.body.blockPosition());
+                // What flies over is none of their business
+                if (d >= EARSHOT || !level.getBlockState(c.body.blockPosition()).is(BlockTags.RAILS) && !level.getBlockState(c.body.blockPosition().below()).is(BlockTags.RAILS)) continue;
+                n.hears(c.body.blockPosition(), 0.33 * Math.min(1.2, pace / 0.5) * (1 - d / EARSHOT));
+            }
+            BlockPos line = n.tracked(PARTY);
+            if (line == null || now < n.railsUntil || swarm.marching() > SkarnConfig.cap() * 0.6) continue;
+            n.railsUntil = now + PARTIES + level.random.nextInt(PARTIES);
+            Waking.Wave wave = Waking.wave(Math.max(0.05, waking.level), waking.fill(), level.random.nextLong()).times(0.35 * SkarnConfig.swarm());
+            Sounds.NEST_STIR.at(level, n.centre);
+            // Next to works that are under attack already they join in there
+            boolean alone = !swarm.attacked(line);
+            int sent = attack(line, List.of(n), wave);
+            if (sent > 0 && alone) swarm.attackOn(line).enough = 8 + sent / 3;
+        }
     }
 
     /** The attack a full field asks for, with its neighbours, unless the works it would go for have just had one. */

@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.skarn;
 
 import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.machine.FillerBlock;
+import io.github.pirut.clamorworks.rail.SignalBlock;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -25,8 +26,10 @@ final class Solid {
     final boolean grown;
     /** Earth, sand, netherrack and trees: nothing is left of them when they are broken. */
     final boolean loose;
-    /** Something players built with this mod. Fillers count; whose they are is for {@link BlockWounds#isWorks} to say. */
+    /** Something players built with this mod, or rails. Fillers count; whose they are is for {@link BlockWounds#isWorks} to say. */
     final boolean works;
+    /** Rails, and the signals beside them: what a marcher bites at on its way. */
+    final boolean line;
     /** Damage it takes before it breaks; -1 if the Skarn can't, or won't. */
     final float toughness;
 
@@ -51,7 +54,8 @@ final class Solid {
         top = high > 0 ? Math.min(high, 1.5f) : 0;
         ground = Ground.isGround(state) && !state.is(Blocks.COBBLESTONE) || b instanceof LodeBlock || b instanceof SeepBlock;
         plant = state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS);
-        works = !(b instanceof LodeBlock || b instanceof SeepBlock || b instanceof GeodeBlock)
+        line = state.is(BlockTags.RAILS) || b instanceof SignalBlock;
+        works = line || !(b instanceof LodeBlock || b instanceof SeepBlock || b instanceof GeodeBlock)
                 && BuiltInRegistries.BLOCK.getKey(b).getNamespace().equals(Clamorworks.MOD_ID);
         toughness = b instanceof GeodeBlock || b instanceof LodeBlock || b instanceof SeepBlock || state.isAir() ? -1 : toughness(state, b);
         grown = ground || Ground.isNether(state);

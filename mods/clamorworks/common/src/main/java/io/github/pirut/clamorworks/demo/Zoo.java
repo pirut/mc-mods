@@ -9,7 +9,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.phys.Vec3;
 
-/** All the Skarn side by side: kinds from left to right, grades from front to back, a geode at the right of each row. They stand still. */
+/** All the Skarn side by side: kinds from left to right, grades from front to back and the Cinder Skarn behind them, a geode at the right of each row. They stand still. */
 public final class Zoo extends Part {
     /** Where the geodes stand, from the middle to the right. */
     public static final int GEODES_X = 26;
@@ -37,15 +37,15 @@ public final class Zoo extends Part {
 
     @Override
     protected void build() {
-        floor(-18, 30, -2, 100, 15);
+        floor(-18, 30, -2, 116, 15);
         choir();
         SkarnKind[] kinds = SkarnKind.values();
-        for (int grade = 0; grade < 4; grade++) {
+        for (int grade = 0; grade <= SkarnEntity.CINDERS; grade++) {
             for (int k = 0; k < kinds.length; k++) {
                 // There is only ever one of him: see below
                 if (kinds[k] == SkarnKind.COLOSSUS) continue;
                 Vec3 p = site.point(-14 + 8 * k, 0, row(grade));
-                SkarnEntity e = SkarnEntity.create(level, kinds[k], grade, p.x, p.y, p.z, site.ahead().getOpposite().toYRot());
+                SkarnEntity e = SkarnEntity.create(level, kinds[k], grade, grade == SkarnEntity.CINDERS, p.x, p.y, p.z, site.ahead().getOpposite().toYRot());
                 if (e == null) continue;
                 e.setNoAi(true);
                 e.setSilent(true);
@@ -58,10 +58,10 @@ public final class Zoo extends Part {
 
     /** Behind all the others, in a row of its own: two Stone Guards, the Colossus, a Mother Seam. */
     private void choir() {
-        still(SkarnKind.RAM, -14, row(4) + 6, true);
-        still(SkarnKind.MONOLITH, -7, row(4) + 6, true);
-        still(SkarnKind.COLOSSUS, 5, row(4) + 10, false);
-        level.setBlock(site.at(20, 0, row(4) + 8), face(block("mother_seam"), BACK), Block.UPDATE_ALL);
+        still(SkarnKind.RAM, -14, row(5) + 6, true);
+        still(SkarnKind.MONOLITH, -7, row(5) + 6, true);
+        still(SkarnKind.COLOSSUS, 5, row(5) + 10, false);
+        level.setBlock(site.at(20, 0, row(5) + 8), face(block("mother_seam"), BACK), Block.UPDATE_ALL);
     }
 
     private void still(SkarnKind kind, int x, int z, boolean tuned) {

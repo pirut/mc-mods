@@ -6,10 +6,12 @@ import java.util.List;
 public enum Gun {
     /** One bolt after another. */
     REPEATER("repeater_rifle", 3, 1.1, 48, 0.9f, 0.35, List.of(
-            new Load("bolt_clip", 40, 5, 1, 1), new Load("hard_clip", 40, 9, 1, 2), new Load("diamond_clip", 40, 15, 1, 3))),
+            new Load("bolt_clip", 40, 5, 1, 1), new Load("hard_clip", 40, 9, 1, 2), new Load("diamond_clip", 40, 15, 1, 3),
+            new Load("netherite_clip", 40, 24, 1, 5))),
     /** A wall of shot: short, wide and heavy. */
     SCATTER("scatter_gun", 13, 6.5, 20, 4.5f, 0.9, List.of(
-            new Load("scatter_shell", 1, 5.5, 10, 2), new Load("bolt_clip", 6, 4.5, 7, 1), new Load("hard_clip", 6, 7.5, 7, 2), new Load("diamond_clip", 6, 12, 7, 3))),
+            new Load("scatter_shell", 1, 5.5, 10, 2), new Load("bolt_clip", 6, 4.5, 7, 1), new Load("hard_clip", 6, 7.5, 7, 2), new Load("diamond_clip", 6, 12, 7, 3),
+            new Load("netherite_clip", 6, 19, 7, 5))),
     /** Throws a shell that bursts where it lands. The ember shell is the one that whoever fires it has to run from, too. */
     LAUNCHER("blast_launcher", 24, 0.6, 64, 5.5f, 1.6, List.of(new Load("blast_shell", 1, 34, 1, 0), new Load("ember_shell", 1, 260, 1, 0))),
     /** A cone of burning oil. One flask lasts five seconds; damage is per lick, one every four ticks. */

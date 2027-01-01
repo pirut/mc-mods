@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.skarn;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
@@ -61,6 +62,13 @@ public class SkarnRam extends SkarnEntity {
         Swarm swarm = world(level).swarm();
         AABB front = getBoundingBox().move(ahead.scale(1.2)).inflate(0.35, 0.2, 0.35);
         for (LivingEntity e : swarm.victims(this, front, foe)) blow(e, 1, 1.9, 0.32);
+        Entity craft = strikeCraft();
+        if (craft != null && front.inflate(0.4).intersects(craft.getBoundingBox())) {
+            wreck(level, craft, 1);
+            thud();
+            chips(5);
+            return;
+        }
         BlockPos block = strikeBlock();
         if (block == null || gap(getBoundingBox(), swarm.box(block)) > kind().reach) {
             // It missed, or something stood between it and its aim: that takes the blow

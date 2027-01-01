@@ -66,6 +66,50 @@ final class GrowthChecks {
         if (!wrong.isEmpty()) throw new AssertionError(wrong.size() + " wrong with how attacks grow:\n  - " + String.join("\n  - ", wrong.subList(0, Math.min(20, wrong.size()))));
     }
 
+    /** The same for a works in the Nether: in an echo, among nests that lie nearer, of Skarn who already have an idea. */
+    static void below() {
+        double[] noise = Growth.below();
+        List<String> wrong = new ArrayList<>();
+        for (double above : Growth.ABOVE) {
+            List<Listening> all = new ArrayList<>();
+            for (long seed = 0; all.size() < SEEDS / 2; seed++) {
+                SplittableRandom r = new SplittableRandom(seed * 31 + 5);
+                int sx = r.nextInt(18), sz = r.nextInt(18);
+                List<int[]> n = new ArrayList<>();
+                for (int x = -3; x <= 3; x++) for (int z = -3; z <= 3; z++) {
+                    int cx = x * 18 + 4 + r.nextInt(10) - sx, cz = z * 18 + 4 + r.nextInt(10) - sz;
+                    double d = Math.hypot(cx, cz) * 16;
+                    // Two in three lie in land that is theirs
+                    if (r.nextDouble() < 0.75 * 0.66 && d > 154 && d < 480) n.add(new int[] {cx, cz});
+                }
+                if (n.isEmpty()) continue;
+                Listening l = new Listening(n);
+                l.waking.level = above * Growth.AS_ABOVE;
+                l.nether = true;
+                all.add(l);
+            }
+            DinField field = new DinField(true);
+            for (int s = 0; s < noise.length * 3600; s += STEP) {
+                boolean fresh = s % 3600 < 1200;
+                for (int i = 0; fresh && i < STEP; i++) {
+                    field.add(0, 0, noise[s / 3600]);
+                    field.step();
+                }
+                for (Listening l : all) l.step(field, s, fresh);
+            }
+            Sums first = new Sums(), third = new Sums(), horde = new Sums();
+            for (Listening l : all) {
+                for (String f : Growth.faultsBelow(l.came, above)) wrong.add("above " + above + ", " + l.nests.size() + " nests from " + l.near() + " blocks: " + f);
+                first.add(Growth.first(l.came, 0, 0));
+                third.add(Growth.first(l.came, 2, 0));
+                horde.add(Growth.first(l.came, 0, 301));
+                Check.count += l.came.size();
+            }
+            System.out.printf("      the Nether, those above %.0f%% awake: first %s, grade 3 %s, over 300 %s%n", above * 100, first, third, horde);
+        }
+        if (!wrong.isEmpty()) throw new AssertionError(wrong.size() + " wrong with attacks in the Nether:\n  - " + String.join("\n  - ", wrong.subList(0, Math.min(20, wrong.size()))));
+    }
+
     /** The nests of one world and their attacks: the sums of skarn.SkarnWorld. */
     private static final class Listening {
         final List<int[]> nests;
@@ -74,6 +118,7 @@ final class GrowthChecks {
         final SplittableRandom random = new SplittableRandom(3);
         final List<Growth.Attack> came = new ArrayList<>();
         double rest;
+        boolean nether, heard;
 
         Listening(List<int[]> nests) {
             this.nests = nests;
@@ -87,9 +132,13 @@ final class GrowthChecks {
             int ready = -1;
             for (int i = 0; i < fill.length; i++) {
                 if (fresh) loud[i] = field.rumble(nests.get(i)[0], nests.get(i)[1]);
-                double felt = loud[i] < Waking.wakesAt(s * 20.0) ? 0 : Waking.feels(loud[i]);
+                double felt = loud[i] < Waking.wakesAt(s * 20.0, nether) ? 0 : Waking.feels(loud[i], nether);
                 most = Math.max(most, felt);
                 fill[i] = felt > 0 ? Math.min(full * 4, fill[i] + Waking.fills(felt) * STEP) : Math.max(0, fill[i] - 0.05 * STEP);
+                if (nether && !heard && fill[i] > full * 0.4) {
+                    heard = true;
+                    rest = s + Growth.NOTICE_BELOW / 20.0;
+                }
                 if (fill[i] >= full && (ready < 0 || fill[i] > fill[ready])) ready = i;
             }
             waking.stir(most, STEP);

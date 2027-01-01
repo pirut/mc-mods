@@ -79,10 +79,11 @@ final class Land implements io.github.pirut.clamorworks.core.swarm.Ground, Cave 
         return cubic ? Lands.surface(level, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z, Lands.height(level, Lands.OPEN)) - 1 : c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
     }
 
-    boolean loaded(int chunkX, int chunkZ) {
+    /** Whether the land of a chunk is there: where it is kept in cubes, that at its top, or for {@code caves} that at the height {@code y}. */
+    boolean loaded(int chunkX, int chunkZ, boolean caves, int y) {
         if (cubic) {
             int x = (chunkX << 4) + 8, z = (chunkZ << 4) + 8;
-            return level.isLoaded(new BlockPos(x, top(null, x, z), z));
+            return level.isLoaded(new BlockPos(x, caves ? y : top(null, x, z), z));
         }
         return level.getChunkSource().getChunkNow(chunkX, chunkZ) != null;
     }

@@ -21,10 +21,12 @@ import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.settings.SettingsCommand;
 import io.github.pirut.clamorworks.skarn.Din;
 import io.github.pirut.clamorworks.skarn.LodeScan;
+import io.github.pirut.clamorworks.skarn.SkarnEntity;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
 import io.github.pirut.clamorworks.skarn.Swarm;
 import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.Lands;
+import io.github.pirut.clamorworks.world.Nether;
 import io.github.pirut.lib.ServerEvents;
 import java.util.Arrays;
 import java.util.List;
@@ -251,9 +253,10 @@ public final class DemoCommand {
         return 1;
     }
 
-    /** The four lodes every world has near its spawn: where, how far, and whether they are really there. */
+    /** In the Nether, the nearest nests and the lodes in them. Elsewhere the four lodes every world has near its spawn: where, how far, and whether they are really there. */
     private static int lodesCheck(CommandSourceStack source) {
-        Map<String, String> found = LodeScan.home(land(source));
+        BlockPos here = BlockPos.containing(source.getPosition());
+        Map<String, String> found = Nether.at(source.getLevel(), here) ? LodeScan.below(source.getLevel(), here) : LodeScan.home(land(source));
         String line = found.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).collect(Collectors.joining(" "));
         Clamorworks.LOG.info("Lodes: {}", line);
         source.sendSuccess(() -> Component.literal(line), false);
@@ -268,12 +271,13 @@ public final class DemoCommand {
      * with the nests of this world and with those of some others. Returns 1 if all of it is as {@link Growth} wants it. Takes some seconds.
      */
     private static int forecast(CommandSourceStack source) {
+        if (Nether.at(source.getLevel(), BlockPos.containing(source.getPosition()))) return below(source);
         ServerLevel level = land(source);
         BlockPos start = SkarnWorld.start(level);
         StringBuilder out = new StringBuilder();
         boolean well = true;
         for (int other = 0; other <= OTHERS; other++) {
-            SkarnWorld.Forecast f = SkarnWorld.at(level, start).forecast(start, Growth.game(Growth.HOURS), other);
+            SkarnWorld.Forecast f = SkarnWorld.at(level, start).forecast(start, Growth.game(Growth.HOURS), other, -1);
             // Another seed may have put none at all within reach
             if (other > 0 && f.fields() == 0) continue;
             List<String> faults = Growth.faults(f.attacks(), f.fields());
@@ -286,6 +290,28 @@ public final class DemoCommand {
             out.append(' ').append(said);
         }
         String line = "forecast=" + well + out + " start=" + start.getX() + "," + start.getZ();
+        Clamorworks.LOG.info("Forecast: {}", line);
+        source.sendSuccess(() -> Component.literal(line), false);
+        return well ? 1 : 0;
+    }
+
+    /** The same for a works in the Nether, right where the command is given: begun early, and begun late. */
+    private static int below(CommandSourceStack source) {
+        ServerLevel level = source.getLevel();
+        BlockPos at = BlockPos.containing(source.getPosition());
+        StringBuilder out = new StringBuilder();
+        boolean well = true;
+        int fields = 0;
+        for (double above : Growth.ABOVE) {
+            SkarnWorld.Forecast f = SkarnWorld.at(level, at).forecast(at, Growth.below(), 0, above * Growth.AS_ABOVE);
+            fields = f.fields();
+            // No nest within reach: a quiet corner, and nothing to say about it
+            List<String> faults = fields == 0 ? List.of() : Growth.faultsBelow(f.attacks(), above);
+            well &= faults.isEmpty();
+            out.append(String.format(Locale.ROOT, " above_%.0f=%s;%s;%s;%d;wrong:%s", above * 100, when(f, 0, 0), when(f, 2, 0), when(f, 0, 301),
+                    f.attacks().stream().mapToInt(Growth.Attack::size).max().orElse(0), faults.isEmpty() ? "nothing" : String.join(",", faults)));
+        }
+        String line = "forecast_below=" + well + " cinder_fields=" + fields + out + " at=" + at.getX() + "," + at.getY() + "," + at.getZ();
         Clamorworks.LOG.info("Forecast: {}", line);
         source.sendSuccess(() -> Component.literal(line), false);
         return well ? 1 : 0;
@@ -320,11 +346,11 @@ public final class DemoCommand {
         Swarm.Stats s = skarn.swarm().stats();
         double tick = source.getServer().getAverageTickTimeNanos() / 1e6;
         // One line for people, the same numbers as words=values for scripts
-        String timing = String.format(Locale.ROOT, "skarn=%d asleep=%d far=%d swarm_ms=%.2f swarm_worst_ms=%.2f tick_ms=%.2f", s.awake(), s.asleep(), s.far(), s.average(), s.worst(), tick);
+        String timing = String.format(Locale.ROOT, "skarn=%d asleep=%d far=%d near=%d swarm_ms=%.2f swarm_worst_ms=%.2f tick_ms=%.2f", s.awake(), s.asleep(), s.far(), skarn.swarm().near(pos.getX(), pos.getZ(), 14, new SkarnEntity[500]), s.average(), s.worst(), tick);
         Clamorworks.LOG.info("Swarm: {}", timing);
         source.sendSuccess(() -> Component.literal(timing), false);
         source.sendSuccess(() -> Txt.of("demo.din", "Noise here: %s. Geodes stir at %s. Skarn %s%% awake, grade %s of 4.",
-                number(Din.at(level, pos)), number(SkarnWorld.wakesAt(level)), Math.round(skarn.waking() * 100), skarn.grade() + 1), false);
+                number(Din.at(level, pos)), number(skarn.stirsAt()), Math.round(skarn.waking() * 100), skarn.grade() + 1), false);
         source.sendSuccess(() -> geode == null ? Txt.of("demo.no_geode", "No nest found yet")
                 : Txt.of("demo.geode", "Nearest nest: %s %s %s, %s blocks away", geode.getX(), geode.getY(), geode.getZ(),
                 Math.round(Math.sqrt(geode.distSqr(pos)))), false);

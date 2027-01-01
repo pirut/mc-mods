@@ -79,6 +79,11 @@ public final class SkarnContent {
     public static final Reg<Item> LOBBER_EGG = egg(SkarnKind.LOBBER);
     public static final Reg<Item> MONOLITH_EGG = egg(SkarnKind.MONOLITH);
     public static final Reg<Item> SPIRE_EGG = egg(SkarnKind.SPIRE);
+    public static final Reg<Item> CINDER_CHIPPER_EGG = cinderEgg(SkarnKind.CHIPPER);
+    public static final Reg<Item> CINDER_RAM_EGG = cinderEgg(SkarnKind.RAM);
+    public static final Reg<Item> CINDER_LOBBER_EGG = cinderEgg(SkarnKind.LOBBER);
+    public static final Reg<Item> CINDER_MONOLITH_EGG = cinderEgg(SkarnKind.MONOLITH);
+    public static final Reg<Item> CINDER_SPIRE_EGG = cinderEgg(SkarnKind.SPIRE);
 
     // ------------------------------------------------------------------ worldgen
 
@@ -168,7 +173,11 @@ public final class SkarnContent {
     }
 
     private static Reg<Item> egg(SkarnKind kind) {
-        return item(kind.id + "_egg", () -> new SkarnEggItem(kind, new Item.Properties()));
+        return item(kind.id + "_egg", () -> new SkarnEggItem(kind, false, new Item.Properties()));
+    }
+
+    private static Reg<Item> cinderEgg(SkarnKind kind) {
+        return item(kind.id + "_cinder_egg", () -> new SkarnEggItem(kind, true, new Item.Properties()));
     }
 
     private static <E extends SkarnEntity> Reg<EntityType<E>> creature(SkarnKind kind, EntityType.EntityFactory<E> factory) {

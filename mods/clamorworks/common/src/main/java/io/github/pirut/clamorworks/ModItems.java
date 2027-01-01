@@ -39,6 +39,7 @@ public final class ModItems {
     public static final Reg<Item> BOLT_CLIP = plain("bolt_clip");
     public static final Reg<Item> HARD_CLIP = plain("hard_clip");
     public static final Reg<Item> DIAMOND_CLIP = plain("diamond_clip");
+    public static final Reg<Item> NETHERITE_CLIP = plain("netherite_clip");
     public static final Reg<Item> SKARN_SHARD = plain("skarn_shard");
 
     public static final Reg<Item> BRASS_CARD = plain("brass_card");

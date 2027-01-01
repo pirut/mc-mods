@@ -67,6 +67,34 @@ final class NestField {
     /** How loud it is here of all the noise in the land: see {@link io.github.pirut.clamorworks.core.DinField#rumble}. */
     double rumble;
     long restUntil, angryUntil;
+    /** Trains that run past: how much of them has been heard lately, where one came nearest, and until when nobody goes after another. */
+    double rails;
+    private double nearest = Double.MAX_VALUE;
+    @Nullable
+    private BlockPos track;
+    long railsUntil;
+
+    /** A train is heard at a place. {@code loud}: for a second of it, 1 is a few cars at full speed right beside the nest. */
+    void hears(BlockPos at, double loud) {
+        rails += loud;
+        double d = distance(at);
+        if (d >= nearest) return;
+        nearest = d;
+        track = at.immutable();
+    }
+
+    /** A second goes by. Returns where the line comes nearest, if that was enough; else null. */
+    @Nullable
+    BlockPos tracked(double enough) {
+        BlockPos out = rails >= enough ? track : null;
+        rails *= 0.97;
+        if (out != null || rails < 0.05) {
+            rails = out == null ? rails : 0;
+            nearest = Double.MAX_VALUE;
+            track = null;
+        }
+        return out;
+    }
     private final BitSet fallen = new BitSet();
     private long healed;
 

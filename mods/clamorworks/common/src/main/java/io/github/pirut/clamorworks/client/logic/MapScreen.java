@@ -495,11 +495,11 @@ public final class MapScreen extends Screen {
         }
     }
 
-    private static final int[][] GRADES = {{0xFF5F6B7A, 0xFFFFB347}, {0xFF8E4F3C, 0xFFFFFFFF}, {0xFFD8D3C2, 0xFFC4283C}, {0xFF232128, 0xFF7DFFA8}};
+    private static final int[][] GRADES = {{0xFF5F6B7A, 0xFFFFB347}, {0xFF8E4F3C, 0xFFFFFFFF}, {0xFFD8D3C2, 0xFFC4283C}, {0xFF232128, 0xFF7DFFA8}, {0xFF2B2228, 0xFFFF7A1E}};
 
     private void nests(GuiGraphics g, boolean over, int mx, int my) {
         int[] n = MapStore.marks.getIntArray("nests");
-        int[] c = GRADES[Mth.clamp(MapStore.marks.getInt("grade"), 0, 3)];
+        int[] c = GRADES[Mth.clamp(MapStore.marks.getInt("grade"), 0, GRADES.length - 1)];
         for (int i = 0; i + 2 < n.length; i += 3) {
             double x = screenX(n[i] + 0.5), y = screenY(n[i + 1] + 0.5);
             if (!onMap(x, y)) continue;

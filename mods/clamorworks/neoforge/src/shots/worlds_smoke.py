@@ -3,7 +3,7 @@
 run/mods. NeoForge only.
 
 - An Axis Mundi world, where the Nether, the Overworld and the End are one level: the ore near the start, when attacks come and whether they
-  arrive, every part of the demo, a swarm, a stop and a start.
+  arrive, the same down in its Nether, every part of the demo, a swarm, a stop and a start.
 - A Cubic world of Chunks3, whose land is made without asking mods, as on Earth Platform's: whether ore, oil and nests have been sown in it, the same
   attacks, and the vault 3000 blocks up, counted again after a restart: a height at which two places 4096 blocks apart must not be mixed up.
 
@@ -23,6 +23,8 @@ AXIS, CUBIC = 'axismundi:world', 'minecraft:overworld'
 AXIS_SEED, CUBIC_SEED = '1729', 'cubes'
 # About the height of the ground, and where the demo and the vault stand
 GROUND, HIGH, PEAK = 80, 200, 3000
+# In the caves of Axis Mundi's Nether, which lies from -400 to -273
+DEEP = -350
 LAND_LIMIT_S, SOWN_LIMIT_S = 420, 420
 
 
@@ -65,11 +67,29 @@ def ore(land, proc, seed, problems):
     for p in places: land.cmd(f'forceload remove {p}')
 
 
+def nether(rcon, proc, problems):
+    """The nests in the Nether under the Overworld: has the land of the nearest ones loaded first, as only what is there can be looked at."""
+    land = In(rcon, AXIS, DEEP)
+    check = f'execute positioned 0 {DEEP} 0 run clamorworks lodes check'
+    nests = re.findall(r'nest_\d=at:(-?\d+),-?\d+,(-?\d+);', land.cmd(check))
+    places = ['-48 -48 48 48'] + [f'{int(x) - 52} {int(z) - 52} {int(x) + 52} {int(z) + 52}' for x, z in nests]
+    for p in places: land.cmd(f'forceload add {p}')
+    end = time.monotonic() + LAND_LIMIT_S
+    while time.monotonic() < end and proc.poll() is None:
+        time.sleep(10)
+        answer = land.cmd(check)
+        found = re.findall(r';geodes:(\d+)/(\d+);\w+:(\d+)/(\d+)', answer)
+        if 'camp=' in answer and found and all(int(a) >= int(b) * 0.4 and int(c) >= int(d) * 0.4 for a, b, c, d in found): break
+    s.cinder(rcon, problems, AXIS, DEEP)
+    for p in places: land.cmd(f'forceload remove {p}')
+
+
 def axis(rcon, proc, problems, lines):
     land = In(rcon, AXIS, GROUND)
     world(land, problems, 'land=cubes', 'lands=3', 'nests=true')
     ore(land, proc, AXIS_SEED, problems)
     s.first_wave(land, AXIS_SEED, problems)
+    nether(rcon, proc, problems)
     land.y = HIGH
     s.demo(land, proc, problems)
     s.swarm(land, problems)

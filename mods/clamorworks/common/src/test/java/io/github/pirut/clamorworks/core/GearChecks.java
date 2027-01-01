@@ -29,7 +29,7 @@ final class GearChecks {
             Check.that(Gun.byId(g.id) == g && items.contains(g.id), "gun " + g.id);
             for (Gun.Load l : g.loads) {
                 Check.that(g.load(l.item()) == l && l.shots() > 0 && l.damage() > 0 && l.pellets() > 0, g.id + " with " + l.item());
-                Check.that(items.contains(l.item()) || Set.of("bolt_clip", "hard_clip", "diamond_clip").contains(l.item()), "ammo " + l.item());
+                Check.that(items.contains(l.item()) || Set.of("bolt_clip", "hard_clip", "diamond_clip", "netherite_clip").contains(l.item()), "ammo " + l.item());
             }
             Check.that(g.load("teapot") == null, "no teapots");
             // Dearer clips of the same kind never do less
