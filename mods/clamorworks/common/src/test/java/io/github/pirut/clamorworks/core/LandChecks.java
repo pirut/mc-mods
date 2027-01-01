@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.core;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.SplittableRandom;
 
 /** What the ground holds, where that can be worked out without a world. */
 final class LandChecks {
@@ -96,6 +97,61 @@ final class LandChecks {
         for (int i = 0; i < 20; i++) dry[i] = (int) HomeLodes.plan(i, 0, 0, island).stream().filter(HomeLodes.Spot::dry).count();
         Check.that(Arrays.stream(dry).min().getAsInt() >= 3, "an island is used: " + Arrays.toString(dry));
         System.out.printf("      home lodes: %d heights asked for on good land, %d of %d under water, %,d units each%n", asked / level, wet, 600 * 4, most / 2400);
+    }
+
+    /**
+     * The land is cut up after the lodes were planned: a ravine right through each of them, dry or with water in it, a lake of lava, or a cave
+     * that breaks open. Every column still gets its block, at the height the land had.
+     */
+    static void openedLand() {
+        int columns = 0, lost = 0, short_ = 0, lodes = 0, aside = 0;
+        for (int seed = 0; seed < 2000; seed++) {
+            SplittableRandom r = new SplittableRandom(seed);
+            HomeLodes.Land hills = hills(seed, 12 - 5 * (seed % 5), 9);
+            int vx = r.nextInt(-160, 161), vz = r.nextInt(-160, 161);
+            HomeLodes.Land land = new HomeLodes.Land() {
+                @Override
+                public int height(int x, int z) {
+                    return hills.height(x, z);
+                }
+
+                @Override
+                public int sea() {
+                    return 63;
+                }
+
+                @Override
+                public boolean built(int x, int z) {
+                    return Math.max(Math.abs(x - vx), Math.abs(z - vz)) < 96;
+                }
+            };
+            for (HomeLodes.Spot s : HomeLodes.plan(seed, 0, 0, land)) {
+                lodes++;
+                if (land.built(s.x(), s.z())) aside++;
+                double way = r.nextDouble() * Math.PI, wide = 2 + r.nextDouble() * 7, off = r.nextDouble() * 12 - 6;
+                int floor = r.nextInt(-20, 62), kind = r.nextInt(4), here = 0, planned = 0;
+                for (int dz = -HomeLodes.WIDE; dz <= HomeLodes.WIDE; dz++) for (int dx = -HomeLodes.WIDE; dx <= HomeLodes.WIDE; dx++) {
+                    int x = s.x() + dx, z = s.z() + dz;
+                    if (HomeLodes.rich(seed, s, x, z) < 0) continue;
+                    int top = land.height(x, z) - 1, found = top;
+                    boolean cut = kind == 0 ? Math.hypot(dx - off, dz) < wide : Math.abs(dx * Math.cos(way) + dz * Math.sin(way) + off) < wide;
+                    // Deeper than anybody looks, or under water or lava: nothing is found
+                    if (cut && floor < top) found = kind < 3 || top - floor > 31 ? HomeLodes.NONE : floor;
+                    if (s.dry() && found < 62) found = HomeLodes.NONE;
+                    planned++;
+                    if (found != HomeLodes.NONE) here++;
+                    int y = HomeLodes.lay(s, top, found, 63);
+                    Check.that(y >= top - 4 && y <= Math.max(top, 62), "at the height of the land: " + y + " for " + top + ", found " + found);
+                    Check.that(!s.dry() || y >= Math.min(62, top), "a dry lode is dry: " + y);
+                    if (found == top) Check.equal(top, y, "land that nothing was done to stays as it is");
+                }
+                columns += planned;
+                lost += planned - here;
+                if (here < planned * 0.6) short_++;
+            }
+        }
+        Check.that(aside < lodes / 50, "beside the village, not in it: " + aside + " of " + lodes);
+        System.out.printf("      cut up lodes: %d of %d would be short by more than four in ten, %d%% of all columns; none is%n", short_, lodes, 100 * lost / columns);
     }
 
     private LandChecks() {}

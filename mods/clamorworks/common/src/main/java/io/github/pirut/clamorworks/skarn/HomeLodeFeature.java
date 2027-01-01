@@ -11,7 +11,10 @@ import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
 import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
 
-/** The lodes near the start of a world: runs once in every chunk and lays what falls into that chunk, and nothing outside it. */
+/**
+ * The lodes near the start of a world: runs once in every chunk and lays what falls into that chunk, and nothing outside it. They are whole
+ * whatever has become of the land since they were planned: see {@link HomeLodes#lay}.
+ */
 public class HomeLodeFeature extends Feature<NoneFeatureConfiguration> {
     public HomeLodeFeature() {
         super(NoneFeatureConfiguration.CODEC);
@@ -30,12 +33,15 @@ public class HomeLodeFeature extends Feature<NoneFeatureConfiguration> {
             for (int x = x0; x <= x1; x++) {
                 for (int z = z0; z <= z1; z++) {
                     int rich = HomeLodes.rich(home.seed, s, x, z);
-                    int y = rich < 0 ? Ground.NONE : s.dry() ? Ground.find(level, x, z) : Ground.bed(level, x, z);
-                    if (y == Ground.NONE) continue;
-                    BlockPos pos = new BlockPos(x, y, z);
+                    if (rich < 0) continue;
+                    BlockPos pos = new BlockPos(x, home.lay(s, x, z, s.dry() ? Ground.find(level, x, z) : Ground.bed(level, x, z)), z);
+                    BlockState there = level.getBlockState(pos);
+                    // Only a building may keep its place
+                    if (!Ground.isOpen(there) && !Ground.isLand(there)) continue;
                     BlockState lode = Home.block(s.kind()).defaultBlockState().setValue(LodeBlock.RICHNESS, Math.min(rich, LodeBlock.MAX_RICHNESS));
                     Ground.surface(level, pos, lode);
                     if (Ground.isGround(level.getBlockState(pos.below()))) level.setBlock(pos.below(), Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+                    else Ground.prop(level, pos);
                     placed++;
                 }
             }

@@ -11,7 +11,8 @@ import java.util.SplittableRandom;
 /**
  * Where the four lodes lie that every world has near its start: one each of iron, coal, stone and copper, within {@link #FAR} blocks, on dry
  * and level land if there is any. Worked out from the seed and the height of the land as the world's noise has it, not from finished land, so
- * every chunk comes to the same answer whichever is made first.
+ * every chunk comes to the same answer whichever is made first. What is done to the land after that (a ravine that runs through the place, a
+ * cave that breaks open, a lake) can't be known beforehand, and {@link #lay} makes up for it.
  */
 public final class HomeLodes {
     public static final int IRON = 0, COPPER = 1, COAL = 2, STONE = 3, KINDS = 4;
@@ -32,6 +33,11 @@ public final class HomeLodes {
 
         /** Ground lower than this is under water. */
         int sea();
+
+        /** Whether a village or the like will probably stand there. */
+        default boolean built(int x, int z) {
+            return false;
+        }
     }
 
     /**
@@ -101,7 +107,27 @@ public final class HomeLodes {
             low = Math.min(low, h);
             high = Math.max(high, h);
         }
-        return wet * 30 + Math.max(0, high - low - 6) * 4;
+        return wet * 30 + Math.max(0, high - low - 6) * 4 + (land.built(x, z) ? BUILT : 0);
+    }
+
+    /** Next to a village is worse than a steep slope, and better than a wet foot. */
+    private static final double BUILT = 25;
+
+    /** No ground at all, for {@link #lay}. */
+    public static final int NONE = Integer.MIN_VALUE;
+    /** Ground that lies this many blocks lower than planned has been cut open. */
+    private static final int SUNK = 4;
+
+    /**
+     * The height of a lode's block in one column. Where the land is as it was planned this is its topmost block. Where it has been opened since,
+     * the lode closes the hole at the height the land had, and on land it never lies below the water.
+     *
+     * @param planned the topmost ground block as {@link Land} has it
+     * @param found   the topmost one that is there now; {@link #NONE} for water, lava or a hole
+     */
+    public static int lay(Spot s, int planned, int found, int sea) {
+        if (found != NONE && found >= planned - SUNK) return found;
+        return s.dry ? Math.max(planned, sea - 1) : planned;
     }
 
     /**

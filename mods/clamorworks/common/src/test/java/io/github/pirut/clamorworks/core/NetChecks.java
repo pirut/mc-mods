@@ -204,7 +204,7 @@ final class NetChecks {
             double longer = Double.MAX_VALUE;
             for (double level = 0; level <= 1.0001; level += 0.05) {
                 int p = Waking.pause(level, seed);
-                Check.that(p < longer && p > 2 * 1200 && p < 18 * 1200, "attacks come oftener as it goes on: " + p);
+                Check.that(p < longer && p > 1200 && p < 11 * 1200, "attacks come oftener as it goes on: " + p);
                 Check.that(Waking.fill(level) >= Waking.WAVE_MIN, "full nests send someone");
                 longer = p;
             }

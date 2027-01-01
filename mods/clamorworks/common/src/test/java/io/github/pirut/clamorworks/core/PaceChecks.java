@@ -650,8 +650,8 @@ final class PaceChecks {
         // ---- noise and who hears it
 
         private static final int SOUNDS = 4;
-        /** As in skarn.SkarnWorld: how loud it must be at a nest. */
-        private static final double WAKES_AT = 5;
+        /** They have been heard for the first time, and the player told. */
+        private boolean warned;
         /** What the plants and the snow of a chunk soak up at most, as in skarn.DinData. */
         private static final double LAND = 5;
         private static final int[][] GROUNDS = {{0, 0}, {7, 2}, {-3, 7}, {-7, -2}, {3, -8}};
@@ -664,35 +664,44 @@ final class PaceChecks {
             int chunks = Math.max(1, machines / 6), side = (int) Math.ceil(Math.sqrt(chunks));
             waking.timePassed(200);
             truce -= 10;
-            double full = waking.fill(), heard = 0;
+            double full = waking.fill(), heard = 0, stirs = Waking.wakesAt(time * 20), most = 0;
+            double[] loud = new double[nests.size()];
             // Some of the ten seconds stand for all
             for (int k = 0; k < SOUNDS; k++) {
                 for (int i = 1; i < 5; i++) din.add(GROUNDS[i][0], GROUNDS[i][1], dig * 20 / 4);
                 for (int i = 0; i < chunks; i++) din.add(i % side - side / 2, i / side - side / 2, (loudest - dig) * 20 / chunks);
                 din.step();
-                for (int[] n : nests) {
-                    double rumble = k == 0 && Math.hypot(n[0], n[1]) < 30 ? din.rumble(n[0], n[1]) : 0;
-                    heard = Math.max(heard, din.at(n[0], n[1]) + rumble);
-                    if (rumble >= WAKES_AT) {
-                        waking.heard(rumble * 0.25 * 10);
-                        fill += rumble * 0.25 * 0.12 * 10;
-                    }
+                for (int i = 0; i < loud.length; i++) {
+                    int[] n = nests.get(i);
+                    double beside = 0;
                     for (int[] ear : new int[][] {{0, 0}, {1, 0}, {0, 1}, {1, 1}}) {
                         double here = din.at(n[0] + ear[0], n[1] + ear[1]);
-                        if (here < WAKES_AT) continue;
-                        double took = din.absorb(n[0] + ear[0], n[1] + ear[1], here * 0.25) * 10 / SOUNDS;
-                        waking.heard(took);
-                        fill += took * 0.12;
+                        beside = Math.max(beside, here);
+                        if (here >= stirs) din.absorb(n[0] + ear[0], n[1] + ear[1], here * 0.25);
                     }
+                    loud[i] = beside;
                 }
             }
+            for (int i = 0; i < loud.length; i++) {
+                int[] n = nests.get(i);
+                if (Math.hypot(n[0], n[1]) < 30) loud[i] += din.rumble(n[0], n[1]);
+                heard = Math.max(heard, loud[i]);
+                if (loud[i] < stirs) continue;
+                most = Math.max(most, Waking.feels(loud[i]));
+                fill += Waking.fills(Waking.feels(loud[i])) * 10;
+            }
+            waking.stir(most, 10);
             if ((int) time % 1800 == 0) noises.add(new double[] {time, loudest * 20, heard, waking.level});
             guard();
+            if (!warned && fill > full * 0.4) {
+                warned = true;
+                truce = 300;
+            }
             if (fill < full || truce > 0) return;
             long seed = random.nextLong();
             Waking.Wave w = waking.wave(fill, seed);
             fill = 0;
-            truce = waking.pause(seed) * 0.6 / 20;
+            truce = waking.pause(seed) / 20.0;
             double need = turretsFor(w);
             hits.add(new Hit(time, waking.level, w, need, turretsFor(w, 3), (int) guns(), health(w) / bolt() / 80 * 1.3));
             busy += ATTACK;

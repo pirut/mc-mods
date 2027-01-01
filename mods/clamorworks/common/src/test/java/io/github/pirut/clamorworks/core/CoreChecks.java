@@ -40,6 +40,7 @@ public final class CoreChecks {
         ALL.put("arm hands", PoleChecks::hands);
         ALL.put("din", NetChecks::din);
         ALL.put("waking", NetChecks::waking);
+        ALL.put("how attacks grow", GrowthChecks::growth);
         ALL.put("signal names", LogicChecks::names);
         ALL.put("signal terms", LogicChecks::terms);
         ALL.put("settings kept", LogicChecks::settings);
@@ -66,6 +67,7 @@ public final class CoreChecks {
         ALL.put("columns", SwarmChecks::columns);
         ALL.put("broad fronts", SwarmChecks::front);
         ALL.put("lodes near home", LandChecks::homeLodes);
+        ALL.put("lodes near home on opened land", LandChecks::openedLand);
         ALL.put("guns", GearChecks::guns);
         ALL.put("walkers and leashes", GearChecks::ground);
         ALL.put("blasts", GearChecks::blasts);

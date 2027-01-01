@@ -58,6 +58,8 @@ final class NestField {
     int[] ears = new int[0];
     /** Din taken in, towards the next attack; game times until which it rests, and until which it has had its revenge. */
     double fill;
+    /** How loud it is here of all the noise in the land: see {@link io.github.pirut.clamorworks.core.DinField#rumble}. */
+    double rumble;
     long restUntil, angryUntil;
     private final BitSet fallen = new BitSet();
     private long healed;

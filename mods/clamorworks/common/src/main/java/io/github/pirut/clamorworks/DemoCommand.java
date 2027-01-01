@@ -4,6 +4,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import io.github.pirut.clamorworks.core.Growth;
 import io.github.pirut.clamorworks.core.Tech;
 import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.clamorworks.core.Waking;
@@ -21,6 +22,7 @@ import io.github.pirut.clamorworks.skarn.LodeScan;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
 import io.github.pirut.clamorworks.skarn.Swarm;
 import io.github.pirut.lib.ServerEvents;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -233,24 +235,41 @@ public final class DemoCommand {
         return found.size();
     }
 
-    /** What would attack works at the start of the world in the course of a game: the first, and when each grade comes. Returns 1 if that is as it should be. */
+    /** As many more sets of nests are tried on the same land, as other seeds would have laid them. */
+    private static final int OTHERS = 5;
+
+    /**
+     * What would attack works at the start of the world in the course of a day of play: the first, when each grade comes and how many at a time,
+     * with the nests of this world and with those of some others. Returns 1 if all of it is as {@link Growth} wants it. Takes some seconds.
+     */
     private static int forecast(CommandSourceStack source) {
         ServerLevel level = source.getServer().overworld();
         BlockPos start = SkarnWorld.start(level);
-        List<SkarnWorld.Foreseen> all = SkarnWorld.of(level).forecast(start, SkarnWorld.A_GAME);
-        double[] grade = {-1, -1, -1, -1};
-        int largest = 0;
-        for (SkarnWorld.Foreseen f : all) {
-            for (int g = 0; g <= f.grade(); g++) if (grade[g] < 0) grade[g] = f.hours();
-            largest = Math.max(largest, f.size());
+        StringBuilder out = new StringBuilder();
+        boolean well = true;
+        for (int other = 0; other <= OTHERS; other++) {
+            SkarnWorld.Forecast f = SkarnWorld.of(level).forecast(start, Growth.game(Growth.HOURS), other);
+            // Another seed may have put none at all within reach
+            if (other > 0 && f.fields() == 0) continue;
+            List<String> faults = Growth.faults(f.attacks(), f.fields());
+            well &= faults.isEmpty();
+            String wrong = faults.isEmpty() ? "nothing" : String.join(",", faults);
+            int largest = f.attacks().stream().mapToInt(Growth.Attack::size).max().orElse(0);
+            String said = other == 0 ? String.format(Locale.ROOT, "attacks=%d first=%s grade2=%s grade3=%s over_300=%s largest=%d wrong=%s fields=%d loud=%s", f.attacks().size(),
+                    when(f, 0, 0), when(f, 1, 0), when(f, 2, 0), when(f, 0, 301), largest, wrong, f.fields(), Arrays.stream(f.loud()).mapToObj(DemoCommand::number).collect(Collectors.joining(",")))
+                    : String.format(Locale.ROOT, "other_%d=%s;%s;%s;%s;%d;wrong:%s", other, when(f, 0, 0), when(f, 1, 0), when(f, 2, 0), when(f, 0, 301), largest, wrong);
+            out.append(' ').append(said);
         }
-        int first = all.isEmpty() ? 0 : all.get(0).size();
-        boolean well = grade[0] >= 1 && grade[0] <= 6.5 && first >= 10 && first <= 40 && grade[2] > 0 && largest >= 100;
-        String line = String.format(Locale.ROOT, "forecast=%s attacks=%d first_hours=%.1f first=%d grade2_hours=%.1f grade3_hours=%.1f largest=%d start=%d,%d", well, all.size(), grade[0], first,
-                grade[1], grade[2], largest, start.getX(), start.getZ());
+        String line = "forecast=" + well + out + " start=" + start.getX() + "," + start.getZ();
         Clamorworks.LOG.info("Forecast: {}", line);
         source.sendSuccess(() -> Component.literal(line), false);
         return well ? 1 : 0;
+    }
+
+    /** Hours and size of the first attack of a grade and a size. */
+    private static String when(SkarnWorld.Forecast f, int grade, int size) {
+        Growth.Attack a = Growth.first(f.attacks(), grade, size);
+        return a == null ? "never" : String.format(Locale.ROOT, "%.1fh:%d", a.hours(), a.size());
     }
 
     /** The nests round here have heard enough, now: the attack they would send sets out from where they lie. */
@@ -272,7 +291,7 @@ public final class DemoCommand {
         Clamorworks.LOG.info("Swarm: {}", timing);
         source.sendSuccess(() -> Component.literal(timing), false);
         source.sendSuccess(() -> Txt.of("demo.din", "Noise here: %s. Geodes stir at %s. Skarn %s%% awake, grade %s of 4.",
-                number(Din.at(level, pos)), number(SkarnWorld.WAKES_AT), Math.round(skarn.waking() * 100), skarn.grade() + 1), false);
+                number(Din.at(level, pos)), number(SkarnWorld.wakesAt(level)), Math.round(skarn.waking() * 100), skarn.grade() + 1), false);
         source.sendSuccess(() -> geode == null ? Txt.of("demo.no_geode", "No nest found yet")
                 : Txt.of("demo.geode", "Nearest nest: %s %s %s, %s blocks away", geode.getX(), geode.getY(), geode.getZ(),
                 Math.round(Math.sqrt(geode.distSqr(pos)))), false);

@@ -166,7 +166,7 @@ public record DinMap(int centreX, int centreZ, float[] din, byte[] ground, List<
         tag.put("geodes", geodes);
         tag.putFloat("waking", (float) world.waking());
         tag.putInt("grade", world.grade());
-        tag.putFloat("wakesAt", (float) SkarnWorld.WAKES_AT);
+        tag.putFloat("wakesAt", (float) SkarnWorld.wakesAt(level));
         tag.putInt("hush", world.hushLeft(level));
         if (player.isHolding(ModItems.TUNING_FORK.get()) && now % FIND_EVERY < ANSWER_EVERY * 2) {
             Finds.Find[] near = Finds.nearest(level, player.blockPosition());

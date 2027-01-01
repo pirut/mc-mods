@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.skarn;
 
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.DinField;
+import io.github.pirut.clamorworks.core.Growth;
 import io.github.pirut.clamorworks.core.HomeLodes;
 import io.github.pirut.clamorworks.core.Waking;
 import io.github.pirut.clamorworks.core.swarm.Columns;
@@ -49,17 +50,16 @@ import net.minecraft.world.phys.Vec3;
 public final class SkarnWorld extends SavedData {
     private static final String NAME = "clamorworks_skarn";
 
-    /** A nest stirs when its chunk is at least this loud; from {@link #ROUSES} on its guards come as well. */
-    public static final double WAKES_AT = 5;
+    /** From so much noise in its chunk on the guards of a nest come as well. */
     private static final double ROUSES = 30;
-    /** How much of the Din in a chunk a nest takes in each second, and how much of that goes into the next attack. */
-    private static final double HEARS = 0.25, FILLS = 0.12;
-    /** How much shorter than core's the pauses between attacks are: they are meant to come often. */
-    private static final double OFTEN = 0.6;
+    /** How much of the Din in a chunk its geodes swallow each second. */
+    private static final double SWALLOWS = 0.25;
     /** How far an attack will walk. */
     private static final int REACH = 480;
     /** What each geode can send at most, and what it sends when one of its field is hit. */
     private static final int EACH = 45;
+    /** Ticks from the word that they have heard somebody, the first in a world, to the first attack: time for a few turrets. */
+    private static final int NOTICE = 6000;
     /** Ticks between two acts of revenge of a field. */
     private static final int ANGER = 2400;
     /** Spreading: fields within this many blocks of a player count against the cap. */
@@ -69,7 +69,7 @@ public final class SkarnWorld extends SavedData {
     /** A field of so many geodes has a hoard; and after it is broken nothing spreads to within so many blocks of it, for ten days. */
     private static final int WORTH_IT = 4, RUIN = 160, PEACE = 240_000;
 
-    /** Works that were attacked, and until when they are left alone. */
+    /** Works that were attacked, or have only just been heard, and until when they are left alone. */
     private record Truce(BlockPos at, long until) {}
 
     private final Waking waking = new Waking();
@@ -123,6 +123,11 @@ public final class SkarnWorld extends SavedData {
     /** What the next ones will be: 0 slate, 1 clay, 2 chalk, 3 obsidian. */
     public int grade() {
         return waking.grade();
+    }
+
+    /** How loud it has to be at a nest now for it to stir. */
+    public static double wakesAt(ServerLevel level) {
+        return Waking.wakesAt(level.getGameTime());
     }
 
     public void setWaking(double level) {
@@ -211,6 +216,7 @@ public final class SkarnWorld extends SavedData {
         SkarnWorld w = of(level);
         w.hushUntil = Math.max(w.hushUntil, level.getGameTime() + ticks);
         for (NestField n : w.nests) n.fill = 0;
+        w.waking.unrest = 0;
         w.swarm.hush();
         w.setDirty();
     }
@@ -409,7 +415,7 @@ public final class SkarnWorld extends SavedData {
             setDirty();
             break;
         }
-        if (now % 20 == 10 && !level.players().isEmpty()) listen(now);
+        if (now % 20 == 10 && !level.players().isEmpty()) listen(now, true);
         if (now % 1200 == 610) spread();
     }
 
@@ -433,27 +439,38 @@ public final class SkarnWorld extends SavedData {
 
     // ------------------------------------------------------------------ looking ahead
 
-    /** An attack that would come: when, in hours from now, how many, and of what grade (0..3). */
-    public record Foreseen(double hours, int size, int grade) {}
+    /** What {@link #forecast} saw: the attacks, in hours from now, and how loud it was at the loudest nest at the end of each hour. */
+    public record Forecast(List<Growth.Attack> attacks, double[] loud, int fields) {}
 
     /** While {@link #forecast} runs: the noise it makes up, and what it has seen. */
     @Nullable
     private DinData trial;
     @Nullable
-    private List<Foreseen> foreseen;
+    private List<Growth.Attack> foreseen;
 
     /**
      * What would come if works at a place were this loud from now on, hour by hour. Runs the very code that decides it, on noise of its own, in a
      * second or two; nobody is sent, and everything is as before when it is done. For tests and for trying out numbers.
      *
      * @param noise a second, for each hour
+     * @param other 0 for the nests of this world; else those that another seed would have put on the same land
      */
-    public List<Foreseen> forecast(BlockPos works, double[] noise) {
-        if (asleep()) return List.of();
-        double level0 = waking.level;
+    public Forecast forecast(BlockPos works, double[] noise, int other) {
+        double[] loud = new double[noise.length];
+        if (asleep()) return new Forecast(List.of(), loud, 0);
+        double level0 = waking.level, unrest0 = waking.unrest;
         boolean heard = saidHeard, first = saidFirst;
         List<Truce> rests = new ArrayList<>(truces);
         survey(works);
+        List<NestField> ours = new ArrayList<>(nests);
+        if (other != 0) {
+            nests.clear();
+            for (NestFields.Plan plan : NestFields.around(level.getSeed() + other, works.getX(), works.getZ(), REACH, Home.start(level))) {
+                NestField n = new NestField(new BlockPos(plan.x(), 64, plan.z()));
+                n.planned = plan.size();
+                nests.add(n);
+            }
+        }
         double[] fills = new double[nests.size()];
         long[] until = new long[nests.size() * 2];
         for (int i = 0; i < fills.length; i++) {
@@ -461,20 +478,23 @@ public final class SkarnWorld extends SavedData {
             until[i * 2] = nests.get(i).restUntil;
             until[i * 2 + 1] = nests.get(i).angryUntil;
         }
-        List<Foreseen> out = foreseen = new ArrayList<>();
+        List<Growth.Attack> out = foreseen = new ArrayList<>();
+        int fields = nests.size();
         trial = new DinData();
-        saidHeard = saidFirst = true;
         began = level.getGameTime();
         try {
             for (int s = 0; s < noise.length * 3600; s++) {
-                // The noise settles in a few minutes. After that it is enough to keep it up now and then
-                if (s % 3600 < 300 || s % 10 == 0) trial.forward(level, works, noise[s / 3600]);
-                listen(began + s * 20L);
+                // The noise settles in a few minutes, and then stays what it is for the rest of the hour
+                boolean fresh = s % 3600 < 300;
+                if (fresh) trial.forward(level, works, noise[s / 3600]);
+                listen(began + s * 20L, fresh);
+                if (s % 3600 == 3599) for (NestField n : nests) loud[s / 3600] = Math.max(loud[s / 3600], n.rumble);
             }
         } finally {
             foreseen = null;
             trial = null;
             waking.level = level0;
+            waking.unrest = unrest0;
             saidHeard = heard;
             saidFirst = first;
             truces.clear();
@@ -484,14 +504,14 @@ public final class SkarnWorld extends SavedData {
                 nests.get(i).restUntil = until[i * 2];
                 nests.get(i).angryUntil = until[i * 2 + 1];
             }
+            nests.clear();
+            nests.addAll(ours);
         }
-        return out;
+        return new Forecast(out, loud, fields);
     }
 
+    /** When the forecast that runs began. */
     private long began;
-
-    /** How loud a works that grows steadily is in each hour of a game, as the plain-Java game in PaceChecks has it. */
-    public static final double[] A_GAME = {40, 115, 234, 90, 895, 587, 249, 1074, 739, 1303, 1804, 226, 226, 482, 2106, 1500, 1500};
 
     /**
      * The nests near works at a place have heard enough this moment, and send what they would. Returns how many set out. For tests: this is the same
@@ -513,44 +533,47 @@ public final class SkarnWorld extends SavedData {
         return swarm.marching() - before;
     }
 
-    /** Once a second: nests take in the Din that reaches them, and those that are full send an attack. */
-    private void listen(long now) {
+    /**
+     * Once a second: nests take in the Din that reaches them, and those that are full send an attack.
+     *
+     * @param fresh the noise is no longer what it was the last time
+     */
+    private void listen(long now, boolean fresh) {
         if (asleep()) return;
         DinField field = din().field;
         waking.timePassed(20);
         truces.removeIf(t -> t.until <= now);
-        double full = waking.fill();
+        double full = waking.fill(), stirs = Waking.wakesAt(now), most = 0;
         NestField ready = null;
         for (NestField n : nests) {
             // Through the ground a nest hears large works from far off, all of them together
-            double loud = 0, rumble = field.rumble(n.centre.getX() >> 4, n.centre.getZ() >> 4);
-            if (rumble >= WAKES_AT) {
-                waking.heard(rumble * HEARS);
-                n.fill = Math.min(full * 4, n.fill + rumble * HEARS * FILLS);
-            }
+            if (fresh) n.rumble = field.rumble(n.centre.getX() >> 4, n.centre.getZ() >> 4);
+            double beside = 0;
             for (int i = 0; i < n.ears.length; i += 2) {
                 double here = field.at(n.ears[i], n.ears[i + 1]);
-                loud = Math.max(loud, here);
-                if (here < WAKES_AT) continue;
-                double took = field.absorb(n.ears[i], n.ears[i + 1], here * HEARS);
-                waking.heard(took);
-                n.fill = Math.min(full * 4, n.fill + took * FILLS);
+                beside = Math.max(beside, here);
+                if (here >= stirs) field.absorb(n.ears[i], n.ears[i + 1], here * SWALLOWS);
             }
+            double loud = n.rumble + beside, felt = loud < stirs ? 0 : Waking.feels(loud);
+            most = Math.max(most, felt);
+            // In quiet it forgets, slowly
+            n.fill = felt > 0 ? Math.min(full * 4, n.fill + Waking.fills(felt)) : Math.max(0, n.fill - 0.05);
             if (!saidHeard && n.fill > full * 0.4) {
                 BlockPos works = loudest(n.centre, REACH);
                 if (works != null) {
                     saidHeard = true;
-                    Warnings.heard(level, works, n.centre);
+                    truces.add(new Truce(works, now + NOTICE));
+                    if (foreseen == null) Warnings.heard(level, works, n.centre);
                 }
             }
-            if (loud < WAKES_AT && rumble < WAKES_AT && n.fill > 0) n.fill = Math.max(0, n.fill - 0.05);
             // Works right beside a nest: the guards don't wait for the others
-            if (loud >= ROUSES && now >= n.angryUntil && foreseen == null) {
+            if (beside >= ROUSES && now >= n.angryUntil && foreseen == null) {
                 BlockPos target = loudest(n.centre, 160);
                 if (target != null && n.rouse(swarm, target) > 0) n.angryUntil = now + ANGER;
             }
             if (n.fill >= full && now >= n.restUntil && (ready == null || n.fill > ready.fill)) ready = n;
         }
+        waking.stir(most, 1);
         setDirty();
         if (ready != null) call(ready, now);
     }
@@ -575,8 +598,8 @@ public final class SkarnWorld extends SavedData {
             if (foreseen == null) colour(n);
         }
         int sent = attack(target, from, waking.wave(gathered, level.random.nextLong()).times(SkarnConfig.swarm()));
-        if (sent > 0 && foreseen != null) foreseen.add(new Foreseen((now - began) / 72_000.0, sent, waking.grade()));
-        if (sent > 0) truces.add(new Truce(target, now + (long) (waking.pause(level.random.nextLong()) * OFTEN)));
+        if (sent > 0 && foreseen != null) foreseen.add(new Growth.Attack((now - began) / 72_000.0, sent, waking.grade()));
+        if (sent > 0) truces.add(new Truce(target, now + waking.pause(level.random.nextLong())));
     }
 
     /** The geodes of a field take on the grade of those they send. */
@@ -646,6 +669,7 @@ public final class SkarnWorld extends SavedData {
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         tag.putDouble("waking", waking.level);
+        tag.putDouble("unrest", waking.unrest);
         tag.putLong("hushUntil", hushUntil);
         tag.putBoolean("saidHeard", saidHeard);
         tag.putBoolean("saidFirst", saidFirst);
@@ -691,6 +715,7 @@ public final class SkarnWorld extends SavedData {
     private static SkarnWorld load(CompoundTag tag, HolderLookup.Provider registries) {
         SkarnWorld w = new SkarnWorld();
         w.waking.level = Mth.clamp(tag.getDouble("waking"), 0, 1);
+        w.waking.unrest = Mth.clamp(tag.getDouble("unrest"), 0, 1000);
         w.hushUntil = tag.getLong("hushUntil");
         ListTag fields = tag.getList("fields", Tag.TAG_COMPOUND), columns = tag.getList("columns", Tag.TAG_COMPOUND);
         for (int i = 0; i < fields.size(); i++) {

@@ -162,20 +162,26 @@ def lodes(rcon, seed, problems):
             problems.append(f'seed {seed}: no {lode} near the spawn: {found.get(lode, answer)}')
             continue
         away, there, planned = (int(m[i]) for i in (1, 2, 3))
-        # Trees, a village or a cave may take a few of its blocks
-        if there < planned * 0.6: problems.append(f'seed {seed}: only {there} of the {planned} blocks of {lode} are there')
+        # They close ravines, caves and lakes; only a building may keep a few blocks
+        if there < planned * 0.9: problems.append(f'seed {seed}: only {there} of the {planned} blocks of {lode} are there')
         if away > LODE_LIMIT: problems.append(f'seed {seed}: {lode} is {away} blocks from the spawn')
         if m[4] == 'wet': print(f'::warning::seed {seed}: {lode} is under water, so there should be no dry land near the spawn', flush=True)
 
 
-def first_wave(rcon, seed, problems):
-    """Works at the start of the world, with the nests where the world has put them: when would they come, and do they get there?"""
+def growth(rcon, seed, problems):
+    """Works at the start of the world, with the nests where the world has put them, and where five others would have: when would they come,
+    how many, and does it grow as core/Growth.java wants it? Returns where the world starts."""
     answer = rcon.cmd('clamorworks forecast')
     found = dict(re.findall(r'(\w+)=(\S+)', answer))
-    if found.get('forecast') != 'true':
-        problems.append(f'seed {seed}: attacks do not come as they should: {answer}')
-        return
-    x, z = (int(v) for v in found['start'].split(','))
+    if found.get('forecast') != 'true': problems.append(f'seed {seed}: attacks do not come as they should: {answer}')
+    return found.get('start')
+
+
+def first_wave(rcon, seed, problems):
+    """The same works: do those who come get there?"""
+    start = growth(rcon, seed, problems)
+    if not start: return
+    x, z = (int(v) for v in start.split(','))
     land = f'{x - 48} {z - 48} {x + 48} {z + 48}'
     rcon.cmd(f'forceload add {land}')
     time.sleep(5)
@@ -218,6 +224,7 @@ VAULT = 'execute positioned 0 200 0 rotated 180 0 run clamorworks demo'
 def fill_vault(rcon, proc, problems, lines):
     """Builds the vault and sees that all is there, twice. The server stops while drones, arms and belts are at it."""
     lodes(rcon, VAULT_SEED, problems)
+    growth(rcon, VAULT_SEED, problems)
     rcon.cmd('forceload add -48 -96 47 15')
     time.sleep(10)
     answer = rcon.cmd(f'{VAULT} vault')

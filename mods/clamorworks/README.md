@@ -177,7 +177,7 @@ For operators, all but `/clamorworks lodes`.
 | `/clamorworks tech all`, `none`, `<id>` | research: everything, nothing, or one with all it needs |
 | `/clamorworks lodes` | where the nearest lode of each kind is, as far as the land is known. This one is for every player |
 | `/clamorworks lodes check` | where the four lodes near the spawn should be, and whether they are whole |
-| `/clamorworks forecast` | what would attack works at the start of this world in the course of a game |
+| `/clamorworks forecast` | what would attack works at the start of this world in a day of play, hour by hour, and whether it grows as it should; also with the nests of five other seeds. Takes some seconds |
 | `/clamorworks forecast send` | the nearest nests send their attack now |
 | `/clamorworks din` | the Din here, how awake the Skarn are, the nearest nest, and what the swarm costs the server |
 
@@ -187,7 +187,7 @@ For operators, all but `/clamorworks lodes`.
 - Skarn walk past a train on their way to the works; they don't hunt trains on purpose.
 - Busy, unplanned railways can jam. Signals keep trains from ever hitting each other, not from waiting on each other.
 - The balance of research, waves and noise comes from calculation and short test runs, not from long play.
-- The Fabric client has been compiled but not played. NeoForge is the tested one. Servers of both start and run.
+- Both loaders are played by automatic runs, in a game window and on a server. Fabric's run in the window takes fewer pictures than NeoForge's.
 - Recipes and research are built in. Datapacks can't change them, and recipe viewers such as JEI don't show the fabricator's.
 - Hoppers and our arms reach into every machine. Other mods' item pipes and cables don't yet.
 - The four lodes near the start of a world lie on the sea bed if there is no land near by.

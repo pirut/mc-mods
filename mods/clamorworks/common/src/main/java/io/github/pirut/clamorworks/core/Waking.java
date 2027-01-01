@@ -3,19 +3,33 @@ package io.github.pirut.clamorworks.core;
 import java.util.SplittableRandom;
 
 /**
- * How awake the Skarn are, 0 to 1. Din that reaches geodes wakes them, and so do time and broken geodes; each bit counts for
+ * How awake the Skarn are, 0 to 1. Din that reaches nests wakes them, and so do time and broken geodes; each bit counts for
  * less the more awake they already are, so the level creeps towards 1 and never gets there.
+ *
+ * <p>A nest that hears works twice as well does not wake twice as fast, and what was heard stays in mind for hours. So a game goes much the
+ * same way whether the nearest nests lie 300 blocks off or 450, on bare land or in woods, and a pause in building changes little. What these
+ * numbers add up to over a day of play is written down, and checked, in {@link Growth}.
  */
 public final class Waking {
-    /** Levels at which the grades Ochre, Cobalt and Obsidian begin. Below the first it is Slate. */
+    /** Levels at which the grades Clay, Chalk and Obsidian begin. Below the first it is Slate. */
     public static final double[] GRADES = {0.24, 0.52, 0.8};
     /** Din that has to be taken in for any attack at all. */
     public static final double WAVE_MIN = 40;
 
     private static final double PER_DIN = 1 / 400_000.0, PER_TICK = 1 / 9_000_000.0, PER_GEODE = 0.0015;
+    /** What a nest takes in each second where it is this loud, and how that grows with the noise: sixteen times as loud, twice as much. */
+    private static final double FEELS = 2.7, GROWS = 0.25;
+    /** How much of what a nest takes in goes into its next attack. */
+    private static final double FILLS = 0.18;
+    /** Seconds after which noise that has stopped is half forgotten. */
+    private static final double LINGERS = 3 * 3600;
+    /** A nest stirs where it is at least this loud; in the first days of a world they sleep deeper. Ticks of those days. */
+    private static final double WAKES_AT = 5, WAKES_AT_FIRST = 12, FIRST_DAYS = 12 * 24_000;
 
     /** 0..1. Plain so it can be saved and set. */
     public double level;
+    /** The most any nest takes in, as they remember it. */
+    public double unrest;
 
     public Waking() {}
 
@@ -23,7 +37,28 @@ public final class Waking {
         this.level = clamp(level);
     }
 
-    /** Din that a geode took in (see {@link DinField#absorb}). */
+    /** How loud it has to be at a nest for it to stir, {@code ticks} after the world began. */
+    public static double wakesAt(double ticks) {
+        return ticks < FIRST_DAYS ? WAKES_AT_FIRST : WAKES_AT;
+    }
+
+    /** What a nest takes in, in each second of this much noise, if it is loud enough for it to stir. */
+    public static double feels(double loud) {
+        return loud > 0 ? FEELS * Math.pow(loud, GROWS) : 0;
+    }
+
+    /** How much fuller a nest gets by what it took in; see {@link #fill}. */
+    public static double fills(double felt) {
+        return felt * FILLS;
+    }
+
+    /** Time goes by, in which the nest that heard most took in {@code felt} a second; 0 if all was quiet. */
+    public void stir(double felt, double seconds) {
+        unrest = Math.max(unrest * Math.pow(0.5, seconds / LINGERS), felt > 0 ? felt : 0);
+        heard(unrest * seconds);
+    }
+
+    /** So much was taken in. */
     public void heard(double din) {
         rise(din * PER_DIN);
     }
@@ -36,14 +71,14 @@ public final class Waking {
         rise(PER_GEODE);
     }
 
-    /** Solves dL = (1-L)^2 da exactly, so many small steps and one large one end at the same level. */
+    /** Solves dL = (1-L^2) da exactly, so many small steps and one large one end at the same level. */
     private void rise(double by) {
         if (!(by > 0)) return;
-        double left = 1 - clamp(level);
-        level = clamp(1 - left / (1 + left * by));
+        double l = clamp(level), more = Math.tanh(by);
+        level = clamp((l + more) / (1 + l * more));
     }
 
-    /** 0 Slate, 1 Ochre, 2 Cobalt, 3 Obsidian. */
+    /** 0 Slate, 1 Clay, 2 Chalk, 3 Obsidian. */
     public int grade() {
         return grade(level);
     }
@@ -96,7 +131,7 @@ public final class Waking {
     public static Wave wave(double level, double absorbed, long seed) {
         level = clamp(level);
         if (!(absorbed >= WAVE_MIN)) return new Wave(0, 0, 0, 0, grade(level));
-        double heads = (16 + 312 * Math.pow(level, 2.05)) * Math.max(0.9, Math.min(1.25, Math.pow(absorbed / 90, 0.2)));
+        double heads = (16 + 312 * Math.pow(level, 1.85)) * Math.max(0.9, Math.min(1.25, Math.pow(absorbed / 90, 0.2)));
         return mix(level, heads, new SplittableRandom(seed));
     }
 
@@ -133,16 +168,16 @@ public final class Waking {
     }
 
     public static double fill(double level) {
-        return 90 * (1 + 1.5 * clamp(level));
+        return 90 * (1 + clamp(level));
     }
 
-    /** Ticks between two attacks on the same works: about a quarter of an hour at first, under four minutes near the top. */
+    /** Ticks from one attack on the same works to the next: nine minutes at first, under two near the top. */
     public int pause(long seed) {
         return pause(level, seed);
     }
 
     public static int pause(double level, long seed) {
-        double minutes = 15 - 11.5 * Math.pow(clamp(level), 0.7);
+        double minutes = 9 - 7.4 * Math.pow(clamp(level), 0.6);
         return (int) (minutes * 1200 * (0.85 + 0.3 * new SplittableRandom(seed).nextDouble()));
     }
 

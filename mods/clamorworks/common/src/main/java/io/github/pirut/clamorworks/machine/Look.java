@@ -191,7 +191,7 @@ public final class Look {
         if (be instanceof TurretBlockEntity turret) return turret.status();
         if (be instanceof DefenceBlockEntity d) return d.status();
         if (be instanceof GeodeBlockEntity) {
-            return Txt.of("look.now.geode", "Noise here: %s. They wake at %s", Mth.floor(Din.heard(level, pos)), Mth.ceil(SkarnWorld.WAKES_AT));
+            return Txt.of("look.now.geode", "Noise here: %s. They wake at %s", Mth.floor(Din.heard(level, pos)), Mth.ceil(SkarnWorld.wakesAt(level)));
         }
         if (state.getBlock() instanceof DiveBlock dive && dive.alone(level, pos)) {
             return todo(Txt.of("look.now.dive_alone", "Leads nowhere yet. Put the other end in line, with up to %s blocks between", dive.tier.reach));

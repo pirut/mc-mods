@@ -32,6 +32,9 @@ class CoreTest {
     @Test void fluids() { NetChecks.fluids(); }
     @Test void din() { NetChecks.din(); }
     @Test void waking() { NetChecks.waking(); }
+    @Test void growth() { GrowthChecks.growth(); }
+    @Test void homeLodes() { LandChecks.homeLodes(); }
+    @Test void openedLand() { LandChecks.openedLand(); }
     @Test void signalNames() { LogicChecks.names(); }
     @Test void signalTerms() { LogicChecks.terms(); }
     @Test void settingsKept() { LogicChecks.settings(); }

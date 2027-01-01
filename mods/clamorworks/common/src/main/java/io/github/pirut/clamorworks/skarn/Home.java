@@ -6,14 +6,23 @@ import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.QuartPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 import net.minecraft.world.level.levelgen.FlatLevelSource;
+import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructureSet;
+import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
+import net.minecraft.world.level.levelgen.structure.structures.JigsawStructure;
 
 /**
  * Where a level begins, and the lodes that lie there. The start is the place vanilla picks from the climate before it looks for a spawn
@@ -45,6 +54,7 @@ final class Home {
         int bottom = level.getMinBuildHeight(), height = level.getHeight(), sea = generator.getSeaLevel();
         // Not the level itself: this is kept as long as the level is
         LevelHeightAccessor bounds = LevelHeightAccessor.create(bottom, height);
+        ChunkGeneratorStructureState structures = level.getChunkSource().getGeneratorState();
         // A flat world has no lodes, and no others
         boolean here = level.dimension() == Level.OVERWORLD && !(generator instanceof FlatLevelSource);
         land = !here ? null : new HomeLodes.Land() {
@@ -57,7 +67,42 @@ final class Home {
             public int sea() {
                 return sea;
             }
+
+            @Override
+            public boolean built(int x, int z) {
+                return Home.built(structures, generator.getBiomeSource(), random, x, z);
+            }
         };
+    }
+
+    /**
+     * Whether a village, a temple or the like starts so near that it may reach a place. Every chunk in which the world may start one is known from
+     * its seed; whether one does is up to the biome there.
+     */
+    private static boolean built(ChunkGeneratorStructureState state, BiomeSource biomes, RandomState random, int x, int z) {
+        int cx = x >> 4, cz = z >> 4;
+        for (Holder<StructureSet> set : state.possibleStructureSets()) {
+            if (!(set.value().placement() instanceof RandomSpreadStructurePlacement spread)) continue;
+            for (StructureSet.StructureSelectionEntry e : set.value().structures()) {
+                Structure s = e.structure().value();
+                if (s.step() != GenerationStep.Decoration.SURFACE_STRUCTURES) continue;
+                int reach = s instanceof JigsawStructure ? VILLAGE : TEMPLE;
+                for (int i = 0; i < 9; i++) {
+                    ChunkPos at = spread.getPotentialStructureChunk(state.getLevelSeed(), cx + (i % 3 - 1) * reach, cz + (i / 3 - 1) * reach);
+                    if (Math.abs(at.x - cx) > reach || Math.abs(at.z - cz) > reach || !spread.isStructureChunk(state, at.x, at.z)) continue;
+                    if (s.biomes().contains(biomes.getNoiseBiome(QuartPos.fromBlock(at.getMiddleBlockX()), QuartPos.fromBlock(64), QuartPos.fromBlock(at.getMiddleBlockZ()), random.sampler()))) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** How far they reach from the chunk they start in, in chunks. */
+    private static final int VILLAGE = 6, TEMPLE = 3;
+
+    /** The height of a lode's block in one column, {@code found} being the topmost ground block there now or {@link HomeLodes#NONE}. */
+    int lay(HomeLodes.Spot s, int x, int z, int found) {
+        return HomeLodes.lay(s, land.height(x, z) - 1, found, land.sea());
     }
 
     /** The lodes near the start, by kind; none outside the Overworld. Worked out when the first chunk near the start is made. */

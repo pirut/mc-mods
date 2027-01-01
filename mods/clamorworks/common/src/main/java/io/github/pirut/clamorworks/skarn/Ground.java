@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.skarn;
 
+import io.github.pirut.clamorworks.core.HomeLodes;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.tags.BlockTags;
@@ -12,7 +13,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 /** Finding and changing natural ground, in world generation and in a live level (demo, spreading geodes) alike. */
 final class Ground {
     /** No natural ground here: water, a building, the void. */
-    static final int NONE = Integer.MIN_VALUE;
+    static final int NONE = HomeLodes.NONE;
 
     /** The height of the topmost natural ground block at a column, seen through plants, snow and trees; or {@link #NONE}. */
     static int find(WorldGenLevel level, int x, int z) {
@@ -40,6 +41,29 @@ final class Ground {
                 || s.is(Blocks.GRAVEL) || s.is(Blocks.CLAY) || s.is(Blocks.SNOW_BLOCK) || s.is(Blocks.CALCITE) || s.is(Blocks.SANDSTONE)
                 || s.is(Blocks.RED_SANDSTONE) || s.is(Blocks.PACKED_ICE) || s.is(Blocks.STONE) || s.is(Blocks.COBBLESTONE);
     }
+
+    /** Air, water, lava, and what grows: nothing that anybody could stand on. */
+    static boolean isOpen(BlockState s) {
+        return s.isAir() || !s.getFluidState().isEmpty() || s.canBeReplaced() || s.is(BlockTags.LEAVES) || s.is(BlockTags.LOGS) || s.is(BlockTags.FLOWERS) || s.is(BlockTags.SAPLINGS);
+    }
+
+    /** What the land itself is made of, with the ore in it and what lava leaves behind; no part of a building. */
+    static boolean isLand(BlockState s) {
+        return isGround(s) || s.is(BlockTags.COAL_ORES) || s.is(BlockTags.IRON_ORES) || s.is(BlockTags.COPPER_ORES) || s.is(BlockTags.ICE) || s.is(Blocks.OBSIDIAN) || s.is(Blocks.MAGMA_BLOCK);
+    }
+
+    /**
+     * Rock from just below a block down to the next thing that isn't open, so that it doesn't hang over a hole. Over a very deep one it is a bridge
+     * of a few blocks.
+     */
+    static void prop(WorldGenLevel level, BlockPos pos) {
+        int deep = 1;
+        while (deep < DEEP && pos.getY() - deep > level.getMinBuildHeight() && isOpen(level.getBlockState(pos.below(deep)))) deep++;
+        if (deep == DEEP) deep = BRIDGE + 1;
+        for (int i = 1; i < deep; i++) level.setBlock(pos.below(i), Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+    }
+
+    private static final int DEEP = 48, BRIDGE = 3;
 
     /** Replaces the top of a column and takes away the plant standing on it. */
     static void surface(WorldGenLevel level, BlockPos pos, BlockState with) {
