@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.machine;
 
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.MachineSpec;
+import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
 import io.github.pirut.lib.Titles;
 import net.minecraft.core.BlockPos;
@@ -13,12 +14,18 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.item.ItemStack;
 
-/** The great bell, the end of the road: sixty castings, a while of a lot of power to tune it, and then it can be rung. */
+/**
+ * The great bell, the end of the road: sixty castings, a while of a lot of power to tune it, and then it can be rung. And again: each ring
+ * cracks some castings, more every time, and gives more star cards and a little more pace to every machine in the world, for good.
+ */
 final class BellWork extends Work {
     private static final int TUNE_TICKS = 600, RING_TICKS = 130;
     /** How long the Skarn sleep after it: three days. */
     private static final int HUSH = 72_000;
-    private static final int CARDS_FIRST = 24, CARDS_AGAIN = 6;
+    /** Star cards for the first ring, and for the second, third and so on: more each time, up to a stack. */
+    private static final int CARDS_FIRST = 24, CARDS_AGAIN = 12, CARDS_MORE = 4, CARDS_MOST = 64;
+    /** Every ring cracks some of the castings, which have to be made anew before the next: more each time. */
+    private static final int CRACKS = 12, CRACKS_MORE = 6;
 
     private int casts, ringing, rung;
     private double tuned;
@@ -85,15 +92,19 @@ final class BellWork extends Work {
         tuned = 0;
         ringing = RING_TICKS;
         rung++;
+        casts = Math.max(0, MachineSpec.BELL_CASTS - CRACKS - CRACKS_MORE * (rung - 1));
+        int all = TechState.get(level.getServer()).rang();
         m.setChanged();
         m.changed();
         strike(level, 6);
         SkarnWorld.hush(level, HUSH);
         for (ServerPlayer p : level.getServer().getPlayerList().getPlayers()) {
-            Titles.show(p, Txt.of("bell.title", "The Great Bell"), Txt.of("bell.subtitle", "One note, and the whole land rests"), 10, 100, 40);
+            Titles.show(p, Txt.of("bell.title", "The Great Bell"), all == 1 ? Txt.of("bell.subtitle", "One note, and the whole land rests")
+                    : Txt.of("bell.subtitle_again", "Rung %s times. Every machine works %s%% faster for it", all, Math.round(all * 100 * TechTree.ring(TechTree.WORK_SPEED))), 10, 100, 40);
             if (p.level() != level || p.distanceToSqr(m.getBlockPos().getCenter()) > 96 * 96) p.playNotifySound(SoundEvents.BELL_BLOCK, SoundSource.BLOCKS, 0.6f, 0.5f);
         }
-        player.getInventory().placeItemBackInInventory(ModItems.stack("star_card", rung == 1 ? CARDS_FIRST : CARDS_AGAIN));
+        player.getInventory().placeItemBackInInventory(ModItems.stack("star_card",
+                rung == 1 ? CARDS_FIRST : Math.min(CARDS_MOST, CARDS_AGAIN + CARDS_MORE * (rung - 2))));
     }
 
     private void strike(ServerLevel level, float volume) {

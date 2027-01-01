@@ -21,6 +21,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
 
@@ -88,6 +89,24 @@ public final class FluidGrid {
 
     private record Cut(Node a, Node b) {}
 
+    /** A block with a {@link PipeBlockEntity} that is a pipe of another shape: a pipe tunnel's end. */
+    public interface Piece {
+        /** Whether it opens to this side. */
+        boolean open(BlockState state, Direction side);
+
+        /** Another piece it is joined to out of sight, or null. That one must say the same of this. */
+        @Nullable
+        BlockPos beyond(Level level, BlockPos pos, BlockState state);
+    }
+
+    private static boolean isPipe(BlockState s) {
+        return s.getBlock() instanceof PipeBlock || s.getBlock() instanceof Piece;
+    }
+
+    private static boolean open(BlockState s, Direction side) {
+        return s.getBlock() instanceof Piece p ? p.open(s, side) : s.getValue(PipeBlock.SIDES.get(side));
+    }
+
     private final ServerLevel level;
     private final Long2ObjectOpenHashMap<Node> nodes = new Long2ObjectOpenHashMap<>();
     /** Controller of a tank or machine: the pipes that open to it. */
@@ -138,6 +157,70 @@ public final class FluidGrid {
         return done;
     }
 
+    /** The fluid of which {@code amount} can be had from a tank, or null. */
+    @Nullable
+    public Fluid gives(BlockPos tank, int amount) {
+        List<Net> around = at(tank);
+        if (around.isEmpty()) return null;
+        FluidNet c = around.get(0).content;
+        return c.amount() >= amount ? c.fluid() : null;
+    }
+
+    /** Whether all of {@code amount} of a fluid would go into a tank. */
+    public boolean takes(BlockPos tank, Fluid f, int amount) {
+        List<Net> around = at(tank);
+        if (around.isEmpty()) return false;
+        FluidNet c = around.get(0).content;
+        return (c.fluid() == null || c.fluid() == f) && c.capacity() - c.amount() >= amount;
+    }
+
+    /** What a pump between two pipes (or tanks) moved, and why it was no more. */
+    public record Moved(@Nullable Fluid fluid, int amount, float fromLevel, boolean from, boolean to) {}
+
+    /**
+     * Moves up to {@code max} out of the pipe or tank at one position into the one at another, both next to the machine at {@code pump}.
+     *
+     * @param downhill only as long as the first is fuller than the second: what runs by itself through an open valve
+     */
+    public Moved move(BlockPos pump, BlockPos from, BlockPos to, int max, boolean downhill) {
+        settle();
+        Net a = beside(pump, from), b = beside(pump, to);
+        if (a == null || b == null || a == b) return new Moved(a == null ? null : a.kind, 0, a == null ? 0 : (float) a.content.level(), a != null, b != null);
+        Fluid f = a.content.fluid();
+        int n = 0;
+        if (f != null && (b.kind == null || b.kind == f)) {
+            if (downhill) {
+                long even = ((long) a.content.amount() * b.content.capacity() - (long) b.content.amount() * a.content.capacity()) / Math.max(1, a.content.capacity() + b.content.capacity());
+                max = (int) Math.min(max, Math.max(0, even));
+            }
+            n = b.content.push(f, Math.min(max, a.content.amount()));
+            if (n > 0) {
+                a.content.pull(f, n);
+                b.kind = f;
+            }
+        }
+        return new Moved(f, n, (float) a.content.level(), true, true);
+    }
+
+    /** The network of the pipe or tank at a position, if it is open to the machine next to it. */
+    @Nullable
+    private Net beside(BlockPos machine, BlockPos at) {
+        Node n = nodes.get(BigBlock.resolve(level, at).asLong());
+        return n != null && (n.be instanceof TankBlockEntity || contains(n.machines, machine.asLong())) ? n.net : null;
+    }
+
+    /** What is in a pipe, a tank or the pipes of a machine; fluid null while there is none. */
+    public record Held(@Nullable Fluid fluid, int amount, int capacity) {}
+
+    /** What the pipe, the tank, or the pipes of a machine at this position hold: all of that network's. Null if there is no pipe. */
+    @Nullable
+    public Held held(BlockPos pos) {
+        List<Net> around = at(pos);
+        if (around.isEmpty()) return null;
+        FluidNet c = around.get(0).content;
+        return new Held(c.fluid(), c.amount(), c.capacity());
+    }
+
     /** What the pipe, the tank, or the pipes of a machine at this position hold, in words. */
     public Component describe(BlockPos pos) {
         List<Net> around = at(pos);
@@ -186,6 +269,15 @@ public final class FluidGrid {
         if (n.be instanceof TankBlockEntity) tanks.remove(n);
     }
 
+    /** {@link #touch} and {@link #check}, for pieces. */
+    public void changed(BlockPos pos) {
+        touch(pos);
+    }
+
+    public void recheck(BlockPos pos) {
+        check(pos);
+    }
+
     /** Something changed at or next to this pipe. */
     void touch(BlockPos pos) {
         Node n = nodes.get(pos.asLong());
@@ -203,12 +295,16 @@ public final class FluidGrid {
 
     private boolean outdated(Node n) {
         BlockState state = n.be.getBlockState();
-        if (!(state.getBlock() instanceof PipeBlock)) return false;
+        if (!isPipe(state)) return false;
+        if (state.getBlock() instanceof Piece piece) {
+            BlockPos far = piece.beyond(level, n.be.getBlockPos(), state);
+            if (far != null && !contains(n.pipes, far.asLong())) return true;
+        }
         for (Direction d : Direction.values()) {
             BlockPos p = n.be.getBlockPos().relative(d);
-            if (!state.getValue(PipeBlock.SIDES.get(d)) || !level.isLoaded(p)) continue;
+            if (!open(state, d) || !level.isLoaded(p)) continue;
             BlockState s = level.getBlockState(p);
-            if (s.getBlock() instanceof PipeBlock ? s.getValue(PipeBlock.SIDES.get(d.getOpposite())) != contains(n.pipes, p.asLong())
+            if (isPipe(s) ? open(s, d.getOpposite()) != contains(n.pipes, p.asLong())
                     : !contains(n.machines, BigBlock.resolve(level, p).asLong())) return true;
         }
         return false;
@@ -239,18 +335,24 @@ public final class FluidGrid {
         n.relink = n.unsure = false;
         unlink(n);
         BlockState state = n.be.getBlockState();
-        if (!(state.getBlock() instanceof PipeBlock)) return;
+        if (!isPipe(state)) return;
         LongArrayList pipes = new LongArrayList(6), machines = new LongArrayList(6);
+        if (state.getBlock() instanceof Piece piece) {
+            BlockPos far = piece.beyond(level, n.be.getBlockPos(), state);
+            if (far != null) pipes.add(far.asLong());
+            // The other end may be in a chunk that isn't there yet
+            else n.unsure = true;
+        }
         for (Direction d : Direction.values()) {
-            if (!state.getValue(PipeBlock.SIDES.get(d))) continue;
+            if (!open(state, d)) continue;
             BlockPos p = n.be.getBlockPos().relative(d);
             if (!level.isLoaded(p)) {
                 n.unsure = true;
                 continue;
             }
             BlockState s = level.getBlockState(p);
-            if (s.getBlock() instanceof PipeBlock) {
-                if (s.getValue(PipeBlock.SIDES.get(d.getOpposite()))) pipes.add(p.asLong());
+            if (isPipe(s)) {
+                if (open(s, d.getOpposite())) pipes.add(p.asLong());
                 continue;
             }
             long m = BigBlock.resolve(level, p).asLong();

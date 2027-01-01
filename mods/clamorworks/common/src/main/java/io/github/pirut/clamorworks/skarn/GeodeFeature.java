@@ -14,11 +14,10 @@ import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
 import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
 
-/** One to three geodes standing together, never near the world's spawn. */
+/** The nests: runs once in every chunk and puts down the geodes that {@link NestFields} has planned there. */
 public class GeodeFeature extends Feature<NoneFeatureConfiguration> {
     /** No geode is closer to the world's spawn than this. */
     public static final int CALM = 250;
-    private static final int SPREAD = 11, APART = 6;
 
     public GeodeFeature() {
         super(NoneFeatureConfiguration.CODEC);
@@ -32,22 +31,17 @@ public class GeodeFeature extends Feature<NoneFeatureConfiguration> {
 
     @Override
     public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context) {
+        if (!SkarnConfig.skarn()) return false;
         WorldGenLevel level = context.level();
-        BlockPos centre = context.origin();
-        if (!SkarnConfig.skarn() || calm(level, centre)) return false;
-        RandomSource random = context.random();
-        int count = 1 + random.nextInt(3), n = 0;
-        BlockPos[] placed = new BlockPos[count];
-        for (int tries = 0; tries < 12 && n < count; tries++) {
-            int x = centre.getX() + (tries == 0 ? 0 : random.nextInt(SPREAD * 2 + 1) - SPREAD);
-            int z = centre.getZ() + (tries == 0 ? 0 : random.nextInt(SPREAD * 2 + 1) - SPREAD);
-            boolean close = false;
-            for (int i = 0; i < n; i++) close |= Math.max(Math.abs(placed[i].getX() - x), Math.abs(placed[i].getZ() - z)) < APART;
-            if (close) continue;
-            BlockPos pos = put(level, x, z, 0, random);
-            if (pos != null) placed[n++] = pos;
+        int cx = context.origin().getX() >> 4, cz = context.origin().getZ() >> 4;
+        NestFields.Plan plan = NestFields.round(level.getSeed(), cx * 16 + 8, cz * 16 + 8, level.getLevelData().getSpawnPos());
+        if (plan == null) return false;
+        boolean any = false;
+        for (int i = 0; i < plan.size(); i++) {
+            int x = plan.geodes()[i * 2], z = plan.geodes()[i * 2 + 1];
+            if (x >> 4 == cx && z >> 4 == cz) any |= put(level, x, z, 0, context.random()) != null;
         }
-        return n > 0;
+        return any;
     }
 
     /**

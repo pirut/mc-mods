@@ -154,7 +154,7 @@ final class Script implements Runnable {
         world("20-defence", 35, 7, 12, 44, 0.5, 32);
         world("21-great-bell", -32, 5, -5, -38, 3, 8);
 
-        for (String name : new String[] {"burner_drill", "bore_copper_1", "stone_kiln", "arc_kiln_copper_1", "fabricator_cards", "fabricator_clips",
+        for (String name : new String[] {"burner_drill", "bore_copper_1", "arc_kiln_copper_1", "fabricator_cards", "fabricator_clips",
                 "diamond_fabricator", "mixer", "still", "boiler_1", "steam_engine_1", "flywheel", "great_bell"}) {
             step("screen " + name, () -> {
                 open(name);

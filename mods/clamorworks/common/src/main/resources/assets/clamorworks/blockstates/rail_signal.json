@@ -1,0 +1,49 @@
+{
+  "variants": {
+    "facing=north,light=red": {
+      "model": "clamorworks:block/rail_signal_red"
+    },
+    "facing=north,light=amber": {
+      "model": "clamorworks:block/rail_signal_amber"
+    },
+    "facing=north,light=green": {
+      "model": "clamorworks:block/rail_signal_green"
+    },
+    "facing=east,light=red": {
+      "model": "clamorworks:block/rail_signal_red",
+      "y": 90
+    },
+    "facing=east,light=amber": {
+      "model": "clamorworks:block/rail_signal_amber",
+      "y": 90
+    },
+    "facing=east,light=green": {
+      "model": "clamorworks:block/rail_signal_green",
+      "y": 90
+    },
+    "facing=south,light=red": {
+      "model": "clamorworks:block/rail_signal_red",
+      "y": 180
+    },
+    "facing=south,light=amber": {
+      "model": "clamorworks:block/rail_signal_amber",
+      "y": 180
+    },
+    "facing=south,light=green": {
+      "model": "clamorworks:block/rail_signal_green",
+      "y": 180
+    },
+    "facing=west,light=red": {
+      "model": "clamorworks:block/rail_signal_red",
+      "y": 270
+    },
+    "facing=west,light=amber": {
+      "model": "clamorworks:block/rail_signal_amber",
+      "y": 270
+    },
+    "facing=west,light=green": {
+      "model": "clamorworks:block/rail_signal_green",
+      "y": 270
+    }
+  }
+}

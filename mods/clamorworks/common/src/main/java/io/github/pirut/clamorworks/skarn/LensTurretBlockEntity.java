@@ -14,7 +14,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
-/** One eye of light: near silent, never runs out, and burns hotter the longer it stays on one target. Wants power. */
+/** One eye of light: near silent, never runs out, burns hotter the longer it shines, and goes through everything in its line. Wants power. */
 public class LensTurretBlockEntity extends TurretBlockEntity implements PowerNode {
     public static final double POWER = 20;
     /** Ticks on one target until the beam is as hot as it gets. */
@@ -29,7 +29,7 @@ public class LensTurretBlockEntity extends TurretBlockEntity implements PowerNod
 
     // Client
     private int age;
-    private float glow, glowO;
+    private float glow, glowO, beam;
 
     public LensTurretBlockEntity(BlockPos pos, BlockState state) {
         super(SkarnContent.LENS_TURRET_ENTITY.get(), pos, state);
@@ -37,7 +37,7 @@ public class LensTurretBlockEntity extends TurretBlockEntity implements PowerNod
 
     @Override
     public double range() {
-        return 18;
+        return 22;
     }
 
     @Override
@@ -81,14 +81,36 @@ public class LensTurretBlockEntity extends TurretBlockEntity implements PowerNod
         }
         heat = (float) Math.min(1, heat + power / WARM_UP);
         long now = level.getGameTime();
-        if (now % PULSE == 0) damage(level, (COOL + (HOT - COOL) * heat) * power);
+        if (now % PULSE == 0) pierce(level, (COOL + (HOT - COOL) * heat) * power);
         if (now % 40 == 0) level.playSound(null, worldPosition, SoundEvents.BEACON_AMBIENT, SoundSource.BLOCKS, 0.8f, 1.2f + heat * 0.6f);
     }
 
-    /** A new target starts cooler, not cold. */
+    private static final SkarnEntity[] IN_LINE = new SkarnEntity[300];
+
+    /** Burns everyone who stands in the light. */
+    private void pierce(ServerLevel level, double amount) {
+        SkarnEntity first = creature();
+        if (first == null) {
+            damage(level, amount);
+            return;
+        }
+        Vec3 from = pivot(), end = beamEnd(level, aim(1)), way = end.subtract(from);
+        double long2 = Math.max(0.01, way.lengthSqr()), half = Math.sqrt(long2) / 2;
+        int n = SkarnWorld.of(level).swarm().near(from.x + way.x / 2, from.z + way.z / 2, half + 1, IN_LINE);
+        float dealt = raised(level, amount);
+        for (int i = 0; i < n; i++) {
+            SkarnEntity e = IN_LINE[i];
+            IN_LINE[i] = null;
+            Vec3 at = e.position().add(0, e.getBbHeight() * 0.5, 0), d = at.subtract(from);
+            double along = Mth.clamp(d.dot(way) / long2, 0, 1), miss = d.subtract(way.scale(along)).length();
+            if (miss <= Math.max(e.getBbWidth(), e.getBbHeight()) * 0.5 + 0.15) shoot(level, e, dealt);
+        }
+    }
+
+    /** A new target takes little of the heat away: in a crowd there is always a new one. */
     @Override
     protected void retargeted() {
-        heat *= 0.4f;
+        heat *= 0.9f;
     }
 
     // ------------------------------------------------------------------ client
@@ -102,12 +124,18 @@ public class LensTurretBlockEntity extends TurretBlockEntity implements PowerNod
         heat = Mth.clamp(heat + (burning ? 1f / WARM_UP : -0.03f), 0, 1);
         Vec3 aim = burning ? aim(1) : null;
         // A wisp now and then where it burns; the beam itself says the rest
+        if (aim != null) beam = (float) beamEnd(level, aim).distanceTo(pivot());
         if (aim != null && level.random.nextFloat() < 0.15f) level.addParticle(ParticleTypes.SMOKE, aim.x, aim.y, aim.z, 0, 0.03, 0);
     }
 
     /** Client: 0..1, how far the beam is up. */
     public float glow(float partialTick) {
         return Mth.lerp(partialTick, glowO, glow);
+    }
+
+    /** Client: how far the beam goes, in blocks from the pivot. */
+    public float beamLength() {
+        return beam;
     }
 
     /** Client: 0..1, how hot the beam is. */

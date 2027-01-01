@@ -54,6 +54,8 @@ public final class ClientTech {
     static void forget() {
         RESEARCH.done.clear();
         RESEARCH.aside.clear();
+        RESEARCH.levels.clear();
+        RESEARCH.rings = 0;
         RESEARCH.current = null;
         RESEARCH.progress = 0;
         known = false;

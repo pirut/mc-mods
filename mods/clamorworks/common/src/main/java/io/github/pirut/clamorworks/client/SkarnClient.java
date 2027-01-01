@@ -15,6 +15,10 @@ import io.github.pirut.lib.Net;
 import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 
 /** The client side of the Skarn: renderers, and the Din map the server sends on request. */
@@ -45,6 +49,35 @@ public final class SkarnClient {
             askIn = 0;
         }
         if (askIn > 0) askIn--;
+        SkarnRenderer.tick();
+        if (++rumble % 6 == 0) rumble();
+    }
+
+    private static int rumble;
+
+    /**
+     * The tread of many feet. The server sends no steps for a crowd; this makes a few up, where they are, and the more there are the deeper
+     * and louder it gets.
+     */
+    private static void rumble() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null || mc.isPaused()) return;
+        int walking = 0;
+        SkarnEntity[] some = new SkarnEntity[3];
+        RandomSource random = mc.level.random;
+        for (Entity e : mc.level.entitiesForRendering()) {
+            if (!(e instanceof SkarnEntity s) || s.pace(1) < 0.5f || s.distanceToSqr(mc.player) > 44 * 44) continue;
+            walking++;
+            // Each of them with the same chance, without a list
+            int at = random.nextInt(walking);
+            if (at < some.length) some[at] = s;
+        }
+        float many = Math.min(1, walking / 60f);
+        for (int i = 0; i < Math.min(some.length, 1 + walking / 8); i++) {
+            if (some[i] == null) continue;
+            mc.level.playLocalSound(some[i].getX(), some[i].getY(), some[i].getZ(), SoundEvents.DEEPSLATE_STEP, SoundSource.HOSTILE, 0.25f + 0.9f * many,
+                    0.95f - 0.4f * many + random.nextFloat() * 0.15f, false);
+        }
     }
 
     /** Asks the server for a fresh map. Call it as often as you like while a map or a fork is in view; it asks once a second. */

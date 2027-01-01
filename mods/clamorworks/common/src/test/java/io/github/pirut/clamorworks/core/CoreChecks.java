@@ -15,11 +15,13 @@ public final class CoreChecks {
         ALL.put("belt side-loading", BeltChecks::sideLoad);
         ALL.put("belt dives", BeltChecks::dives);
         ALL.put("belt dividers", BeltChecks::dividers);
+        ALL.put("belt divider rules", BeltChecks::dividerRules);
         ALL.put("belt loops", BeltChecks::loops);
         ALL.put("belt pinwheel", BeltChecks::pinwheel);
         ALL.put("belt fuzz", BeltChecks::fuzz);
         ALL.put("belt order and sleep", BeltChecks::orderAndSleep);
         ALL.put("belt path", BeltChecks::path);
+        ALL.put("books", DataChecks::books);
         ALL.put("machines", DataChecks::machines);
         ALL.put("recipes", DataChecks::recipes);
         ALL.put("hand recipes", DataChecks::hand);
@@ -30,6 +32,46 @@ public final class CoreChecks {
         ALL.put("fluids", NetChecks::fluids);
         ALL.put("din", NetChecks::din);
         ALL.put("waking", NetChecks::waking);
+        ALL.put("signal names", LogicChecks::names);
+        ALL.put("signal terms", LogicChecks::terms);
+        ALL.put("signal circuits", LogicChecks::circuits);
+        ALL.put("signal fuzz", LogicChecks::fuzz);
+        ALL.put("ledger series", LedgerChecks::series);
+        ALL.put("ledger", LedgerChecks::ledger);
+        ALL.put("alerts", LedgerChecks::alerts);
+        ALL.put("plates", HeatChecks::plates);
+        ALL.put("heat network", HeatChecks::network);
+        ALL.put("ember reactor", HeatChecks::reactor);
+        ALL.put("ember plant", HeatChecks::plant);
+        ALL.put("ember loop", HeatChecks::loop);
+        ALL.put("endless research", HeatChecks::endless);
+        ALL.put("flow field", SwarmChecks::flow);
+        ALL.put("flow field changes", SwarmChecks::flowChanges);
+        ALL.put("crowd", SwarmChecks::crowd);
+        ALL.put("columns", SwarmChecks::columns);
+        ALL.put("guns", GearChecks::guns);
+        ALL.put("blasts", GearChecks::blasts);
+        ALL.put("armour plugs", GearChecks::plugs);
+        ALL.put("shield and charge", GearChecks::suit);
+        ALL.put("driving", GearChecks::driving);
+        ALL.put("walker legs", GearChecks::legs);
+        ALL.put("radar blips", GearChecks::blips);
+        ALL.put("drones", DroneChecks::simple);
+        ALL.put("drone nets", DroneChecks::nets);
+        ALL.put("drone charging", DroneChecks::charging);
+        ALL.put("drone leftovers", DroneChecks::leftovers);
+        ALL.put("drone builders", DroneChecks::builders);
+        ALL.put("drone walkers", DroneChecks::walkers);
+        ALL.put("drone reload", DroneChecks::reload);
+        ALL.put("drone fuzz", DroneChecks::fuzz);
+        ALL.put("drone determinism", DroneChecks::sameEveryTime);
+        ALL.put("drones meet requests", DroneChecks::allMet);
+        ALL.put("drone flights", DroneChecks::flights);
+        ALL.put("plan turns", PlanChecks::turns);
+        ALL.put("plan text", PlanChecks::text);
+        ALL.put("plan bad text", PlanChecks::badText);
+        ALL.put("plan limits", PlanChecks::limits);
+        ALL.put("plan tiers", PlanChecks::tiers);
     }
 
     public static void main(String[] args) {
@@ -48,7 +90,14 @@ public final class CoreChecks {
             }
         }
         System.out.printf("%d groups, %d failed, %,d checks%n", ALL.size(), failed, Check.count);
-        if (args.length == 0 || !args[0].equals("quick")) BeltChecks.benchmark();
+        if (args.length == 0 || !args[0].equals("quick")) {
+            BeltChecks.benchmark();
+            HeatChecks.benchmark();
+            SwarmChecks.benchmark();
+            DroneChecks.benchmark();
+            LogicChecks.benchmark();
+            LedgerChecks.benchmark();
+        }
         if (failed > 0) System.exit(1);
     }
 

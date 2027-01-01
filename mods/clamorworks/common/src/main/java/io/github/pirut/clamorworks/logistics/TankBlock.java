@@ -1,12 +1,16 @@
 package io.github.pirut.clamorworks.logistics;
 
 import com.mojang.serialization.MapCodec;
+import io.github.pirut.clamorworks.heat.Drums;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseEntityBlock;
@@ -74,8 +78,17 @@ public final class TankBlock extends BaseEntityBlock implements BigBlock {
 
     @Override
     public void onRemove(BlockState state, Level level, BlockPos pos, BlockState next, boolean moving) {
+        if (!state.is(next.getBlock()) && level.getBlockEntity(pos) instanceof TankBlockEntity tank) tank.dropDrums();
         super.onRemove(state, level, pos, next, moving);
         if (!state.is(next.getBlock())) BigBlock.clear(level, pos, RADIUS, HEIGHT);
+    }
+
+    /** A drum or a bucket is filled or emptied. */
+    @Override
+    public ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player, InteractionHand hand, BlockHitResult hit) {
+        if (!Drums.is(stack)) return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
+        if (level instanceof ServerLevel server) Drums.use(server, pos, player, hand);
+        return ItemInteractionResult.sidedSuccess(level.isClientSide);
     }
 
     @Override

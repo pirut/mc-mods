@@ -14,16 +14,17 @@ import java.util.Map;
  * <li>RESEARCH: a unit takes ticks / speed
  * <li>PUMP, SEEP: fluid units made per tick
  * <li>BOIL: water turned into the same amount of steam, units per tick
- * <li>ENGINE: steam used per tick at full output
+ * <li>ENGINE, TURBINE: steam used per tick at full output
+ * <li>MOVE: fluid units moved per tick
+ * <li>EXCHANGE: dry steam made per tick when hot enough
  * </ul>
  * Din is per tick of work.
  */
 public enum MachineSpec {
     //               r  h  use make din   speed category           in out fuel   tank store
     BURNER_DRILL    (0, 2, 0,   0,  0.50, 0.50, Category.DRILL,    0, 1, true,  0,   0),
-    BORE            (1, 3, 6,   0,  1.10, 1.60, Category.DRILL,    0, 1, false, 0,   0),
-    STONE_KILN      (0, 2, 0,   0,  0.20, 1.00, Category.SMELT,    2, 1, true,  0,   0),
-    ARC_KILN        (1, 2, 12,  0,  0.45, 2.50, Category.SMELT,    2, 1, false, 0,   0),
+    BORE            (1, 3, 6,   0,  1.10, 1.60, Category.DRILL,    0, 1, false, 240, 0),
+    ARC_KILN        (1, 2, 12,  0,  0.45, 2.50, Category.SMELT,    1, 1, false, 0,   0),
     STONE_FABRICATOR(1, 2, 5,   0,  0.30, 0.50, Category.CRAFT,    4, 1, false, 0,   0),
     IRON_FABRICATOR (1, 2, 10,  0,  0.55, 1.00, Category.CRAFT,    6, 1, false, 0,   0),
     DIAMOND_FABRICATOR(1, 2, 20,  0,  0.95, 2.00, Category.CRAFT,    6, 1, false, 0,   0),
@@ -36,7 +37,12 @@ public enum MachineSpec {
     SUNPLATE        (1, 1, 0,   6,  0.00, 1.00, Category.SUN,      0, 0, false, 0,   0),
     FLYWHEEL        (1, 2, 0,   0,  0.15, 1.00, Category.FLYWHEEL, 0, 0, false, 0,   2000),
     RECKONER        (1, 2, 8,   0,  0.15, 1.00, Category.RESEARCH, 6, 0, false, 0,   0),
-    GREAT_BELL      (2, 6, 200, 0,  4.00, 1.00, Category.BELL,     1, 0, false, 0,   0);
+    GREAT_BELL      (2, 6, 200, 0,  4.00, 1.00, Category.BELL,     1, 0, false, 0,   0),
+    TUNING_MAST     (1, 4, 18,  0,  0.35, 1.00, Category.MAST,     0, 0, false, 0,   0),
+    PUMP            (0, 1, 3,   0,  0.10, 25.0, Category.MOVE,     0, 0, false, 100, 0),
+    EMBER_REACTOR   (1, 3, 0,   0,  0.00, 1.00, Category.REACTOR,  2, 1, false, 0,   0),
+    HEAT_EXCHANGER  (1, 2, 0,   0,  0.25, 12.0, Category.EXCHANGE, 0, 0, false, 600, 0),
+    TURBINE         (1, 2, 0,   360, 2.00, 10.0, Category.TURBINE, 0, 0, false, 600, 0);
 
     /** Ticks a drill of speed 1 needs for one item. */
     public static final int DRILL_TICKS = 70;
@@ -89,6 +95,16 @@ public enum MachineSpec {
     public boolean fuel() { return fuel; }
     /** Room for each fluid the machine handles. */
     public int tank() { return tank; }
+    /** Slots for tuning plates. */
+    public int plates() {
+        return switch (this) {
+            case BURNER_DRILL, STONE_FABRICATOR, INTAKE_PUMP, PUMP -> 1;
+            case ARC_KILN, IRON_FABRICATOR, SEEP_JACK, RECKONER -> 2;
+            case BORE, MIXER, STILL, TUNING_MAST -> 3;
+            case DIAMOND_FABRICATOR -> 4;
+            default -> 0;
+        };
+    }
     /** Power it can store (flywheel). */
     public double store() { return store; }
 

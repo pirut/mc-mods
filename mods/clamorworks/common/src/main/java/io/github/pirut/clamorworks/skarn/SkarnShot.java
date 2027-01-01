@@ -15,7 +15,9 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.ThrowableProjectile;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -73,7 +75,9 @@ public class SkarnShot extends ThrowableProjectile {
         if (!(level() instanceof ServerLevel level) || isRemoved()) return;
         Vec3 at = hit.getLocation();
         Entity owner = getOwner();
-        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, AABB.ofSize(at, RADIUS * 2, RADIUS * 2, RADIUS * 2))) {
+        Swarm swarm = SkarnWorld.of(level).swarm();
+        LivingEntity struck = hit instanceof EntityHitResult e && e.getEntity() instanceof LivingEntity l ? l : null;
+        for (LivingEntity e : swarm.victims(AABB.ofSize(at, RADIUS * 2, RADIUS * 2, RADIUS * 2), struck)) {
             if (e instanceof SkarnEntity || !e.isAlive()) continue;
             double gap = SkarnEntity.gap(AABB.ofSize(at, 0.1, 0.1, 0.1), e.getBoundingBox());
             if (gap > RADIUS) continue;
@@ -84,8 +88,9 @@ public class SkarnShot extends ThrowableProjectile {
         if (BlockWounds.allowed(level)) {
             BlockPos mid = BlockPos.containing(at.add(getDeltaMovement().normalize().scale(0.3)));
             for (BlockPos p : BlockPos.betweenClosed(mid.offset(-1, -1, -1), mid.offset(1, 1, 1))) {
-                boolean centre = p.equals(mid);
-                if (BlockWounds.isWorks(level, p, level.getBlockState(p))) BlockWounds.hit(level, p, centre ? blockDamage : blockDamage * 0.25f, this);
+                // Anything that stands there chips; the ground doesn't
+                BlockState s = level.getBlockState(p);
+                if (Solid.of(s).top > 0 && !Solid.of(s).loose) swarm.dig(p.immutable(), p.equals(mid) ? blockDamage : blockDamage * 0.25f, this);
             }
         }
         level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, SkarnEntity.rubble(grade())), at.x, at.y, at.z, 26, 0.5, 0.3, 0.5, 0.15);

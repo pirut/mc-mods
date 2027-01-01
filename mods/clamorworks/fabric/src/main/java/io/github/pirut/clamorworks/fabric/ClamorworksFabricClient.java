@@ -2,11 +2,13 @@ package io.github.pirut.clamorworks.fabric;
 
 import io.github.pirut.clamorworks.client.ClientContent;
 import io.github.pirut.clamorworks.client.ClientSink;
+import io.github.pirut.clamorworks.client.WorldDraw;
 import io.github.pirut.clamorworks.client.screen.ForkHud;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.gui.screens.MenuScreens;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.MenuAccess;
@@ -29,6 +31,10 @@ public final class ClamorworksFabricClient implements ClientModInitializer, Clie
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (mc.level != null && !mc.isPaused()) ClientContent.tick();
         });
+        WorldRenderEvents.AFTER_ENTITIES.register(c ->
+                WorldDraw.draw(true, c.positionMatrix(), c.camera(), c.tickCounter().getGameTimeDeltaPartialTick(false)));
+        WorldRenderEvents.AFTER_TRANSLUCENT.register(c ->
+                WorldDraw.draw(false, c.positionMatrix(), c.camera(), c.tickCounter().getGameTimeDeltaPartialTick(false)));
         HudRenderCallback.EVENT.register((g, delta) -> ForkHud.render(g, delta.getGameTimeDeltaPartialTick(false)));
     }
 

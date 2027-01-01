@@ -1,4 +1,4 @@
-"""The sixteen machines. Heavy Minecraft blocks: a plinth, corner posts, a cap, a front with a mouth, and one thing that moves.
+"""The machines. Heavy Minecraft blocks: a plinth, corner posts, a cap, a front with a mouth, and one thing that moves.
 Glowing quads (g = 1: fire, lamps) sit on bones the chunk does not draw, so that code can put them out when a machine stands."""
 import math
 from artkit import *
@@ -136,29 +136,6 @@ def puffs(m, at, n, length, size, tex):
         grow = lambda p: size * ((.55 + .75 * p / .8) if p < .8 else 1.3 * (1 - p) / .2 + .02)
         out += [(q, 'scale', [(t, *[round(grow(p), 3)] * 3) for t, p in ts], 'linear'), (q, 'pos', [(t, round(1.6 * math.sin(6 * p), 2), round(2 + 14 * p, 2), 0) for t, p in ts], 'linear')]
     return out
-
-
-def stone_kiln():
-    """A stone oven: a wide arched mouth full of fire with the item in it, and a tall chimney."""
-    m = Machine('stone_kiln', 0, 2)
-    b = m.b
-    m.box(b, (0, 0, 0), (16, 2, 16), 'stone')
-    for x in (0, 14): m.box(b, (x, 2, 0), (x + 2, 15, 16), 'cobble', 'ud', edge='lr')
-    m.box(b, (2, 2, 11), (14, 15, 16), {'s': 'cobble', 'n': 'dark'}, 'udwe', edge='')
-    # the arch: light cut stone stepping in
-    for a, c in (((2, 10, 0), (4, 15, 4)), ((12, 10, 0), (14, 15, 4)), ((4, 12, 0), (6, 15, 4)), ((10, 12, 0), (12, 15, 4)), ((6, 14, 0), (10, 15, 4))): m.box(b, a, c, {'n': 'stone', 'all': 'stone'}, 's', edge='d')
-    m.box(b, (0, 15, 0), (16, 18, 16), 'stone')
-    m.box(b, (2, 18, 4), (14, 21, 16), 'cobble', 'd'); m.box(b, (4, 21, 6), (12, 30, 14), 'cobble', 'd', edge='lr'); m.box(b, (3, 30, 5), (13, 32, 15), 'stone', marks={'u': [(2, 2, 8, 8, 'hole')]})
-    m.box(b, (1, 17, 1), (15, 30, 4), {'n': 'sign_blank', 'all': 'beam'})
-    m.bone('sign', 'root', (8, 23.5, .8))
-    g = m.glow()
-    m.box(g, (2, 2, 1), (14, 3, 11), {'u': 'coals', 'n': 'coals'}, 'swed', 'un')
-    f = m.bone('fire', 'root', (8, 3, 8))
-    for x, w, h, z in ((2, 4, 10, 9), (6, 4, 12, 9), (10, 4, 11, 9), (2, 3, 7, 6), (11, 3, 8, 6), (4, 3, 4, 3), (9, 3, 5, 3)): m.box(f, (x, 3, z), (x + w, 3 + h, z + 2), 'flame', 'd', 'a')
-    m.bone('item', 'root', (8, 8, 4))
-    smoke = puffs(m, (8, 30, 10), 2, 1.8, .55, 'steam')
-    m.anim('work', 1.8, [(f, 'scale', [(0, 1, 1, 1), (.3, 1, .78, 1), (.6, 1, 1.08, 1), (.9, 1, .84, 1), (1.3, 1, 1.05, 1), (1.8, 1, 1, 1)], 'smooth')] + smoke)
-    m.done(particle='cobble')
 
 
 def arc_kiln():
@@ -487,7 +464,7 @@ def reckoner():
     m.done(particle='planks')
 
 
-ALL = [burner_drill, bore, stone_kiln, arc_kiln, stone_fabricator, iron_fabricator, diamond_fabricator, mixer, still, intake_pump, seep_jack,
+ALL = [burner_drill, bore, arc_kiln, stone_fabricator, iron_fabricator, diamond_fabricator, mixer, still, intake_pump, seep_jack,
        boiler, steam_engine, sunplate, flywheel, reckoner]
 
 

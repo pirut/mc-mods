@@ -4,6 +4,7 @@ import com.mojang.serialization.MapCodec;
 import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.PipeEnd;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -81,25 +82,30 @@ public final class PipeBlock extends BaseEntityBlock {
         Txt.tip(getDescriptionId(), lines);
     }
 
-    /** Whether a pipe opens towards this position. */
-    static boolean joins(BlockGetter level, BlockPos pos) {
-        Block b = level.getBlockState(BigBlock.resolve(level, pos)).getBlock();
+    /** Whether a pipe opens towards this position, which lies on its side {@code d}. */
+    static boolean joins(BlockGetter level, BlockPos pos, Direction d) {
+        BlockState state = level.getBlockState(BigBlock.resolve(level, pos));
+        Block b = state.getBlock();
         if (b instanceof PipeBlock || b instanceof TankBlock) return true;
+        if (b instanceof FluidGrid.Piece piece) return piece.open(state, d.getOpposite());
+        if (b instanceof PipeEnd end) return end.takesPipe(state);
         if (!(b instanceof BigBlock)) return false;
         MachineSpec spec = MachineSpec.byId(BuiltInRegistries.BLOCK.getKey(b).getPath());
+        // A pump has an end in front and one behind
+        if (spec == MachineSpec.PUMP && state.getValue(BlockStateProperties.HORIZONTAL_FACING).getAxis() != d.getAxis()) return false;
         return spec != null && spec.tank() > 0;
     }
 
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext ctx) {
         BlockState s = defaultBlockState();
-        for (Direction d : Direction.values()) s = s.setValue(SIDES.get(d), joins(ctx.getLevel(), ctx.getClickedPos().relative(d)));
+        for (Direction d : Direction.values()) s = s.setValue(SIDES.get(d), joins(ctx.getLevel(), ctx.getClickedPos().relative(d), d));
         return s;
     }
 
     @Override
     public BlockState updateShape(BlockState state, Direction side, BlockState neighbour, LevelAccessor level, BlockPos pos, BlockPos neighbourPos) {
-        return state.setValue(SIDES.get(side), joins(level, neighbourPos));
+        return state.setValue(SIDES.get(side), joins(level, neighbourPos, side));
     }
 
     @Override

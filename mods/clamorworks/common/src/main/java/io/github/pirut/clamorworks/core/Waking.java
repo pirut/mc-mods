@@ -9,10 +9,10 @@ import java.util.SplittableRandom;
 public final class Waking {
     /** Levels at which the grades Ochre, Cobalt and Obsidian begin. Below the first it is Slate. */
     public static final double[] GRADES = {0.24, 0.52, 0.8};
-    /** Din a geode has to take in for the smallest group. */
+    /** Din that has to be taken in for any attack at all. */
     public static final double WAVE_MIN = 40;
 
-    private static final double PER_DIN = 1 / 260_000.0, PER_TICK = 1 / 9_000_000.0, PER_GEODE = 0.006;
+    private static final double PER_DIN = 1 / 260_000.0, PER_TICK = 1 / 9_000_000.0, PER_GEODE = 0.0015;
 
     /** 0..1. Plain so it can be saved and set. */
     public double level;
@@ -64,13 +64,30 @@ public final class Waking {
         public double might() {
             return (chippers * CHIPPER + rams * RAM + lobbers * LOBBER + monoliths * MONOLITH) * (1 + 0.8 * grade);
         }
+
+        /** The same mix, {@code by} times as many (a config setting). A kind that is there stays there, unless {@code by} is 0. */
+        public Wave times(double by) {
+            return by <= 0 ? new Wave(0, 0, 0, 0, grade) : new Wave(scale(chippers, by), scale(rams, by), scale(lobbers, by), scale(monoliths, by), grade);
+        }
+
+        /** At most this many. Chippers stay behind first, then the rest, and the big ones last. */
+        public Wave capped(int most) {
+            int over = Math.max(0, size() - Math.max(0, most));
+            int c = Math.min(chippers, over), l = Math.min(lobbers, over - c), r = Math.min(rams, over - c - l);
+            return new Wave(chippers - c, rams - r, lobbers - l, monoliths - Math.min(monoliths, over - c - l - r), grade);
+        }
+
+        private static int scale(int n, double by) {
+            return n == 0 ? 0 : (int) Math.max(1, Math.round(n * by));
+        }
     }
 
     private static final double CHIPPER = 10, RAM = 34, LOBBER = 27, MONOLITH = 260;
 
     /**
-     * The group a geode sends out after taking in {@code absorbed} Din. The same numbers always give the same group, and a higher
-     * level or more Din never gives fewer of any kind. Empty below {@link #WAVE_MIN}.
+     * The attack that comes once the nests have taken in {@code absorbed} Din. The level decides the size: 10 to 25 while it is Slate, 60 to
+     * 150 half way up, 200 to 400 near the top; more Din than {@link #fill} adds a little. The same numbers always give the same attack, and a
+     * higher level or more Din never gives fewer of any kind. Empty below {@link #WAVE_MIN}.
      */
     public Wave wave(double absorbed, long seed) {
         return wave(level, absorbed, seed);
@@ -79,20 +96,47 @@ public final class Waking {
     public static Wave wave(double level, double absorbed, long seed) {
         level = clamp(level);
         if (!(absorbed >= WAVE_MIN)) return new Wave(0, 0, 0, 0, grade(level));
-        SplittableRandom r = new SplittableRandom(seed);
-        // More Din than a geode's fill helps less and less.
-        double budget = 90 * Math.pow(absorbed / 90, 0.8) * (0.7 + 2.3 * level);
-        int chippers = 1 + some(0.55 * budget / CHIPPER, r, 26);
-        int rams = some(0.34 * ramp(level, 0.14, 0.45) * budget / RAM, r, 12);
-        int lobbers = some(0.3 * ramp(level, 0.34, 0.7) * budget / LOBBER, r, 12);
-        int monoliths = some(0.5 * ramp(level, 0.68, 0.95) * budget / MONOLITH, r, 3);
-        return new Wave(chippers, rams, lobbers, monoliths, grade(level));
+        double heads = (10 + 250 * Math.pow(level, 2.2)) * Math.max(0.9, Math.min(1.25, Math.pow(absorbed / 90, 0.2)));
+        return mix(level, heads, new SplittableRandom(seed));
+    }
+
+    /** Those that stand idle round a field of {@code geodes} geodes: 30 to 80 for the usual 6 to 20. */
+    public static Wave guard(double level, int geodes, long seed) {
+        level = clamp(level);
+        if (geodes <= 0) return new Wave(0, 0, 0, 0, grade(level));
+        return mix(level, Math.min(20, geodes) * (2.2 + 0.5 * level) + Math.min(16, 3 * geodes), new SplittableRandom(seed));
+    }
+
+    /** Chippers, and the more awake they are, the more big ones among them (those come on top of {@code heads}). */
+    private static Wave mix(double level, double heads, SplittableRandom r) {
+        double rams = 0.11 * ramp(level, 0.12, 0.6), lobbers = 0.09 * ramp(level, 0.3, 0.75), monoliths = 0.02 * ramp(level, 0.55, 1);
+        return new Wave(some(heads, r), some(heads * rams, r), some(heads * lobbers, r),
+                some(heads * monoliths, r), grade(level));
+    }
+
+    /** Din that one attack costs the nests that send it: what they gather before they set out. Grows slower than the attacks do. */
+    public double fill() {
+        return fill(level);
+    }
+
+    public static double fill(double level) {
+        return 90 * (1 + 1.5 * clamp(level));
+    }
+
+    /** Ticks between two attacks on the same works: about a quarter of an hour at first, under four minutes near the top. */
+    public int pause(long seed) {
+        return pause(level, seed);
+    }
+
+    public static int pause(double level, long seed) {
+        double minutes = 15 - 11.5 * Math.pow(clamp(level), 0.7);
+        return (int) (minutes * 1200 * (0.85 + 0.3 * new SplittableRandom(seed).nextDouble()));
     }
 
     /** Rounds up or down by chance, with a die that does not depend on the amount: that keeps waves from shrinking as the level grows. */
-    private static int some(double want, SplittableRandom r, int max) {
+    private static int some(double want, SplittableRandom r) {
         double die = r.nextDouble();
-        return want <= 0 ? 0 : (int) Math.min(max, Math.floor(want + die * 0.999));
+        return want <= 0 ? 0 : (int) Math.floor(want + die * 0.999);
     }
 
     private static double ramp(double v, double from, double to) {

@@ -1,10 +1,14 @@
 package io.github.pirut.clamorworks.core;
 
 import io.github.pirut.clamorworks.core.book.Book;
+import io.github.pirut.clamorworks.core.book.DroneBook;
+import io.github.pirut.clamorworks.core.book.GearBook;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * All research. What a tech unlocks is written at the recipe ({@link Recipe#tech()}); what it improves is in {@link Tech#bonus()},
@@ -17,11 +21,26 @@ public final class TechTree {
     public static final String BORE_YIELD = "bore_yield";
     /** Turrets hit this much harder. */
     public static final String TURRET_DAMAGE = "turret_damage";
-    /** Felt panels soak up this much more. */
+    /** Wool and carpets soak up this much more noise. */
     public static final String FELT = "felt";
+    /** Machines work this much faster, for no more power. */
+    public static final String WORK_SPEED = "work_speed";
+    /** Tuning plates are this much better at what they are for. */
+    public static final String PLATES = "plates";
+    /** Machines are quieter: their noise is divided by one and this. */
+    public static final String HUSH = "hush";
+    /** Batteries hold, and solar panels make, this much more. */
+    public static final String BATTERY = "battery", SUN = "sun";
+    /** Every bonus there is. A system with one of its own adds it here. */
+    public static final Set<String> BONUSES = Set.of(ARM_SPEED, BORE_YIELD, TURRET_DAMAGE, FELT, WORK_SPEED, PLATES, HUSH, BATTERY, SUN,
+            GearBook.GUN_DAMAGE, GearBook.GUN_SPEED, GearBook.LONG_REACH, DroneBook.DRONE_SPEED, DroneBook.DRONE_LOAD);
 
     private static final Map<String, Tech> BY_ID = new LinkedHashMap<>();
     private static final List<Tech> ALL;
+    /** Endless techs, and how much dearer each round is than the last. */
+    private static final Map<String, Double> ENDLESS = new LinkedHashMap<>();
+    /** No round takes more units than this. */
+    private static final int MOST_UNITS = 20_000;
 
     static {
         // Brass cards only: an evening by hand.
@@ -33,8 +52,8 @@ public final class TechTree {
                 "bore", "opening_bars", "brass", 10, 80, "", 1, 3);
         add("spare_elbow", "The Spare Elbow", "An extra joint lets an arm reach over its neighbour.",
                 "long_arm", "opening_bars", "brass", 8, 80, "", 2, 1);
-        add("warm_felt", "Warm Felt", "Wool on the walls. What the rock cannot hear, it sleeps through.",
-                "felt_panel", "opening_bars", "brass", 10, 80, "felt 0.1", 2, 5);
+        add("soft_walls", "Soft Walls", "Wool on the walls, packed so that it drinks more of the noise. What the rock cannot hear, it sleeps through.",
+                "minecraft:white_wool", "opening_bars", "brass", 10, 80, "felt 0.1", 2, 5);
         add("carbon_bath", "Carbon Bath", "Iron that sat long enough in hot coal stops bending.",
                 "steel_ingot", "deeper_bite", "brass", 16, 100, "", 2, 3);
         add("millstones", "Millstones", "Grind stone to sand, and never dig a beach again.",
@@ -42,7 +61,7 @@ public final class TechTree {
         add("honest_patina", "Honest Patina", "Copper that has seen some weather holds a finer punch.",
                 "verdigris_card", "deeper_bite", "brass", 18, 110, "", 2, 2);
         add("hard_points", "Hard Points", "Steel tips for the bolts, for visitors made of rock.",
-                "hard_clip", "carbon_bath warm_felt", "brass", 26, 120, "turret_damage 0.15", 3, 6);
+                "hard_clip", "carbon_bath soft_walls", "brass", 26, 120, "turret_damage 0.15", 3, 6);
 
         // Verdigris.
         add("turning_force", "Turning Force", "Wind a coil round a steel heart and it will not sit still.",
@@ -69,8 +88,8 @@ public final class TechTree {
                 "burner_drill", "hard_points heavy_type", "brass verdigris iron", 60, 220, "bore_yield 0.15", 5, 5);
         add("stirring_rods", "Stirring Rods", "Glass, paddles and patience turn tar into something useful.",
                 "mixer", "black_water", "brass verdigris iron", 60, 230, "", 5, 2);
-        add("spun_felt", "Spun Felt", "Threads of resin, matted thick. No sheep involved.",
-                "felt_panel", "stirring_rods warm_felt", "brass verdigris iron", 65, 230, "felt 0.25", 6, 6);
+        add("spun_wool", "Spun Wool", "Threads of resin, matted thicker than any fleece. No sheep involved.",
+                "minecraft:white_wool", "stirring_rods soft_walls", "brass verdigris iron", 65, 230, "felt 0.25", 6, 6);
         add("sour_bath", "Sour Bath", "A sharp bath that draws gold from copper and red salt from sulfur.",
                 "sulfur", "stirring_rods", "brass verdigris iron", 70, 240, "", 6, 2);
         add("tar_press", "Tar Press", "Cards pressed from resin and tar. They smell of roads.",
@@ -100,7 +119,7 @@ public final class TechTree {
 
         // Star.
         add("perfect_pitch", "Perfect Pitch", "Know the note the rock sleeps to, and the one that shatters it.",
-                "tuning_fork", "burning_glass star_press spun_felt", "tar volt star", 180, 480,
+                "tuning_fork", "burning_glass star_press spun_wool", "tar volt star", 180, 480,
                 "turret_damage 0.35, felt 0.3, arm_speed 0.2", 10, 6);
         add("bell_metal", "Bell Metal", "Copper, gold and a pinch of Skarn, poured slowly.",
                 "bell_cast", "star_press third_shift", "iron tar volt star", 200, 520, "", 10, 3);
@@ -109,7 +128,24 @@ public final class TechTree {
 
         for (Book b : Book.ALL) b.techs(TechTree::add);
 
-        ALL = List.copyOf(BY_ID.values());
+        ALL = inOrder();
+    }
+
+    /** Books may hang a tech on one of a later book, so sort: each goes after the ones it needs, and otherwise they stay as written. */
+    private static List<Tech> inOrder() {
+        Map<String, Tech> out = new LinkedHashMap<>();
+        while (out.size() < BY_ID.size()) {
+            int before = out.size();
+            // A need that does not exist is left for the checks to complain about.
+            for (Tech t : BY_ID.values()) {
+                if (t.needs().stream().allMatch(n -> out.containsKey(n) || !BY_ID.containsKey(n))) out.putIfAbsent(t.id(), t);
+            }
+            if (out.size() > before) continue;
+            List<String> stuck = new ArrayList<>(BY_ID.keySet());
+            stuck.removeAll(out.keySet());
+            throw new IllegalStateException("techs that need each other in a circle, or hang on one: " + stuck);
+        }
+        return List.copyOf(out.values());
     }
 
     /** Every tech comes after the ones it needs. */
@@ -122,6 +158,28 @@ public final class TechTree {
         return BY_ID.get(id);
     }
 
+    /** Called by a book after adding a tech: it can be researched again and again, each round {@code growth} times as dear, its bonus adding up. */
+    public static void endless(String id, double growth) {
+        if (!BY_ID.containsKey(id) || growth <= 1) throw new IllegalArgumentException(id);
+        ENDLESS.put(id, growth);
+    }
+
+    /** True for a tech that never ends. */
+    public static boolean endless(String id) {
+        return ENDLESS.containsKey(id);
+    }
+
+    /** Units it takes to do a tech that has been finished {@code level} times. */
+    public static int units(Tech t, int level) {
+        Double growth = ENDLESS.get(t.id());
+        return growth == null || level <= 0 ? t.units() : (int) Math.min(MOST_UNITS, Math.round(t.units() * Math.pow(growth, level)));
+    }
+
+    /** What every ring of the great bell adds to a bonus, for good. */
+    public static double ring(String key) {
+        return key.equals(WORK_SPEED) || key.equals(BORE_YIELD) ? 0.02 : 0;
+    }
+
     private static void add(String id, String name, String blurb, String icon, String needs, String cards, int units, int ticks,
                             String bonus, int x, int y) {
         Map<String, Integer> eats = new LinkedHashMap<>();
@@ -129,6 +187,7 @@ public final class TechTree {
         Map<String, Double> gives = new LinkedHashMap<>();
         if (!bonus.isEmpty()) for (String b : bonus.split(", ")) gives.put(b.split(" ")[0], Double.parseDouble(b.split(" ")[1]));
         List<String> after = needs.isEmpty() ? List.of() : List.of(needs.split(" "));
+        if (BY_ID.containsKey(id)) throw new IllegalStateException("two techs called " + id);
         BY_ID.put(id, new Tech(id, name, blurb, icon.indexOf(':') < 0 ? "clamorworks:" + icon : icon, after,
                 Collections.unmodifiableMap(eats), units, ticks, Collections.unmodifiableMap(gives), x, y));
     }

@@ -21,7 +21,8 @@ import java.util.function.Predicate;
  * <li>A DIVE_IN goes to the nearest DIVE_OUT of the same speed and direction, at most {@code reach} blocks between them. The hidden
  *     way is as long as the belt would be. <b>Items on the hidden way belong to the DIVE_IN cell and have pos 256 and up</b>: save and sync
  *     them like the others, but do not draw them.
- * <li>A DIVIDER hands items to the cells in front, left and right in turn, for each lane on its own.
+ * <li>A DIVIDER hands items to the cells in front, left and right in turn, for each lane on its own, or to one of them first. Belts that
+ *     run into its sides feed it too (unless another divider does from behind): in turn as well, or one of them first. See {@link Cell#rule}.
  * </ul>
  *
  * <p>Ticks run from the far end back, so a packed belt moves as one. Loops are cut at one place and the cell there looks ahead to
@@ -71,7 +72,7 @@ public final class BeltGraph<T> {
 
         /** Takes items that come in at its own level, travelling in direction a. */
         private boolean accepts(int a) {
-            if (flatBelt()) return a != ((dir + 2) & 3);
+            if (flatBelt() || kind == Kind.DIVIDER) return a != ((dir + 2) & 3);
             return kind != Kind.DIVE_OUT && slope != Slope.DOWN && a == dir;
         }
     }
@@ -81,7 +82,7 @@ public final class BeltGraph<T> {
         public final int x, y, z;
         /** Read only: change it with {@link BeltGraph#put}. */
         public Spec spec;
-        /** Dividers: items that match only go to the front, and the rest only to the sides if there are any. Null = no filter. */
+        /** Dividers: items that match only go to one exit (the front, see {@link #rule}), and the rest only to the others if there are any. Null = no filter. */
         public Predicate<T> filter;
 
         private BeltGraph<T> graph;
@@ -95,13 +96,22 @@ public final class BeltGraph<T> {
         private Cell<T>[] exits;
         private int[] entries;
         private int length = UNIT, speed;
+        private boolean stopped;
+
+        // Dividers: the exit served first and the feeder let in first (-1 = in turn), the exit for what the filter lets through
+        private int firstOut = -1, filterOut, firstIn = -1;
+        /** How many cells feed a divider. */
+        private int fed;
+        /** With more than one: who may hand an item to each lane this tick, worked out by the first one that asks. */
+        private long passAt0 = -1, passAt1 = -1, steppedAt = -1;
+        private int pass0, pass1;
 
         // at = positions of both lanes, then the positions one tick ago. Index 0 of a lane is the item furthest along.
         private int cap = PER_LANE, n0, n1;
         private int[] at = new int[4 * PER_LANE];
         private Object[] items = new Object[2 * PER_LANE];
         private boolean moved0 = true, moved1 = true;
-        /** Whose turn it is: bit 0 the lane that side-loads first, bits 1-2 and 3-4 the next exit of each divider lane. */
+        /** Whose turn it is: bit 0 the lane that side-loads first, bits 1-2 and 3-4 the next exit of each divider lane; for the rest see lastIn. */
         private int turn;
         /** Loops only: bit 0/1 = the last item of the lane came in before this cell's turn this tick; bits 8.. same for item i of a lane. */
         private int held;
@@ -115,6 +125,49 @@ public final class BeltGraph<T> {
             this.x = x;
             this.y = y;
             this.z = z;
+        }
+
+        /** Dividers: exits are 0 front, 1 left, 2 right; feeders 0 behind, 1 left, 2 right; -1 = all in turn. */
+        public void rule(int firstOut, int filterOut, int firstIn) {
+            if (this.firstOut == firstOut && this.filterOut == filterOut && this.firstIn == firstIn) return;
+            this.firstOut = Math.max(-1, Math.min(2, firstOut));
+            this.filterOut = Math.max(0, Math.min(2, filterOut));
+            this.firstIn = Math.max(-1, Math.min(2, firstIn));
+            touch();
+        }
+
+        public int firstOut() {
+            return firstOut;
+        }
+
+        public int filterOut() {
+            return filterOut;
+        }
+
+        public int firstIn() {
+            return firstIn;
+        }
+
+        /** True for a divider that takes items in at its sides. */
+        public boolean sideFed() {
+            settle();
+            return exits != null && (left != null || right != null);
+        }
+
+        /** Holds everything on this cell where it is, or lets it go again. Items still come in from behind while there is room. */
+        public void stop(boolean stopped) {
+            if (this.stopped == stopped) return;
+            this.stopped = stopped;
+            pace();
+            touch();
+        }
+
+        public boolean stopped() {
+            return stopped;
+        }
+
+        private void pace() {
+            speed = stopped ? 0 : Math.max(0, Math.min(SPACING, spec.speed));
         }
 
         /** STRAIGHT, or the side a curve is fed from. */
@@ -209,9 +262,13 @@ public final class BeltGraph<T> {
 
         /** First item of the cell behind, as a position in this one; MIN_VALUE if there is none. */
         private int behindPos(int lane) {
-            Cell<T> f = back != null ? back : shape == Shape.LEFT ? left : shape == Shape.RIGHT ? right : null;
-            if (f == null || f.exits != null || f.count(lane) == 0) return Integer.MIN_VALUE;
-            return Math.min(f.at[lane * f.cap], f.length - 1) - f.length;
+            int nearest = Integer.MIN_VALUE;
+            for (int k = 0; k < 3; k++) {
+                Cell<T> f = feeder(k);
+                if (f == null || f.exits != null || f.entry != THROUGH || f.count(lane) == 0) continue;
+                nearest = Math.max(nearest, Math.min(f.at[lane * f.cap], f.length - 1) - f.length);
+            }
+            return nearest;
         }
 
         /** Removes an item and returns it. */
@@ -254,7 +311,7 @@ public final class BeltGraph<T> {
 
         /**
          * Whose turn it is at a divider or a side-load. Together with the items it is all there is to a cell, so a copy that gets both
-         * (sync, save) stays the same as the original.
+         * (sync, save) stays the same as the original. Fits in 8 bits.
          */
         public int phase() {
             return turn;
@@ -272,6 +329,8 @@ public final class BeltGraph<T> {
             if (graph == null) return;
             graph.wake(this);
             graph.wakeFeeders(this);
+            // Others that wait for their turn at the same divider
+            if (next != null && next.fed > 1) graph.wakeFeeders(next);
         }
 
         private void settle() {
@@ -408,7 +467,7 @@ public final class BeltGraph<T> {
             c.touch();
         }
         c.spec = s;
-        c.speed = Math.max(0, Math.min(SPACING, s.speed));
+        c.pace();
         if (s.kind == Kind.DIVIDER) {
             c.exits = array(3);
             c.entries = new int[3];
@@ -521,11 +580,16 @@ public final class BeltGraph<T> {
         Spec s = c.spec;
         Cell<T> back = s.kind == Kind.DIVE_OUT ? diveFor(c) : feederFrom(c, s.dir);
         Cell<T> left = null, right = null;
-        if (s.flatBelt()) {
+        boolean divider = s.kind == Kind.DIVIDER;
+        // A divider can't know which way the next item of another one goes, so it couldn't take turns with it
+        if (s.flatBelt() || divider && (back == null || back.exits == null)) {
             left = feederFrom(c, (s.dir + 1) & 3);
             right = feederFrom(c, (s.dir + 3) & 3);
+            if (divider && left != null && left.exits != null) left = null;
+            if (divider && right != null && right.exits != null) right = null;
         }
-        Shape shape = back != null || (left == null) == (right == null) ? Shape.STRAIGHT : left != null ? Shape.LEFT : Shape.RIGHT;
+        c.fed = !divider ? 1 : (back != null ? 1 : 0) + (left != null ? 1 : 0) + (right != null ? 1 : 0);
+        Shape shape = divider || back != null || (left == null) == (right == null) ? Shape.STRAIGHT : left != null ? Shape.LEFT : Shape.RIGHT;
         if (back == c.back && left == c.left && right == c.right && shape == c.shape) {
             // Same neighbours, but one of them may have been rebuilt and lost its link.
             if (linked(back, c) && linked(left, c) && linked(right, c)) return;
@@ -541,7 +605,7 @@ public final class BeltGraph<T> {
         c.left = left;
         c.right = right;
         c.shape = shape;
-        boolean curve = shape != Shape.STRAIGHT;
+        boolean curve = divider || shape != Shape.STRAIGHT;
         if (back != null) attach(back, s.dir, c, THROUGH);
         if (left != null) attach(left, (s.dir + 1) & 3, c, curve ? THROUGH : LEFT);
         if (right != null) attach(right, (s.dir + 3) & 3, c, curve ? THROUGH : RIGHT);
@@ -843,6 +907,7 @@ public final class BeltGraph<T> {
             c.moved1 = flow(c, 1);
         }
         c.held = 0;
+        c.steppedAt = time;
         if (c.moved0 | c.moved1) {
             wakeFeeders(c);
             if (c.ring != null) c.ring.movedAt = time;
@@ -860,7 +925,11 @@ public final class BeltGraph<T> {
         if (c.held != 0 && c.isHeld(lane, 0)) return follow(c, lane, 0, n, 0, p);
         int q = Math.min(p, len - 1), want = q + c.speed;
         Cell<T> to = c.next;
-        if (want > len - SPACING) {
+        if (to != null && to.fed > 1) {
+            // Others may have put something in there this tick, or will: what it does may only depend on that if nobody else can, that
+            // is, when it is this one's turn. Until then it goes as far as the edge.
+            if (want >= len && (pass(to, lane) != c || (want = Math.min(want, entrance(c, to, lane))) < len)) want = len - 1;
+        } else if (want > len - SPACING) {
             if (to == null) {
                 want = Math.min(want, len - 1);
             } else if (to.count(lane) > 0) {
@@ -878,6 +947,14 @@ public final class BeltGraph<T> {
         return follow(c, lane, 0, n, 0, Math.max(want, p));
     }
 
+    /** How far the front item of a lane may go for the last one in the next cell. */
+    private int entrance(Cell<T> c, Cell<T> to, int lane) {
+        int n = to.count(lane);
+        if (n == 0) return Integer.MAX_VALUE;
+        int room = c.length + to.tail(lane) - SPACING;
+        return to.ord > c.ord ? room + foresee(to, lane, n - 1, c) : room;
+    }
+
     /** Hands the front item of a lane to the end of the same lane in another cell. The items behind it still have to close up: see follow. */
     @SuppressWarnings("unchecked")
     private void cross(Cell<T> c, int lane, Cell<T> to, int pos, int went) {
@@ -885,7 +962,44 @@ public final class BeltGraph<T> {
         if (lane == 0) to.moved0 = true;
         else to.moved1 = true;
         if (to.ord > c.ord) to.held |= 1 << lane;
+        if (to.fed > 1) lastIn(to, lane, c == to.back ? 0 : c == to.left ? 1 : 2);
         wake(to);
+    }
+
+    /**
+     * Who may hand an item to a lane of a divider with several feeders in this tick: of those whose front item would get there, the one
+     * that goes first, or else the next one after the last. Goes by where items were at the start of the tick, so it makes no difference
+     * which feeder runs first.
+     */
+    private Cell<T> pass(Cell<T> d, int lane) {
+        if ((lane == 0 ? d.passAt0 : d.passAt1) != time) {
+            int go = d.firstIn >= 0 && arrives(d.feeder(d.firstIn), lane) ? d.firstIn : -1;
+            for (int k = 1, last = lastIn(d, lane); k <= 3 && go < 0; k++) if (arrives(d.feeder((last + k) % 3), lane)) go = (last + k) % 3;
+            if (lane == 0) {
+                d.pass0 = go;
+                d.passAt0 = time;
+            } else {
+                d.pass1 = go;
+                d.passAt1 = time;
+            }
+        }
+        int go = lane == 0 ? d.pass0 : d.pass1;
+        return go < 0 ? null : d.feeder(go);
+    }
+
+    private boolean arrives(Cell<T> f, int lane) {
+        if (f == null || f.count(lane) == 0) return false;
+        int p = f.at[(f.steppedAt == time ? lane + 2 : lane) * f.cap];
+        return Math.min(p, f.length - 1) + f.speed >= f.length;
+    }
+
+    /** The last feeder of a divider's lane, kept in what {@link Cell#phase} leaves free of its 8 bits: 5 and 6, 7 and 0. */
+    private static int lastIn(Cell<?> d, int lane) {
+        return lane == 0 ? d.turn >> 5 & 3 : d.turn >> 7 & 1 | (d.turn & 1) << 1;
+    }
+
+    private static void lastIn(Cell<?> d, int lane, int k) {
+        d.turn = lane == 0 ? d.turn & ~0x60 | k << 5 : d.turn & ~0x81 | (k & 1) << 7 | k >> 1;
     }
 
     /**
@@ -1015,12 +1129,17 @@ public final class BeltGraph<T> {
                     far = get;
                     best = k;
                 }
+                if (k == c.firstOut && get >= len) {
+                    far = get;
+                    best = k;
+                    break;
+                }
             }
             if (best >= 0) {
                 Cell<T> to = c.exits[best];
                 if (c.entries[best] == THROUGH) cross(c, lane, to, far - len, far - q);
                 else dropIn(c, lane, to, c.entries[best], MERGE + far - len, far - q);
-                c.turn = c.turn & ~(3 << bits) | (best + 1) % 3 << bits;
+                if (best != c.firstOut) c.turn = c.turn & ~(3 << bits) | (best + 1) % 3 << bits;
                 return follow(c, lane, 1, n, 1, far);
             }
             want = len - 1;
@@ -1032,8 +1151,9 @@ public final class BeltGraph<T> {
     private int allowed(Cell<T> c, T item) {
         int there = (c.exits[0] != null ? 1 : 0) | (c.exits[1] != null ? 2 : 0) | (c.exits[2] != null ? 4 : 0);
         if (c.filter == null) return there;
-        if (c.filter.test(item)) return there & 1;
-        return (there & 6) != 0 ? there & 6 : there;
+        int only = 1 << c.filterOut;
+        if (c.filter.test(item)) return there & only;
+        return (there & ~only) != 0 ? there & ~only : there;
     }
 
     // ---- looking ahead in loops ----
@@ -1073,7 +1193,8 @@ public final class BeltGraph<T> {
                 int len = c.length, toEnd = Math.max(0, len - 1 - p);
                 if (c.exits != null) return Math.max(0, Math.min(best, slack + Math.max(toEnd, dividerRoom(c, lane, p, depth))));
                 Cell<T> to = c.next;
-                if (to == null || c.entry != THROUGH) return Math.max(0, Math.min(best, slack + toEnd));
+                // At a divider with others it may not be this one's turn
+                if (to == null || c.entry != THROUGH || to.fed > 1) return Math.max(0, Math.min(best, slack + toEnd));
                 int m = to.count(lane);
                 if (m == 0) return best;
                 int room = len + to.tail(lane) - SPACING - p;
@@ -1089,22 +1210,27 @@ public final class BeltGraph<T> {
         }
     }
 
-    /** How far the front item of a divider lane can surely go: the best of the exits it may take. */
+    /** How far the front item of a divider lane can surely go: the best of the exits it may take, or as far as the one that comes first lets it. */
     @SuppressWarnings("unchecked")
     private int dividerRoom(Cell<T> c, int lane, int p, int depth) {
-        int allowed = allowed(c, (T) c.items[lane * c.cap]), best = 0;
+        int allowed = allowed(c, (T) c.items[lane * c.cap]), best = 0, first = SPACING;
         for (int k = 0; k < 3; k++) {
-            if ((allowed >> k & 1) == 0 || c.entries[k] != THROUGH) continue;
-            Cell<T> to = c.exits[k];
-            int m = to.count(lane);
-            if (m == 0) return SPACING;
-            int room = c.length + to.tail(lane) - SPACING - p;
-            if (to.ord >= askOrd) {
-                if (to == askCell && lane == askLane && m - 1 == askItem) room += askStep;
-                else if (depth < MAX_LOOK_DEPTH) room += look(to, lane, m - 1, depth + 1);
-            }
+            if ((allowed >> k & 1) == 0) continue;
+            int room = c.entries[k] == THROUGH ? exitRoom(c, c.exits[k], lane, p, depth) : 0;
             best = Math.max(best, room);
+            if (k == c.firstOut) first = Math.max(room, c.length - p);
         }
-        return best;
+        return Math.min(best, first);
+    }
+
+    private int exitRoom(Cell<T> c, Cell<T> to, int lane, int p, int depth) {
+        int m = to.count(lane);
+        if (m == 0) return SPACING;
+        int room = c.length + to.tail(lane) - SPACING - p;
+        if (to.ord >= askOrd) {
+            if (to == askCell && lane == askLane && m - 1 == askItem) room += askStep;
+            else if (depth < MAX_LOOK_DEPTH) room += look(to, lane, m - 1, depth + 1);
+        }
+        return room;
     }
 }

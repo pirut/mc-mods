@@ -20,7 +20,7 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * The slots and numbers behind every machine's screen. Slot order: the machine's (inputs, fuel, outputs), then the
- * player's 27 and the hotbar. On the client {@link #machine()} finds the block entity by the position that is sent along.
+ * player's 27 and the hotbar, then the tuning plates. On the client {@link #machine()} finds the block entity by the position that is sent along.
  */
 public final class MachineMenu extends AbstractContainerMenu {
     public final MachineSpec spec;
@@ -60,10 +60,24 @@ public final class MachineMenu extends AbstractContainerMenu {
             for (int c = 0; c < 9; c++) addSlot(new PlainSlot(inventory, 9 + row * 9 + c, 8 + c * 18, y + row * 18));
         }
         for (int c = 0; c < 9; c++) addSlot(new PlainSlot(inventory, c, 8 + c * 18, y + 58));
+        int plates = plateCount();
+        Container holder = owner == null ? null : owner.plates();
+        if (holder == null) holder = new SimpleContainer(plates);
+        for (int i = 0; i < plates; i++) addSlot(new PlateSlot(holder, i, MachineLayout.plate(i)[0], MachineLayout.plate(i)[1]));
         addDataSlots(data);
     }
 
     // ------------------------------------------------------------------ what the screen reads
+
+    /** How many slots for tuning plates there are, in the side panel. */
+    public int plateCount() {
+        return MachineBlockEntity.plateSlots(spec);
+    }
+
+    /** Index of the first of them. */
+    public int firstPlate() {
+        return boxSize + 36;
+    }
 
     /** Index of the first output slot; equal to the number of the machine's slots if it has none. */
     public int firstOutput() {
@@ -132,6 +146,33 @@ public final class MachineMenu extends AbstractContainerMenu {
         return data.get(MachineBlockEntity.D_BANK);
     }
 
+    /** 0..1, how close the next thing for nothing is. */
+    public float bonus() {
+        return data.get(MachineBlockEntity.D_BONUS) / 1000f;
+    }
+
+    /** In percent, with plates, masts and research: pace, power, extra output, noise. */
+    public int pace() {
+        return number(MachineBlockEntity.D_PACE);
+    }
+
+    public int use() {
+        return number(MachineBlockEntity.D_USE);
+    }
+
+    public int extra() {
+        return number(MachineBlockEntity.D_EXTRA);
+    }
+
+    public int noise() {
+        return number(MachineBlockEntity.D_NOISE);
+    }
+
+    /** A number only this kind of machine has; see {@link Work#dial}. */
+    public int dial(int i) {
+        return data.get(MachineBlockEntity.D_DIAL + i);
+    }
+
     /** What a tank holds or is for; null for nothing. */
     @Nullable
     public Fluid fluid(int tank) {
@@ -146,6 +187,7 @@ public final class MachineMenu extends AbstractContainerMenu {
     @Nullable
     public Recipe recipe() {
         int i = number(MachineBlockEntity.D_RECIPE) - 1;
+        if (i + 1 == MachineBlockEntity.CRAFT_RECIPE) return machine() == null ? null : machine().recipe();
         List<Recipe> all = Recipes.all();
         return i < 0 || i >= all.size() ? null : all.get(i);
     }
@@ -176,7 +218,7 @@ public final class MachineMenu extends AbstractContainerMenu {
         Slot slot = slots.get(index);
         if (!slot.hasItem()) return ItemStack.EMPTY;
         ItemStack stack = slot.getItem(), before = stack.copy();
-        if (index < boxSize) {
+        if (index < boxSize || index >= firstPlate()) {
             if (!moveItemStackTo(stack, boxSize, boxSize + 36, true)) return ItemStack.EMPTY;
             slot.onQuickCraft(stack, before);
         } else if (!intoMachine(stack)) {
@@ -193,6 +235,9 @@ public final class MachineMenu extends AbstractContainerMenu {
 
     private boolean intoMachine(ItemStack stack) {
         boolean moved = false;
+        for (int i = firstPlate(); i < slots.size() && !stack.isEmpty(); i++) {
+            if (slots.get(i).mayPlace(stack)) moved |= moveItemStackTo(stack, i, i + 1, false);
+        }
         int fuel = spec.fuel() ? spec.inputs() : -1;
         if (fuel >= 0 && slots.get(fuel).getItem().isEmpty() && slots.get(fuel).mayPlace(stack)) moved = moveItemStackTo(stack, fuel, fuel + 1, false);
         for (int i = 0; i < boxSize && !stack.isEmpty(); i++) {
@@ -230,6 +275,22 @@ public final class MachineMenu extends AbstractContainerMenu {
             if (spec.category() != Category.CRAFT && spec.category() != Category.CHEM || hasItem()) return true;
             Recipe r = recipe();
             return r != null && getContainerSlot() < r.in().size();
+        }
+    }
+
+    private final class PlateSlot extends PlainSlot {
+        PlateSlot(Container box, int index, int x, int y) {
+            super(box, index, x, y);
+        }
+
+        @Override
+        public boolean mayPlace(ItemStack stack) {
+            return PlateBox.isPlate(stack);
+        }
+
+        @Override
+        public int getMaxStackSize() {
+            return 1;
         }
     }
 

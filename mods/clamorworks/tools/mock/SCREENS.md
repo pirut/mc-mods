@@ -63,8 +63,7 @@ One row: cells have items at y = 34, the arrow is at y = 42, blocks start at y =
 | --- | --- |
 | burner_drill | cell (8,34) fuel; "Fuel" (32, 28) with the flame (35, 39) under it; arrow 68 to 99; result; block (132, w 37) "Ore", ore name as its value, fill = richness left |
 | bore | block (8, w 46) "Ore"; arrow 60 to 99; result; block (138) "Power" |
-| stone_kiln | cells (8,34) (26,34); cell (52,34) fuel; the flame (53, 18) above it; arrow 70 to 99; result |
-| arc_kiln | cells (8,34) (26,34); arrow 44 to 99; result; block (138) "Power" |
+| arc_kiln | cell (8,34); arrow 30 to 99; result; block (138) "Power" |
 | mixer, 176 x 222 | recipes as the fabricator; cells (8,86) (26,86) (44,86); under them one row per fluid at y 108 and 118: name at (8,y), `gauge(40, y, 40, 8)`; arrow 62 to 99 at y 95; results, cells (104,86) (104,104), or for a fluid result a block (99, 88, w 30); block (138,88) "Power" |
 | still, 176 x 200 | blocks (8, w 34) "Crude" and (48, w 34) "Steam"; arrow 86 to 99; result; second row: block (8, 62, w 34) "Power", block (99, 62, w 70) "Vapor"; status (8, 101), inventory (8,118), hotbar (8,176) |
 | boiler | cell (8,34) fuel; "Fuel" (32, 28) with the flame (35, 39) under it; blocks (72, w 42) "Water", (124, w 45) "Steam" |

@@ -233,7 +233,7 @@ function attackScene() {
   const w = new World({ ...NIGHT }), fx = new Fx();
   island(w, 0, 0, 26, 24, 2, (x, z) => z > 17 && x > 2 && x < 23 && !(pickOf(x, z, 7) === 0 && (z < 19 || z > 22)) ? works(x, z) : pickOf(x + 3, z, 11) === 0 && z < 15 ? 'mock_gravel' : null, { bare: (x, z) => (z > 14 && z < 19) || Math.hypot(x - 6, z - 4) < 3 || Math.hypot(x - 19, z - 3) < 3 }); tree(w, 1, 11, 5); tree(w, 24, 10, 4); tree(w, 12, 0, 4); const sky = clouds(w, 13, 12, 25, 8);
   const nests = [[6, 4, 1], [19, 3, 2]].map(([x, z, g]) => { w.light(x + .5, 1.3, z + .5, 6, SEAM[g].map(v => v * .9)); return w.place('geode', x, 0, z, 0, { anim: 'idle', grade: g, time: rand() * 2 }); });
-  for (let x = 1; x < 25; x++) if (x !== 12 && x !== 13) w.place('bulwark', x, 0, 16, 0);
+  for (let x = 1; x < 25; x++) if (x !== 12 && x !== 13) w.box(x, 0, 16, x + 1, 1, 17, { side: 'mock_deep_tiles', up: 'mock_deep_tiles' }, 'd');
   const T = [[4, 'bolt_turret'], [9, 'lens_turret'], [16, 'lens_turret'], [21, 'bolt_turret'], [12, 'bolt_turret']].map(([x, id], k) => {
     const z = k === 4 ? 19 : 18, i = w.place(id, x, 0, z, 0, { anim: null }); const m = i.m, yb = m.index.get('yaw'), pb = m.index.get('pitch') ?? yb; let tip = [8, 24, 0], best = 1e9;
     const under = b => { for (let q = b; q >= 0; q = m.parent[q]) if (q === pb) return true; return false; };
@@ -309,7 +309,7 @@ function attackScene() {
 const GROUPS = ['Belts', 'Arms', 'Machines', 'Skarn', 'Defence'];
 function groupOf(id) {
   if (/_belt_|_dive|_divider/.test(id)) return 'Belts'; if (/_arm$/.test(id)) return 'Arms'; if (/^(skarn_|geode)/.test(id)) return 'Skarn';
-  if (/turret|bulwark|felt|great_bell/.test(id)) return 'Defence'; return 'Machines';
+  if (/turret|great_bell/.test(id)) return 'Defence'; return 'Machines';
 }
 function standWorld(id, grade, o = {}) {
   const w = new World({ ...DAY, skyTop: o.bare ? null : DAY.skyTop, sunDir: [.5, .78, -.5], maxItems: 8, maxFx: 16, ...o }), m = model(id), lo = m.lo, hi = m.hi;

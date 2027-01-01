@@ -14,10 +14,14 @@ public final class MachineLayout {
     public static final int WIDTH = 176;
     /** Recipes are 9 across, 3 rows at a time, from here. */
     public static final int PICK_X = 8, PICK_Y = 22, PICK_COLUMNS = 9, PICK_ROWS = 3;
+    /** A narrow panel to the right of the main one, for what not every machine has: tuning plates, and the line with its condition. */
+    public static final int SIDE_X = 178, SIDE_Y = 18, SIDE_W = 66, PLATE_COLUMNS = 3;
     private static final Map<MachineSpec, MachineLayout> ALL = new EnumMap<>(MachineSpec.class);
 
     /** What a name-value-bar block shows. TANK_n is the machine's n-th tank. */
-    public enum Show { POWER, FUEL, ORE, TANK_0, TANK_1, TANK_2, LOAD, MADE, SUN, STORED, CASTS }
+    public enum Show { POWER, FUEL, ORE, TANK_0, TANK_1, TANK_2, LOAD, MADE, SUN, STORED, CASTS,
+        /** Heavy industry: degrees, how well a reactor sings, what is left of its cell, heat made, machines in a mast's reach, what a pump moves. */
+        HEAT, SONG, CELL, GLOW, REACH, FLOW }
 
     public record Block(Show show, int x, int y, int w) {}
 
@@ -36,8 +40,6 @@ public final class MachineLayout {
     @Nullable
     public Line line;
     public List<Block> blocks = List.of();
-    /** The fuel slot has its own small bar under it. */
-    public boolean fuelBar;
 
     private MachineLayout(int height, boolean picker, int statusY) {
         this.height = height;
@@ -47,6 +49,11 @@ public final class MachineLayout {
 
     public static MachineLayout of(MachineSpec spec) {
         return ALL.computeIfAbsent(spec, MachineLayout::make);
+    }
+
+    /** Where the i-th tuning plate goes, in the side panel. */
+    public static int[] plate(int i) {
+        return at(SIDE_X + 7 + 18 * (i % PLATE_COLUMNS), SIDE_Y + 7 + 18 * (i / PLATE_COLUMNS));
     }
 
     /** The player's own slots start here; the hotbar is 58 further down. */
@@ -61,7 +68,7 @@ public final class MachineLayout {
         };
         MachineLayout l = switch (spec.category()) {
             case CRAFT, CHEM -> new MachineLayout(222, true, 127);
-            case REFINE -> new MachineLayout(200, false, 101);
+            case REFINE, REACTOR -> new MachineLayout(200, false, 101);
             default -> new MachineLayout(166, false, 67);
         };
         Block power = new Block(Show.POWER, 138, tray ? 88 : 28, 31);
@@ -98,16 +105,10 @@ public final class MachineLayout {
                 }
             }
             case SMELT -> {
-                l.inputs = new int[][] {{8, 34}, {26, 34}};
+                l.inputs = new int[][] {{8, 34}};
                 l.result(104, 34);
-                if (spec.fuel()) {
-                    l.fuel = at(52, 34);
-                    l.fuelBar = true;
-                    l.line = new Line(70, 99, 42);
-                } else {
-                    l.line = new Line(44, 99, 42);
-                    l.blocks = List.of(power);
-                }
+                l.line = new Line(30, 99, 42);
+                l.blocks = List.of(power);
             }
             case BOIL -> {
                 l.fuel = at(8, 34);
@@ -123,11 +124,30 @@ public final class MachineLayout {
                 for (int i = 0; i < 6; i++) l.inputs[i] = at(8 + 18 * i, 34);
                 l.blocks = List.of(power);
             }
+            case MAST -> l.blocks = List.of(new Block(Show.REACH, 8, 28, 118), power);
+            case MOVE -> l.blocks = List.of(new Block(Show.FLOW, 8, 28, 118), power);
+            case REACTOR -> {
+                l.inputs = new int[][] {{8, 34}, {8, 68}};
+                l.result(147, 34);
+                l.blocks = List.of(new Block(Show.HEAT, 32, 28, 50), new Block(Show.SONG, 88, 28, 46), new Block(Show.CELL, 32, 62, 50), new Block(Show.GLOW, 88, 62, 46));
+            }
+            case EXCHANGE -> l.blocks = List.of(new Block(Show.TANK_0, 8, 28, 34), new Block(Show.TANK_1, 48, 28, 40), new Block(Show.HEAT, 94, 28, 30),
+                    new Block(Show.TANK_2, 130, 28, 39));
+            case TURBINE -> l.blocks = List.of(new Block(Show.TANK_0, 8, 28, 48), new Block(Show.TANK_1, 66, 28, 48), new Block(Show.MADE, 124, 28, 45));
             case BELL -> {
                 l.inputs = new int[][] {{8, 34}};
                 l.blocks = List.of(new Block(Show.CASTS, 32, 28, 82), power);
             }
             case NONE -> {
+            }
+            default -> {
+                // Until somebody lays it out: all its slots in a row, so that it opens
+                l.inputs = new int[spec.inputs()][];
+                for (int i = 0; i < l.inputs.length; i++) l.inputs[i] = at(8 + 18 * i, 34);
+                l.outputs = new int[spec.outputs()][];
+                for (int i = 0; i < l.outputs.length; i++) l.outputs[i] = at(104 + 18 * i, 34);
+                if (spec.fuel()) l.fuel = at(80, 34);
+                if (spec.powerUse() > 0) l.blocks = List.of(power);
             }
         }
         return l;

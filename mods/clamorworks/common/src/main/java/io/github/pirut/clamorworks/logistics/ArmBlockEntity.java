@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.clamorworks.machine.TechState;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.Din;
+import io.github.pirut.clamorworks.world.Builder;
 import io.github.pirut.clamorworks.world.ItemPort;
 import io.github.pirut.clamorworks.world.PowerNode;
 import java.util.ArrayDeque;
@@ -20,6 +21,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -28,7 +31,7 @@ import net.minecraft.world.level.block.state.BlockState;
  * A loader arm at work: waits over the pickup, picks, swings over, drops, swings back. Only the two swings are sent to
  * clients (with how long they take), which is all the animation needs: between them the arm stands still at one end.
  */
-public final class ArmBlockEntity extends BlockEntity implements PowerNode {
+public final class ArmBlockEntity extends BlockEntity implements PowerNode, Builder {
     public enum Phase { WAIT, OVER, DROP, BACK }
 
     /** Burner arms refuel themselves from what they carry once less than this is left. */
@@ -193,6 +196,17 @@ public final class ArmBlockEntity extends BlockEntity implements PowerNode {
         filter = stack.isEmpty() ? ItemStack.EMPTY : stack.copyWithCount(1);
         setChanged();
         Sync.send(this);
+    }
+
+    /** For plans: the filter. */
+    @Override
+    public void copySettings(CompoundTag out) {
+        if (level != null && !filter.isEmpty()) out.put("filter", filter.save(level.registryAccess()));
+    }
+
+    @Override
+    public void pasteSettings(CompoundTag in, Mirror mirror, Rotation rotation) {
+        if (level != null) setFilter(ItemStack.parseOptional(level.registryAccess(), in.getCompound("filter")));
     }
 
     /** Takes one piece of fuel, unless it has plenty. */

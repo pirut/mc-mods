@@ -29,7 +29,8 @@ it shipped with the game, just heavier and plainer than its neighbours.
 - **Light means working:** a warm furnace/lamp glow (2-4 px wide windows, not hairlines) on a part that is off when idle. Front mark: a small copper plate.
 - **Tiers are stone, iron and diamond** (JR), by name, recipe and material: cobble and stone brick; framed iron plate; deep stone with diamond-cyan
   plates (1f7a78/2fb5ab/5de0d3/b5fff4). Readable at a glance, like the tools.
-- **Belts:** chunky side rails (stone / iron / diamond), a dark woven surface with bold 2-3 px chevron-free bars that read as motion, visible roller ends.
+- **Belts:** calm, so that the items stand out: slate hide in two lanes with a slim seam in the tier's colour, soft swells with a lit front edge that show motion
+  and direction, low seamless rails in the tier's material on a plank skirt, truly round bends.
 - **Skarn:** built like Minecraft mobs: a few axis-aligned cuboids per limb, pixel stone textures, and a face: two glowing eye slots plus the seam. Body parts stay
   boxes; no shards or facets. Grades: Slate (blue-grey, amber) -> Clay (red-brown, white) -> Chalk (bone white, crimson) -> Obsidian (near black, green).
 - **Items:** 16x16 icons with the shading, outline and hue-shift of Minecraft items, readable at inventory size.
@@ -74,7 +75,7 @@ shape is wrong, not the texture. Three layers, all required:
 | lens_turret | a spyglass-like cannon: fat glass lens in a copper tube on a swivel, glowing when it fires |
 | great_bell | a huge bell, shaped and coloured like a bell, hung in an open frame |
 | arms | a crane arm with a two-finger grabber that closes on the item; the long one longer, the quick one with two springs |
-| belts | moving bars plus one clear pale arrow a block pointing the way it goes |
+| belts | two lanes of dark hide between slim rails; lit swells run the way it goes |
 | divider | one belt in, three short belts out in a Y, a pointer that flips |
 | dive | the belt visibly going down a ramp into a dark tunnel mouth, arrow above the mouth (down / up) |
 | line_post, pylon | a wooden utility pole / tall iron one with cross-arm, glass knobs and wires, lightning sign |
@@ -156,8 +157,9 @@ Each model is `cw_models/<id>.json`:
   rot = bone.rot + animated rot (degrees), pos and scale come from the anims (default 0 and 1).
 - `ease` is `linear` or `smooth` (smoothstep) between keys. keys are [time, x, y, z].
 - `baked:true` bones never move and lie inside -16..32 on every axis: the generator also writes them as a vanilla block
-  model, `models/block/<id>.json` (elements, no rotation), which is what the chunk draws. The game's renderer draws only the
-  other bones; the mock draws all of them.
+  model, `models/block/<id>.json`, which is what the chunk draws. Its elements are not turned, with one exception: belt slopes lean by
+  exactly 45 degrees about x (a vanilla element angle), so that rails and cloth run straight up; the quads in `cw_models` already have
+  the turn in them. The game's renderer draws only the other bones; the mock draws all of them.
 - Creatures use the same format, feet at y=0, centred on x=8,z=8, facing north. Textures that change by grade are named with
   the suffix `_g0`; the renderer swaps `_g0` for `_g1`.. `_g3` (all four files must exist).
 

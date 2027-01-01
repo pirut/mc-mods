@@ -93,6 +93,8 @@ public final class TurretRenderer implements BlockEntityRenderer<TurretBlockEnti
         if (glow <= 0 || aim == null) return;
         Vec3 from = new Vec3(0.5, be.pivotHeight(), 0.5), to = aim.subtract(Vec3.atLowerCornerOf(be.getBlockPos())), way = to.subtract(from);
         if (way.length() < 1) return;
+        // Through whoever it aims at, to the first wall
+        to = from.add(way.normalize().scale(Math.max(way.length(), be.beamLength())));
         from = from.add(way.normalize().scale(EYE));
         float wide = 0.05f + 0.05f * be.heat();
         Light.bar(ps, buf, from, to, wide * 2.6f, 0.16f * glow);

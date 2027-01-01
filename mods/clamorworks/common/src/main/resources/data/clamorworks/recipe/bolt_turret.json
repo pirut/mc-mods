@@ -3,6 +3,9 @@
   "category": "misc",
   "ingredients": [
     {
+      "item": "minecraft:dispenser"
+    },
+    {
       "item": "minecraft:iron_block"
     },
     {
@@ -13,12 +16,6 @@
     },
     {
       "item": "clamorworks:cog"
-    },
-    {
-      "item": "clamorworks:cog"
-    },
-    {
-      "item": "minecraft:copper_ingot"
     },
     {
       "item": "minecraft:copper_ingot"

@@ -2,7 +2,7 @@ package io.github.pirut.clamorworks.machine;
 
 import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.core.Category;
-import io.github.pirut.clamorworks.core.Recipes;
+import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.lib.Net;
 import io.github.pirut.lib.ServerEvents;
 import java.util.Map;
@@ -25,7 +25,8 @@ public final class MachineNet {
     /** To clients: the world's research. */
     static final ResourceLocation TECH = Clamorworks.id("tech");
     /** To the server: {menu, recipe}, {menu, tech} and {menu}. */
-    private static final ResourceLocation PICK = Clamorworks.id("pick_recipe"), START = Clamorworks.id("start_tech"), RING = Clamorworks.id("ring_bell");
+    private static final ResourceLocation PICK = Clamorworks.id("pick_recipe"), START = Clamorworks.id("start_tech"), RING = Clamorworks.id("ring_bell"),
+            TURN = Clamorworks.id("turn_dial");
 
     /** To the server: {pos} of a block in view. Back: {pos, text}, text missing if there is nothing to add. */
     private static final ResourceLocation LOOK = Clamorworks.id("look"), SEEN = Clamorworks.id("seen");
@@ -49,7 +50,10 @@ public final class MachineNet {
         });
         Net.toServer(PICK, (player, tag) -> {
             MachineMenu menu = menu(player, tag);
-            if (menu != null) menu.pick(player, tag.contains("recipe") ? Recipes.byId(tag.getString("recipe")) : null);
+            if (menu == null) return;
+            Recipe recipe = tag.contains("recipe") ? Crafts.recipe(player.level(), tag.getString("recipe")) : null;
+            // Without a recipe it is to be cleared; one we don't know is a mistake
+            if (recipe != null || !tag.contains("recipe")) menu.pick(player, recipe);
         });
         Net.toServer(START, (player, tag) -> {
             MachineMenu menu = menu(player, tag);
@@ -60,6 +64,10 @@ public final class MachineNet {
             if (menu == null || menu.owner() == null || !(menu.owner().work() instanceof BellWork bell) || !bell.canRing()) return;
             player.closeContainer();
             bell.ring((ServerLevel) player.level(), player);
+        });
+        Net.toServer(TURN, (player, tag) -> {
+            MachineMenu menu = menu(player, tag);
+            if (menu != null && menu.owner() != null) menu.owner().work().turn(tag.getInt("to"));
         });
         ServerEvents.onTick(TechState::tick);
         ServerEvents.onStopped(TechState::stopped);
@@ -110,6 +118,13 @@ public final class MachineNet {
 
     public static void ringBell(MachineMenu menu) {
         Net.sendToServer(RING, about(menu));
+    }
+
+    /** Turns what the machine has to turn: a reactor's drive. */
+    public static void turn(MachineMenu menu, int to) {
+        CompoundTag tag = about(menu);
+        tag.putInt("to", to);
+        Net.sendToServer(TURN, tag);
     }
 
     private static CompoundTag about(MachineMenu menu) {

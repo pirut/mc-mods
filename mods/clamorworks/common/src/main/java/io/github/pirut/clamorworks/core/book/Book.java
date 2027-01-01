@@ -9,6 +9,19 @@ public interface Book {
     /** Ids of our own items and blocks this book brings, separated by spaces. */
     String items();
 
+    /**
+     * Those of {@link #items} that no recipe makes, separated by ";": found in the world ("raw_ember") or given by a machine, then with what
+     * that takes ("spent_cell: ember_reactor ember_cell").
+     */
+    default String given() {
+        return "";
+    }
+
+    /** Ids of recipes of this book that also get a crafting-table recipe, separated by spaces: tech null, one result, at most 9 ingredient items. */
+    default String hand() {
+        return "";
+    }
+
     void recipes(Recipes r);
 
     void techs(Techs t);
@@ -27,5 +40,10 @@ public interface Book {
     /** needs and cards separated by spaces ("brass iron"), bonus as "arm_speed 0.1, felt 0.2". */
     interface Techs {
         void tech(String id, String name, String blurb, String icon, String needs, String cards, int units, int ticks, String bonus, int x, int y);
+
+        /** Makes a tech added just before endless: it can be done again and again, each round {@code growth} times as dear, its bonus adding up. */
+        default void endless(String id, double growth) {
+            io.github.pirut.clamorworks.core.TechTree.endless(id, growth);
+        }
     }
 }

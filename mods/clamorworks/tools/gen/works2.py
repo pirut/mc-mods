@@ -1,5 +1,8 @@
-"""Art for trains, drones, logic and heavy industry (docs/art/{rail,drone,logic,heat}.md)."""
+"""Art for trains, drones, logic and heavy industry (docs/art/{rail,drone,logic,heat}.md). One file each: art_*.py."""
+import importlib
+
+PARTS = ('art_rail', 'art_drone', 'art_logic', 'art_heat')
 
 
 def build():
-    pass
+    for p in PARTS: importlib.import_module(p).build()

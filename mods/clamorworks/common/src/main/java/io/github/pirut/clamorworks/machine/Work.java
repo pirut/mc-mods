@@ -33,6 +33,11 @@ abstract class Work {
             case FLYWHEEL -> new FlywheelWork(m);
             case RESEARCH -> new ResearchWork(m);
             case BELL -> new BellWork(m);
+            case MAST -> new MastWork(m);
+            case MOVE -> new MoveWork(m);
+            case REACTOR -> new ReactorWork(m);
+            case EXCHANGE -> new ExchangeWork(m);
+            case TURBINE -> new TurbineWork(m);
             case NONE -> new IdleWork(m);
         };
     }
@@ -59,6 +64,31 @@ abstract class Work {
     }
 
     void addStored(double delta) {}
+
+    double capacity() {
+        return spec.store();
+    }
+
+    /** Noise per tick at full pace. */
+    double din() {
+        return spec.din();
+    }
+
+    /** 0..1, how close the next thing for nothing is: the bar under the plates. */
+    double bonus() {
+        return 0;
+    }
+
+    /** Up to {@link MachineBlockEntity#DIALS} numbers of its own for the screen, each within 16 bits. */
+    int dial(int i) {
+        return 0;
+    }
+
+    /** The screen turned something: the reactor's drive. */
+    void turn(int to) {}
+
+    /** The machine is being taken out of the world, broken or unloaded. May be back. */
+    void removed() {}
 
     /** The whole number on the screen: stored power, castings. */
     int count() {

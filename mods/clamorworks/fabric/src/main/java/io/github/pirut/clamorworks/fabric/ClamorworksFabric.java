@@ -3,18 +3,23 @@ package io.github.pirut.clamorworks.fabric;
 import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.Platform;
 import io.github.pirut.clamorworks.Reg;
+import io.github.pirut.clamorworks.heat.HeatContent;
 import io.github.pirut.clamorworks.skarn.SkarnContent;
+import io.github.pirut.clamorworks.world.BlockUse;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.biome.v1.BiomeModifications;
 import net.fabricmc.fabric.api.biome.v1.BiomeSelectors;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
+import net.fabricmc.fabric.api.registry.FuelRegistry;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.InteractionResult;
 
 public final class ClamorworksFabric implements ModInitializer {
     /** Things that others are made of come first: a block item needs its block, a tab icon its item. */
@@ -36,6 +41,9 @@ public final class ClamorworksFabric implements ModInitializer {
             if (done.add(registry.key())) registerAll(registry);
         }
 
+        UseBlockCallback.EVENT.register((player, level, hand, hit) ->
+                BlockUse.fire(player, hand, hit) ? InteractionResult.sidedSuccess(level.isClientSide) : InteractionResult.PASS);
+        FuelRegistry.INSTANCE.add(HeatContent.FUEL_BRICK.get(), HeatContent.FUEL_BRICK_TICKS);
         SkarnContent.attributes(FabricDefaultAttributeRegistry::register);
         for (SkarnContent.Placed p : SkarnContent.placedFeatures()) {
             BiomeModifications.addFeature(BiomeSelectors.foundInOverworld(), p.step(), p.key());

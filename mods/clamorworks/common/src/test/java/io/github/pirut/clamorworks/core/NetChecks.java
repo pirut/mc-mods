@@ -159,14 +159,18 @@ final class NetChecks {
         Check.that(a.level > 0.3 && a.level < 1, "nonsense is ignored");
 
         for (int seed = 0; seed < 400; seed++) {
-            for (double din : new double[] {40, 90, 250, 1000, 6000}) {
-                Waking.Wave before = null;
+            for (double din : new double[] {40, 90, 180, 250, 1000, 6000}) {
+                Waking.Wave before = null, guard = null;
                 for (double level = 0; level <= 1.0001; level += 0.01) {
                     Waking.Wave v = Waking.wave(level, din, seed);
                     Check.equal(v, Waking.wave(level, din, seed), "the same seed, the same wave");
-                    Check.that(v.chippers() > 0 && v.size() <= 54, "a fair size");
+                    Check.that(v.size() >= 8 && v.size() <= 400, "a fair size: " + v);
                     if (before != null) Check.that(noLess(v, before) && v.might() >= before.might(), "more awake, never fewer: " + before + " then " + v);
                     before = v;
+                    Waking.Wave g = Waking.guard(level, 6 + seed % 15, seed);
+                    Check.that(g.size() >= 28 && g.size() <= 90, "guards of a field: " + g);
+                    if (guard != null) Check.that(noLess(g, guard), "guards, never fewer: " + guard + " then " + g);
+                    guard = g;
                 }
             }
             Waking.Wave before = Waking.wave(0.6, 40, seed);
@@ -175,14 +179,36 @@ final class NetChecks {
                 Check.that(noLess(v, before), "more Din, never fewer");
                 before = v;
             }
+            // The sizes of the three ages, for nests that send as soon as they are full.
+            size(0.02, 10, 25, seed);
+            size(0.2, 10, 25, seed);
+            size(0.45, 60, 150, seed);
+            size(0.62, 60, 150, seed);
+            size(0.82, 200, 400, seed);
+            size(1, 200, 400, seed);
+            double longer = Double.MAX_VALUE;
+            for (double level = 0; level <= 1.0001; level += 0.05) {
+                int p = Waking.pause(level, seed);
+                Check.that(p < longer && p > 2 * 1200 && p < 18 * 1200, "attacks come oftener as it goes on: " + p);
+                Check.that(Waking.fill(level) >= Waking.WAVE_MIN, "full nests send someone");
+                longer = p;
+            }
+            Waking.Wave late = Waking.wave(0.9, 200, seed);
+            Check.that(late.capped(100).size() == 100 && late.capped(100).monoliths() == late.monoliths() && late.capped(9999).equals(late) && late.capped(0).size() == 0, "capped");
+            Check.that(late.times(1).equals(late) && late.times(0).size() == 0 && Math.abs(late.times(0.5).size() * 2 - late.size()) < 8, "times");
         }
         Check.that(!Waking.wave(0.5, 300, 1).equals(Waking.wave(0.5, 300, 2)) || !Waking.wave(0.5, 300, 3).equals(Waking.wave(0.5, 300, 4)), "seeds differ");
-        StringBuilder out = new StringBuilder("      waves at 200 Din:");
-        for (double l : new double[] {0.02, 0.2, 0.4, 0.6, 0.8, 0.97}) {
-            Waking.Wave v = Waking.wave(l, 200, 77);
-            out.append(String.format(" [%.2f: %dc %dr %dl %dm g%d]", l, v.chippers(), v.rams(), v.lobbers(), v.monoliths(), v.grade()));
+        StringBuilder out = new StringBuilder("      waves:");
+        for (double l : new double[] {0.02, 0.2, 0.35, 0.5, 0.65, 0.8, 0.97}) {
+            Waking.Wave v = Waking.wave(l, Waking.fill(l), 77);
+            out.append(String.format(" [%.2f: %dc %dr %dl %dm g%d, every %.1f min]", l, v.chippers(), v.rams(), v.lobbers(), v.monoliths(), v.grade(), Waking.pause(l, 77) / 1200.0));
         }
         System.out.println(out);
+    }
+
+    private static void size(double level, int from, int to, long seed) {
+        int n = Waking.wave(level, Waking.fill(level), seed).size();
+        Check.that(n >= from && n <= to, "at level " + level + ": " + n);
     }
 
     private static boolean noLess(Waking.Wave a, Waking.Wave b) {

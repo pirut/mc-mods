@@ -119,6 +119,14 @@ def logic_core(i):
 
 
 @item
+def steel_blend(i):
+    """A heap of iron filings mixed with coal, ready for the furnace."""
+    i.part(poly((.4, 14), (3.6, 9.4), (7.6, 5), (11.4, 8.6), (15.6, 14), (13, 15.8), (3, 15.8)), 'metal', 2.6, grain=.9)
+    for x, y in ((7, 7), (5, 10), (9, 9), (12, 12), (3, 13), (7, 12), (10, 14), (5, 14)): i.dots([(x, y), (x + 1, y)], 'pitch', 1.6); i.dots([(x, y + 1)], 'pitch', .4); i.set(x, y, tone('pitch', 4))
+    for x, y in ((6, 9), (10, 11), (4, 12), (8, 14)): i.set(x, y, tone('metal', 5))
+
+
+@item
 def steel_ingot(i):
     """A heavy bar, seen from one corner."""
     i.part(poly((0, 9), (9, 2), (16, 5), (16, 9), (7, 15.5), (0, 13)), 'steel', 2.4)

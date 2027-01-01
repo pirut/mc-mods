@@ -20,7 +20,6 @@
     "clamorworks:tank",
     "clamorworks:burner_drill",
     "clamorworks:bore",
-    "clamorworks:stone_kiln",
     "clamorworks:arc_kiln",
     "clamorworks:stone_fabricator",
     "clamorworks:iron_fabricator",
@@ -35,7 +34,6 @@
     "clamorworks:flywheel",
     "clamorworks:reckoner",
     "clamorworks:great_bell",
-    "clamorworks:bulwark",
     "clamorworks:bolt_turret",
     "clamorworks:lens_turret",
     "clamorworks:geode",
@@ -43,6 +41,17 @@
     "clamorworks:lode_copper",
     "clamorworks:lode_coal",
     "clamorworks:lode_stone",
-    "clamorworks:filler"
+    "clamorworks:filler",
+    "clamorworks:flame_turret",
+    "clamorworks:long_gun",
+    "clamorworks:listening_post",
+    "clamorworks:tuning_mast",
+    "clamorworks:pump",
+    "clamorworks:pipe_dive",
+    "clamorworks:ember_reactor",
+    "clamorworks:heat_pipe",
+    "clamorworks:heat_exchanger",
+    "clamorworks:turbine",
+    "clamorworks:lode_ember"
   ]
 }

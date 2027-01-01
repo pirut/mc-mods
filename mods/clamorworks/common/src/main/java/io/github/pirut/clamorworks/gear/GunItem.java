@@ -1,0 +1,66 @@
+package io.github.pirut.clamorworks.gear;
+
+import io.github.pirut.clamorworks.ModItems;
+import io.github.pirut.clamorworks.core.gear.Gun;
+import io.github.pirut.clamorworks.machine.TipItem;
+import io.github.pirut.clamorworks.machine.Txt;
+import java.util.List;
+import javax.annotation.Nullable;
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+
+/**
+ * A gun in the hand. Holding the use key fires it; the client says when the key goes down and up and {@link GunPlay} does the rest, so the
+ * item itself does nothing when used.
+ */
+public final class GunItem extends TipItem {
+    public final Gun gun;
+
+    public GunItem(Gun gun, Properties properties) {
+        super(properties);
+        this.gun = gun;
+    }
+
+    /** The gun a stack is, or null. */
+    @Nullable
+    public static Gun of(ItemStack stack) {
+        return stack.getItem() instanceof GunItem g ? g.gun : null;
+    }
+
+    /** Nor does the other hand put a torch down when this one is fired at a wall. */
+    @Override
+    public InteractionResult useOn(UseOnContext context) {
+        return InteractionResult.FAIL;
+    }
+
+    /** A butt is no pickaxe. */
+    @Override
+    public boolean canAttackBlock(BlockState state, Level level, BlockPos pos, Player player) {
+        return !player.isCreative();
+    }
+
+    @Override
+    public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> lines, TooltipFlag flag) {
+        super.appendHoverText(stack, context, lines, flag);
+        lines.add(Txt.of("gun.takes", "Takes %s", ammo(gun)).withStyle(ChatFormatting.DARK_GRAY));
+    }
+
+    /** "Bolt Clip, Hard Clip" */
+    static Component ammo(Gun gun) {
+        MutableComponent out = Component.empty();
+        for (int i = 0; i < gun.loads.size(); i++) {
+            if (i > 0) out.append(", ");
+            out.append(ModItems.item("clamorworks:" + gun.loads.get(i).item()).getDescription());
+        }
+        return out;
+    }
+}

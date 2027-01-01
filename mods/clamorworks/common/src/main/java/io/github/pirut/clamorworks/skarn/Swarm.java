@@ -1,0 +1,973 @@
+package io.github.pirut.clamorworks.skarn;
+
+import io.github.pirut.clamorworks.core.Waking;
+import io.github.pirut.clamorworks.core.swarm.Crowd;
+import io.github.pirut.clamorworks.core.swarm.FlowField;
+import io.github.pirut.clamorworks.machine.BigBlock;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.BlockParticleOption;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Every Skarn of one level that is up and about, moved in one go at the end of each tick.
+ *
+ * <p>An {@link Attack} has one {@link Route}: a flow field everybody in it follows, whatever their number. Each tick the crowd is solved
+ * once, every body takes its step, and one in {@link #THINK} thinks: whom to fight, which machine to go for, what to do about a wall.
+ * Those in parts of the level where nothing moves are kept as {@link Far} columns, a few numbers each, and walk on as such until they
+ * reach land that is awake. Sleeping guards are only asked now and then whether someone is near.
+ */
+public final class Swarm {
+    /** Ticks between two thoughts of the same body. */
+    private static final int THINK = 5;
+    /** The side of a flow field and of its cells, in blocks, and how many cells all fields together work out in a tick. */
+    private static final int FIELD = 384, CELL = 2, FIELD_WORK = 450;
+    /** Works in this range of a target belong to it; from this far they stop following the field and pick something to wreck. */
+    private static final int WORKS = 56, PICK = 24;
+    private static final SkarnKind[] KINDS = SkarnKind.values();
+    /** New bodies in a tick. */
+    private static final int BIRTHS = 8;
+    /** From how far a marcher, and a guard, turns on a player. */
+    private static final double SEES = 11, GUARDS = 20;
+    /** Bites on one creature are put together and dealt this often: vanilla lets only one hit through in that time. */
+    private static final int BITE_EVERY = 10;
+
+    /** The shared way to one place. */
+    private static final class Route {
+        final FlowField field;
+        final int x, z;
+        long used, read;
+
+        Route(Land land, int x, int z) {
+            field = new FlowField(land, FIELD, CELL, FlowField.Rules.WALKER);
+            this.x = x;
+            this.z = z;
+        }
+    }
+
+    /** All who go for the same works together. */
+    static final class Attack {
+        BlockPos target;
+        Route route;
+        int alive, far;
+        /** What stands there, as of the last look. */
+        List<BlockPos> works = List.of();
+        long looked = Long.MIN_VALUE / 2;
+        /** Nothing is left here, and nothing loud is near: they lie down. */
+        boolean over;
+
+        Attack(BlockPos target) {
+            this.target = target.immutable();
+        }
+    }
+
+    /** A column nobody sees: where it is and who is in it. */
+    static final class Far {
+        final Attack attack;
+        double x, z;
+        final int[] left = new int[4];
+        final int grade;
+        /** Ticks until it sets off. */
+        int wait;
+        /** How often it found the works asleep. */
+        int waited;
+        /** Ticks of tremors left before it comes out of the ground; -1: not begun. */
+        int tremor = -1;
+
+        Far(Attack attack, double x, double z, int grade) {
+            this.attack = attack;
+            this.x = x;
+            this.z = z;
+            this.grade = grade;
+        }
+
+        int size() {
+            return left[0] + left[1] + left[2] + left[3];
+        }
+    }
+
+    private static final class Bite {
+        float sum;
+        SkarnEntity by;
+    }
+
+    /** What the last hundred ticks cost. Times in milliseconds a tick. */
+    public record Stats(int awake, int asleep, int far, double average, double worst) {}
+
+    private final ServerLevel level;
+    private final SkarnWorld world;
+    final Land land;
+    private final Crowd crowd = new Crowd(256);
+
+    private SkarnEntity[] units = new SkarnEntity[256];
+    private int count;
+    /** How many of {@link #units}, from the front, the crowd knows from its last solve. */
+    private int solved;
+    private final List<SkarnEntity> sleepers = new ArrayList<>();
+    private int nextSleeper;
+    private final List<Attack> attacks = new ArrayList<>();
+    private final List<Route> routes = new ArrayList<>();
+    private final List<Far> far = new ArrayList<>();
+    private final Map<LivingEntity, Bite> bites = new IdentityHashMap<>();
+    private final List<ServerPlayer> players = new ArrayList<>();
+    private final float[] way = new float[2];
+    private int births;
+
+    /** Time the bodies' own ticks took, of all levels, since it was last asked for. */
+    static long spent;
+    private final long[] took = new long[100];
+    private int tookAt;
+
+    Swarm(ServerLevel level, SkarnWorld world) {
+        this.level = level;
+        this.world = world;
+        this.land = new Land(level);
+    }
+
+    // ------------------------------------------------------------------ asking
+
+    /** Marching or fighting right now, in the whole level, seen or not. Guards of nests don't count. */
+    public int marching() {
+        int n = 0;
+        for (Attack a : attacks) n += a.alive + a.far;
+        return n;
+    }
+
+    /** Tells of the columns out where nobody sees them, for the listening post: each one's middle and how many are in it. */
+    public void forEachFar(FarSink out) {
+        for (Far f : far) if (f.wait <= 0 && f.size() > 0) out.column(f.x, f.z, f.size());
+    }
+
+    public interface FarSink {
+        void column(double x, double z, int size);
+    }
+
+    public Stats stats() {
+        long sum = 0, worst = 0;
+        for (long t : took) {
+            sum += t;
+            worst = Math.max(worst, t);
+        }
+        int away = 0;
+        for (Far f : far) away += f.size();
+        return new Stats(count, sleepers.size(), away, sum / 1e6 / took.length, worst / 1e6);
+    }
+
+    /**
+     * Those awake in a circle, for turrets and blasts; cheap. Fills {@code out} from the front and returns how many; some may have died
+     * since the crowd was last looked at.
+     */
+    public int near(double x, double z, double radius, SkarnEntity[] out) {
+        int[] at = scratch(out.length);
+        int n = crowd.near(x, z, radius, at), found = 0;
+        for (int i = 0; i < n; i++) {
+            // Players stand in the crowd too, after the Skarn; and since the last solve some have gone
+            SkarnEntity e = at[i] < solved ? seen[at[i]] : null;
+            if (e != null && e.isAlive()) out[found++] = e;
+        }
+        return found;
+    }
+
+    private int[] scratch = new int[64];
+    /** {@link #units} as it was when the crowd was solved. */
+    private SkarnEntity[] seen = new SkarnEntity[256];
+
+    private int[] scratch(int n) {
+        if (scratch.length < n) scratch = new int[n];
+        return scratch;
+    }
+
+    // ------------------------------------------------------------------ coming and going
+
+    /** Takes a body on; called from its first tick, or earlier. */
+    void enlist(SkarnEntity e) {
+        if (e.listed || e.isNoAi()) return;
+        e.listed = true;
+        e.markX = e.getX();
+        e.markZ = e.getZ();
+        if (e.isAsleep() && e.nest != null) {
+            sleepers.add(e);
+            return;
+        }
+        if (e.isAsleep()) e.setAsleep(false);
+        add(e);
+    }
+
+    private void add(SkarnEntity e) {
+        if (count == units.length) units = Arrays.copyOf(units, count * 2);
+        e.index = count;
+        units[count++] = e;
+    }
+
+    private void drop(int i) {
+        SkarnEntity last = units[--count];
+        units[i] = last;
+        last.index = i;
+        units[count] = null;
+    }
+
+    /** One that is gone: dead, sent away, or its chunk was unloaded, in which case it walks on as a number. */
+    private void gone(SkarnEntity e) {
+        Attack a = e.attack;
+        if (a != null) {
+            a.alive--;
+            if (e.getRemovalReason() == Entity.RemovalReason.UNLOADED_TO_CHUNK && !a.over) retreat(e, a);
+        }
+        if (e.nest != null) e.nest.lost(e);
+        e.attack = null;
+        e.nest = null;
+        e.listed = false;
+    }
+
+    private void retreat(SkarnEntity e, Attack a) {
+        Far into = null;
+        for (Far f : far) {
+            if (f.attack == a && f.grade == e.grade() && f.tremor < 0 && f.wait <= 0 && Math.abs(f.x - e.getX()) < 24 && Math.abs(f.z - e.getZ()) < 24) into = f;
+        }
+        if (into == null) far.add(into = new Far(a, e.getX(), e.getZ(), e.grade()));
+        into.left[e.kind().ordinal()]++;
+        a.far++;
+    }
+
+    /** The attack on a place, a new one if there is none near it yet. */
+    Attack attackOn(BlockPos target) {
+        for (Attack a : attacks) if (!a.over && a.target.closerThan(target, 40)) return a;
+        Attack a = new Attack(target);
+        a.route = route(target);
+        attacks.add(a);
+        return a;
+    }
+
+    private Route route(BlockPos target) {
+        long now = level.getGameTime();
+        for (Route r : routes) {
+            if (Math.abs(r.x - target.getX()) > 24 || Math.abs(r.z - target.getZ()) > 24) continue;
+            // Walls may have gone up since
+            if (now - r.read > 1200) {
+                r.read = now;
+                r.field.reread();
+            }
+            r.used = now;
+            return r;
+        }
+        Route r = new Route(land, target.getX(), target.getZ());
+        r.field.center(r.x, r.z);
+        r.field.target(r.x, r.z, 0);
+        r.used = r.read = now;
+        routes.add(r);
+        return r;
+    }
+
+    /** Sends one body along. */
+    void join(SkarnEntity e, BlockPos target) {
+        join(e, attackOn(target));
+    }
+
+    void join(SkarnEntity e, Attack a) {
+        enlist(e);
+        if (e.attack == a) return;
+        if (e.attack != null) e.attack.alive--;
+        if (e.nest != null) {
+            e.nest.lost(e);
+            e.nest = null;
+        }
+        wake(e, null);
+        e.attack = a;
+        e.prey = null;
+        e.crumbleIn = -1;
+        a.alive++;
+    }
+
+    /** A column of an attack, out where nobody sees it. */
+    void send(BlockPos target, double x, double z, Waking.Wave wave, int wait) {
+        if (wave.size() == 0) return;
+        Attack a = attackOn(target);
+        Far f = new Far(a, x, z, wave.grade());
+        f.left[SkarnKind.CHIPPER.ordinal()] = wave.chippers();
+        f.left[SkarnKind.RAM.ordinal()] = wave.rams();
+        f.left[SkarnKind.LOBBER.ordinal()] = wave.lobbers();
+        f.left[SkarnKind.MONOLITH.ordinal()] = wave.monoliths();
+        f.wait = wait;
+        a.far += f.size();
+        far.add(f);
+    }
+
+    /** All of them lie down: the great bell. */
+    void hush() {
+        for (int i = 0; i < count; i++) if (units[i].attack != null && !units[i].hasCustomName()) units[i].crumbleIn = 1 + level.random.nextInt(60);
+        for (Attack a : attacks) {
+            a.over = true;
+            a.far = 0;
+        }
+        far.clear();
+    }
+
+    /** What is under way, to be saved: only where the columns are and who is in them. */
+    List<Far> snapshot() {
+        List<Far> out = new ArrayList<>();
+        for (Far f : far) {
+            Far c = new Far(f.attack, f.x, f.z, f.grade);
+            c.wait = f.wait;
+            System.arraycopy(f.left, 0, c.left, 0, 4);
+            out.add(c);
+        }
+        for (int i = 0; i < count; i++) {
+            SkarnEntity e = units[i];
+            if (e.attack == null || e.attack.over || !e.isAlive()) continue;
+            Far into = null;
+            for (Far f : out) if (f.attack == e.attack && f.grade == e.grade() && f.wait <= 0 && Math.abs(f.x - e.getX()) < 16 && Math.abs(f.z - e.getZ()) < 16) into = f;
+            if (into == null) out.add(into = new Far(e.attack, e.getX(), e.getZ(), e.grade()));
+            into.left[e.kind().ordinal()]++;
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------------ every tick
+
+    void tick() {
+        long began = System.nanoTime(), now = level.getGameTime();
+        land.fresh();
+        births = BIRTHS;
+        players.clear();
+        for (ServerPlayer p : level.players()) if (p.isAlive() && !p.isSpectator() && !p.isCreative()) players.add(p);
+
+        for (int i = 0; i < count; i++) {
+            SkarnEntity e = units[i];
+            if (!e.isRemoved() && !e.isDeadOrDying()) continue;
+            gone(e);
+            drop(i--);
+        }
+        if (count > 0) {
+            crowd.clear();
+            if (seen.length < units.length) seen = new SkarnEntity[units.length];
+            for (int i = 0; i < count; i++) {
+                SkarnEntity e = seen[i] = units[i];
+                crowd.add(e.getX(), e.getY(), e.getZ(), e.kind().width * 0.46f, e.kind().weight());
+            }
+            Arrays.fill(seen, count, Math.max(count, solved), null);
+            solved = count;
+            for (ServerPlayer p : players) crowd.add(p.getX(), p.getY(), p.getZ(), 0.35f, 0);
+            crowd.solve();
+            // Bodies may leave or join while this runs: those wait for the next tick
+            int n = count;
+            for (int i = 0; i < n && i < count; i++) {
+                SkarnEntity e = units[i];
+                if (e != seen[i] || e.isRemoved() || e.isDeadOrDying()) continue;
+                if ((now + e.getId()) % THINK == 0) {
+                    think(e, now);
+                    if (e.isRemoved()) continue;
+                }
+                e.strikeStep(level);
+                move(e, i, now);
+            }
+        } else if (solved > 0) {
+            Arrays.fill(seen, 0, solved, null);
+            solved = 0;
+            crowd.clear();
+            crowd.solve();
+        }
+        watch(now);
+        if (now % BITE_EVERY == 0 && !bites.isEmpty()) deal();
+        columns(now);
+        fields(now);
+
+        took[tookAt] = System.nanoTime() - began + spent;
+        spent = 0;
+        tookAt = (tookAt + 1) % took.length;
+    }
+
+    /** The flow fields get on with their work, and those nobody needs any more go. */
+    private void fields(long now) {
+        for (Iterator<Attack> i = attacks.iterator(); i.hasNext(); ) {
+            Attack a = i.next();
+            a.route.used = now;
+            if (a.alive <= 0 && a.far <= 0) i.remove();
+            else if (!a.over && a.alive > 0) look(a, now);
+        }
+        int busy = 0;
+        for (Iterator<Route> i = routes.iterator(); i.hasNext(); ) {
+            Route r = i.next();
+            if (now - r.used > 2400) i.remove();
+            else if (r.field.busy()) busy++;
+        }
+        if (busy == 0) return;
+        for (Route r : routes) if (r.field.busy()) r.field.work(FIELD_WORK / busy);
+    }
+
+    /** What is there to wreck: every block entity of ours round the target. Every few seconds. */
+    private void look(Attack a, long now) {
+        if (now - a.looked < (a.works.isEmpty() ? 40 : 100)) return;
+        a.looked = now;
+        List<BlockPos> found = new ArrayList<>();
+        int cx = a.target.getX() >> 4, cz = a.target.getZ() >> 4, r = WORKS / 16;
+        for (int x = cx - r; x <= cx + r; x++) {
+            for (int z = cz - r; z <= cz + r; z++) {
+                LevelChunk c = level.getChunkSource().getChunkNow(x, z);
+                if (c == null) continue;
+                for (BlockEntity be : c.getBlockEntities().values()) {
+                    if (Solid.of(be.getBlockState()).works) found.add(be.getBlockPos());
+                }
+            }
+        }
+        a.works = found;
+        if (!found.isEmpty() || !arrived(a)) return;
+        // Done here. On to the next noise, or that was it
+        BlockPos next = world.loudest(a.target, 160);
+        if (next != null && !next.closerThan(a.target, 24)) {
+            a.target = next;
+            a.route = route(next);
+            a.looked = now - 40;
+        } else {
+            a.over = true;
+        }
+    }
+
+    private boolean arrived(Attack a) {
+        for (int i = 0; i < count; i++) {
+            SkarnEntity e = units[i];
+            if (e.attack == a && flat(e, a.target) < 8) return true;
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------ thinking
+
+    private void think(SkarnEntity e, long now) {
+        e.wantX = e.wantZ = 0;
+        e.pace = 1;
+        if (e.crumbleIn >= 0 && (e.crumbleIn -= THINK) <= 0) {
+            e.crumble();
+            return;
+        }
+        if (!level.isPositionEntityTicking(e.blockPosition())) {
+            // At the edge of what is awake. Those of an attack go on as numbers, guards go back to bed
+            if (e.attack != null && !e.attack.over) {
+                retreat(e, e.attack);
+                e.attack.alive--;
+                e.attack = null;
+                e.discard();
+            } else if (e.nest != null) {
+                e.discard();
+            }
+            return;
+        }
+        if (e.foe != null && !worth(e, e.foe)) e.foe = null;
+        if (e.foe == null) e.foe = seek(e, e.nest != null ? GUARDS : SEES);
+        if (e.foe != null) {
+            if (e.attack != null) e.crumbleIn = -1;
+            hunt(e);
+        }
+        else if (e.attack != null) advance(e, e.attack);
+        else if (e.nest != null) home(e);
+        unstick(e, now);
+    }
+
+    private boolean worth(SkarnEntity e, LivingEntity foe) {
+        if (!foe.isAlive() || foe.isRemoved() || foe.level() != level || !e.canAttack(foe)) return false;
+        if (foe instanceof ServerPlayer p && (p.isCreative() || p.isSpectator())) return false;
+        // Guards don't leave their nest far behind, marchers don't forget what they came for
+        return e.distanceToSqr(foe) < 28 * 28 && (e.nest == null || flat(e, e.nest.centre) < 70);
+    }
+
+    @Nullable
+    private LivingEntity seek(SkarnEntity e, double range) {
+        LivingEntity best = null;
+        double bestD = range * range;
+        for (ServerPlayer p : players) {
+            double d = e.distanceToSqr(p);
+            if (d >= bestD) continue;
+            bestD = d;
+            best = p;
+        }
+        return best;
+    }
+
+    private void hunt(SkarnEntity e) {
+        LivingEntity t = e.foe;
+        double gap = SkarnEntity.gap(e.getBoundingBox(), t.getBoundingBox());
+        if (e.readyToStrike() && e.inReach(gap, t.getY() - e.getY())) {
+            e.beginStrike(null);
+            return;
+        }
+        if (gap <= e.closeTo()) return;
+        towards(e, t.getX() - e.getX(), t.getZ() - e.getZ());
+        if (!e.readyToStrike()) return;
+        double side = Math.hypot(t.getX() - e.getX(), t.getZ() - e.getZ());
+        if (t.getY() - e.getY() > 2 && side < 2 + e.getBbWidth()) {
+            // Up on a pillar, out of reach: then the pillar goes
+            BlockPos foot = land.barrier(Mth.floor(t.getX()), Mth.floor(t.getZ()), e.getY(), e.kind().step, e.kind().height);
+            if (foot != null) e.beginStrike(foot);
+        } else {
+            breach(e);
+        }
+    }
+
+    private void advance(SkarnEntity e, Attack a) {
+        double tx = a.target.getX() + 0.5 - e.getX(), tz = a.target.getZ() + 0.5 - e.getZ(), d2 = tx * tx + tz * tz;
+        // Nothing left to break: the last of them still come, look round and lie down
+        if (a.over && (d2 < 100 || e.idle > 4)) {
+            if (e.crumbleIn < 0) e.crumbleIn = 40 + level.random.nextInt(400);
+            return;
+        }
+        if (d2 < (PICK + 14) * (PICK + 14) && !a.works.isEmpty() || e.prey != null) {
+            if (e.prey == null || !BlockWounds.isWorks(level, e.prey, level.getBlockState(e.prey))) e.prey = pick(e, a);
+            if (e.prey != null) {
+                wreck(e, e.prey);
+                return;
+            }
+        }
+        if (d2 > 9 && a.route.field.way(e.getX(), e.getZ(), way)) {
+            // Not all in one line: each keeps a little to its own side
+            float lean = ((e.getId() * 37 & 63) - 31.5f) / 31.5f * 0.3f;
+            e.wantX = way[0] - way[1] * lean;
+            e.wantZ = way[1] + way[0] * lean;
+            float n = Mth.sqrt(e.wantX * e.wantX + e.wantZ * e.wantZ);
+            e.wantX /= n;
+            e.wantZ /= n;
+        } else if (d2 > 9) {
+            towards(e, tx, tz);
+        } else if (e.getY() > a.target.getY() + 2.5 && e.readyToStrike()) {
+            // It lies below: dig
+            e.beginStrike(BlockPos.containing(e.getX(), e.getY() - 0.5, e.getZ()));
+            return;
+        }
+        breach(e);
+    }
+
+    /** Something of the works near this one, not always the nearest, so that they spread out. */
+    @Nullable
+    private BlockPos pick(SkarnEntity e, Attack a) {
+        BlockPos best = null;
+        double bestScore = Double.MAX_VALUE;
+        RandomSource random = level.random;
+        double x = e.getX(), y = e.getY(), z = e.getZ();
+        List<BlockPos> works = a.works;
+        // Looking at a part of a large place is enough
+        int n = works.size(), step = Math.max(1, n / 400), from = step == 1 ? 0 : random.nextInt(step);
+        for (int i = from; i < n; i += step) {
+            BlockPos p = works.get(i);
+            double dx = p.getX() + 0.5 - x, dy = p.getY() - y, dz = p.getZ() + 0.5 - z;
+            double score = Math.sqrt(dx * dx + 2 * dy * dy + dz * dz) + random.nextFloat() * 5;
+            if (score >= bestScore) continue;
+            BlockState s = level.getBlockState(p);
+            if (!Solid.of(s).works) continue;
+            // A turret shoots back
+            if (s.getBlock() instanceof TurretBlock) score -= 5;
+            if (score >= bestScore) continue;
+            bestScore = score;
+            best = p;
+        }
+        return best;
+    }
+
+    private void wreck(SkarnEntity e, BlockPos prey) {
+        double gap = SkarnEntity.gap(e.getBoundingBox(), box(prey));
+        if (e.inReach(gap, prey.getY() - e.getY())) {
+            if (e.readyToStrike()) e.beginStrike(prey);
+            if (gap <= e.closeTo() + 0.3) return;
+        }
+        double dx = prey.getX() + 0.5 - e.getX(), dz = prey.getZ() + 0.5 - e.getZ();
+        towards(e, dx, dz);
+        if (dx * dx + dz * dz < 4 && e.readyToStrike() && Math.abs(prey.getY() - e.getY()) > 2) {
+            // Right over or under it
+            BlockPos at = prey.getY() < e.getY() ? BlockPos.containing(e.getX(), e.getY() - 0.5, e.getZ())
+                    : land.barrier(prey.getX(), prey.getZ(), e.getY(), e.kind().step, e.kind().height);
+            if (at != null) e.beginStrike(at);
+            return;
+        }
+        breach(e);
+    }
+
+    /** All of the block at a position: a machine of many cells from its middle one. */
+    AABB box(BlockPos pos) {
+        return level.getBlockState(pos).getBlock() instanceof BigBlock big ? BigBlock.box(pos, big.footRadius(), big.footHeight()) : new AABB(pos);
+    }
+
+    private void home(SkarnEntity e) {
+        double dx = e.postX - e.getX(), dz = e.postZ - e.getZ();
+        if (dx * dx + dz * dz > 2.5 && e.idle < 8) {
+            towards(e, dx, dz);
+            e.pace = 0.6f;
+            return;
+        }
+        // Back at its place, or as near as it gets
+        e.idle = 0;
+        drop(e.index);
+        e.setAsleep(true);
+        sleepers.add(e);
+    }
+
+    /** If something has been in its way for a moment, it goes at that. */
+    private void breach(SkarnEntity e) {
+        if (e.blocked < 4 || e.wantX == 0 && e.wantZ == 0 || !BlockWounds.allowed(level)) return;
+        if (e.ploughs()) {
+            e.plough(level);
+            e.blocked = 0;
+            return;
+        }
+        if (!e.readyToStrike()) return;
+        BlockPos wall = barrier(e, e.wantX, e.wantZ);
+        if (wall != null) e.beginStrike(wall);
+    }
+
+    /** What stops this one from walking a way (a unit vector), or null. */
+    @Nullable
+    BlockPos barrier(SkarnEntity e, double x, double z) {
+        SkarnKind k = e.kind();
+        double r = k.width * 0.5;
+        for (double ahead = r + 0.15; ahead < r + 1.2; ahead += 0.5) {
+            BlockPos p = land.barrier(Mth.floor(e.getX() + x * ahead), Mth.floor(e.getZ() + z * ahead), e.getY(), k.step, k.height);
+            if (p == null && k.width > 1) {
+                p = land.barrier(Mth.floor(e.getX() + x * ahead - z * r * 0.8), Mth.floor(e.getZ() + z * ahead + x * r * 0.8), e.getY(), k.step, k.height);
+                if (p == null) p = land.barrier(Mth.floor(e.getX() + x * ahead + z * r * 0.8), Mth.floor(e.getZ() + z * ahead - x * r * 0.8), e.getY(), k.step, k.height);
+            }
+            if (p != null) return p;
+        }
+        return null;
+    }
+
+    /** Every two seconds: one that wants to go somewhere and hasn't moved steps aside for a moment. */
+    private void unstick(SkarnEntity e, long now) {
+        if (e.sideFor > 0) {
+            e.sideFor -= THINK;
+            float x = e.wantX;
+            e.wantX = (e.getId() & 1) == 0 ? -e.wantZ : e.wantZ;
+            e.wantZ = (e.getId() & 1) == 0 ? x : -x;
+            return;
+        }
+        if ((now + e.getId()) / THINK % 8 != 0) return;
+        double dx = e.getX() - e.markX, dz = e.getZ() - e.markZ;
+        e.markX = e.getX();
+        e.markZ = e.getZ();
+        boolean still = dx * dx + dz * dz < 0.6, wants = e.wantX != 0 || e.wantZ != 0;
+        if (!still || !wants || e.striking()) {
+            e.idle = 0;
+        } else if (++e.idle % 3 == 2) {
+            e.sideFor = 15;
+        }
+    }
+
+    private static void towards(SkarnEntity e, double dx, double dz) {
+        double d = Math.sqrt(dx * dx + dz * dz);
+        if (d < 0.05) return;
+        e.wantX = (float) (dx / d);
+        e.wantZ = (float) (dz / d);
+    }
+
+    private static double flat(Entity e, BlockPos p) {
+        return Math.hypot(p.getX() + 0.5 - e.getX(), p.getZ() + 0.5 - e.getZ());
+    }
+
+    // ------------------------------------------------------------------ moving
+
+    private void move(SkarnEntity e, int i, long now) {
+        SkarnKind k = e.kind();
+        Vec3 hit = e.getDeltaMovement();
+        if (hit != Vec3.ZERO) {
+            // Blows and blasts arrive as vanilla motion
+            e.kickX += (float) hit.x;
+            e.kickZ += (float) hit.z;
+            if (hit.y > 0.1) e.fall = (float) -Math.min(0.5, hit.y);
+            e.setDeltaMovement(Vec3.ZERO);
+        }
+        float speed = e.striking() ? 0 : k.speed(e.grade()) * e.pace * e.drag(now) / (1 + 0.6f * Math.min(2, crowd.crush(i)));
+        e.goX += (e.wantX * speed - e.goX) * 0.35f;
+        e.goZ += (e.wantZ * speed - e.goZ) * 0.35f;
+        boolean runs = e.runX != 0 || e.runZ != 0;
+        double dx = (runs ? e.runX : e.goX) + crowd.pushX(i) + e.kickX, dz = (runs ? e.runZ : e.goZ) + crowd.pushZ(i) + e.kickZ;
+        if (e.kickX != 0 || e.kickZ != 0) {
+            e.kickX *= 0.6f;
+            e.kickZ *= 0.6f;
+            if (Math.abs(e.kickX) + Math.abs(e.kickZ) < 0.01f) e.kickX = e.kickZ = 0;
+        }
+        double x = e.getX(), y = e.getY(), z = e.getZ();
+        boolean rests = dx * dx + dz * dz < 2e-5;
+        // Standing on something: nothing to work out, but the floor may be dug away
+        if (rests && e.fall == 0 && y == e.floorY && (now + e.getId()) % 10 != 0) return;
+        if (rests) dx = dz = 0;
+
+        double nx = x + dx, nz = z + dz, floor = floor(e, k, nx, nz, y, dx, dz, now);
+        if (floor == Land.WALL) {
+            double alongX = Math.abs(dx) > 1e-3 ? floor(e, k, nx, z, y, dx, 0, now) : Land.WALL;
+            double alongZ = Math.abs(dz) > 1e-3 ? floor(e, k, x, nz, y, 0, dz, now) : Land.WALL;
+            if (alongX != Land.WALL && (alongZ == Land.WALL || Math.abs(dx) >= Math.abs(dz))) {
+                nz = z;
+                floor = alongX;
+            } else if (alongZ != Land.WALL) {
+                nx = x;
+                floor = alongZ;
+            } else {
+                nx = x;
+                nz = z;
+                floor = floor(e, k, x, z, y, 0, 0, now);
+                // Shut in, by a block put on top of it
+                if (floor == Land.WALL) floor = y;
+            }
+            if (e.blocked < 20) e.blocked++;
+        } else if (e.blocked > 0 && !rests) {
+            e.blocked--;
+        }
+        double ny;
+        if (e.fall < 0 || floor < y - 0.001) {
+            e.fall = Math.min(1.5f, e.fall + 0.08f);
+            ny = Math.max(floor, y - e.fall);
+            if (ny <= floor) e.fall = 0;
+        } else {
+            e.fall = 0;
+            // Up a step in two or three ticks
+            ny = Math.min(floor, y + 0.45);
+        }
+        if (nx != x || ny != y || nz != z) {
+            e.setPos(nx, ny, nz);
+            e.setOnGround(e.fall == 0);
+        }
+        if (!e.striking() && (e.wantX != 0 || e.wantZ != 0)) e.face(e.wantX, e.wantZ, k == SkarnKind.CHIPPER ? 24 : 12);
+    }
+
+    /** The floor where a step would end, or WALL if the step can't be made: under its middle and under its leading edge. */
+    private double floor(SkarnEntity e, SkarnKind k, double x, double z, double y, double dx, double dz, long now) {
+        int bx = Mth.floor(x), bz = Mth.floor(z);
+        double here;
+        if (bx == e.floorX && bz == e.floorZ && y == e.floorY && now - e.floorAt < 10) {
+            here = y;
+        } else {
+            here = land.stand(bx, bz, y, k.step, k.height);
+            if (here == Land.WALL) return here;
+            e.floorX = bx;
+            e.floorZ = bz;
+            e.floorY = here;
+            e.floorAt = now;
+        }
+        double d = Math.sqrt(dx * dx + dz * dz);
+        if (d < 1e-4) return here;
+        double r = k.width * 0.5, ux = dx / d, uz = dz / d;
+        here = edge(k, x + ux * r, z + uz * r, bx, bz, y, here);
+        if (k.width > 1 && here != Land.WALL) {
+            here = edge(k, x + (ux - uz * 0.8) * r, z + (uz + ux * 0.8) * r, bx, bz, y, here);
+            if (here != Land.WALL) here = edge(k, x + (ux + uz * 0.8) * r, z + (uz - ux * 0.8) * r, bx, bz, y, here);
+        }
+        return here;
+    }
+
+    private double edge(SkarnKind k, double x, double z, int bx, int bz, double y, double here) {
+        int ex = Mth.floor(x), ez = Mth.floor(z);
+        if (ex == bx && ez == bz) return here;
+        double there = land.stand(ex, ez, y, k.step, k.height);
+        return there == Land.WALL ? there : there > here && there > y ? there : here;
+    }
+
+    // ------------------------------------------------------------------ hurting
+
+    /** A chipper's bite. They add up; see {@link #BITE_EVERY}. */
+    void bite(LivingEntity who, float damage, SkarnEntity by) {
+        Bite b = bites.computeIfAbsent(who, w -> new Bite());
+        b.sum += damage;
+        b.by = by;
+    }
+
+    private void deal() {
+        for (Map.Entry<LivingEntity, Bite> e : bites.entrySet()) {
+            LivingEntity who = e.getKey();
+            Bite b = e.getValue();
+            if (who.isAlive() && !who.isRemoved()) who.hurt(level.damageSources().mobAttack(b.by), b.sum);
+        }
+        bites.clear();
+    }
+
+    /** Who a heavy blow in a box can hit: players, and the one it was meant for. */
+    List<LivingEntity> victims(AABB box, @Nullable LivingEntity meant) {
+        List<LivingEntity> out = new ArrayList<>();
+        for (ServerPlayer p : players) if (p.getBoundingBox().intersects(box)) out.add(p);
+        if (meant != null && !out.contains(meant) && meant.isAlive() && meant.getBoundingBox().intersects(box)) out.add(meant);
+        return out;
+    }
+
+    /** A blow at a block. When it breaks, the ways through there are worked out again. */
+    boolean dig(BlockPos pos, float damage, @Nullable Entity by) {
+        if (!BlockWounds.hit(level, pos, damage, by)) return false;
+        for (Route r : routes) r.field.changed(pos.getX() - 1, pos.getZ() - 1, pos.getX() + 1, pos.getZ() + 1);
+        return true;
+    }
+
+    /** One of them was hit. */
+    void struck(SkarnEntity e, @Nullable LivingEntity by) {
+        if (by instanceof SkarnEntity) return;
+        if (e.nest != null) e.nest.alarm(this, e.getX(), e.getZ(), 14, by);
+        if (by != null && (e.foe == null || e.foe.distanceToSqr(e) > by.distanceToSqr(e)) && worth(e, by)) e.foe = by;
+        wake(e, by);
+    }
+
+    void wake(SkarnEntity e, @Nullable LivingEntity foe) {
+        if (foe != null && e.foe == null && worth(e, foe)) e.foe = foe;
+        if (!e.isAsleep()) return;
+        e.setAsleep(false);
+        if (e.listed && sleepers.remove(e)) add(e);
+    }
+
+    // ------------------------------------------------------------------ guards
+
+    /** Each sleeper is looked at once a second. */
+    private void watch(long now) {
+        int n = sleepers.size();
+        if (n == 0) return;
+        for (int k = (n + 19) / 20; k > 0 && !sleepers.isEmpty(); k--) {
+            if (nextSleeper >= sleepers.size()) nextSleeper = 0;
+            SkarnEntity e = sleepers.get(nextSleeper);
+            if (e.isRemoved() || e.isDeadOrDying()) {
+                sleepers.remove(nextSleeper);
+                gone(e);
+                continue;
+            }
+            nextSleeper++;
+            for (ServerPlayer p : players) {
+                double near = p.isCrouching() ? 6 : 14;
+                if (e.distanceToSqr(p) > near * near) continue;
+                // It doesn't get up alone
+                if (e.nest != null) e.nest.alarm(this, e.getX(), e.getZ(), 10, p);
+                wake(e, p);
+                break;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ columns
+
+    private void columns(long now) {
+        for (Iterator<Far> i = far.iterator(); i.hasNext(); ) {
+            Far f = i.next();
+            if (f.attack.over || f.size() == 0) {
+                i.remove();
+                continue;
+            }
+            if (f.tremor > 0) {
+                shake(f);
+                continue;
+            }
+            if (f.tremor == 0) {
+                rise(f);
+                continue;
+            }
+            if (now % 10 != 0) continue;
+            if (f.wait > 0) {
+                f.wait -= 10;
+                continue;
+            }
+            BlockPos at = BlockPos.containing(f.x, 64, f.z);
+            if (level.isPositionEntityTicking(at)) {
+                // In sight of somebody it announces itself; out there it is simply on its way
+                boolean seen = false;
+                for (ServerPlayer p : level.players()) seen |= Math.hypot(p.getX() - f.x, p.getZ() - f.z) < 96;
+                f.tremor = seen ? MUSTER : 0;
+                continue;
+            }
+            double dx = f.attack.target.getX() - f.x, dz = f.attack.target.getZ() - f.z, d = Math.hypot(dx, dz);
+            if (d < 24) {
+                // The works themselves are asleep: nobody is there, so nothing happens there
+                f.wait = 200;
+                if (++f.waited > 60) {
+                    f.attack.far -= f.size();
+                    i.remove();
+                }
+                continue;
+            }
+            f.x += dx / d * PACE * 10;
+            f.z += dz / d * PACE * 10;
+        }
+    }
+
+    /** Ticks of tremors before a column comes up, and how fast it walks while nobody sees it. */
+    static final int MUSTER = 200;
+    static final double PACE = 0.2;
+
+    /** The ground shakes loose, more and more of it. */
+    private void shake(Far f) {
+        f.tremor--;
+        RandomSource random = level.random;
+        double wide = spread(f);
+        float near = 1 - f.tremor / (float) MUSTER;
+        if (f.tremor % 4 == 0) {
+            for (int k = 0; k < 2 + near * 8; k++) {
+                double a = random.nextDouble() * Mth.TWO_PI, r = Math.sqrt(random.nextDouble()) * wide;
+                int x = Mth.floor(f.x + Math.cos(a) * r), z = Mth.floor(f.z + Math.sin(a) * r), y = surface(x, z);
+                BlockState s = level.getBlockState(new BlockPos(x, y - 1, z));
+                if (s.isAir()) continue;
+                level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, random.nextInt(3) == 0 ? SkarnEntity.rubble(f.grade) : s),
+                        x + 0.5, y + 0.1, z + 0.5, 3 + (int) (near * 5), 0.4, 0.1, 0.4, 0.1 + near * 0.15);
+            }
+        }
+        if (f.tremor % 40 == 0) {
+            BlockPos at = new BlockPos(Mth.floor(f.x), surface(Mth.floor(f.x), Mth.floor(f.z)), Mth.floor(f.z));
+            level.playSound(null, at, SoundEvents.GRINDSTONE_USE, SoundSource.HOSTILE, 4, 0.5f + 0.15f * near);
+            level.playSound(null, at, SoundEvents.DEEPSLATE_BREAK, SoundSource.HOSTILE, f.tremor == 0 ? 6 : 3, 0.5f);
+        }
+    }
+
+    private static double spread(Far f) {
+        return 3 + Math.min(9, Math.sqrt(f.size()) * 0.7);
+    }
+
+    private int surface(int x, int z) {
+        return level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+    }
+
+    /** They come up, a few each tick. */
+    private void rise(Far f) {
+        double wide = spread(f);
+        for (int kind = 3; kind >= 0; kind--) {
+            while (f.left[kind] > 0) {
+                if (births <= 0) return;
+                births--;
+                f.left[kind]--;
+                f.attack.far--;
+                SkarnEntity e = place(KINDS[kind], f.grade, f.x, f.z, 0, wide, Integer.MIN_VALUE);
+                if (e != null) join(e, f.attack);
+            }
+        }
+    }
+
+    /**
+     * Puts one on the ground in a ring round a point, and into the level. {@code near}: a height to look for a floor at, for places that
+     * are not on the surface; Integer.MIN_VALUE for the surface.
+     */
+    @Nullable
+    SkarnEntity place(SkarnKind kind, int grade, double x, double z, double from, double to, int near) {
+        for (int tries = 0; tries < 6; tries++) {
+            double a = level.random.nextDouble() * Mth.TWO_PI, r = from + Math.sqrt(level.random.nextDouble()) * (to - from);
+            double px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+            SkarnEntity e = placeAt(kind, grade, px, pz, near, tries == 5);
+            if (e != null) return e;
+        }
+        return null;
+    }
+
+    @Nullable
+    SkarnEntity placeAt(SkarnKind kind, int grade, double x, double z, int near, boolean anyhow) {
+        int bx = Mth.floor(x), bz = Mth.floor(z);
+        if (land.chunk(bx, bz) == null) return null;
+        double y = near == Integer.MIN_VALUE ? surface(bx, bz) : land.stand(bx, bz, near, 3, kind.height);
+        if (y == Land.WALL || y == Land.PIT) return null;
+        if (!anyhow && land.stand(bx, bz, y, 0.5f, kind.height) == Land.WALL) return null;
+        SkarnEntity e = SkarnEntity.create(level, kind, grade, x, y, z, level.random.nextFloat() * 360);
+        return e != null && level.addFreshEntity(e) ? e : null;
+    }
+}

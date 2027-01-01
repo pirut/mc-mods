@@ -99,7 +99,7 @@ public record DinMap(int centreX, int centreZ, float[] din, byte[] ground, List<
 
     // ------------------------------------------------------------------ server
 
-    private static final int ANSWER_EVERY = 10, LOOKS = 120;
+    private static final int ANSWER_EVERY = 10, LOOKS = 16;
     private static final Map<ServerPlayer, Long> ANSWERED = new WeakHashMap<>();
 
     static void answer(ServerPlayer player, CompoundTag ask) {

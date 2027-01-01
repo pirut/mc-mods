@@ -7,6 +7,7 @@ import io.github.pirut.clamorworks.core.Tech;
 import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.lib.Net;
 import io.github.pirut.lib.Stores;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
 import net.minecraft.ChatFormatting;
@@ -56,6 +57,15 @@ public final class TechState extends SavedData {
     static void stopped(MinecraftServer server) {
         cachedFor = null;
         cached = null;
+        Furnaces.stopped();
+        Crafts.stopped();
+    }
+
+    /** {@link Research#bonus}, remembered until something is finished: every machine asks. */
+    private final Map<String, Double> bonuses = new HashMap<>();
+
+    public double bonus(String key) {
+        return bonuses.computeIfAbsent(key, research::bonus);
     }
 
     /** For reading. To change it, call {@link #start}, {@link #work} or {@link #finish}. */
@@ -92,6 +102,13 @@ public final class TechState extends SavedData {
         }
     }
 
+    /** A great bell was rung. Returns how often that has happened in this world. */
+    int rang() {
+        research.rings++;
+        changed();
+        return research.rings;
+    }
+
     /** Marks a tech as done at once (demo world, operators). */
     public void finish(String id) {
         if (TechTree.byId(id) == null || !research.done.add(id)) return;
@@ -116,12 +133,15 @@ public final class TechState extends SavedData {
     public void reset() {
         research.done.clear();
         research.aside.clear();
+        research.levels.clear();
+        research.rings = 0;
         research.current = null;
         research.progress = 0;
         changed();
     }
 
     private void changed() {
+        bonuses.clear();
         version++;
         setDirty();
     }
@@ -129,7 +149,7 @@ public final class TechState extends SavedData {
     private static void announce(MinecraftServer server, Tech tech) {
         if (tech == null) return;
         Component line = Txt.of("tech.finished", "The reckoners have worked it out: %s",
-                Component.literal(tech.name()).withStyle(ChatFormatting.GOLD));
+                Component.literal(TechTree.endless(tech.id()) ? tech.name() + " " + get(server).research.level(tech.id()) : tech.name()).withStyle(ChatFormatting.GOLD));
         server.getPlayerList().broadcastSystemMessage(line, false);
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             p.playNotifySound(SoundEvents.BELL_RESONATE, SoundSource.BLOCKS, 0.5f, 1.4f);
@@ -166,6 +186,10 @@ public final class TechState extends SavedData {
         CompoundTag aside = new CompoundTag();
         research.aside.forEach(aside::putDouble);
         tag.put("aside", aside);
+        CompoundTag levels = new CompoundTag();
+        research.levels.forEach(levels::putInt);
+        tag.put("levels", levels);
+        tag.putInt("rings", research.rings);
         return tag;
     }
 
@@ -179,6 +203,10 @@ public final class TechState extends SavedData {
         into.aside.clear();
         CompoundTag aside = tag.getCompound("aside");
         for (String id : aside.getAllKeys()) into.aside.put(id, aside.getDouble(id));
+        into.levels.clear();
+        CompoundTag levels = tag.getCompound("levels");
+        for (String id : levels.getAllKeys()) into.levels.put(id, levels.getInt(id));
+        into.rings = tag.getInt("rings");
     }
 
     @Override

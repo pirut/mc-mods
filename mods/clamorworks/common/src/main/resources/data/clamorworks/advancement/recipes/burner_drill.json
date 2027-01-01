@@ -1,22 +1,22 @@
 {
   "parent": "minecraft:recipes/root",
   "criteria": {
-    "has_cog": {
+    "has_furnace": {
       "trigger": "minecraft:inventory_changed",
       "conditions": {
         "items": [
           {
-            "items": "clamorworks:cog"
+            "items": "minecraft:furnace"
           }
         ]
       }
     },
-    "has_cobblestone": {
+    "has_hopper": {
       "trigger": "minecraft:inventory_changed",
       "conditions": {
         "items": [
           {
-            "items": "minecraft:cobblestone"
+            "items": "minecraft:hopper"
           }
         ]
       }
@@ -31,6 +31,16 @@
         ]
       }
     },
+    "has_cog": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "clamorworks:cog"
+          }
+        ]
+      }
+    },
     "has_the_recipe": {
       "trigger": "minecraft:recipe_unlocked",
       "conditions": {
@@ -40,9 +50,10 @@
   },
   "requirements": [
     [
-      "has_cog",
-      "has_cobblestone",
+      "has_furnace",
+      "has_hopper",
       "has_copper_ingot",
+      "has_cog",
       "has_the_recipe"
     ]
   ],

@@ -67,11 +67,10 @@ public class GeodeBlockEntity extends BlockEntity {
         hurt(level, damage, player);
     }
 
-    /** Wears it down; at the end it bursts. Each third of its health that goes wakes a chipper or two. */
+    /** Wears it down; at the end it bursts. Every Skarn round it wakes at the first blow. */
     public void hurt(ServerLevel level, float damage, @Nullable LivingEntity by) {
         if (damage <= 0 || bursting || isRemoved()) return;
         float full = HEALTH[grade()];
-        int before = (int) (worn / full * 3);
         worn += damage;
         lastHurt = level.getGameTime();
         setChanged();
@@ -79,14 +78,14 @@ public class GeodeBlockEntity extends BlockEntity {
         Vec3 heart = heart();
         level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, SkarnEntity.rubble(grade())), heart.x, heart.y, heart.z, 8, 0.9, 0.5, 0.9, 0.05);
         level.playSound(null, worldPosition, SoundEvents.DEEPSLATE_HIT, SoundSource.HOSTILE, 1, 0.6f);
+        // The whole field wakes, and pays it back
+        SkarnWorld.of(level).defend(level, worldPosition, by);
         if (worn >= full) {
             bursting = true;
             level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, SkarnEntity.rubble(grade())), heart.x, heart.y, heart.z, 70, 1.2, 0.8, 1.2, 0.15);
             level.playSound(null, worldPosition, SoundEvents.DEEPSLATE_BREAK, SoundSource.HOSTILE, 2.5f, 0.5f);
             level.playSound(null, worldPosition, SoundEvents.STONE_BREAK, SoundSource.HOSTILE, 2, 0.5f);
             level.destroyBlock(worldPosition, true, by);
-        } else if ((int) (worn / full * 3) > before) {
-            SkarnWorld.of(level).defend(level, worldPosition, by);
         }
     }
 

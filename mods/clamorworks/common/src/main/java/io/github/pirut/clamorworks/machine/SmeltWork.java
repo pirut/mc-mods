@@ -5,7 +5,6 @@ import io.github.pirut.clamorworks.core.Category;
 import io.github.pirut.clamorworks.core.Ing;
 import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Recipes;
-import java.util.List;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
@@ -17,7 +16,7 @@ import net.minecraft.world.item.crafting.SmeltingRecipe;
 import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 
-/** The kilns: our own recipes, which may need both slots, and whatever a furnace can smelt. */
+/** The arc kiln: our own recipes, and whatever a furnace can smelt. */
 final class SmeltWork extends Work {
     /** A furnace's cooking time is shortened by this much, to match our own recipes. */
     private static final double FURNACE = 0.5;
@@ -26,12 +25,12 @@ final class SmeltWork extends Work {
     private Recipe own;
     private ItemStack result = ItemStack.EMPTY;
     private int ticks;
-    /** Which slot holds which ingredient, and how much of it goes. */
-    private final int[] take = new int[2];
+    /** How much of the input goes. */
+    private int take;
 
-    private double progress;
+    private double progress, extra;
     private boolean ready;
-    /** What is being smelted, so changing the ingredients starts over but running dry doesn't. */
+    /** What is being smelted, so changing the ingredient starts over but running dry doesn't. */
     private Item doing;
 
     /** One of what is in the fire and one of what it will be, on both sides. */
@@ -49,31 +48,18 @@ final class SmeltWork extends Work {
     @Override
     void tick(ServerLevel level) {
         ready = false;
-        ItemStack a = m.input(0), b = m.input(1);
-        if (a.isEmpty() && b.isEmpty()) {
+        ItemStack in = m.input(0);
+        if (in.isEmpty() || !match(level, TechState.get(level.getServer()), in)) {
             own = null;
             show(null, null);
             m.halt(Status.IDLE, 0);
             return;
         }
-        TechState tech = TechState.get(level.getServer());
-        if (!match(level, tech, a, b)) {
-            show(null, null);
-            Recipe almost = almost(tech, a, b);
-            if (almost == null) {
-                m.halt(Status.IDLE, 0);
-                return;
-            }
-            for (Ing ing : almost.in()) {
-                Item item = ModItems.item(ing.item());
-                if (a.is(item) && a.getCount() >= ing.count() || b.is(item) && b.getCount() >= ing.count()) continue;
-                m.halt(Status.NEEDS_ITEM, Item.getId(item));
-                return;
-            }
-            m.halt(Status.IDLE, 0);
+        show(in.getItem(), result.getItem());
+        if (in.getCount() < take) {
+            m.halt(Status.NEEDS_ITEM, Item.getId(in.getItem()));
             return;
         }
-        show((take[0] > 0 ? a : b).getItem(), result.getItem());
         if (doing != result.getItem()) {
             doing = result.getItem();
             progress = 0;
@@ -88,15 +74,17 @@ final class SmeltWork extends Work {
             m.haltForPower();
             return;
         }
-        if (spec.fuel() && !m.burn()) {
-            m.halt(Status.NO_FUEL, 0);
-            return;
-        }
         m.run(power);
-        progress += spec.speed() * power;
+        progress += m.speed() * power;
         if (progress < ticks) return;
         progress -= ticks;
-        for (int i = 0; i < 2; i++) if (take[i] > 0) m.input(i).shrink(take[i]);
+        in.shrink(take);
+        m.put(0, result.copy());
+        // Only of our own recipes: a furnace can dry a sponge, and a wet one is easily had
+        if (own == null || m.extra() <= 0) return;
+        extra = Math.min(2, extra + m.extra());
+        if (extra < 1 || !m.fits(0, result)) return;
+        extra -= 1;
         m.put(0, result.copy());
     }
 
@@ -130,54 +118,31 @@ final class SmeltWork extends Work {
         show(any ? ModItems.item(tag.getString("in")) : null, any ? ModItems.item(tag.getString("out")) : null);
     }
 
-    /** Finds something to make from what is in the slots: ours first, then a furnace recipe for either slot. */
-    private boolean match(ServerLevel level, TechState tech, ItemStack a, ItemStack b) {
-        own = null;
-        for (Recipe r : Recipes.in(Category.SMELT)) {
-            if (!tech.unlocked(r) || !fill(r, a, b)) continue;
-            own = r;
-            result = ModItems.stack(r.out().get(0).item(), r.out().get(0).count());
-            ticks = r.ticks();
+    /** Finds something to make from what is in the slot: ours first, then a furnace's. */
+    private boolean match(ServerLevel level, TechState tech, ItemStack in) {
+        own = ours(tech, in);
+        if (own != null) {
+            Ing out = own.out().get(0);
+            result = ModItems.stack(out.item(), out.count());
+            ticks = own.ticks();
+            take = own.in().get(0).count();
             return true;
         }
-        for (int i = 0; i < 2; i++) {
-            ItemStack s = i == 0 ? a : b;
-            SmeltingRecipe f = s.isEmpty() ? null : furnace(level, s);
-            if (f == null) continue;
-            take[i] = 1;
-            take[1 - i] = 0;
-            result = f.assemble(new SingleRecipeInput(s), level.registryAccess());
-            ticks = Math.max(1, (int) (f.getCookingTime() * FURNACE));
-            return !result.isEmpty();
-        }
-        return false;
+        SmeltingRecipe f = furnace(level, in);
+        if (f == null) return false;
+        result = f.assemble(new SingleRecipeInput(in), level.registryAccess());
+        ticks = Math.max(1, (int) (f.getCookingTime() * FURNACE));
+        take = 1;
+        return !result.isEmpty();
     }
 
-    /** Sets {@link #take} if the two slots hold the recipe's ingredients, in either order. */
-    private boolean fill(Recipe r, ItemStack a, ItemStack b) {
-        List<Ing> in = r.in();
-        if (in.size() > 2) return false;
-        take[0] = take[1] = 0;
-        for (Ing ing : in) {
-            Item item = ModItems.item(ing.item());
-            if (take[0] == 0 && a.is(item) && a.getCount() >= ing.count()) take[0] = ing.count();
-            else if (take[1] == 0 && b.is(item) && b.getCount() >= ing.count()) take[1] = ing.count();
-            else return false;
-        }
-        return true;
-    }
-
-    /** A recipe one of whose ingredients is here, to say what is missing. */
+    /** Our recipe for an ingredient, if it is known. {@code tech} is null on the client, which leaves that to the server. */
     @Nullable
-    private static Recipe almost(TechState tech, ItemStack a, ItemStack b) {
-        for (Recipe r : Recipes.in(Category.SMELT)) if (tech.unlocked(r) && (uses(r, a) || uses(r, b))) return r;
+    private static Recipe ours(@Nullable TechState tech, ItemStack in) {
+        for (Recipe r : Recipes.in(Category.SMELT)) {
+            if (in.is(ModItems.item(r.in().get(0).item())) && (tech == null || tech.unlocked(r))) return r;
+        }
         return null;
-    }
-
-    private static boolean uses(Recipe r, ItemStack s) {
-        if (s.isEmpty()) return false;
-        for (Ing ing : r.in()) if (s.is(ModItems.item(ing.item()))) return true;
-        return false;
     }
 
     @Nullable
@@ -195,24 +160,11 @@ final class SmeltWork extends Work {
     boolean takes(int input, ItemStack stack) {
         Level level = m.getLevel();
         if (level == null || stack.isEmpty()) return false;
-        TechState tech = level instanceof ServerLevel s ? TechState.get(s.getServer()) : null;
-        ItemStack here = m.input(input), other = m.input(1 - input);
-        boolean fuel = spec.fuel() && MachineBlockEntity.fuelTicks(stack) > 0;
-        for (Recipe r : Recipes.in(Category.SMELT)) {
-            if (tech != null && !tech.unlocked(r) || !uses(r, stack)) continue;
-            if (r.in().size() == 1) return true;
-            // Half of a pair: only next to its other half, or coal would clog both slots
-            boolean partner = !other.isEmpty() && uses(r, other) && !other.is(stack.getItem());
-            if (partner || other.isEmpty() && !fuel || here.is(stack.getItem())) return true;
-        }
-        return furnace(level, stack) != null;
+        return ours(level instanceof ServerLevel s ? TechState.get(s.getServer()) : null, stack) != null || furnace(level, stack) != null;
     }
 
     @Override
     int wants(int input, ItemStack stack) {
-        // The same thing in both slots would leave no room for the other half of a pair
-        ItemStack other = m.input(1 - input);
-        if (m.input(input).isEmpty() && other.is(stack.getItem())) return 0;
         return 12;
     }
 
@@ -228,6 +180,11 @@ final class SmeltWork extends Work {
     }
 
     @Override
+    double bonus() {
+        return extra;
+    }
+
+    @Override
     float progress() {
         return ticks <= 0 ? 0 : (float) (progress / ticks);
     }
@@ -235,12 +192,14 @@ final class SmeltWork extends Work {
     @Override
     void save(CompoundTag tag) {
         tag.putDouble("progress", progress);
+        tag.putDouble("extra", extra);
         if (doing != null) tag.putString("doing", ModItems.id(doing));
     }
 
     @Override
     void load(CompoundTag tag) {
         progress = tag.getDouble("progress");
+        extra = tag.getDouble("extra");
         doing = tag.contains("doing") ? ModItems.item(tag.getString("doing")) : null;
     }
 }

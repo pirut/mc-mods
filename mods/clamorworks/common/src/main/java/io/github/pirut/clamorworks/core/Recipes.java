@@ -18,9 +18,9 @@ public final class Recipes {
     private static final Set<String> OWN = new HashSet<>(Arrays.asList((
             "stone_belt iron_belt diamond_belt stone_dive iron_dive diamond_dive stone_divider iron_divider diamond_divider "
             + "burner_arm swing_arm long_arm quick_arm line_post pylon pipe tank "
-            + "burner_drill bore stone_kiln arc_kiln stone_fabricator iron_fabricator diamond_fabricator mixer still intake_pump seep_jack "
-            + "boiler steam_engine sunplate flywheel reckoner great_bell bulwark felt_panel bolt_turret lens_turret "
-            + "cog wire_coil relay logic_core steel_ingot motor tar resin sulfur cell frame bolt_clip hard_clip skarn_shard "
+            + "burner_drill bore arc_kiln stone_fabricator iron_fabricator diamond_fabricator mixer still intake_pump seep_jack "
+            + "boiler steam_engine sunplate flywheel reckoner great_bell bolt_turret lens_turret "
+            + "cog wire_coil relay logic_core steel_blend steel_ingot motor tar resin sulfur cell frame bolt_clip hard_clip skarn_shard "
             + "brass_card verdigris_card iron_card tar_card volt_card star_card bell_cast spanner tuning_fork").split(" ")));
 
     private static final Map<String, Recipe> BY_ID = new LinkedHashMap<>();
@@ -29,19 +29,19 @@ public final class Recipes {
     private static final List<Recipe> HAND;
 
     static {
-        // Kilns. The second slot is for the coal in steel.
+        // What an arc kiln makes. Any furnace does the same; steel has its own furnace recipes in the data files.
         smelt("iron_ingot", null, 95, "1 raw_iron", "1 iron_ingot");
         smelt("copper_ingot", null, 80, "1 raw_copper", "1 copper_ingot");
         smelt("gold_ingot", null, 125, "1 raw_gold", "1 gold_ingot");
         smelt("stone", null, 55, "1 cobblestone", "1 stone");
         smelt("glass", null, 75, "1 sand", "1 glass");
-        smelt("steel_ingot", "carbon_bath", 270, "3 iron_ingot, 2 coal", "2 steel_ingot");
-        smelt("coke", "second_cut", 130, "5 tar", "2 coal");
+        smelt("steel_ingot", "carbon_bath", 130, "1 steel_blend", "1 steel_ingot");
 
         // Parts.
         craft("cog", null, 40, "3 iron_ingot, 1 coal", "4 cog");
         craft("wire_coil", null, 36, "3 copper_ingot, 1 stone", "5 wire_coil");
         craft("relay", null, 70, "4 wire_coil, 1 cog, 1 coal", "2 relay");
+        craft("steel_blend", "carbon_bath", 50, "3 iron_ingot, 2 coal", "2 steel_blend");
         craft("sand", "millstones", 45, "2 stone", "3 sand");
         craft("motor", "turning_force", 130, "1 steel_ingot, 3 cog, 5 wire_coil", "1 motor");
         craft("logic_core", "counting_house", 220, "4 relay, 2 glass, 2 resin, 1 gold_ingot", "1 logic_core");
@@ -70,36 +70,33 @@ public final class Recipes {
         craft("long_arm", "spare_elbow", 60, "1 swing_arm, 4 copper_ingot, 3 stick", "1 long_arm");
         craft("quick_arm", "steady_hands", 90, "2 swing_arm, 3 relay, 1 motor", "2 quick_arm");
         craft("line_post", null, 40, "3 stick, 2 wire_coil, 1 copper_ingot", "3 line_post");
-        craft("pylon", "long_wires", 110, "8 wire_coil, 5 stone, 3 steel_ingot", "2 pylon");
+        craft("pylon", "long_wires", 110, "8 wire_coil, 6 iron_bars, 3 steel_ingot, 1 lightning_rod", "2 pylon");
         craft("pipe", null, 36, "3 copper_ingot, 1 iron_ingot", "5 pipe");
-        craft("tank", "black_water", 130, "6 glass, 5 copper_ingot, 4 steel_ingot, 3 pipe", "1 tank");
+        craft("tank", "black_water", 130, "2 cauldron, 6 glass, 4 steel_ingot, 3 pipe", "1 tank");
 
         // Machines.
-        craft("burner_drill", null, 90, "4 cog, 3 cobblestone, 2 copper_ingot", "1 burner_drill");
-        craft("bore", "deeper_bite", 240, "10 stone, 6 cog, 3 relay, 2 iron_block", "1 bore");
-        craft("stone_kiln", null, 80, "1 furnace, 4 cobblestone, 3 copper_ingot", "1 stone_kiln");
-        craft("arc_kiln", "white_heat", 260, "18 stone, 16 wire_coil, 7 steel_ingot, 4 relay", "1 arc_kiln");
+        craft("burner_drill", null, 90, "1 furnace, 1 hopper, 3 copper_ingot, 2 cog", "1 burner_drill");
+        craft("bore", "deeper_bite", 240, "4 piston, 3 relay, 2 iron_block, 1 hopper", "1 bore");
+        craft("arc_kiln", "white_heat", 260, "1 blast_furnace, 16 wire_coil, 7 steel_ingot, 4 relay", "1 arc_kiln");
         craft("stone_fabricator", null, 120, "1 crafting_table, 4 cobblestone, 2 cog, 2 relay", "1 stone_fabricator");
         craft("iron_fabricator", "second_shift", 200, "1 stone_fabricator, 2 iron_block, 3 steel_ingot, 2 motor", "1 iron_fabricator");
         craft("diamond_fabricator", "third_shift", 420, "1 iron_fabricator, 8 diamond, 4 cell, 3 logic_core, 2 frame", "1 diamond_fabricator");
-        craft("mixer", "stirring_rods", 220, "6 steel_ingot, 5 pipe, 4 glass, 2 motor", "1 mixer");
-        craft("still", "black_water", 320, "20 stone, 14 pipe, 9 steel_ingot, 8 glass", "1 still");
+        craft("mixer", "stirring_rods", 220, "2 cauldron, 5 pipe, 5 steel_ingot, 2 motor", "1 mixer");
+        craft("still", "black_water", 320, "2 cauldron, 1 blast_furnace, 14 pipe, 9 steel_ingot", "1 still");
         craft("intake_pump", null, 60, "3 pipe, 2 cog, 1 bucket", "1 intake_pump");
-        craft("seep_jack", "black_water", 240, "12 stone, 7 pipe, 5 steel_ingot, 2 motor", "1 seep_jack");
-        craft("boiler", null, 90, "4 stone, 3 pipe, 2 iron_ingot", "1 boiler");
-        craft("steam_engine", null, 160, "1 iron_block, 4 cog, 2 pipe, 2 wire_coil", "1 steam_engine");
+        craft("seep_jack", "black_water", 240, "3 piston, 7 pipe, 5 steel_ingot, 2 motor", "1 seep_jack");
+        craft("boiler", null, 90, "1 cauldron, 1 campfire, 4 stone, 3 pipe", "1 boiler");
+        craft("steam_engine", null, 160, "2 piston, 1 iron_block, 3 pipe, 2 cog", "1 steam_engine");
         craft("sunplate", "sun_and_wheel", 120, "7 glass, 6 copper_ingot, 2 relay, 1 steel_ingot", "1 sunplate");
         craft("flywheel", "sun_and_wheel", 240, "12 stone, 10 steel_ingot, 5 cog, 2 motor", "1 flywheel");
-        craft("reckoner", null, 150, "3 relay, 2 cog, 2 glass, 2 redstone", "1 reckoner");
+        craft("reckoner", null, 150, "3 relay, 2 cog, 2 glass, 1 repeater", "1 reckoner");
         craft("great_bell", "the_great_bell", 1800,
-                "64 stone, 48 steel_ingot, 30 frame, 24 skarn_shard, 16 motor, 12 logic_core", "1 great_bell");
+                "48 steel_ingot, 30 frame, 24 skarn_shard, 24 copper_block, 16 motor, 12 logic_core", "1 great_bell");
         craft("bell_cast", "bell_metal", 500, "12 copper_ingot, 4 tar, 2 skarn_shard, 1 gold_ingot, 1 frame", "1 bell_cast");
 
         // Defence and quiet.
-        craft("bulwark", null, 50, "6 stone, 1 iron_ingot", "4 bulwark");
-        craft("felt_panel", "warm_felt", 60, "3 white_wool, 2 stick", "4 felt_panel");
-        craft("spun_felt", "spun_felt", 60, "3 resin, 2 sand", "5 felt_panel");
-        craft("bolt_turret", null, 140, "1 iron_block, 4 cog, 3 copper_ingot", "1 bolt_turret");
+        craft("spun_wool", "spun_wool", 60, "3 resin, 2 sand", "5 white_wool");
+        craft("bolt_turret", null, 140, "1 dispenser, 1 iron_block, 3 cog, 2 copper_ingot", "1 bolt_turret");
         craft("lens_turret", "burning_glass", 320, "10 glass, 4 cell, 3 frame, 2 logic_core, 1 motor", "1 lens_turret");
         craft("bolt_clip", null, 40, "2 iron_ingot, 1 copper_ingot, 1 coal", "4 bolt_clip");
         craft("hard_clip", "hard_points", 70, "3 bolt_clip, 1 steel_ingot, 1 coal", "3 hard_clip");
@@ -111,6 +108,7 @@ public final class Recipes {
         // Mixer.
         mix(Category.CHEM, "resin", "stirring_rods", 70, "2 tar", "45 VAPOR", "3 resin", null);
         mix(Category.CHEM, "sulfur", "stirring_rods", 90, "3 tar", "60 STEAM", "2 sulfur", "15 VAPOR");
+        mix(Category.CHEM, "coke", "second_cut", 120, "5 tar", "30 STEAM", "2 coal", null);
         mix(Category.CHEM, "acid", "sour_bath", 100, "3 sulfur", "140 WATER", "", "110 ACID");
         mix(Category.CHEM, "gold_rinse", "sour_bath", 160, "7 raw_copper", "35 ACID", "1 gold_ingot, 4 copper_ingot", null);
         mix(Category.CHEM, "red_salt", "sour_bath", 110, "2 copper_ingot, 1 sulfur", "20 ACID", "3 redstone", null);
@@ -152,9 +150,15 @@ public final class Recipes {
             BY_CATEGORY.put(c, ALL.stream().filter(r -> r.category() == c).toList());
         }
         List<Recipe> hand = new ArrayList<>();
-        for (String id : ("burner_drill stone_kiln stone_belt burner_arm swing_arm cog wire_coil relay brass_card reckoner line_post pipe boiler "
-                + "steam_engine intake_pump stone_fabricator bolt_turret bolt_clip bulwark spanner tuning_fork").split(" ")) {
+        for (String id : ("burner_drill stone_belt burner_arm swing_arm cog wire_coil relay brass_card reckoner line_post pipe boiler "
+                + "steam_engine intake_pump stone_fabricator bolt_turret bolt_clip spanner tuning_fork").split(" ")) {
             hand.add(BY_ID.get(id));
+        }
+        for (Book b : Book.ALL) {
+            if (!b.hand().isBlank()) for (String id : b.hand().trim().split("\\s+")) {
+                if (!BY_ID.containsKey(id)) throw new IllegalStateException(b.getClass().getSimpleName() + ".hand() names no recipe: " + id);
+                hand.add(BY_ID.get(id));
+            }
         }
         HAND = Collections.unmodifiableList(hand);
     }

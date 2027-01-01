@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.skarn;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.world.ItemPort;
+import io.github.pirut.clamorworks.world.Works;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
@@ -21,10 +22,10 @@ import net.minecraft.world.level.block.state.BlockState;
 public class BoltTurretBlockEntity extends TurretBlockEntity implements ItemPort {
     public static final int SLOTS = 2, PER_SLOT = 10;
     /** Bolts in a clip, and in a volley. */
-    public static final int CLIP = 40, VOLLEY = 5;
+    public static final int CLIP = 60, VOLLEY = 5;
     /** The tick of a volley on which each bolt leaves: the art's 0, 0.07, 0.14, 0.21 and 0.28 seconds. */
     public static final int[] SHOTS = {0, 1, 3, 4, 6};
-    private static final int EVERY = 15, FIRE = 1;
+    private static final int EVERY = 14, FIRE = 1;
     private static final double BOLT = 3, HARD = 5.5;
 
     private final ItemStack[] clips = {ItemStack.EMPTY, ItemStack.EMPTY};
@@ -46,7 +47,7 @@ public class BoltTurretBlockEntity extends TurretBlockEntity implements ItemPort
 
     @Override
     public double range() {
-        return 22;
+        return 24;
     }
 
     @Override
@@ -82,18 +83,43 @@ public class BoltTurretBlockEntity extends TurretBlockEntity implements ItemPort
     protected void work(ServerLevel level, boolean onTarget) {
         if (wait > 0) wait--;
         if (volley >= 0) {
-            for (int s : SHOTS) if (s == volley) damage(level, hard ? HARD : BOLT);
-            if (++volley > SHOTS[SHOTS.length - 1]) volley = -1;
+            for (int s : SHOTS) if (s == volley) bolt(level);
+            if (++volley > SHOTS[SHOTS.length - 1]) {
+                volley = -1;
+                setChanged();
+            }
             return;
         }
+        long now = level.getGameTime();
+        if (!able() && (now + worldPosition.hashCode()) % 100 == 0 && SkarnWorld.of(level).swarm().marching() > 0) {
+            Works.alert(level, worldPosition, Works.Alert.NO_AMMO, getBlockState().getBlock().getName());
+        }
         if (!onTarget || wait > 0 || bolts < VOLLEY && !reload()) return;
-        bolts -= VOLLEY;
         volley = 0;
         wait = EVERY;
-        setChanged();
+        if (creature() != null) creature().promise(now, VOLLEY * raised(level, hard ? HARD : BOLT), SHOTS[VOLLEY - 1] + 2);
         level.blockEvent(worldPosition, getBlockState().getBlock(), FIRE, (int) Math.min(255, distance() * 4));
         level.playSound(null, worldPosition, SoundEvents.CROSSBOW_SHOOT, SoundSource.BLOCKS, 0.8f, hard ? 0.7f : 0.9f);
         Din.emit(level, worldPosition, 1);
+    }
+
+    /** One bolt of a volley. If its target has fallen in the meantime it goes to the next one in front of the barrel, or stays in. */
+    private void bolt(ServerLevel level) {
+        SkarnEntity e = creature();
+        if (e != null && !e.isAlive() || e == null && !hasTarget()) {
+            choose(level);
+            e = creature();
+            if (e == null || off(e) > 40) return;
+        }
+        if (bolts <= 0) return;
+        bolts--;
+        if (e != null) {
+            float dealt = raised(level, hard ? HARD : BOLT);
+            e.kept(dealt);
+            shoot(level, e, dealt);
+        } else {
+            damage(level, hard ? HARD : BOLT);
+        }
     }
 
     /** Opens the next clip, hard ones first. */
@@ -101,6 +127,7 @@ public class BoltTurretBlockEntity extends TurretBlockEntity implements ItemPort
         int slot = !clips[1].isEmpty() && (clips[0].isEmpty() || clips[1].is(ModItems.HARD_CLIP.get())) ? 1 : 0;
         if (clips[slot].isEmpty()) return false;
         hard = clips[slot].is(ModItems.HARD_CLIP.get());
+        if (level != null) Works.used(level, clips[slot].copyWithCount(1));
         clips[slot].shrink(1);
         bolts += CLIP;
         return true;

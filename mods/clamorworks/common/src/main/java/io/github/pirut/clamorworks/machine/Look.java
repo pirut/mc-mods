@@ -7,6 +7,10 @@ import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Research;
 import io.github.pirut.clamorworks.core.Tech;
 import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.gear.DefenceBlockEntity;
+import io.github.pirut.clamorworks.heat.HeatGrid;
+import io.github.pirut.clamorworks.heat.HeatPipeBlock;
+import io.github.pirut.clamorworks.heat.PipeDiveBlock;
 import io.github.pirut.clamorworks.logistics.ArmBlockEntity;
 import io.github.pirut.clamorworks.logistics.BeltBlockEntity;
 import io.github.pirut.clamorworks.logistics.BeltTier;
@@ -33,6 +37,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
@@ -65,7 +71,6 @@ public final class Look {
             case "tank" -> Txt.of("look.tank", "Stores a lot of one fluid");
             case "burner_drill" -> Txt.of("look.burner_drill", "Mines the ore below it. Burns fuel");
             case "bore" -> Txt.of("look.bore", "Mines the ore below it, fast");
-            case "stone_kiln" -> Txt.of("look.stone_kiln", "Smelts what arms put in. Burns fuel");
             case "arc_kiln" -> Txt.of("look.arc_kiln", "Smelts what arms put in, on power");
             case "stone_fabricator" -> Txt.of("look.stone_fabricator", "Crafts the recipe you pick from what arms put in");
             case "iron_fabricator" -> Txt.of("look.iron_fabricator", "Crafts the recipe you pick, at twice the pace of stone");
@@ -80,10 +85,19 @@ public final class Look {
             case "flywheel" -> Txt.of("look.flywheel", "A battery: stores power for later");
             case "reckoner" -> Txt.of("look.reckoner", "Turns punch cards into new recipes");
             case "great_bell" -> Txt.of("look.great_bell", "Ring it, and the Skarn sleep for days");
-            case "bulwark" -> Txt.of("look.bulwark", "A strong wall against Skarn");
-            case "felt_panel" -> Txt.of("look.felt_panel", "Soaks up noise, so the Skarn sleep on");
             case "bolt_turret" -> Txt.of("look.bolt_turret", "Shoots Skarn with the clips you put in");
             case "lens_turret" -> Txt.of("look.lens_turret", "Burns Skarn with light. Needs power");
+            case "flame_turret" -> Txt.of("look.flame_turret", "Burns whole crowds of Skarn. Needs oil from a pipe");
+            case "long_gun" -> Txt.of("look.long_gun", "Shells Skarn nests far away. Needs long shells and power");
+            case "listening_post" -> Txt.of("look.listening_post", "Hears Skarn coming from far off and warns you. Needs power");
+            case "tuning_mast" -> Txt.of("look.tuning_mast", "Shares its tuning plates with the machines around it");
+            case "pump" -> Txt.of("look.pump", "Pushes fluid one way, from the pipe behind it to the one in front");
+            case "pipe_dive" -> Txt.of("look.pipe_dive", "Takes a pipe underground and up again");
+            case "heat_pipe" -> Txt.of("look.heat_pipe", "Carries heat from a reactor to heat exchangers");
+            case "ember_reactor" -> Txt.of("look.ember_reactor", "Burns ember cells to make heat. Needs steady cooling");
+            case "heat_exchanger" -> Txt.of("look.heat_exchanger", "Turns water into dry steam with heat from a reactor");
+            case "turbine" -> Txt.of("look.turbine", "Turns dry steam into a lot of power");
+            case "lode_ember" -> Txt.of("look.lode_ember", "Ember. Put a powered drill on top and pipe acid to it");
             case "geode" -> Txt.of("look.geode", "Skarn sleep inside. Noise wakes them");
             case "lode_iron" -> Txt.of("look.lode_iron", "Iron ore. Put a drill on top");
             case "lode_copper" -> Txt.of("look.lode_copper", "Copper ore. Put a drill on top");
@@ -99,6 +113,12 @@ public final class Look {
     public static MutableComponent what(BlockState state) {
         ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
         return id.getNamespace().equals(Clamorworks.MOD_ID) ? what(id.getPath()) : null;
+    }
+
+    /** The same for a block in the world, which takes in the game's own blocks that are part of a line. */
+    @Nullable
+    public static MutableComponent what(BlockGetter level, BlockPos pos, BlockState state) {
+        return Furnaces.inWorks(level, pos, state) ? Furnaces.what(state) : what(state);
     }
 
     /** How it is doing, as far as the block itself tells on either side; null if that takes the server to say. */
@@ -127,10 +147,14 @@ public final class Look {
         if (be instanceof BeltBlockEntity belt && !belt.filter().isEmpty()) {
             return Txt.of("look.now.filter", "Sends %s straight on", belt.filter().getHoverName());
         }
+        if (be instanceof AbstractFurnaceBlockEntity furnace) return Furnaces.now(level, furnace);
+        if (state.getBlock() instanceof PipeDiveBlock) return PipeDiveBlock.describe(level, pos, state);
+        if (state.getBlock() instanceof HeatPipeBlock) return HeatLook.degrees(HeatGrid.at(level, pos));
         if (be instanceof PipeBlockEntity) return FluidGrid.of(level).describe(pos);
         if (be instanceof PostBlockEntity) return post(PowerGrid.statsAt(level, pos));
         if (be instanceof BoltTurretBlockEntity turret && turret.shotsLeft() <= 0) return todo(Txt.of("look.now.no_bolts", "Empty. Put bolt clips in"));
         if (be instanceof TurretBlockEntity turret) return turret.status();
+        if (be instanceof DefenceBlockEntity d) return d.status();
         if (be instanceof GeodeBlockEntity) {
             return Txt.of("look.now.geode", "Noise here: %s. They wake at %s", Mth.floor(Din.at(level, pos)), Mth.ceil(SkarnWorld.WAKES_AT));
         }
@@ -142,6 +166,8 @@ public final class Look {
     private static Component machine(ServerLevel level, MachineBlockEntity m) {
         Status s = m.status();
         MachineSpec spec = m.spec();
+        Component heavy = HeatLook.now(level, m);
+        if (heavy != null) return heavy;
         int arg = m.statusArg(), percent = Mth.floor(Mth.clamp(m.work().progress(), 0, 1) * 100);
         return switch (s) {
             case WORKING -> {
@@ -182,7 +208,7 @@ public final class Look {
             case BOIL -> Txt.of("look.now.boil", "Making steam");
             case ENGINE -> Txt.of("look.now.power", "Making %s of %s power", Math.round(m.used() * spec.powerMake()), Math.round(spec.powerMake()));
             case SUN -> Txt.of("look.now.power", "Making %s of %s power", Math.round(m.supply()), Math.round(spec.powerMake()));
-            case FLYWHEEL -> Txt.of("look.now.stored", "Holds %s of %s power", Math.round(m.stored()), Math.round(spec.store()));
+            case FLYWHEEL -> Txt.of("look.now.stored", "Holds %s of %s power", Math.round(m.stored()), Math.round(m.capacity()));
             case RESEARCH -> {
                 Research r = TechState.get(level.getServer()).research();
                 Tech t = r.current == null ? null : TechTree.byId(r.current);
@@ -225,7 +251,7 @@ public final class Look {
     }
 
     /** Something the player should see to. */
-    private static MutableComponent todo(MutableComponent line) {
+    static MutableComponent todo(MutableComponent line) {
         return line.withStyle(ChatFormatting.YELLOW);
     }
 

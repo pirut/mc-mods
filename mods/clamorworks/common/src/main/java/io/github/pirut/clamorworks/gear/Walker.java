@@ -1,0 +1,147 @@
+package io.github.pirut.clamorworks.gear;
+
+import io.github.pirut.clamorworks.core.gear.Legs;
+import io.github.pirut.clamorworks.core.gear.Rig;
+import io.github.pirut.clamorworks.machine.Txt;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * The cabin on stilts. Its place is the cabin's; it keeps itself at the right height over whatever its feet find, so nothing that stands
+ * on the ground is ever in its way. With nobody aboard it kneels, so that one can get in.
+ */
+public final class Walker extends Vehicle {
+    /** Client only: the feet. */
+    private Legs legs;
+    /** Ticks since an order was given to go nowhere new: gives up after a while. */
+    private int stuck;
+    private double nearest;
+
+    public Walker(EntityType<? extends Walker> type, Level level) {
+        super(type, level, Rig.WALKER);
+        noPhysics = true;
+        setNoGravity(true);
+    }
+
+    /** Nobody aboard and nowhere to go. */
+    public boolean kneels() {
+        return getPassengers().isEmpty() && !ordered();
+    }
+
+    /** The land as the map of heights has it: trees and roofs count. Where nothing is known, as high as it is under the cabin now. */
+    private double land(double x, double z) {
+        int bx = Mth.floor(x), bz = Mth.floor(z);
+        if (!level().hasChunk(bx >> 4, bz >> 4)) return getY() - Rig.STANDS;
+        int h = level().getHeight(Heightmap.Types.MOTION_BLOCKING, bx, bz);
+        return h <= level().getMinBuildHeight() ? getY() - Rig.STANDS : h;
+    }
+
+    @Override
+    protected void drive() {
+        wish();
+        if (order != null) steerItself();
+        drive.tick(getYRot(), throttle, turn, false, 1, 1, running());
+        setYRot(getYRot() + (float) drive.turned);
+        double x = getX() + drive.moveX, z = getZ() + drive.moveZ, y = getY();
+        boolean kneels = kneels();
+        // What lies under the cabin where it is going, and what the feet will find
+        double high = -1e9, sum = 0, wide = kneels ? 1.1 : 2.1;
+        for (int i = 0; i < 9; i++) {
+            double h = land(x + (i % 3 - 1) * wide + drive.moveX * 9, z + (i / 3 - 1) * wide + drive.moveZ * 9);
+            high = Math.max(high, h);
+            sum += h;
+        }
+        double want = kneels ? high + Rig.KNEELS : Legs.ride(high, sum / 9);
+        double close = -1e9;
+        for (int i = 0; i < 9; i++) close = Math.max(close, land(x + (i % 3 - 1) * 1.25, z + (i / 3 - 1) * 1.25));
+        if (close + 0.2 > y && (drive.moveX != 0 || drive.moveZ != 0)) {
+            // Too low to get over it yet: climb first
+            drive.bumped(0.3);
+            x = getX();
+            z = getZ();
+        }
+        double rise = want - y;
+        double vy = Mth.clamp(rise * 0.12, kneels ? -0.12 : -0.18, 0.2);
+        if (Math.abs(rise) < 0.01) vy = rise;
+        vy = getDeltaMovement().y + Mth.clamp(vy - getDeltaMovement().y, -0.03, 0.04);
+        Vec3 was = position();
+        setPos(x, y + vy, z);
+        setDeltaMovement(getX() - was.x, vy, getZ() - was.z);
+    }
+
+    /** Where it was sent, if it was sent. */
+    private void steerItself() {
+        double dx = order.getX() + 0.5 - getX(), dz = order.getZ() + 0.5 - getZ(), d = Math.hypot(dx, dz);
+        if (d < nearest - 1) {
+            nearest = d;
+            stuck = 0;
+        }
+        if (d < 2.5 || ++stuck > 1200) {
+            boolean there = d < 2.5;
+            level().players().forEach(p -> {
+                if (p.distanceToSqr(this) < 256 * 256) {
+                    p.displayClientMessage(there ? Txt.of("walker.there", "The Walker has arrived") : Txt.of("walker.stuck", "The Walker can't get any farther"), true);
+                }
+            });
+            order(null);
+            return;
+        }
+        float off = Mth.wrapDegrees((float) (Mth.atan2(dz, dx) * Mth.RAD_TO_DEG) - 90 - getYRot());
+        turn = Mth.clamp(off / 20, -1, 1);
+        throttle = Math.abs(off) < 50 ? Math.min(1, 0.25 + d / 12) : 0;
+    }
+
+    @Override
+    public void order(net.minecraft.core.BlockPos to) {
+        super.order(to);
+        stuck = 0;
+        nearest = 1e9;
+    }
+
+    @Override
+    protected void look() {
+        super.look();
+        if (legs == null) legs = new Legs();
+        legs.tick(getX(), getY(), getZ(), getYRot(), getX() - xo, getZ() - zo, (x, z, from) -> land(x, z));
+        int i = legs.landed;
+        if (i >= 0) {
+            double x = legs.foot[i * 3], y = legs.foot[i * 3 + 1], z = legs.foot[i * 3 + 2];
+            level().playLocalSound(x, y, z, SoundEvents.DEEPSLATE_STEP, SoundSource.NEUTRAL, 1.6f, 0.5f, false);
+            level().playLocalSound(x, y, z, SoundEvents.PISTON_CONTRACT, SoundSource.NEUTRAL, 0.25f, 0.6f, false);
+            for (int k = 0; k < 6; k++) level().addParticle(ParticleTypes.POOF, x + random.nextGaussian() * 0.3, y + 0.1, z + random.nextGaussian() * 0.3, 0, 0.02, 0);
+        }
+        if (running() && random.nextInt(4) == 0) {
+            Vec3 pipe = position().add(turned(new Vec3(0, 2.6, 1)));
+            level().addParticle(ParticleTypes.LARGE_SMOKE, pipe.x, pipe.y, pipe.z, 0, 0.04, 0);
+        }
+    }
+
+    /** Client: the feet, or null before its first tick. */
+    public Legs legs() {
+        return legs;
+    }
+
+    @Override
+    public float maxUpStep() {
+        return 0;
+    }
+
+    /** Down to the ground beside it. */
+    @Override
+    public Vec3 getDismountLocationForPassenger(LivingEntity passenger) {
+        Vec3 at = position().add(turned(new Vec3(-1.9, 0, 0)));
+        return new Vec3(at.x, land(at.x, at.z), at.z);
+    }
+
+    @Override
+    public boolean causeFallDamage(float distance, float multiplier, net.minecraft.world.damagesource.DamageSource source) {
+        return false;
+    }
+}

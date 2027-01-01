@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.neoforge;
 import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.client.ClientContent;
 import io.github.pirut.clamorworks.client.ClientSink;
+import io.github.pirut.clamorworks.client.WorldDraw;
 import io.github.pirut.clamorworks.client.screen.ForkHud;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -20,6 +21,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
 /** The client half. Only loaded in a game client. */
@@ -46,6 +48,11 @@ final class ClamorworksNeoForgeClient {
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> {
             Minecraft mc = Minecraft.getInstance();
             if (mc.level != null && !mc.isPaused()) ClientContent.tick();
+        });
+        NeoForge.EVENT_BUS.addListener((RenderLevelStageEvent e) -> {
+            boolean solid = e.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES;
+            if (!solid && e.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) return;
+            WorldDraw.draw(solid, e.getModelViewMatrix(), e.getCamera(), e.getPartialTick().getGameTimeDeltaPartialTick(false));
         });
         NeoForge.EVENT_BUS.addListener((RenderGuiEvent.Post e) ->
                 ForkHud.render(e.getGuiGraphics(), e.getPartialTick().getGameTimeDeltaPartialTick(false)));

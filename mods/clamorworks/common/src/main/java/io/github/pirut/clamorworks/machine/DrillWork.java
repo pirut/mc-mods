@@ -1,7 +1,9 @@
 package io.github.pirut.clamorworks.machine;
 
+import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.heat.EmberLodeBlock;
 import io.github.pirut.clamorworks.logistics.Ports;
 import io.github.pirut.clamorworks.skarn.LodeBlock;
 import io.github.pirut.clamorworks.world.ItemPort;
@@ -16,10 +18,10 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.state.BlockState;
 
-/** Burner drill and bore: dig the lodes under them, one unit at a time, and hand it out in front. */
+/** Burner drill and bore: dig the lodes and the game's own ores under them, one unit at a time, and hand it out in front. */
 final class DrillWork extends Work {
-    /** How far under its base a drill reaches. */
-    private static final int DEPTH = 4;
+    /** How far under its base a burner drill reaches, and a bore: ore lies deeper than a lode. */
+    private static final int DEPTH = 4, DEEP = 8;
     private static final int LOOK_EVERY = 40, HAND_OUT_EVERY = 4;
 
     private List<BlockPos> lodes = List.of();
@@ -28,20 +30,36 @@ final class DrillWork extends Work {
     private boolean ready;
     /** Server: one of what comes up next. */
     private ItemStack digging = ItemStack.EMPTY;
+    /** Ember only comes loose with acid: a bore has a tank for it, a burner drill can't dig it at all. */
+    private final Tank[] tanks;
+    private boolean dry;
 
     DrillWork(MachineBlockEntity m) {
         super(m);
+        tanks = spec.tank() > 0 ? new Tank[] {new Tank(spec.tank(), false)} : NO_TANKS;
+        for (Tank t : tanks) t.use(Fluid.ACID);
+    }
+
+    @Override
+    Tank[] tanks() {
+        return tanks;
+    }
+
+    @Override
+    double bonus() {
+        return extra;
     }
 
     /** The topmost lode of every column a drill at this place would dig. Works on the client too. */
     static List<BlockPos> under(BlockGetter level, BlockPos base, MachineSpec spec) {
         List<BlockPos> out = new ArrayList<>();
-        int r = spec.radius() + 1;
+        int r = spec.radius() + 1, depth = spec.fuel() ? DEPTH : DEEP;
         for (int x = -r; x <= r; x++) {
             for (int z = -r; z <= r; z++) {
-                for (int y = 1; y <= DEPTH; y++) {
+                for (int y = 1; y <= depth; y++) {
                     BlockPos at = base.offset(x, -y, z);
-                    if (!LodeBlock.isLode(level.getBlockState(at))) continue;
+                    BlockState s = level.getBlockState(at);
+                    if (!LodeBlock.isLode(s) || s.getBlock() instanceof EmberLodeBlock && spec.tank() == 0) continue;
                     out.add(at);
                     break;
                 }
@@ -64,7 +82,8 @@ final class DrillWork extends Work {
         }
         int at = pick(level);
         if (at < 0) {
-            m.halt(Status.FULL, 0);
+            if (dry) m.halt(Status.NEEDS_FLUID, arg(Fluid.ACID));
+            else m.halt(Status.FULL, 0);
             return;
         }
         ready = true;
@@ -78,17 +97,18 @@ final class DrillWork extends Work {
             return;
         }
         m.run(power);
-        progress += spec.speed() * power / MachineSpec.DRILL_TICKS;
+        progress += m.speed() * power / MachineSpec.DRILL_TICKS;
         if (progress < 1) return;
         progress -= 1;
         next = at + 1;
+        if (level.getBlockState(lodes.get(at)).getBlock() instanceof EmberLodeBlock) tanks[0].amount -= EmberLodeBlock.ACID;
         ItemStack got = LodeBlock.mine(level, lodes.get(at), level.random);
         if (got.isEmpty()) {
             look = 0;
             return;
         }
         // Better crowns: now and then a unit more that the lode doesn't feel
-        extra += TechState.get(level.getServer()).research().bonus(TechTree.BORE_YIELD);
+        extra = Math.min(2, extra + TechState.get(level.getServer()).bonus(TechTree.BORE_YIELD) + m.extra());
         if (extra >= 1 && got.getCount() < got.getMaxStackSize()) {
             extra -= 1;
             got.grow(1);
@@ -99,14 +119,19 @@ final class DrillWork extends Work {
 
     /** The next lode whose ore fits in the output, going round so mixed ground comes up mixed; -1 if none fits. */
     private int pick(ServerLevel level) {
+        dry = false;
         for (int i = 0; i < lodes.size(); i++) {
             int at = Math.floorMod(next + i, lodes.size());
-            BlockState s = level.getBlockState(lodes.get(at));
-            if (!(s.getBlock() instanceof LodeBlock lode)) {
+            BlockState lode = level.getBlockState(lodes.get(at));
+            if (lode.getBlock() instanceof EmberLodeBlock && (tanks.length == 0 || tanks[0].amount < EmberLodeBlock.ACID)) {
+                dry = true;
+                continue;
+            }
+            Item item = LodeBlock.digs(lode);
+            if (item == null) {
                 look = 0;
                 continue;
             }
-            Item item = lode.item();
             if (!m.fits(0, item, 1)) continue;
             if (!digging.is(item)) digging = new ItemStack(item);
             return at;

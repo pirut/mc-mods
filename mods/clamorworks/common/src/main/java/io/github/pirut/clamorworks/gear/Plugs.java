@@ -1,0 +1,122 @@
+package io.github.pirut.clamorworks.gear;
+
+import com.mojang.serialization.Codec;
+import io.github.pirut.clamorworks.ModItems;
+import io.github.pirut.clamorworks.Reg;
+import io.github.pirut.clamorworks.core.gear.Plug;
+import io.github.pirut.clamorworks.core.gear.PlugGrid;
+import javax.annotation.Nullable;
+import net.minecraft.core.component.DataComponentType;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ArmorItem;
+import net.minecraft.world.item.ArmorMaterial;
+import net.minecraft.world.item.ItemStack;
+
+/**
+ * Plug-ins inside ordinary armour. They are a data component on the piece itself, so they go along into a chest, through an anvil and
+ * through the smithing table, where a better material makes the grid larger.
+ */
+public final class Plugs {
+    public static final Reg<DataComponentType<PlugGrid>> COMPONENT = Reg.of(Registries.DATA_COMPONENT_TYPE, "plugs",
+            () -> DataComponentType.<PlugGrid>builder().persistent(Codec.STRING.xmap(PlugGrid::read, PlugGrid::write))
+                    .networkSynchronized(ByteBufCodecs.STRING_UTF8.map(PlugGrid::read, PlugGrid::write)).build());
+
+    private static final EquipmentSlot[] SLOTS = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
+
+    static void init() {}
+
+    public static ItemStack worn(Player player, PlugGrid.Piece piece) {
+        return player.getItemBySlot(SLOTS[piece.ordinal()]);
+    }
+
+    public static PlugGrid grid(ItemStack armour) {
+        return armour.getOrDefault(COMPONENT.get(), PlugGrid.EMPTY);
+    }
+
+    /** Cells of a piece as {across, down}, or null if nothing can be plugged into it. */
+    @Nullable
+    public static int[] size(ItemStack armour, PlugGrid.Piece piece) {
+        if (!(armour.getItem() instanceof ArmorItem a) || a.getEquipmentSlot() != SLOTS[piece.ordinal()]) return null;
+        ArmorMaterial m = a.getMaterial().value();
+        int tier = PlugGrid.tier(m.getDefense(ArmorItem.Type.CHESTPLATE), m.toughness());
+        return new int[]{PlugGrid.width(piece, tier), PlugGrid.height(piece, tier)};
+    }
+
+    /** What a stack plugs in, or null. */
+    @Nullable
+    public static Plug plug(ItemStack stack) {
+        return stack.getItem() instanceof PlugItem p ? p.plug : null;
+    }
+
+    private static void set(ItemStack armour, PlugGrid grid) {
+        if (grid.isEmpty()) armour.remove(COMPONENT.get());
+        else armour.set(COMPONENT.get(), grid);
+    }
+
+    /**
+     * From the plug-in screen: {op, piece, x, y, slot}. put: from a bag slot into a cell; take: what covers a cell back into the bag;
+     * flip: switch it on or off.
+     */
+    static void answer(ServerPlayer player, CompoundTag tag) {
+        int p = tag.getInt("piece");
+        if (!player.isAlive() || player.isSpectator() || p < 0 || p > 3) return;
+        PlugGrid.Piece piece = PlugGrid.Piece.values()[p];
+        ItemStack armour = worn(player, piece);
+        int[] size = size(armour, piece);
+        if (size == null || armour.getCount() != 1) return;
+        PlugGrid grid = grid(armour);
+        int x = tag.getInt("x"), y = tag.getInt("y");
+        switch (tag.getString("op")) {
+            case "put" -> {
+                Inventory bag = player.getInventory();
+                int slot = tag.getInt("slot");
+                if (slot < 0 || slot >= bag.items.size()) return;
+                ItemStack from = bag.items.get(slot);
+                Plug plug = plug(from);
+                PlugGrid next = plug == null ? null : grid.with(plug, x, y, size[0], size[1]);
+                if (next == null) return;
+                from.shrink(1);
+                bag.setChanged();
+                set(armour, next);
+                click(player, 1.5f);
+            }
+            case "take" -> {
+                int i = grid.at(x, y);
+                if (i < 0) return;
+                set(armour, grid.without(i));
+                player.getInventory().placeItemBackInInventory(ModItems.stack("clamorworks:" + grid.spots().get(i).plug().id, 1));
+                click(player, 1.1f);
+            }
+            case "flip" -> {
+                int i = grid.at(x, y);
+                if (i < 0) return;
+                set(armour, grid.flip(i));
+                click(player, 1.8f);
+            }
+            default -> {}
+        }
+    }
+
+    private static void click(ServerPlayer player, float pitch) {
+        player.level().playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.ITEM_FRAME_ADD_ITEM, SoundSource.PLAYERS, 0.6f, pitch);
+    }
+
+    /** A piece about to break hands its plug-ins back first. */
+    static void rescue(ServerPlayer player, ItemStack armour) {
+        PlugGrid grid = grid(armour);
+        if (grid.isEmpty() || !armour.isDamageableItem() || armour.getMaxDamage() - armour.getDamageValue() > 4) return;
+        for (PlugGrid.Spot s : grid.spots()) player.getInventory().placeItemBackInInventory(ModItems.stack("clamorworks:" + s.plug().id, 1));
+        armour.remove(COMPONENT.get());
+        player.displayClientMessage(io.github.pirut.clamorworks.machine.Txt.of("plug.rescued", "%s is about to break: its plug-ins are in your bag", armour.getHoverName()), true);
+    }
+
+    private Plugs() {}
+}

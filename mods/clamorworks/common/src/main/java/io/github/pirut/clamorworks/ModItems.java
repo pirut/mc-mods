@@ -28,6 +28,7 @@ public final class ModItems {
     public static final Reg<Item> WIRE_COIL = plain("wire_coil");
     public static final Reg<Item> RELAY = plain("relay");
     public static final Reg<Item> LOGIC_CORE = plain("logic_core");
+    public static final Reg<Item> STEEL_BLEND = plain("steel_blend");
     public static final Reg<Item> STEEL_INGOT = plain("steel_ingot");
     public static final Reg<Item> MOTOR = plain("motor");
     public static final Reg<Item> TAR = plain("tar");

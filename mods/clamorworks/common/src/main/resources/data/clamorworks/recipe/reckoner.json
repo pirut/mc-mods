@@ -24,10 +24,7 @@
       "item": "minecraft:glass"
     },
     {
-      "item": "minecraft:redstone"
-    },
-    {
-      "item": "minecraft:redstone"
+      "item": "minecraft:repeater"
     }
   ],
   "result": {

@@ -22,6 +22,7 @@ import io.github.pirut.clamorworks.skarn.LodeBlock;
 import io.github.pirut.clamorworks.skarn.SkarnEntity;
 import io.github.pirut.clamorworks.skarn.SkarnKind;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
+import io.github.pirut.clamorworks.skarn.Swarm;
 import io.github.pirut.clamorworks.world.ItemPort;
 import io.github.pirut.lib.ServerEvents;
 import java.util.ArrayList;
@@ -91,6 +92,12 @@ public final class DemoCommand {
                                 .then(Commands.argument("grade", IntegerArgumentType.integer(0, 3))
                                         .executes(c -> wave(c.getSource(), IntegerArgumentType.getInteger(c, "count"),
                                                 IntegerArgumentType.getInteger(c, "grade"))))))
+                .then(Commands.literal("swarm")
+                        .then(Commands.argument("count", IntegerArgumentType.integer(1, 1000))
+                                .executes(c -> swarm(c.getSource(), IntegerArgumentType.getInteger(c, "count"), 48))
+                                .then(Commands.argument("distance", IntegerArgumentType.integer(8, 160))
+                                        .executes(c -> swarm(c.getSource(), IntegerArgumentType.getInteger(c, "count"),
+                                                IntegerArgumentType.getInteger(c, "distance"))))))
                 .then(Commands.literal("tech")
                         .then(Commands.literal("all").executes(c -> techAll(c.getSource())))
                         .then(Commands.literal("none").executes(c -> techNone(c.getSource())))
@@ -144,6 +151,13 @@ public final class DemoCommand {
         return came;
     }
 
+    /** An attack of {@code count} from several sides at once, for a look at how the level bears it: see {@link #din} for the timing. */
+    private static int swarm(CommandSourceStack source, int count, int distance) {
+        int came = SkarnWorld.of(source.getLevel()).swarm(BlockPos.containing(source.getPosition()), count, distance);
+        source.sendSuccess(() -> Txt.of("demo.swarm", "%s Skarn on their way here from %s blocks off", came, distance), true);
+        return came;
+    }
+
     /** A mixed group of about {@code count}. */
     public static Waking.Wave wave(int count, int grade) {
         int monoliths = count / 20, rams = (count - monoliths) / 5, lobbers = (count - monoliths) / 7;
@@ -187,6 +201,12 @@ public final class DemoCommand {
         BlockPos pos = BlockPos.containing(source.getPosition());
         SkarnWorld skarn = SkarnWorld.of(level);
         BlockPos geode = skarn.nearestGeode(pos);
+        Swarm.Stats s = skarn.swarm().stats();
+        double tick = source.getServer().getAverageTickTimeNanos() / 1e6;
+        // One line for people, the same numbers as words=values for scripts
+        String timing = String.format(Locale.ROOT, "skarn=%d asleep=%d far=%d swarm_ms=%.2f swarm_worst_ms=%.2f tick_ms=%.2f", s.awake(), s.asleep(), s.far(), s.average(), s.worst(), tick);
+        Clamorworks.LOG.info("Swarm: {}", timing);
+        source.sendSuccess(() -> Component.literal(timing), false);
         source.sendSuccess(() -> Txt.of("demo.din", "Noise here: %s. Geodes stir at %s. Skarn %s%% awake, grade %s of 4.",
                 number(Din.at(level, pos)), number(SkarnWorld.WAKES_AT), Math.round(skarn.waking() * 100), skarn.grade() + 1), false);
         source.sendSuccess(() -> geode == null ? Txt.of("demo.no_geode", "No nest found yet")
@@ -408,9 +428,16 @@ public final class DemoCommand {
             fuel(machine("burner_drill", "burner_drill", -36, 52, RIGHT));
             belt("stone", false, -35, 52, -32, 52);
             burner(-31, 52);
-            fuel(machine("stone_kiln", "stone_kiln", -30, 52, BACK));
+            furnace(-30, 52);
             burner(-29, 52);
             box(-28, 52);
+        }
+
+        /** The game's own, with coal in it. */
+        private void furnace(int x, int z) {
+            BlockPos p = site.at(x, 0, z);
+            level.setBlock(p, face(Blocks.FURNACE, BACK), Block.UPDATE_ALL);
+            if (level.getBlockEntity(p) instanceof Container c) c.setItem(1, new ItemStack(Items.COAL, 64));
         }
 
         private void burner(int x, int z) {
@@ -435,7 +462,8 @@ public final class DemoCommand {
             machine("flywheel", "flywheel", 4, 64, BACK);
             int n = 0;
             for (int x : new int[] {11, 17}) for (int z : new int[] {62, 66}) machine("sunplate", "sunplate_" + ++n, x, z, BACK);
-            for (int x = -28; x <= -12; x++) for (int y = 0; y < 2; y++) put(x, y, 57, "felt_panel", null);
+            // Wool round the loud end: it takes the edge off the noise
+            for (int x = -28; x <= -12; x++) for (int y = 0; y < 2; y++) level.setBlock(site.at(x, y, 57), Blocks.LIGHT_GRAY_WOOL.defaultBlockState(), Block.UPDATE_ALL);
         }
 
         /** A seep, the jack on it, the still, and the mixer that turns its tar and vapor into resin. */
@@ -464,10 +492,8 @@ public final class DemoCommand {
                 if (turret != null) turret.insert(ModItems.stack("bolt_clip", 10), 0, 0, false);
             }
             put(42, 0, 34, "lens_turret", RIGHT);
-            for (int z = 15; z <= 53; z++) {
-                put(46, 0, z, "bulwark", null);
-                if ((z - 34) % 4 == 0) put(46, 1, z, "bulwark", null);
-            }
+            // Too high to step over, and low enough to shoot over
+            for (int z = 15; z <= 53; z++) level.setBlock(site.at(46, 0, z), Blocks.DEEPSLATE_BRICK_WALL.defaultBlockState(), Block.UPDATE_ALL);
             for (int z : new int[] {24, 31, 37, 44}) put(41, 0, z, "line_post", null);
         }
 

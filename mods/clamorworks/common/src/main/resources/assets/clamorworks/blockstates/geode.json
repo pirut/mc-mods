@@ -1,64 +1,216 @@
 {
   "variants": {
-    "facing=north,grade=0": {
-      "model": "clamorworks:block/geode_g0"
-    },
-    "facing=north,grade=1": {
-      "model": "clamorworks:block/geode_g1"
-    },
-    "facing=north,grade=2": {
-      "model": "clamorworks:block/geode_g2"
-    },
-    "facing=north,grade=3": {
-      "model": "clamorworks:block/geode_g3"
-    },
-    "facing=east,grade=0": {
-      "model": "clamorworks:block/geode_g0",
-      "y": 90
-    },
-    "facing=east,grade=1": {
-      "model": "clamorworks:block/geode_g1",
-      "y": 90
-    },
-    "facing=east,grade=2": {
-      "model": "clamorworks:block/geode_g2",
-      "y": 90
-    },
-    "facing=east,grade=3": {
-      "model": "clamorworks:block/geode_g3",
-      "y": 90
-    },
-    "facing=south,grade=0": {
-      "model": "clamorworks:block/geode_g0",
-      "y": 180
-    },
-    "facing=south,grade=1": {
-      "model": "clamorworks:block/geode_g1",
-      "y": 180
-    },
-    "facing=south,grade=2": {
-      "model": "clamorworks:block/geode_g2",
-      "y": 180
-    },
-    "facing=south,grade=3": {
-      "model": "clamorworks:block/geode_g3",
-      "y": 180
-    },
-    "facing=west,grade=0": {
-      "model": "clamorworks:block/geode_g0",
-      "y": 270
-    },
-    "facing=west,grade=1": {
-      "model": "clamorworks:block/geode_g1",
-      "y": 270
-    },
-    "facing=west,grade=2": {
-      "model": "clamorworks:block/geode_g2",
-      "y": 270
-    },
-    "facing=west,grade=3": {
-      "model": "clamorworks:block/geode_g3",
-      "y": 270
-    }
+    "facing=north,grade=0": [
+      {
+        "model": "clamorworks:block/geode_g0"
+      },
+      {
+        "model": "clamorworks:block/geode_small_g0"
+      },
+      {
+        "model": "clamorworks:block/geode_tall_g0"
+      }
+    ],
+    "facing=north,grade=1": [
+      {
+        "model": "clamorworks:block/geode_g1"
+      },
+      {
+        "model": "clamorworks:block/geode_small_g1"
+      },
+      {
+        "model": "clamorworks:block/geode_tall_g1"
+      }
+    ],
+    "facing=north,grade=2": [
+      {
+        "model": "clamorworks:block/geode_g2"
+      },
+      {
+        "model": "clamorworks:block/geode_small_g2"
+      },
+      {
+        "model": "clamorworks:block/geode_tall_g2"
+      }
+    ],
+    "facing=north,grade=3": [
+      {
+        "model": "clamorworks:block/geode_g3"
+      },
+      {
+        "model": "clamorworks:block/geode_small_g3"
+      },
+      {
+        "model": "clamorworks:block/geode_tall_g3"
+      }
+    ],
+    "facing=east,grade=0": [
+      {
+        "model": "clamorworks:block/geode_g0",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/geode_small_g0",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/geode_tall_g0",
+        "y": 90
+      }
+    ],
+    "facing=east,grade=1": [
+      {
+        "model": "clamorworks:block/geode_g1",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/geode_small_g1",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/geode_tall_g1",
+        "y": 90
+      }
+    ],
+    "facing=east,grade=2": [
+      {
+        "model": "clamorworks:block/geode_g2",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/geode_small_g2",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/geode_tall_g2",
+        "y": 90
+      }
+    ],
+    "facing=east,grade=3": [
+      {
+        "model": "clamorworks:block/geode_g3",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/geode_small_g3",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/geode_tall_g3",
+        "y": 90
+      }
+    ],
+    "facing=south,grade=0": [
+      {
+        "model": "clamorworks:block/geode_g0",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/geode_small_g0",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/geode_tall_g0",
+        "y": 180
+      }
+    ],
+    "facing=south,grade=1": [
+      {
+        "model": "clamorworks:block/geode_g1",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/geode_small_g1",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/geode_tall_g1",
+        "y": 180
+      }
+    ],
+    "facing=south,grade=2": [
+      {
+        "model": "clamorworks:block/geode_g2",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/geode_small_g2",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/geode_tall_g2",
+        "y": 180
+      }
+    ],
+    "facing=south,grade=3": [
+      {
+        "model": "clamorworks:block/geode_g3",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/geode_small_g3",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/geode_tall_g3",
+        "y": 180
+      }
+    ],
+    "facing=west,grade=0": [
+      {
+        "model": "clamorworks:block/geode_g0",
+        "y": 270
+      },
+      {
+        "model": "clamorworks:block/geode_small_g0",
+        "y": 270
+      },
+      {
+        "model": "clamorworks:block/geode_tall_g0",
+        "y": 270
+      }
+    ],
+    "facing=west,grade=1": [
+      {
+        "model": "clamorworks:block/geode_g1",
+        "y": 270
+      },
+      {
+        "model": "clamorworks:block/geode_small_g1",
+        "y": 270
+      },
+      {
+        "model": "clamorworks:block/geode_tall_g1",
+        "y": 270
+      }
+    ],
+    "facing=west,grade=2": [
+      {
+        "model": "clamorworks:block/geode_g2",
+        "y": 270
+      },
+      {
+        "model": "clamorworks:block/geode_small_g2",
+        "y": 270
+      },
+      {
+        "model": "clamorworks:block/geode_tall_g2",
+        "y": 270
+      }
+    ],
+    "facing=west,grade=3": [
+      {
+        "model": "clamorworks:block/geode_g3",
+        "y": 270
+      },
+      {
+        "model": "clamorworks:block/geode_small_g3",
+        "y": 270
+      },
+      {
+        "model": "clamorworks:block/geode_tall_g3",
+        "y": 270
+      }
+    ]
   }
 }

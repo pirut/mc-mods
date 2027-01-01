@@ -5,10 +5,16 @@ import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Recipes;
+import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.core.plate.Tuning;
+import io.github.pirut.clamorworks.heat.HeatContent;
+import io.github.pirut.clamorworks.heat.Plates;
 import io.github.pirut.clamorworks.logistics.FluidGrid;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
 import io.github.pirut.clamorworks.skarn.Din;
+import io.github.pirut.clamorworks.world.Builder;
 import io.github.pirut.clamorworks.world.ItemPort;
+import io.github.pirut.clamorworks.world.PlateHolder;
 import io.github.pirut.clamorworks.world.PowerNode;
 import java.util.List;
 import java.util.function.Predicate;
@@ -26,6 +32,7 @@ import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.Container;
 import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.Containers;
 import net.minecraft.world.MenuProvider;
@@ -39,6 +46,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -50,10 +59,14 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>Slots are the inputs, then fuel (if it burns any), then the outputs.
  */
-public final class MachineBlockEntity extends BlockEntity implements WorldlyContainer, ItemPort, PowerNode, MenuProvider {
+public final class MachineBlockEntity extends BlockEntity implements WorldlyContainer, ItemPort, PowerNode, PlateHolder, MenuProvider, Builder {
     /** Numbers an open screen is sent; see {@link #data}. Each travels as 16 bits. */
     public static final int D_PROGRESS = 0, D_POWER = 1, D_STATUS = 2, D_ARG = 3, D_BURN = 4, D_TANKS = 5, D_RECIPE = 11, D_COUNT = 12, D_POS = 13,
-            D_DEMAND = 18, D_SUPPLY = 19, D_BANK = 20, DATA_SIZE = 21;
+            D_DEMAND = 18, D_SUPPLY = 19, D_BANK = 20,
+            // Heavy industry: the bonus bar, pace, power, extra and noise in percent, and whatever else a machine has a dial for
+            D_BONUS = 21, D_PACE = 22, D_USE = 23, D_EXTRA = 24, D_NOISE = 25, D_DIAL = 26, DIALS = 3, DATA_SIZE = 29;
+    /** In place of a recipe's number: one of the crafting table's, which the block entity on the client knows by name. */
+    public static final int CRAFT_RECIPE = 0xFFFF;
     /** Most tanks a machine has. */
     public static final int MAX_TANKS = 3;
     /** Ticks between two exchanges with the pipes, and how much can go through in one. */
@@ -64,6 +77,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     private final NonNullList<ItemStack> items;
     private final int[] allSlots;
     private final Work work;
+    private final NonNullList<ItemStack> plates;
 
     // Server
     private double satisfaction, used, din;
@@ -71,6 +85,9 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     private Status status = Status.IDLE;
     private int statusArg;
     private double rate;
+    /** What plates, masts and research make of it, as of a moment ago. */
+    private Tuning tuning = Tuning.NONE;
+    private double speed, hush = 1, hunger;
     /** The network it hangs on, as of a moment ago. */
     private PowerGrid.Stats grid = PowerGrid.Stats.NONE;
     private boolean changed = true;
@@ -88,6 +105,8 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
         items = NonNullList.withSize(firstOutput + spec.outputs(), ItemStack.EMPTY);
         allSlots = new int[items.size()];
         for (int i = 0; i < allSlots.length; i++) allSlots[i] = i;
+        plates = NonNullList.withSize(spec.plates(), ItemStack.EMPTY);
+        speed = spec.speed();
         work = Work.of(this);
         client = new MachineClientState(this);
     }
@@ -132,11 +151,14 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     }
 
     private void tick(ServerLevel level, long time) {
-        if (time % 20 == 0) grid = PowerGrid.statsAt(level, worldPosition);
+        if (time % 20 == 0) {
+            grid = PowerGrid.statsAt(level, worldPosition);
+            tune(level);
+        }
         if (time % FLOW_EVERY == 0) flow(level);
         rate = 0;
         work.tick(level);
-        din += spec.din() * rate;
+        din += work.din() * hush * rate;
         if (time % 20 == 0) {
             if (din > 0) Din.emit(level, worldPosition, din);
             din = 0;
@@ -201,7 +223,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     /** Ticks a stack's item burns; 0 if it doesn't. */
     @SuppressWarnings("deprecation")
     static int fuelTicks(ItemStack stack) {
-        return stack.isEmpty() ? 0 : AbstractFurnaceBlockEntity.getFuel().getOrDefault(stack.getItem(), 0);
+        return stack.isEmpty() ? 0 : AbstractFurnaceBlockEntity.getFuel().getOrDefault(stack.getItem(), HeatContent.burns(stack));
     }
 
     /** Burns one tick of fuel, lighting the next piece if the last is spent. False when there is none. */
@@ -217,7 +239,10 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
             if (fuel.isEmpty() && left != null) items.set(fuelSlot, new ItemStack(left));
             setChanged();
         }
-        burn--;
+        hunger += tuning.power();
+        int ate = (int) hunger;
+        hunger -= ate;
+        burn = Math.max(0, burn - ate);
         return true;
     }
 
@@ -274,6 +299,64 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
             items.set(i, ItemStack.EMPTY);
             if (!s.isEmpty()) player.getInventory().placeItemBackInInventory(s);
         }
+        for (int i = 0; i < plates.size(); i++) {
+            ItemStack s = plates.get(i);
+            plates.set(i, ItemStack.EMPTY);
+            if (!s.isEmpty()) player.getInventory().placeItemBackInInventory(s);
+        }
+    }
+
+    /** Turns what it has to turn, whoever asks (demo world): a reactor's drive, 0 to 5. */
+    public void turn(int to) {
+        work.turn(to);
+    }
+
+    // ------------------------------------------------------------------ tuning
+
+    @Override
+    public int plateSlots() {
+        return plates.size();
+    }
+
+    @Override
+    public ItemStack plate(int slot) {
+        return plates.get(slot);
+    }
+
+    @Override
+    public void setPlate(int slot, ItemStack plate) {
+        plates.set(slot, plate);
+        setChanged();
+        changed();
+        if (level instanceof ServerLevel server) tune(server);
+    }
+
+    @Override
+    public Tuning tuning() {
+        return tuning;
+    }
+
+    /** Its plates, to be dropped when it is broken, and for a mast to share. */
+    NonNullList<ItemStack> plateItems() {
+        return plates;
+    }
+
+    private void tune(ServerLevel level) {
+        TechState r = TechState.get(level.getServer());
+        tuning = Plates.tune(level, worldPosition, spec, plates, r.bonus(TechTree.PLATES));
+        // Only what can be tuned gets faster by research too: engines and the like have their own numbers
+        speed = spec.speed() * tuning.speed() * (spec.plates() > 0 ? 1 + r.bonus(TechTree.WORK_SPEED) : 1);
+        hush = tuning.noise() / (1 + r.bonus(TechTree.HUSH));
+    }
+
+    /** {@link MachineSpec#speed()} with plates, masts and research. For {@link Work}. */
+    double speed() {
+        return speed;
+    }
+
+    /** What comes on top of each thing made, as a fraction. */
+    double extra() {
+        return tuning.extra();
     }
 
     /** The lode blocks a drill standing at {@code base} digs, on either side. */
@@ -299,7 +382,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
 
     @Override
     public double demand() {
-        return spec.powerUse() > 0 && work.wantsPower() ? spec.powerUse() : 0;
+        return spec.powerUse() > 0 && work.wantsPower() ? spec.powerUse() * tuning.power() : 0;
     }
 
     @Override
@@ -314,7 +397,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
 
     @Override
     public double capacity() {
-        return spec.store();
+        return work.capacity();
     }
 
     @Override
@@ -478,6 +561,17 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
         }
     }
 
+    /** How many slots for tuning plates the screen shows: none until this class is a {@link PlateHolder}. */
+    static int plateSlots(MachineSpec spec) {
+        return PlateHolder.class.isAssignableFrom(MachineBlockEntity.class) ? spec.plates() : 0;
+    }
+
+    /** What is in them; null if there are none. */
+    @Nullable
+    Container plates() {
+        return PlateBox.of(this);
+    }
+
     // ------------------------------------------------------------------ menu
 
     /** What the open screen shows, on the server; the client's menu has a plain copy. */
@@ -496,7 +590,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
                 case D_STATUS -> status.ordinal();
                 case D_ARG -> statusArg;
                 case D_BURN -> burnFull <= 0 ? 0 : 1000 * burn / burnFull;
-                case D_RECIPE -> work.recipe() == null ? 0 : Recipes.all().indexOf(work.recipe()) + 1;
+                case D_RECIPE -> work.recipe() == null ? 0 : Crafts.isCraft(work.recipe()) ? CRAFT_RECIPE : Recipes.all().indexOf(work.recipe()) + 1;
                 case D_COUNT -> work.count();
                 case D_POS -> worldPosition.getX() & 0xFFFF;
                 case D_POS + 1 -> worldPosition.getX() >> 16;
@@ -506,6 +600,12 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
                 case D_DEMAND -> (int) Math.min(32000, Math.ceil(grid.demand()));
                 case D_SUPPLY -> (int) Math.min(32000, grid.supply());
                 case D_BANK -> (int) Math.min(32000, grid.stored());
+                case D_BONUS -> Mth.floor(Mth.clamp(work.bonus(), 0, 1) * 1000);
+                case D_PACE -> (int) Math.round(100 * speed / spec.speed());
+                case D_USE -> (int) Math.round(100 * tuning.power());
+                case D_EXTRA -> (int) Math.round(100 * tuning.extra());
+                case D_NOISE -> (int) Math.round(100 * hush);
+                case D_DIAL, D_DIAL + 1, D_DIAL + 2 -> Mth.clamp(work.dial(i - D_DIAL), -32000, 32000);
                 default -> 0;
             };
         }
@@ -521,7 +621,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
 
     /** 0..1000 on the power dial, or -1 with no wire: power got, output drawn, or how full. */
     private int dial() {
-        if (spec.category() == Category.FLYWHEEL) return (int) (1000 * work.stored() / spec.store());
+        if (spec.category() == Category.FLYWHEEL) return (int) (1000 * work.stored() / work.capacity());
         if (!grid.connected()) return -1;
         return (int) (1000 * (spec.powerMake() > 0 ? used : satisfaction));
     }
@@ -547,7 +647,29 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
 
     /** Sets the recipe of a fabricator, mixer or still, whoever asks (demo world). False if it can't make that. */
     public boolean choose(String recipeId) {
-        return choose(Recipes.byId(recipeId), null);
+        return choose(level == null ? Recipes.byId(recipeId) : Crafts.recipe(level, recipeId), null);
+    }
+
+    /** Broken or unloaded. */
+    @Override
+    public void setRemoved() {
+        super.setRemoved();
+        work.removed();
+    }
+
+    // ------------------------------------------------------------------ plans
+
+    /** The chosen recipe. */
+    @Override
+    public void copySettings(CompoundTag out) {
+        if (work.recipe() != null && spec.category() != Category.SMELT) out.putString("recipe", work.recipe().id());
+    }
+
+    @Override
+    public void pasteSettings(CompoundTag in, Mirror mirror, Rotation rotation) {
+        if (!(level instanceof ServerLevel server) || !in.contains("recipe")) return;
+        Recipe r = Crafts.recipe(server, in.getString("recipe"));
+        if (r != null && r != work.recipe() && TechState.get(server.getServer()).unlocked(r)) choose(r, null);
     }
 
     // ------------------------------------------------------------------ telling clients
@@ -595,7 +717,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
         client.target(s.getByte("rate") / 16f);
         Fluid[] all = Fluid.values();
         client.window(s.contains("fluid") ? all[Mth.clamp(s.getByte("fluid"), 0, all.length - 1)] : null, s.getFloat("level"));
-        if (work instanceof RecipeWork rw) rw.show(Recipes.byId(s.getString("recipe")));
+        if (work instanceof RecipeWork rw) rw.show(s.getString("recipe"));
         work.readSync(s);
     }
 
@@ -605,6 +727,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
         ContainerHelper.saveAllItems(tag, items, registries);
+        if (!plates.isEmpty()) tag.put("plates", ContainerHelper.saveAllItems(new CompoundTag(), plates, registries));
         tag.putInt("burn", burn);
         tag.putInt("burnFull", burnFull);
         ListTag tanks = new ListTag();
@@ -624,6 +747,8 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
         }
         items.clear();
         ContainerHelper.loadAllItems(tag, items, registries);
+        plates.clear();
+        ContainerHelper.loadAllItems(tag.getCompound("plates"), plates, registries);
         burn = tag.getInt("burn");
         burnFull = tag.getInt("burnFull");
         work.load(tag.getCompound("work"));

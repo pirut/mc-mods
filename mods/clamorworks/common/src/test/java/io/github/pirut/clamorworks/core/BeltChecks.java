@@ -85,7 +85,8 @@ final class BeltChecks {
                     if (i > 0 && c.pos(lane, i - 1) - c.pos(lane, i) < SPACING) throw new AssertionError(when + ": overlap in " + c);
                 }
                 Cell<Integer> to = c.next();
-                if (across && n > 0 && to != null && c.spec.kind() != Kind.DIVIDER && through(c, to) && to.count(lane) > 0) {
+                // Where several wait to get into a divider, those whose turn it isn't stand right at its edge
+                if (across && n > 0 && to != null && c.spec.kind() != Kind.DIVIDER && !to.sideFed() && through(c, to) && to.count(lane) > 0) {
                     Check.count++;
                     if (c.length() + to.pos(lane, to.count(lane) - 1) - c.pos(lane, 0) < SPACING) {
                         throw new AssertionError(when + ": overlap from " + c + " to " + to);
@@ -97,7 +98,7 @@ final class BeltChecks {
 
     /** True if c carries on into to, false if it side-loads. */
     static boolean through(Cell<Integer> c, Cell<Integer> to) {
-        return to.spec.dir() == c.spec.dir() || to.shape() != Shape.STRAIGHT;
+        return to.spec.dir() == c.spec.dir() || to.shape() != Shape.STRAIGHT || to.spec.kind() == Kind.DIVIDER;
     }
 
     static String dump(BeltGraph<Integer> g) {
@@ -220,14 +221,19 @@ final class BeltChecks {
         Cell<Integer> hump = put(g, 0, 0, -1, Kind.BELT, N, Slope.DOWN, 16);
         Check.that(up.next() == hump, "up and straight down again");
 
-        // Dividers take only from behind and never give back.
+        // Dividers take from behind and from belts at their sides, and never give back.
         g = new BeltGraph<>();
         Cell<Integer> d = put(g, 0, 0, 0, Kind.DIVIDER, N, Slope.FLAT, 16);
         Cell<Integer> behind = belt(g, 0, 0, 1, N, 16);
         Cell<Integer> toSide = belt(g, -1, 0, 0, E, 16);
-        Check.that(behind.next() == d && toSide.next() == null && d.next() == null, "divider inputs");
+        Check.that(behind.next() == d && toSide.next() == d && d.next() == null && d.sideFed(), "divider inputs");
         Cell<Integer> bend = belt(g, 1, 0, 0, N, 16);
         Check.equal(Shape.LEFT, bend.shape(), "a divider can feed a curve");
+        put(g, 0, 0, 1, Kind.DIVIDER, N, Slope.FLAT, 16);
+        Check.that(toSide.next() == null && !d.sideFed(), "no sides behind another divider");
+        belt(g, 0, 0, 1, N, 16);
+        put(g, -1, 0, 0, Kind.DIVIDER, E, Slope.FLAT, 16);
+        Check.that(!d.sideFed() && g.get(0, 0, 1).next() == d, "no divider at the side");
     }
 
     /** prevPos: where an item came from, also over an edge. */
@@ -391,6 +397,92 @@ final class BeltChecks {
         Check.that(a.next() == ao, "and gives it back");
         Cell<Integer> side = belt(g, 1, 0, 0, W, 16);
         Check.that(side.next() == null, "no side-loading into a dive");
+    }
+
+    /** Priorities, side inputs, and belts that are held. */
+    static void dividerRules() {
+        for (int speed : SPEEDS) {
+            // Three belts run into a divider with one way out
+            for (int first = -1; first < 3; first++) {
+                BeltGraph<Integer> g = new BeltGraph<>();
+                List<Cell<Integer>> from = List.of(belt(g, 0, 0, 2, N, speed), belt(g, -2, 0, 0, E, speed), belt(g, 2, 0, 0, W, speed));
+                belt(g, 0, 0, 1, N, speed);
+                belt(g, -1, 0, 0, E, speed);
+                belt(g, 1, 0, 0, W, speed);
+                Cell<Integer> d = put(g, 0, 0, 0, Kind.DIVIDER, N, Slope.FLAT, speed);
+                d.rule(-1, 0, first);
+                belt(g, 0, 0, -1, N, speed);
+                Cell<Integer> end = belt(g, 0, 0, -2, N, speed);
+                int[] got = new int[3];
+                Map<Integer, Integer> source = new HashMap<>();
+                int ticks = 160 * UNIT / speed;
+                for (int t = 0; t < ticks; t++) {
+                    for (int k = 0; k < 3; k++) for (int lane = 0; lane < 2; lane++) {
+                        // The one that goes first runs dry half way through
+                        if (k == first && t > ticks / 2) continue;
+                        int a = serial;
+                        feed(from.get(k), lane);
+                        for (int i = a; i < serial; i++) source.put(i, k);
+                    }
+                    g.tick();
+                    sane(g, true, "three in one");
+                    for (int lane = 0; lane < 2; lane++) for (int id : drain(end, lane)) {
+                        got[source.get(id)]++;
+                        if (first >= 0 && t > ticks / 8 && t < ticks / 2) Check.equal(first, source.get(id), "only the first one while it has any");
+                    }
+                }
+                Check.near(8.0 * ticks * speed / UNIT, got[0] + got[1] + got[2], 8 * 5, "the way out is kept full");
+                if (first < 0) Check.that(Math.abs(got[0] - got[1]) <= 2 && Math.abs(got[1] - got[2]) <= 2, "in turn: " + got[0] + " " + got[1] + " " + got[2]);
+                else Check.that(Math.abs(got[(first + 1) % 3] - got[(first + 2) % 3]) <= 2 && got[(first + 1) % 3] > 50, "then the others in turn");
+            }
+            // One in, three out: the left one first, and the others only get what it can't take
+            BeltGraph<Integer> g = new BeltGraph<>();
+            Cell<Integer> in = belt(g, 0, 0, 1, N, speed), d = put(g, 0, 0, 0, Kind.DIVIDER, N, Slope.FLAT, speed);
+            List<Cell<Integer>> ends = List.of(belt(g, 0, 0, -1, N, speed), belt(g, -1, 0, 0, W, speed), belt(g, 1, 0, 0, E, speed));
+            d.rule(1, 2, -1);
+            int ticks = 80 * UNIT / speed;
+            int[] got = new int[3];
+            for (int t = 0; t < 2 * ticks; t++) {
+                for (int lane = 0; lane < 2; lane++) feed(in, lane);
+                g.tick();
+                for (int k = 0; k < 3; k++) {
+                    if (k == 1 && t >= ticks) continue;
+                    for (int lane = 0; lane < 2; lane++) got[k] += drain(ends.get(k), lane).size();
+                }
+                if (t == ticks - 1) Check.that(got[0] + got[2] == 0 && got[1] > 500, "all to the left: " + got[0] + " " + got[1] + " " + got[2]);
+            }
+            Check.that(Math.abs(got[0] - got[2]) <= 2 && got[0] > 250, "left is full: shared by the others");
+            // What the filter lets through goes right now
+            d.filter = i -> i % 2 == 0;
+            for (int t = 0; t < ticks; t++) {
+                for (int lane = 0; lane < 2; lane++) feed(in, lane);
+                g.tick();
+                for (int k = 0; k < 3; k++) for (int lane = 0; lane < 2; lane++) for (int id : drain(ends.get(k), lane)) {
+                    if (t > ticks / 4) Check.equal(id % 2 == 0, k == 2, "sorted to the right");
+                }
+            }
+            // Held
+            BeltGraph<Integer> line = new BeltGraph<>();
+            in = belt(line, 0, 0, 3, N, speed);
+            belt(line, 0, 0, 2, N, speed);
+            Cell<Integer> gate = belt(line, 0, 0, 1, N, speed), end = belt(line, 0, 0, 0, N, speed);
+            int out = 0;
+            for (int t = 0; t < ticks; t++) {
+                if (t == ticks / 2) gate.stop(true);
+                for (int lane = 0; lane < 2; lane++) feed(in, lane);
+                line.tick();
+                sane(line, true, "held");
+                for (int lane = 0; lane < 2; lane++) out += drain(end, lane).size();
+                if (t == ticks * 3 / 4) out = 0;
+            }
+            Check.that(out == 0 && gate.count(0) > 0 && !line.busy(), "nothing gets past, and all is asleep");
+            gate.stop(false);
+            for (int t = 0; t < ticks; t++) {
+                line.tick();
+                for (int lane = 0; lane < 2; lane++) out += drain(end, lane).size();
+            }
+            Check.that(out >= 20 && total(line) == 0, "and on it goes: " + out);
+        }
     }
 
     static void dividers() {
@@ -644,6 +736,12 @@ final class BeltChecks {
                         Cell<Integer> c = g.put(x, y, z, s), d = twin.put(x, y, z, s);
                         if (s.kind() == Kind.DIVIDER && r.nextInt(3) == 0) c.filter = d.filter = i -> i % 3 == 0;
                         else c.filter = d.filter = null;
+                        int out = r.nextInt(5) - 2, sort = r.nextInt(3), in = r.nextInt(5) - 2;
+                        c.rule(out, sort, in);
+                        d.rule(out, sort, in);
+                        boolean halt = r.nextInt(12) == 0;
+                        c.stop(halt);
+                        d.stop(halt);
                     }
                 }
                 for (int k = 0; k < 4; k++) {
@@ -713,6 +811,13 @@ final class BeltChecks {
                 Collections.shuffle(keys, r);
                 for (int key : keys) g.put(key / 100, key % 10, key / 10 % 10, plan.get(key));
                 graphs.add(g);
+                Random same = new Random(seed);
+                plan.keySet().stream().sorted().forEach(key -> {
+                    Cell<Integer> c = g.get(key / 100, key % 10, key / 10 % 10);
+                    c.rule(same.nextInt(5) - 2, same.nextInt(3), same.nextInt(5) - 2);
+                    if (c.spec.kind() == Kind.DIVIDER && same.nextInt(4) == 0) c.filter = i -> i % 3 == 0;
+                    c.stop(same.nextInt(60) == 0);
+                });
             }
             BeltGraph<Integer> a = graphs.get(0), b = graphs.get(1), awake = graphs.get(2);
             boolean dense = r.nextBoolean();
@@ -758,8 +863,8 @@ final class BeltChecks {
             }
         }
         Check.that(loops > 100 && quiet > 50, "the seeds cover both: " + loops + " " + quiet);
-        // In a loop with side-loads in it the look ahead guesses low now and then.
-        Check.that(wasted[0] * 20_000 < wasted[1], "steps cut short without need: " + wasted[0] + " of " + wasted[1]);
+        // In a loop with side-loads, or with a divider that others feed or that has a first exit, the look ahead guesses low now and then.
+        Check.that(wasted[0] * 6_000 < wasted[1], "steps cut short without need: " + wasted[0] + " of " + wasted[1]);
     }
 
     /** Counts items that made less than a full step although nothing stood right in front of them. */
@@ -767,13 +872,13 @@ final class BeltChecks {
         for (int lane = 0; lane < 2; lane++) for (int i = 0; i < c.count(lane); i++) {
             int p = c.pos(lane, i), step = p - c.prevPos(lane, i);
             tally[1]++;
-            if (step >= c.spec.speed() || c.prevPos(lane, i) < 0) continue;
+            if (step >= c.spec.speed() || c.prevPos(lane, i) < 0 || c.stopped()) continue;
             // Side-loaded just now from a slower belt.
             if (p >= BeltGraph.MERGE && p < BeltGraph.MERGE + SPACING && (step == 16 || step == 32)) continue;
             Cell<Integer> to = c.next();
             int room;
             if (i > 0) room = c.pos(lane, i - 1) - SPACING - p;
-            else if (c.spec.kind() == Kind.DIVIDER || to == null || !through(c, to)) room = c.length() - 1 - p;
+            else if (c.spec.kind() == Kind.DIVIDER || to == null || to.sideFed() || !through(c, to)) room = c.length() - 1 - p;
             else room = to.count(lane) == 0 ? SPACING : c.length() + to.pos(lane, to.count(lane) - 1) - SPACING - p;
             if (room > 0) {
                 tally[0]++;
@@ -783,16 +888,18 @@ final class BeltChecks {
 
     /** Checks by its own simple rules that the front items of a cell really cannot go on. */
     private static void stuck(Cell<Integer> c) {
-        if (c.spec.kind() == Kind.DIVIDER) return;
+        if (c.spec.kind() == Kind.DIVIDER || c.stopped()) return;
         for (int lane = 0; lane < 2; lane++) {
             if (c.count(lane) == 0) continue;
             int p = c.pos(lane, 0), want = c.length() - 1;
             Cell<Integer> to = c.next();
             if (to != null && through(c, to)) {
                 Check.that(to.count(lane) > 0, "nothing in the way at " + c);
-                want = c.length() + to.pos(lane, to.count(lane) - 1) - SPACING;
+                want = Math.min(want, c.length() + to.pos(lane, to.count(lane) - 1) - SPACING);
             }
-            Check.equal(want, p, "the front item at " + c);
+            // At a divider with others it may have been their turn when this one was already further on
+            if (to != null && to.sideFed()) Check.that(p >= want, "the front item at " + c);
+            else Check.equal(want, p, "the front item at " + c);
             for (int i = 1; i < c.count(lane); i++) Check.equal(SPACING, c.pos(lane, i - 1) - c.pos(lane, i), "closed up at " + c);
         }
     }

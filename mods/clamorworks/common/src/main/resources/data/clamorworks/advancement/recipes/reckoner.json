@@ -31,12 +31,12 @@
         ]
       }
     },
-    "has_redstone": {
+    "has_repeater": {
       "trigger": "minecraft:inventory_changed",
       "conditions": {
         "items": [
           {
-            "items": "minecraft:redstone"
+            "items": "minecraft:repeater"
           }
         ]
       }
@@ -53,7 +53,7 @@
       "has_relay",
       "has_cog",
       "has_glass",
-      "has_redstone",
+      "has_repeater",
       "has_the_recipe"
     ]
   ],

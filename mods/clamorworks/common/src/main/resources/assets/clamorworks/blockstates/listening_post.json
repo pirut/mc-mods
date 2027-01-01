@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "clamorworks:block/listening_post"
+    },
+    "facing=east": {
+      "model": "clamorworks:block/listening_post",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "clamorworks:block/listening_post",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "clamorworks:block/listening_post",
+      "y": 270
+    }
+  }
+}

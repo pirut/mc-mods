@@ -87,7 +87,8 @@ public final class MachineRenderer implements BlockEntityRenderer<MachineBlockEn
         if (fluid != null) tints.put(WINDOW, fluid.color() & 0xFFFFFF);
 
         // A flywheel runs as fast as it is full
-        chargeScale[1] = activity;
+        // and a reactor's thermometer says how hot it is
+        chargeScale[1] = s.gauge() >= 0 ? s.gauge() : activity;
 
         int lit = lightOf(be, light);
         model.render(ps, buffers, lit, overlay, anim, time, options);

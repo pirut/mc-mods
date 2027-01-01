@@ -1,0 +1,1056 @@
+package io.github.pirut.clamorworks.core.rail;
+
+import io.github.pirut.clamorworks.core.rail.RailGraph.Cell;
+import io.github.pirut.clamorworks.core.rail.RailGraph.Light;
+import io.github.pirut.clamorworks.core.rail.RailGraph.Piece;
+import io.github.pirut.clamorworks.core.rail.RailGraph.Section;
+import io.github.pirut.clamorworks.core.rail.RailGraph.Signal;
+import io.github.pirut.clamorworks.core.rail.RailGraph.Station;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+/**
+ * All trains of one level on their track. Call {@link #tick} once a tick.
+ *
+ * <p>A train that drives itself finds a {@link Route} to its next stop and lays track ahead of itself from signal to signal. It gets a stretch only if no
+ * other train is in its section, if it can then stop wholly outside of sections where tracks meet (otherwise the stretch after it has to be free as well,
+ * as behind a chain signal), and if {@link Traffic} finds that nobody gets stuck by it. So trains never touch, and waiting ones get on sooner or
+ * later. The outcome depends only on the track, the trains and the order of ids.
+ */
+public final class RailNet {
+    /** What the game does for the trains. */
+    public interface Host {
+        /** Burns the next piece of an engine's fuel: for how many ticks, or 0 if there is none. */
+        int fuel(Train train, Car engine);
+
+        /** A junction got another shape. */
+        void bent(Cell cell);
+    }
+
+    /** Ticks a train stands at a station at least, and between two looks for a way. */
+    static final int SHORTEST_STAND = 20;
+    private static final int LOOK_EVERY = 20, ASK_MOVING = 3, ASK_WAITING = 6, DETOUR_EVERY = 160, FAVOUR_AFTER = 900, FAVOUR_FOR = 400, TURN_AFTER = 1200,
+            STANDSTILL = 800, PATIENCE = 1200;
+    /** How far apart two trains may stand to be coupled, and how long a train can get. */
+    public static final long COUPLE_REACH = (long) (1.8 * RailGraph.BLOCK);
+    public static final int MOST_CARS = 32;
+
+    public final RailGraph graph = new RailGraph();
+    final TreeMap<Integer, Train> trains = new TreeMap<>();
+    final Host host;
+    private final Finder finder = new Finder(graph);
+    private final Traffic traffic = new Traffic();
+    private int nextTrain = 1, nextCar = 1;
+    private long ticks; public static int[] OVER = new int[4]; public static boolean DBG = Boolean.getBoolean("dbg");
+    /** Ticks since any train that drives itself moved or stood loading: when nothing goes at all, caution only makes it worse. */
+    private int still;
+    /** From research: factors on top speed, pull and brakes. */
+    public double top = 1, pull = 1, brakes = 1;
+    /** Signals that changed their light since the game last looked. */
+    public final List<Signal> changed = new ArrayList<>();
+    /** The train that has waited longest: now and then others keep off what it waits for. */
+    private Train favoured;
+
+    // One stretch of track being looked at
+    private final List<Cell> newCells = new ArrayList<>();
+    private final List<Integer> newWays = new ArrayList<>();
+    private final List<Section> newSections = new ArrayList<>();
+
+    public RailNet(Host host) {
+        this.host = host;
+    }
+
+    // ------------------------------------------------------------------ trains coming and going
+
+    public Collection<Train> trains() {
+        return trains.values();
+    }
+
+    public Train train(int id) {
+        return trains.get(id);
+    }
+
+    public Car newCar(CarKind kind) {
+        return new Car(nextCar++, kind);
+    }
+
+    private Train newTrain() {
+        Train t = new Train(nextTrain, "Train " + nextTrain);
+        trains.put(nextTrain++, t);
+        return t;
+    }
+
+    /**
+     * Puts a car on the track as a train of its own.
+     *
+     * @param c      the rail it is put on
+     * @param facing the side it should look to, as far as the rail allows
+     * @return null if there is no room: it needs two free rails in a row
+     */
+    public Train place(Cell c, int facing, Car car) {
+        settle();
+        if (c == null || c.gone || c.user != null) return null;
+        for (int s : new int[] {facing, facing + 1 & 3, facing + 3 & 3, facing + 2 & 3}) {
+            if (c.link[s] == null && (c.points >> s & 1) == 0) continue;
+            int in = entry(c, s);
+            if (in < 0) continue;
+            for (boolean ahead : new boolean[] {false, true}) {
+                List<Cell> line = new ArrayList<>(List.of(c));
+                List<Integer> ways = new ArrayList<>(List.of(in | s << 2));
+                long have = c.length(in, s);
+                while (have < car.kind.length) {
+                    Cell at = line.get(ahead ? line.size() - 1 : 0);
+                    int way = ways.get(ahead ? line.size() - 1 : 0), side = ahead ? way >> 2 & 3 : way & 3;
+                    Cell n = at.link[side];
+                    if (n == null || n.user != null || line.contains(n)) break;
+                    int near = side + 2 & 3, far = n.through(near);
+                    if (!n.passes(near, far)) break;
+                    line.add(ahead ? line.size() : 0, n);
+                    ways.add(ahead ? ways.size() : 0, ahead ? near | far << 2 : far | near << 2);
+                    have += n.length(near, far);
+                }
+                if (have < car.kind.length) continue;
+                Train t = newTrain();
+                t.cars.add(car);
+                t.measure();
+                for (int i = 0; i < line.size(); i++) t.lay(line.get(i), ways.get(i) & 3, ways.get(i) >> 2, graph);
+                // At the front end of its rails, or at the back if the one clicked is there
+                t.setNose(ahead ? t.length : t.end(), graph);
+                t.trimAhead(graph);
+                return t;
+            }
+        }
+        return null;
+    }
+
+    private static int entry(Cell c, int out) {
+        if (c.link[out + 2 & 3] != null && c.passes(out + 2 & 3, out)) return out + 2 & 3;
+        for (int s = 0; s < 4; s++) if (s != out && c.link[s] != null && c.passes(s, out)) return s;
+        for (int s = 0; s < 4; s++) if (s != out && (c.points >> s & 1) != 0 && c.passes(s, out)) return s;
+        return -1;
+    }
+
+    /** Takes a train off the track and out of the books. */
+    public void remove(Train t) {
+        leave(t);
+        unbook(t);
+        t.lift(graph);
+        trains.remove(t.id);
+        for (Train o : trains.values()) if (o.behind == t) o.behind = null;
+        if (favoured == t) favoured = null;
+    }
+
+    /**
+     * Couples what stands close to one end of a train.
+     *
+     * @return the train they make together, or null if nothing stands close enough or it would get too long
+     */
+    public Train couple(Train t, boolean atFront) {
+        settle();
+        if (t.speed != 0) return null;
+        long gap = atFront ? t.endOf(t.front()) - t.nose() : t.tail() - t.startOf(0);
+        Cell c = atFront ? t.cellOf(t.front()) : t.cellOf(0);
+        int side = atFront ? t.outOf(t.front()) : t.inOf(0);
+        List<Cell> between = new ArrayList<>();
+        List<Integer> ways = new ArrayList<>();
+        Train o;
+        while (true) {
+            Cell n = c.link[side];
+            if (n == null || gap > COUPLE_REACH) return null;
+            if (n.user != null) {
+                o = n.user;
+                c = n;
+                side = side + 2 & 3;
+                break;
+            }
+            int in = side + 2 & 3, out = n.through(in);
+            between.add(n);
+            ways.add(in | out << 2);
+            gap += n.length(in, out);
+            c = n;
+            side = out;
+        }
+        if (o == t || o.speed != 0 || o.cars.size() + t.cars.size() > MOST_CARS) return null;
+        boolean nose = o.cellOf(o.front()) == c && o.outOf(o.front()) == side, tail = o.cellOf(0) == c && o.inOf(0) == side;
+        if (nose) gap += o.endOf(o.front()) - o.nose();
+        else if (tail) gap += o.tail() - o.startOf(0);
+        else return null;
+        if (gap > COUPLE_REACH) return null;
+        // Both looking the same way, `lead` in front of `rear`
+        t.trimAhead(graph);
+        o.trimAhead(graph);
+        if (atFront == nose) o.reverse(graph);
+        Train lead = atFront ? o : t, rear = atFront ? t : o;
+        if (!atFront) {
+            java.util.Collections.reverse(between);
+            java.util.Collections.reverse(ways);
+            ways.replaceAll(w -> w >> 2 & 3 | (w & 3) << 2);
+        }
+        Train keep = !lead.stops.isEmpty() ? lead : !rear.stops.isEmpty() ? rear : lead.hasEngine() || !rear.hasEngine() ? lead : rear;
+        Train other = keep == lead ? rear : lead;
+        List<Cell> cells = new ArrayList<>();
+        List<Integer> all = new ArrayList<>();
+        steps(rear, 0, rear.size(), cells, all);
+        cells.addAll(between);
+        all.addAll(ways);
+        long ahead = lead.end() - lead.nose();
+        steps(lead, 0, lead.size(), cells, all);
+        List<Car> cars = new ArrayList<>(lead.cars);
+        cars.addAll(rear.cars);
+        boolean auto = keep.auto;
+        remove(other);
+        park(keep);
+        relay(keep, cells, all, ahead, cars);
+        if (auto) start(keep);
+        return keep;
+    }
+
+    private static void steps(Train t, int from, int to, List<Cell> cells, List<Integer> ways) {
+        for (int i = from; i < to; i++) {
+            cells.add(t.cellOf(i));
+            ways.add(t.inOf(i) | t.outOf(i) << 2);
+        }
+    }
+
+    /** Lays a train out anew on a row of cells, its front {@code ahead} before their end. */
+    private void relay(Train t, List<Cell> cells, List<Integer> ways, long ahead, List<Car> cars) {
+        t.lift(graph);
+        t.cars.clear();
+        t.cars.addAll(cars);
+        t.measure();
+        for (int i = 0; i < cells.size(); i++) t.lay(cells.get(i), ways.get(i) & 3, ways.get(i) >> 2 & 3, graph);
+        t.setNose(t.end() - ahead, graph);
+    }
+
+    /**
+     * Uncouples a train in front of car {@code at} (1 is behind the first). The part behind becomes a train of its own, parked.
+     *
+     * @return that part; null if there is no room: one of the two has to roll to the next joint between rails
+     */
+    public Train split(Train t, int at) {
+        settle();
+        if (at <= 0 || at >= t.cars.size() || t.speed != 0) return null;
+        boolean auto = t.auto;
+        t.trimAhead(graph);
+        List<Car> first = new ArrayList<>(t.cars.subList(0, at)), rest = new ArrayList<>(t.cars.subList(at, t.cars.size()));
+        long cut = t.nose();
+        for (Car c : first) cut -= c.kind.length;
+        int i = 0;
+        while (t.endOf(i) <= cut) i++;
+        long back = cut - t.startOf(i), ahead = t.end() - t.nose(), spare = t.tail() - t.startOf(0);
+        List<Cell> a = new ArrayList<>(), b = new ArrayList<>();
+        List<Integer> aw = new ArrayList<>(), bw = new ArrayList<>();
+        steps(t, 0, i, b, bw);
+        steps(t, i, t.size(), a, aw);
+        if (back > spare) {
+            // The part behind needs a rail more to roll back onto
+            Cell c = t.cellOf(0).link[t.inOf(0)];
+            int out = t.inOf(0) + 2 & 3, in = c == null ? 0 : c.through(out);
+            if (c != null && c.user == null && c.passes(in, out) && back <= spare + c.length(in, out)) {
+                b.add(0, c);
+                bw.add(0, in | out << 2);
+            } else {
+                // Or the part in front one to roll on to
+                long on = t.endOf(i) - cut;
+                if (on > ahead) {
+                    int last = t.size() - 1;
+                    Cell n = t.cellOf(last).link[t.outOf(last)];
+                    int ni = t.outOf(last) + 2 & 3, no = n == null ? 0 : n.through(ni);
+                    if (n == null || n.user != null || !n.passes(ni, no) || on > ahead + n.length(ni, no)) return null;
+                    a.add(n);
+                    aw.add(ni | no << 2);
+                    ahead += n.length(ni, no);
+                }
+                ahead -= on;
+                b.add(a.remove(0));
+                bw.add(aw.remove(0));
+            }
+        }
+        park(t);
+        boolean keepFront = keepsFront(first, rest);
+        Train n = newTrain();
+        List<Cell> tc = keepFront ? a : b, nc = keepFront ? b : a;
+        List<Integer> tw = keepFront ? aw : bw, nw = keepFront ? bw : aw;
+        long behind = 0;
+        relay(t, tc, tw, keepFront ? ahead : behind, keepFront ? first : rest);
+        relay(n, nc, nw, keepFront ? behind : ahead, keepFront ? rest : first);
+        if (auto && t.hasEngine()) start(t);
+        return n;
+    }
+
+    /** Which part goes on as the same train: the one with the engine, or else the front. */
+    private static boolean keepsFront(List<Car> front, List<Car> back) {
+        boolean f = front.stream().anyMatch(c -> c.kind == CarKind.ENGINE), b = back.stream().anyMatch(c -> c.kind == CarKind.ENGINE);
+        return f || !b;
+    }
+
+    /**
+     * Takes one car out of a train, standing or moving. What is behind it stays behind as a train of its own.
+     *
+     * @return that part, or null if there was nothing behind it
+     */
+    public Train take(Train t, Car car) {
+        settle();
+        int at = t.cars.indexOf(car);
+        if (at < 0) return null;
+        if (t.cars.size() == 1) {
+            remove(t);
+            return null;
+        }
+        List<Car> first = new ArrayList<>(t.cars.subList(0, at)), rest = new ArrayList<>(t.cars.subList(at + 1, t.cars.size()));
+        long nose = t.nose(), firstTail = nose - t.offset(car), restNose = firstTail - car.kind.length, end = t.end();
+        double speed = t.speed;
+        boolean auto = t.auto;
+        List<Cell> a = new ArrayList<>(), b = new ArrayList<>();
+        List<Integer> aw = new ArrayList<>(), bw = new ArrayList<>();
+        int i = 0;
+        if (!rest.isEmpty()) {
+            while (t.startOf(i) < restNose) i++;
+            steps(t, 0, i, b, bw);
+        }
+        long restEnd = rest.isEmpty() ? 0 : t.endOf(i - 1);
+        int k = i;
+        if (!first.isEmpty()) {
+            while (t.endOf(k) <= firstTail) k++;
+            steps(t, k, t.size(), a, aw);
+        }
+        Train n = null;
+        if (first.isEmpty() || rest.isEmpty()) {
+            Route route = t.route;
+            int leg = t.leg, cellAt = t.cellAt;
+            if (rest.isEmpty()) {
+                relay(t, a, aw, end - nose, first);
+                t.speed = speed;
+                t.route = route;
+                t.leg = leg;
+                t.cellAt = cellAt;
+            } else {
+                park(t);
+                relay(t, b, bw, restEnd - restNose, rest);
+                if (auto) start(t);
+            }
+        } else {
+            boolean keepFront = keepsFront(first, rest);
+            park(t);
+            n = newTrain();
+            relay(t, keepFront ? a : b, keepFront ? aw : bw, keepFront ? end - nose : restEnd - restNose, keepFront ? first : rest);
+            relay(n, keepFront ? b : a, keepFront ? bw : aw, keepFront ? restEnd - restNose : end - nose, keepFront ? rest : first);
+            t.trimAhead(graph);
+            n.trimAhead(graph);
+            if (auto && t.hasEngine()) start(t);
+        }
+        if (!t.hasEngine()) stop(t);
+        return n;
+    }
+
+    // ------------------------------------------------------------------ orders
+
+    /** Lets a train drive itself along its route. */
+    public void start(Train t) {
+        if (t.auto) return;
+        t.auto = true;
+        t.driven = false;
+        t.push = 0;
+        t.state = Train.State.READY;
+        t.lastTry = 0;
+        t.retry = 0;
+        t.waited = 0;
+        if (t.stop >= t.stops.size()) t.stop = 0;
+    }
+
+    /** Takes it out of its own hands: it brakes and stands. */
+    public void stop(Train t) {
+        if (!t.auto) return;
+        park(t);
+    }
+
+    private void park(Train t) {
+        leave(t);
+        unbook(t);
+        t.auto = false;
+        t.state = Train.State.PARKED;
+        t.mood = Mood.PARKED;
+        t.route = t.next = null;
+        t.way = Traffic.Way.NONE;
+        t.behind = null;
+        t.waited = 0;
+        t.wanted.clear();
+    }
+
+    /** A new route, from the first stop or the one given. Empty stops the train. */
+    public void setStops(Train t, List<Stop> stops, int at) {
+        t.stops.clear();
+        t.stops.addAll(stops);
+        send(t, at);
+    }
+
+    /** Sends it on to one of its stops now. */
+    public void send(Train t, int at) {
+        t.stop = t.stops.isEmpty() ? 0 : Math.max(0, Math.min(t.stops.size() - 1, at));
+        if (!t.auto) return;
+        boolean moving = t.speed > 0;
+        leave(t);
+        unbook(t);
+        t.route = t.next = null;
+        t.way = Traffic.Way.NONE;
+        t.state = moving ? Train.State.GOING : Train.State.READY;
+        t.lastTry = t.retry = 0;
+    }
+
+    /**
+     * Somebody at the levers, each tick while they sit there. Takes the train out of its own hands.
+     *
+     * @param push  1 on, -1 brake and then back, 0 let it roll out
+     * @param steer -1 left, 1 right, 0 straight on at the next junction
+     */
+    public void drive(Train t, int push, int steer, double top) {
+        if (t.auto) park(t);
+        if (steer != t.steer && t.speed > 0) repick(t);
+        t.driven = true;
+        t.push = push;
+        t.steer = steer;
+        t.handTop = top;
+    }
+
+    /** Takes back the track from the next junction on, if the train could still stop before it. */
+    private void repick(Train t) {
+        double stop = Train.braking(t.speed, Train.BRAKE * brakes) + 1;
+        for (int i = t.front() + 1; i < t.size(); i++) {
+            if (!t.cellOf(i).junction() || (t.startOf(i) - t.nose()) / (double) RailGraph.BLOCK < stop) continue;
+            t.trim(i, graph);
+            return;
+        }
+    }
+
+    public void removeStation(int x, int y, int z) {
+        Station s = graph.removeStation(x, y, z);
+        if (s == null) return;
+        for (Train t : new ArrayList<>(s.booked)) {
+            unbook(t);
+            lose(t);
+        }
+        if (s.here != null) leave(s.here);
+    }
+
+    /** Its way is no good any more: looks for another from where its track ends. */
+    private void lose(Train t) {
+        t.route = null;
+        if (t.state == Train.State.GOING) t.lastTry = 0;
+        reclaim(t);
+    }
+
+    private void leave(Train t) {
+        if (t.at != null && t.at.here == t) t.at.here = null;
+        t.at = null;
+    }
+
+    private void unbook(Train t) {
+        for (Station s : graph.stations.values()) s.booked.remove(t);
+        t.extra = false;
+    }
+
+    // ------------------------------------------------------------------ every tick
+
+    /** Takes in changes of the track at once, if there are any. */
+    public void settle() {
+        if (graph.settle()) mend();
+    }
+
+    public void tick() {
+        settle();
+        ticks++;
+        still++;
+        favour();
+        // Who waited longest asks first
+        List<Train> waiting = null;
+        for (Train t : trains.values()) {
+            if (t.waited <= 0) continue;
+            if (waiting == null) waiting = new ArrayList<>();
+            waiting.add(t);
+        }
+        if (waiting != null) {
+            waiting.sort((a, b) -> a.waited != b.waited ? b.waited - a.waited : a.id - b.id);
+            for (Train t : waiting) tick(t);
+        }
+        for (Train t : trains.values()) if (t.ticked != ticks) tick(t);
+        lights();
+    }
+
+    private void tick(Train t) {
+        t.ticked = ticks;
+        t.quiet++;
+        if (t.torn) {
+            t.speed = 0;
+            t.mood = Mood.BROKEN_TRACK;
+            return;
+        }
+        if (!t.auto) {
+            byHand(t);
+            return;
+        }
+        if (!t.hasEngine() || t.stops.isEmpty()) {
+            t.mood = t.stops.isEmpty() ? Mood.NO_ROUTE : Mood.NO_ENGINE;
+            t.roll(0, false, this);
+            return;
+        }
+        switch (t.state) {
+            case LOADING -> load(t);
+            case READY -> depart(t);
+            case GOING -> go(t);
+            default -> t.state = Train.State.READY;
+        }
+    }
+
+    /** Standing at a station. */
+    private void load(Train t) {
+        t.since++;
+        if (t.since < STANDSTILL) still = 0;
+        t.mood = Mood.LOADING;
+        t.behind = null;
+        t.waited = 0;
+        if (t.at == null) {
+            t.state = Train.State.READY;
+            return;
+        }
+        if (t.next == null && t.since % (LOOK_EVERY * 5) == 1 || t.next != null && !t.next.stands(0)) plan(t);
+        if (t.since < SHORTEST_STAND || !done(t, t.stops.get(t.stop))) return;
+        if (t.stops.size() == 1) return;
+        t.stop = (t.stop + 1) % t.stops.size();
+        t.state = Train.State.READY;
+        t.lastTry = 0;
+    }
+
+    private static boolean done(Train t, Stop s) {
+        if (s.atMost > 0 && t.since >= s.atMost * 20) return true;
+        boolean any = false, full = true, empty = true;
+        for (Car c : t.cars) {
+            if (!c.kind.carries()) continue;
+            any = true;
+            full &= c.load >= 1;
+            empty &= c.load <= 0;
+        }
+        return switch (s.leave) {
+            case FULL -> !any || full;
+            case EMPTY -> !any || empty;
+            case TIME -> t.since >= s.seconds * 20;
+            case QUIET -> Math.min(t.quiet, t.since) >= Math.max(1, s.seconds) * 20;
+            case SIGNAL -> t.at != null && t.at.signalled;
+        };
+    }
+
+    /** Looks for the way from the station it stands at, or is bound for, to the stop after it. */
+    private void plan(Train t) {
+        t.next = null;
+        if (t.stops.size() > 1) {
+            if (t.state == Train.State.LOADING) {
+                t.next = finder.find(t, t.stops.get((t.stop + 1) % t.stops.size()).station, true, true);
+            } else if (t.route != null) {
+                t.next = finder.after(t, t.route, t.stops.get((t.stop + 1) % t.stops.size()).station);
+            }
+        }
+        reclaim(t);
+    }
+
+    private void reclaim(Train t) {
+        t.way = Traffic.Way.of(t, t.route, t.leg, t.next);
+    }
+
+    /** Ready to leave, or switched on somewhere on the line: looks for a way to the stop. */
+    private void depart(Train t) {
+        t.waited++;
+        if (t.lastTry-- > 0) {
+            t.roll(0, false, this);
+            return;
+        }
+        t.lastTry = LOOK_EVERY;
+        if (t.speed > 0) {
+            t.state = Train.State.GOING;
+            return;
+        }
+        String name = t.stops.get(t.stop).station;
+        // Standing there already
+        Station here = standsAt(t, name);
+        if (here != null) {
+            arrive(t, here);
+            return;
+        }
+        boolean queued = queued(t, name), extra = false;
+        circle(t);
+        t.behind = null;
+        Route r = queued ? null : finder.find(t, name, true, false);
+        if (r == null) {
+            t.mood = !finder.known ? Mood.NO_STATION : finder.free ? Mood.NO_WAY : Mood.STATION_FULL;
+            if (t.mood == Mood.STATION_FULL && (t.waited > 160 && !queued && swaps(name) || t.waited > 60 && blocks(t))) {
+                r = finder.find(t, name, true, true);
+                extra = true;
+            }
+            if (r == null) {
+                // So the others know where it would like to go
+                t.next = t.mood == Mood.STATION_FULL ? finder.find(t, name, true, true) : null;
+                unlock();
+                reclaim(t);
+                return;
+            }
+        }
+        unlock();
+        boolean[] before = traffic.picture(trains.values());
+        Route hope = t.next;
+        Traffic.Way was = t.way;
+        t.route = r;
+        t.leg = 0;
+        t.cellAt = r.first;
+        // Like is compared with like: the way after this one joins in once it goes
+        t.next = null;
+        reclaim(t);
+        boolean nw = traffic.noWorse(trains.values(), before); if (!nw && still >= STANDSTILL) { OVER[1]++; if (DBG) System.out.println(ticks + " caution " + t); }
+        if (still < STANDSTILL && t.waited < PATIENCE && !nw) {
+            t.route = null;
+            t.next = hope;
+            t.way = was;
+            t.mood = Mood.LETTING_BY;
+            return;
+        }
+        plan(t);
+        if (r.back) {
+            t.reverse(graph);
+            t.route = r;
+        }
+        if (!extend(t)) {
+            // Better to stand here than to be on the way and not get on: next time there may be another way
+            t.route = null;
+            t.next = r;
+            reclaim(t);
+            return;
+        }
+        leave(t);
+        unbook(t);
+        r.goal.booked.add(t);
+        t.extra = extra;
+        t.state = Train.State.GOING;
+        t.waited = 0;
+        t.retry = 0;
+        go(t);
+    }
+
+    /** Whether another train has waited longer for a place at a station by that name. */
+    private boolean queued(Train t, String name) {
+        if (t.waited > FAVOUR_AFTER) return false;
+        for (Train o : trains.values()) {
+            if (o != t && o.auto && o.state == Train.State.READY && o.mood != Mood.NO_WAY && o.waited > t.waited && o.stop < o.stops.size()
+                    && o.stops.get(o.stop).station.equals(name)) {
+                finder.known = true;
+                finder.free = false;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** All posts by that name are full, but at one of them a train stands ready to go: then there may be one more, or both wait for ever. */
+    private boolean swaps(String name) {
+        for (Station s : graph.stations.values()) {
+            if (s.shut || !s.name.equals(name) || s.here == null || s.here.state != Train.State.READY) continue;
+            int n = 0;
+            for (Train t : s.booked) if (!t.extra) n++;
+            if (n <= s.limit) return true;
+        }
+        return false;
+    }
+
+    /** Whether another train wants in where this one stands, done, or waits for it in some other way. */
+    private boolean blocks(Train t) {
+        for (Train o : trains.values()) {
+            if (o.behind == t && o.waited > 60) return true;
+            if (t.at != null && o != t && o.auto && (o.state == Train.State.READY || o.state == Train.State.GOING) && o.waited > 0 && o.stop < o.stops.size()
+                    && o.stops.get(o.stop).station.equals(t.at.name)) return true;
+        }
+        return false;
+    }
+
+    /** The post by that name its front stands at right now. */
+    private Station standsAt(Train t, String name) {
+        Cell c = t.cellOf(t.front());
+        if (c.stations == null || t.endOf(t.front()) - t.nose() > RailGraph.BLOCK / 20) return null;
+        int out = t.outOf(t.front()), to = t.inOf(t.front()) + 2 & 3;
+        for (Station s : c.stations) if (s.name.equals(name) && !s.shut && (s.dir == out || s.dir == to)) return s;
+        return null;
+    }
+
+    private void arrive(Train t, Station s) {
+        unbook(t);
+        leave(t);
+        s.booked.add(t);
+        s.here = t;
+        t.at = s;
+        t.state = Train.State.LOADING;
+        t.route = null;
+        t.since = 0;
+        t.quiet = 0;
+        t.waited = 0;
+        t.behind = null;
+        t.wanted.clear();
+        plan(t);
+    }
+
+    private void go(Train t) {
+        if (t.route != null && !t.route.stands(t.leg)) lose(t);
+        if (t.route == null && t.lastTry-- <= 0) {
+            t.lastTry = LOOK_EVERY;
+            reroute(t);
+        }
+        double brake = Train.BRAKE * brakes, v = t.speed + 0.02;
+        long need = (long) ((Train.braking(v, brake) + 2 * v + 1) * RailGraph.BLOCK);
+        if (t.route != null && t.room() < need && t.leg < t.route.pieces.length && --t.retry <= 0) {
+            for (int i = 0; i < 8 && t.room() < need && t.leg < t.route.pieces.length; i++) {
+                if (extend(t)) continue;
+                t.retry = t.speed > 0 ? ASK_MOVING : ASK_WAITING;
+                break;
+            }
+        }
+        double top = t.top(this);
+        t.roll(top, true, this);
+        if (t.speed > 0 || t.room() > 0) {
+            still = 0;
+            t.waited = 0;
+            t.mood = t.hot ? Mood.ROLLING : Mood.NO_FUEL;
+            if (t.hot) t.behind = null;
+            return;
+        }
+        if (t.route != null && t.leg >= t.route.pieces.length) {
+            arrive(t, t.route.goal);
+            return;
+        }
+        t.waited++;
+        if (t.route != null && (t.waited % DETOUR_EVERY == 0 || t.waited % LOOK_EVERY == 0 && circle(t))) detour(t);
+    }
+
+    /** On the way without a way: the track changed, or it was sent elsewhere. */
+    private void reroute(Train t) {
+        String name = t.stops.get(t.stop).station;
+        Route r = finder.find(t, name, t.speed == 0, false);
+        if (r == null) {
+            if (t.speed == 0) t.mood = !finder.known ? Mood.NO_STATION : finder.free ? Mood.NO_WAY : Mood.STATION_FULL;
+            reclaim(t);
+            return;
+        }
+        take(t, r);
+    }
+
+    private void take(Train t, Route r) {
+        if (r.back) t.reverse(graph);
+        unbook(t);
+        r.goal.booked.add(t);
+        t.route = r;
+        t.leg = 0;
+        t.cellAt = r.first;
+        t.retry = 0;
+        t.wanted.clear();
+        plan(t);
+    }
+
+    /** Marks the trains that wait for this one, straight or round other corners: they won't get out of its way. True if it waits for one of them. */
+    private boolean circle(Train t) {
+        for (Train o : trains.values()) {
+            Train w = o;
+            for (int i = 0; i < 16 && w != null && w != t; i++) w = w.waited > 0 ? w.behind : null;
+            o.locked = o != t && w == t;
+        }
+        return t.behind != null && t.behind.locked;
+    }
+
+    private void unlock() {
+        for (Train o : trains.values()) o.locked = false;
+    }
+
+    /** Waiting for a while: perhaps there is another way round, or another post, that is clear by now. */
+    private void detour(Train t) {
+        boolean circle = circle(t), turn = t.waited >= (circle ? TURN_AFTER / 4 : TURN_AFTER) && t.waited % DETOUR_EVERY == 0;
+        String name = t.stops.get(t.stop).station;
+        Route r = null;
+        if (circle) {
+            // One of them has to go somewhere else first, however long that takes
+            finder.clearFor = t.length + 12 * RailGraph.BLOCK;
+            r = finder.find(t, name, turn, true);
+            finder.clearFor = 0;
+        }
+        if (r == null) {
+            r = finder.find(t, name, turn, false);
+            if (r != null && r.cost > finder.cost(t, t.route, t.leg) - 12) r = null;
+        }
+        unlock();
+        if (DBG && ticks > 15000 && ticks < 15080) System.out.println(ticks + " detour " + t + " circle " + circle + " turn " + turn + " -> " + (r == null ? null : r.length + " " + r.sections().stream().map(RailNet::name).toList()));
+        if (r == null) return;
+        boolean[] before = traffic.picture(trains.values());
+        Route was = t.route, next = t.next;
+        int leg = t.leg, cellAt = t.cellAt;
+        t.route = r;
+        t.leg = 0;
+        t.cellAt = r.first;
+        plan(t);
+        boolean fine = traffic.noWorse(trains.values(), before);
+        t.route = was;
+        t.next = next;
+        t.leg = leg;
+        t.cellAt = cellAt;
+        if (fine || circle) take(t, r);
+        else reclaim(t);
+    }
+
+    private void favour() {
+        if (favoured != null && (favoured.waited == 0 || favoured.state != Train.State.GOING)) favoured = null;
+        if (ticks % 20 != 0) return;
+        favoured = null;
+        if (ticks / FAVOUR_FOR % 2 != 0) return;
+        for (Train t : trains.values()) {
+            if (t.state == Train.State.GOING && t.waited >= FAVOUR_AFTER && !t.wanted.isEmpty() && (favoured == null || t.waited > favoured.waited)) favoured = t;
+        }
+    }
+
+    /** Lays track up to the next place where the train may stop. False, with the reason in its mood, if it can't have it now. */
+    private boolean extend(Train t) {
+        Route r = t.route;
+        int k = t.leg, at = t.cellAt;
+        newCells.clear();
+        newWays.clear();
+        newSections.clear();
+        t.wanted.clear();
+        int last = t.size() - 1, side = t.outOf(last);
+        Cell ahead = t.cellOf(last).link[side];
+        boolean through = ahead != null && ahead.signal(side) == RailGraph.CHAIN;
+        if (ahead != null && ahead.shut(side)) return wait(t, Mood.HELD, null);
+        long end = t.end(), busy = Long.MIN_VALUE;
+        boolean fine = true;
+        Mood why = Mood.TRACK_TAKEN;
+        Train who = null;
+        while (k < r.pieces.length) {
+            Piece p = r.pieces[k];
+            Section s = p.section;
+            if (!newSections.contains(s)) newSections.add(s);
+            if (!s.has(t) && s.taken(t)) {
+                fine = false;
+                who = s.in.get(0);
+            } else if (favoured != null && favoured != t && favoured.wanted.contains(s) && !inWay(t, favoured)) {
+                fine = false;
+                who = favoured;
+                why = Mood.LETTING_BY;
+            }
+            boolean goal = k == r.pieces.length - 1;
+            if (p.junction) {
+                Cell c = p.cells[0];
+                end = add(t, c, r.in[k], r.out[k], end);
+            } else if (r.in[k] == 0) {
+                for (int i = at, to = goal ? r.last : p.cells.length - 1; i <= to && end >= 0; i++) end = add(t, p.cells[i], p.back[i], p.fore[i], end);
+            } else {
+                for (int i = at, to = goal ? r.last : 0; i >= to && end >= 0; i--) end = add(t, p.cells[i], p.fore[i], p.back[i], end);
+            }
+            if (end < 0) {
+                // Somebody's track, or its own tail, lies right there
+                Cell c = newCells.get(newCells.size() - 1);
+                return c.user == t ? wait(t, Mood.TOO_LONG, null) : wait(t, Mood.TRACK_TAKEN, c.user);
+            }
+            if (s.busy) busy = end;
+            if (!goal) at = r.pieces[k + 1].junction || r.in[k + 1] == 0 ? 0 : r.pieces[k + 1].cells.length - 1;
+            k++;
+            if (goal) break;
+            int signal = p.signal[r.out[k - 1]];
+            if (signal == 0) continue;
+            boolean clear = end - t.length >= busy;
+            if (!through && clear) break;
+            Cell c = p.cell(p.junction ? 0 : r.out[k - 1]).link[p.side(r.out[k - 1])];
+            if (c.shut(p.side(r.out[k - 1]))) return wait(t, Mood.HELD, null);
+            through = signal == RailGraph.CHAIN;
+        }
+        if (!fine) {
+            t.wanted.addAll(newSections);
+            return wait(t, why, who);
+        }
+        if (!traffic.allows(trains.values(), t, newSections)) { if (still < STANDSTILL && t.waited < PATIENCE) return wait(t, Mood.LETTING_BY, traffic.victim); OVER[0]++; if (DBG) { System.out.println(ticks + " standstill " + t); dump(); } }
+        still = 0;
+        if (DBG && ticks < 0) { System.out.println(ticks + " grant " + t + " " + newSections.stream().map(RailNet::name).toList()); dump(); }
+        for (int i = 0; i < newCells.size(); i++) t.lay(newCells.get(i), newWays.get(i) & 3, newWays.get(i) >> 2, graph);
+        t.leg = k;
+        t.cellAt = at;
+        reclaim(t);
+        return true;
+    }
+
+    void dump() {
+        Map<Section, String> names = new java.util.IdentityHashMap<>();
+        for (Train t : trains.values()) for (Section s : t.held) names.put(s, name(s));
+        for (Train t : trains.values()) {
+            StringBuilder b = new StringBuilder("  " + t + " " + t.state + " " + t.mood + " waited " + t.waited + " behind " + t.behind + " len " + t.length() + " at " + t.cellOf(t.front()) + " tail " + t.cellOf(0) + " stop " + t.stops.get(t.stop).station + " goal " + (t.route == null ? null : t.route.goal.cell + (t.route.back ? " back" : "")) + "\n     way:");
+            int n = 0;
+            for (Section s : t.way.path) { b.append(" ").append(name(s)); for (Train o : s.in) b.append("[" + o.id + "]"); for (int[] st : t.way.stops) if (st[0] == n + 1) b.append("|"); n++; }
+            System.out.println(b);
+        }
+    }
+    static String name(Section s) { Cell c = s.pieces.get(0).cells[0]; for (Piece p : s.pieces) for (Cell x : p.cells) if (x.x < c.x || x.x == c.x && x.z < c.z) c = x; return c.x + "," + c.z; }
+
+    private static boolean inWay(Train t, Train of) {
+        for (Section s : of.wanted) if (s.has(t)) return true;
+        return false;
+    }
+
+    private boolean wait(Train t, Mood why, Train who) {
+        if (t.speed == 0) {
+            t.mood = why;
+            t.behind = who;
+        }
+        return false;
+    }
+
+    /** Notes a cell to lay. Returns where the track ends then, or -1 if the cell can't be had. */
+    private long add(Train t, Cell c, int in, int out, long end) {
+        newCells.add(c);
+        newWays.add(in | out << 2);
+        if (c.user != null && (c.user != t || end < c.lastEnd + t.length)) return -1;
+        return end + c.length(in, out);
+    }
+
+    // ------------------------------------------------------------------ by hand
+
+    private void byHand(Train t) {
+        if (!t.driven && t.speed == 0) {
+            t.mood = Mood.PARKED;
+            if (t.room() > 0 && t.size() - 1 > t.front()) t.trimAhead(graph);
+            return;
+        }
+        t.mood = t.driven ? Mood.DRIVEN : Mood.PARKED;
+        int push = t.driven ? t.push : -1;
+        t.driven = false;
+        if (push < 0 && t.speed == 0) {
+            if (t.mood == Mood.PARKED) return;
+            t.reverse(graph);
+            push = 1;
+        }
+        double brake = Train.BRAKE * brakes, v = t.speed + 0.02;
+        long need = (long) ((Train.braking(v, brake) + 2 * v + 0.5) * RailGraph.BLOCK);
+        boolean close = false;
+        if (push > 0 || t.speed > 0) {
+            while (t.room() < need) {
+                int last = t.size() - 1, side = t.outOf(last), in = side + 2 & 3;
+                Cell n = t.cellOf(last).link[side];
+                if (n == null || n.user != null || n.shut(side)) break;
+                Section s = n.piece.section;
+                if (s.taken(t)) {
+                    // It may creep up to something that stands there, to couple; but not into the way of a train that drives itself
+                    close = true;
+                    if (!s.has(t) && busy(s, t)) break;
+                }
+                int out = pick(n, in, t.steer);
+                if (out < 0) break;
+                t.lay(n, in, out, graph);
+            }
+        }
+        double top = Math.min(t.handTop, TOP_BY_HAND * this.top);
+        if (close) top = Math.min(top, 0.15);
+        t.roll(push > 0 ? top : push < 0 ? 0 : Math.max(0, t.speed - 0.002), false, this);
+    }
+
+    private static final double TOP_BY_HAND = Train.TOP;
+
+    private static boolean busy(Section s, Train but) {
+        for (Train o : s.in) if (o != but && (o.auto || o.speed > 0)) return true;
+        return false;
+    }
+
+    /** The way out of a rail for a driver who holds left, right or nothing. */
+    static int pick(Cell c, int in, int steer) {
+        int on = in + 2 & 3, left = in + 1 & 3, right = in + 3 & 3;
+        if (!c.junction()) {
+            int out = c.through(in);
+            return c.passes(in, out) ? out : -1;
+        }
+        int[] order = steer < 0 ? new int[] {left, on, right} : steer > 0 ? new int[] {right, on, left} : new int[] {on, left, right};
+        for (int s : order) if (c.link[s] != null && c.passes(in, s)) return s;
+        return -1;
+    }
+
+    // ------------------------------------------------------------------ after the track changed
+
+    /** Trains look at their track again: rails put back in place count as the same, and track ahead that is gone is given up. */
+    private void mend() {
+        for (Train t : trains.values()) {
+            for (Section s : t.held) s.in.remove(t);
+            t.forget();
+        }
+        for (Train t : trains.values()) {
+            int cut = -1;
+            t.torn = false;
+            for (int i = 0; i < t.size(); i++) {
+                Cell c = t.cellOf(i);
+                if (c.gone) {
+                    Cell n = graph.get(c.x, c.y, c.z);
+                    if (n != null && (n.user == null || n.user == t) && n.passes(t.inOf(i), t.outOf(i))) t.swap(i, n);
+                }
+                c = t.cellOf(i);
+                boolean ok = !c.gone && c.passes(t.inOf(i), t.outOf(i)) && (i == 0 || t.cellOf(i - 1).link[t.outOf(i - 1)] == c);
+                if (ok) continue;
+                if (i <= t.front()) t.torn = true;
+                else if (cut < 0) cut = i;
+            }
+            for (int i = 0; i < t.size(); i++) if (!t.cellOf(i).gone) t.hold(t.cellOf(i), graph);
+            if (cut >= 0) {
+                t.trim(cut, graph);
+                t.route = null;
+            }
+            if (t.route != null && !t.route.stands(t.leg)) t.route = null;
+            if (t.route == null && t.state == Train.State.GOING) t.lastTry = 0;
+        }
+        for (Train t : trains.values()) {
+            if (!t.auto) continue;
+            if (t.next != null && !t.next.stands(0)) t.next = null;
+            if (t.next == null && (t.route != null || t.state == Train.State.LOADING)) plan(t);
+            else reclaim(t);
+        }
+    }
+
+    // ------------------------------------------------------------------ signals
+
+    private void lights() {
+        for (Section s; (s = graph.stirred.poll()) != null; ) for (Signal g : s.signals) if (g.section() == s) light(g);
+        if (DBG && ticks == 15000) dump();
+        if (ticks % 5 == 0) for (Signal g : graph.signals.values()) light(g);
+    }
+
+    private void light(Signal g) {
+        Light now = look(g, 0);
+        if (now == g.light) return;
+        g.light = now;
+        if (!changed.contains(g)) changed.add(g);
+    }
+
+    private Light look(Signal g, int depth) {
+        Section s = g.section();
+        if (s == null || g.shut) return Light.RED;
+        if (!s.in.isEmpty()) {
+            for (Train t : s.in) if (inside(t, s)) return Light.RED;
+            return Light.AMBER;
+        }
+        if (g.kind != RailGraph.CHAIN || depth > 4) return Light.GREEN;
+        // As good as the signals one comes to after it
+        int open = 0, shut = 0;
+        for (Piece p : s.pieces) {
+            for (int e = 0; e < (p.junction ? 4 : 2); e++) {
+                if (p.signal[e] == 0) continue;
+                Signal n = p.cell(e).link[p.side(e)].posts[p.side(e)];
+                if (n == g) continue;
+                if (look(n, depth + 1) == Light.RED) shut++;
+                else open++;
+            }
+        }
+        return shut == 0 ? Light.GREEN : open == 0 ? Light.RED : Light.AMBER;
+    }
+
+    /** Whether any of the train itself is in a section, not just track it has laid. */
+    private static boolean inside(Train t, Section s) {
+        for (int i = 0; i <= t.front(); i++) {
+            Piece p = t.cellOf(i).piece;
+            if (p != null && p.section == s) return true;
+        }
+        return false;
+    }
+}

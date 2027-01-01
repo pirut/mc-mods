@@ -3,19 +3,16 @@
   "category": "misc",
   "ingredients": [
     {
+      "item": "minecraft:piston"
+    },
+    {
+      "item": "minecraft:piston"
+    },
+    {
       "item": "minecraft:iron_block"
     },
     {
-      "item": "clamorworks:cog"
-    },
-    {
-      "item": "clamorworks:cog"
-    },
-    {
-      "item": "clamorworks:cog"
-    },
-    {
-      "item": "clamorworks:cog"
+      "item": "clamorworks:pipe"
     },
     {
       "item": "clamorworks:pipe"
@@ -24,10 +21,10 @@
       "item": "clamorworks:pipe"
     },
     {
-      "item": "clamorworks:wire_coil"
+      "item": "clamorworks:cog"
     },
     {
-      "item": "clamorworks:wire_coil"
+      "item": "clamorworks:cog"
     }
   ],
   "result": {

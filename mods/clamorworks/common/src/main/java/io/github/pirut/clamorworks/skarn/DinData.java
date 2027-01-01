@@ -1,14 +1,15 @@
 package io.github.pirut.clamorworks.skarn;
 
 import io.github.pirut.clamorworks.core.DinField;
+import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.machine.TechState;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
-import it.unimi.dsi.fastutil.longs.Long2IntMap;
-import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
+import it.unimi.dsi.fastutil.objects.Reference2FloatOpenHashMap;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -23,6 +24,7 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.saveddata.SavedData;
 
@@ -34,12 +36,15 @@ final class DinData extends SavedData {
     private static final String NAME = "clamorworks_din";
     /** Ticks between two looks at a chunk's blocks; an unloaded chunk is guessed from its biome and looked at sooner. */
     private static final int LOOK_AGAIN = 6000, GUESS_AGAIN = 1200;
-    private static final double PER_PANEL = 0.4, PANELS_AT_MOST = 60;
+    /** Where something makes noise, people are building: looked at more often. */
+    private static final int LOOK_AT_WORKS = 400;
+    /** Din a block takes out of its chunk each second, and the most that wool and carpets, and all that grows or falls, take together. */
+    private static final float WOOL = 0.3f, CARPET = 0.12f, MOSS = 0.03f, SNOW = 0.008f, LEAF = 0.003f, WOOL_MOST = 30, LAND_MOST = 5;
 
     final DinField field = new DinField();
 
-    /** What a look at a chunk found. */
-    record Look(float soak, boolean water, boolean guessed, long at) {}
+    /** What a look at a chunk found: what wool and carpets soak up, what the land does, and whether it is mostly water. */
+    record Look(float wool, float land, boolean water, boolean guessed, long at) {}
 
     /** The noise made in a chunk lately, and the loudest spot of it. Not saved: machines make it again at once. */
     private static final class Source {
@@ -47,7 +52,6 @@ final class DinData extends SavedData {
         double loud, best;
     }
 
-    private final Long2IntOpenHashMap panels = new Long2IntOpenHashMap();
     private final Long2ObjectOpenHashMap<Look> looks = new Long2ObjectOpenHashMap<>();
     private final Long2ObjectOpenHashMap<Source> sources = new Long2ObjectOpenHashMap<>();
     private final LongArrayFIFOQueue due = new LongArrayFIFOQueue();
@@ -93,19 +97,10 @@ final class DinData extends SavedData {
         return sources.containsKey(ChunkPos.asLong(cx, cz));
     }
 
-    /** A felt panel was put up (1) or taken down (-1). */
-    void panel(BlockPos pos, int change) {
-        long key = ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4);
-        int n = Math.max(0, panels.get(key) + change);
-        if (n == 0) panels.remove(key);
-        else panels.put(key, n);
-        Look look = looks.get(key);
-        if (look != null) soak(key, look);
-        setDirty();
-    }
-
-    private void soak(long key, Look look) {
-        field.soak(ChunkPos.getX(key), ChunkPos.getZ(key), look.soak + Math.min(PANELS_AT_MOST, panels.get(key)) * PER_PANEL);
+    private void soak(ServerLevel level, long key, Look look) {
+        // Research makes wool work better
+        double better = 1 + Math.max(0, TechState.get(level.getServer()).research().bonus(TechTree.FELT));
+        field.soak(ChunkPos.getX(key), ChunkPos.getZ(key), look.wool * better + look.land);
     }
 
     /** Every server tick. */
@@ -126,10 +121,11 @@ final class DinData extends SavedData {
             field.forEach((cx, cz, din) -> {
                 long key = ChunkPos.asLong(cx, cz);
                 Look l = looks.get(key);
-                if (l == null || now - l.at > (l.guessed ? GUESS_AGAIN : LOOK_AGAIN)) due.enqueue(key);
+                if (l == null || now - l.at > (l.guessed ? GUESS_AGAIN : sources.containsKey(key) ? LOOK_AT_WORKS : LOOK_AGAIN)) due.enqueue(key);
             });
         }
-        for (int i = 0; i < 4 && !due.isEmpty(); i++) look(level, due.dequeueLong());
+        // One chunk a tick: a loaded one is counted through in a fraction of a millisecond
+        if (!due.isEmpty()) look(level, due.dequeueLong());
     }
 
     /** The last look at a chunk, or null if nobody has looked yet. */
@@ -140,7 +136,7 @@ final class DinData extends SavedData {
 
     /** Whether a chunk soaks up a good deal of sound. */
     boolean soft(int cx, int cz) {
-        return field.soakAt(cx, cz) >= 1;
+        return field.soakAt(cx, cz) >= 1.5;
     }
 
     /** Looks at a chunk's blocks now. */
@@ -153,68 +149,77 @@ final class DinData extends SavedData {
         LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
         Look l = chunk == null ? guess(level, cx, cz) : sample(level, chunk);
         looks.put(key, l);
-        soak(key, l);
+        soak(level, key, l);
         return l;
     }
 
-    /** 16 columns out of 256: what is on top, and what lies on that. */
+    /**
+     * Counts what soaks up sound in the whole chunk, walls and cellars too. A section says from its palette alone whether it holds any, so
+     * most are passed over.
+     */
     private static Look sample(ServerLevel level, LevelChunk chunk) {
-        BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
-        int x0 = chunk.getPos().getMinBlockX(), z0 = chunk.getPos().getMinBlockZ(), water = 0;
-        float soak = 0;
-        for (int i = 0; i < 16; i++) {
-            int x = x0 + 1 + (i & 3) * 4 + (i >> 2 & 1), z = z0 + 1 + (i >> 2) * 4 + (i & 1);
-            int y = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z);
-            BlockState top = chunk.getBlockState(at.set(x, y, z)), over = chunk.getBlockState(at.set(x, y + 1, z));
-            if (top.is(BlockTags.LEAVES)) soak += 0.17f;
-            else if (top.is(BlockTags.WOOL)) soak += 1.1f;
-            else if (top.is(Blocks.MOSS_BLOCK) || top.is(Blocks.SNOW_BLOCK) || top.is(Blocks.POWDER_SNOW)) soak += 0.13f;
-            else if (!top.getFluidState().isEmpty()) water++;
-            if (over.is(Blocks.SNOW) || over.is(Blocks.MOSS_CARPET)) soak += 0.09f;
-            else if (over.is(BlockTags.WOOL_CARPETS)) soak += 0.4f;
+        float[] sum = new float[2];
+        for (LevelChunkSection section : chunk.getSections()) {
+            if (section.hasOnlyAir() || !section.maybeHas(s -> softness(s) > 0)) continue;
+            section.getStates().count((state, n) -> {
+                float soft = softness(state);
+                if (soft > 0) sum[soft >= CARPET ? 0 : 1] += soft * n;
+            });
         }
-        return new Look(soak, water > 8, false, level.getGameTime());
+        int water = 0, x0 = chunk.getPos().getMinBlockX(), z0 = chunk.getPos().getMinBlockZ();
+        BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+        for (int i = 0; i < 16; i++) {
+            int x = x0 + 2 + (i & 3) * 4, z = z0 + 2 + (i >> 2) * 4;
+            if (!chunk.getBlockState(at.set(x, chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z), z)).getFluidState().isEmpty()) water++;
+        }
+        return new Look(Math.min(WOOL_MOST, sum[0]), Math.min(LAND_MOST, sum[1]), water > 8, false, level.getGameTime());
+    }
+
+    private static final Reference2FloatOpenHashMap<BlockState> SOFTNESS = new Reference2FloatOpenHashMap<>();
+
+    /** How much one block of this kind soaks up; 0 for most. */
+    private static float softness(BlockState s) {
+        float known = SOFTNESS.getOrDefault(s, -1f);
+        if (known >= 0) return known;
+        float soft = s.is(BlockTags.WOOL) ? WOOL : s.is(BlockTags.WOOL_CARPETS) ? CARPET : s.is(BlockTags.LEAVES) ? LEAF
+                : s.is(Blocks.MOSS_BLOCK) || s.is(Blocks.MOSS_CARPET) ? MOSS
+                : s.is(Blocks.SNOW) || s.is(Blocks.SNOW_BLOCK) || s.is(Blocks.POWDER_SNOW) ? SNOW : 0;
+        SOFTNESS.put(s, soft);
+        return soft;
     }
 
     private static Look guess(ServerLevel level, int cx, int cz) {
         BlockPos middle = new BlockPos(cx * 16 + 8, level.getSeaLevel(), cz * 16 + 8);
         Holder<Biome> biome = level.getBiome(middle);
         float soak = 0;
-        if (biome.is(BiomeTags.IS_FOREST) || biome.is(BiomeTags.IS_JUNGLE) || biome.is(BiomeTags.IS_TAIGA)) soak += 1.6f;
-        if (biome.value().coldEnoughToSnow(middle)) soak += 1;
-        return new Look(soak, biome.is(BiomeTags.IS_OCEAN) || biome.is(BiomeTags.IS_RIVER), true, level.getGameTime());
+        if (biome.is(BiomeTags.IS_FOREST) || biome.is(BiomeTags.IS_JUNGLE) || biome.is(BiomeTags.IS_TAIGA)) soak += 3;
+        if (biome.value().coldEnoughToSnow(middle)) soak += 2;
+        return new Look(0, soak, biome.is(BiomeTags.IS_OCEAN) || biome.is(BiomeTags.IS_RIVER), true, level.getGameTime());
     }
 
     // ------------------------------------------------------------------ saving
 
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
-        LongArrayList at = new LongArrayList(), walls = new LongArrayList();
-        IntArrayList din = new IntArrayList(), counts = new IntArrayList();
+        LongArrayList at = new LongArrayList();
+        IntArrayList din = new IntArrayList();
         field.forEach((cx, cz, v) -> {
             if (v < 0.05) return;
             at.add(ChunkPos.asLong(cx, cz));
             din.add(Float.floatToIntBits((float) v));
         });
-        for (Long2IntMap.Entry e : panels.long2IntEntrySet()) {
-            walls.add(e.getLongKey());
-            counts.add(e.getIntValue());
-        }
         tag.putLongArray("at", at.toLongArray());
         tag.putIntArray("din", din.toIntArray());
-        tag.putLongArray("panelsAt", walls.toLongArray());
-        tag.putIntArray("panels", counts.toIntArray());
         return tag;
     }
 
     private static DinData load(CompoundTag tag, HolderLookup.Provider registries) {
         DinData d = new DinData();
-        long[] at = tag.getLongArray("at"), walls = tag.getLongArray("panelsAt");
-        int[] din = tag.getIntArray("din"), counts = tag.getIntArray("panels");
+        long[] at = tag.getLongArray("at");
+        int[] din = tag.getIntArray("din");
         for (int i = 0; i < Math.min(at.length, din.length); i++) {
             d.field.set(ChunkPos.getX(at[i]), ChunkPos.getZ(at[i]), Float.intBitsToFloat(din[i]));
         }
-        for (int i = 0; i < Math.min(walls.length, counts.length); i++) d.panels.put(walls[i], counts[i]);
         return d;
     }
 }

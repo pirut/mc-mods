@@ -3,11 +3,10 @@ package io.github.pirut.clamorworks.skarn;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.Vec3;
 
-/** A small three-legged plinth with a spinning crown of flakes. Quick; cuts everything around it at once. */
+/** The small one, and nearly all of them. A bite is little; the bites of everyone who reaches you come down together. */
 public class SkarnChipper extends SkarnEntity {
     public SkarnChipper(EntityType<? extends SkarnChipper> type, Level level) {
         super(type, level);
@@ -20,25 +19,27 @@ public class SkarnChipper extends SkarnEntity {
 
     @Override
     double closeTo() {
-        return 0.5;
+        return 0.3;
     }
 
-    /** A short hop at whoever it is after, while the crown winds up. */
+    /** A short hop at whoever it is after. */
     @Override
-    protected void strikeTick(int tick) {
+    void strikeTick(int tick) {
         super.strikeTick(tick);
-        LivingEntity t = getTarget();
-        if (tick != 3 || t == null || strikeBlock() != null || !onGround()) return;
-        Vec3 way = t.position().subtract(position());
-        double d = Math.max(0.5, Math.sqrt(way.x * way.x + way.z * way.z));
-        setDeltaMovement(way.x / d * 0.5, 0.18, way.z / d * 0.5);
-        hasImpulse = true;
+        if (tick != 3 || foe == null || strikeBlock() != null) return;
+        double dx = foe.getX() - getX(), dz = foe.getZ() - getZ(), d = Math.max(0.5, Math.sqrt(dx * dx + dz * dz));
+        kickX += (float) (dx / d * 0.28);
+        kickZ += (float) (dz / d * 0.28);
+        fall = -0.16f;
     }
 
     @Override
-    protected void land(ServerLevel level) {
-        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(1.3, 0.6, 1.3))) blow(e, 1, 0.25, 0);
-        breakBlock(level, strikeBlock(), 1);
-        playSound(SoundEvents.STONE_HIT, 0.8f, 1.2f);
+    void land(ServerLevel level) {
+        if (strikeBlock() != null) {
+            breakBlock(level, strikeBlock(), 1);
+            if (random.nextInt(4) == 0) playSound(SoundEvents.STONE_HIT, 0.7f, 1.1f);
+        } else if (foe != null && gap(getBoundingBox(), foe.getBoundingBox()) <= kind().reach + 0.4) {
+            SkarnWorld.of(level).swarm().bite(foe, (float) getAttributeValue(Attributes.ATTACK_DAMAGE), this);
+        }
     }
 }

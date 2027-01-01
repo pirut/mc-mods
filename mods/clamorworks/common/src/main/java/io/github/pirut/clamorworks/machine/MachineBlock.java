@@ -110,7 +110,10 @@ public final class MachineBlock extends BaseEntityBlock implements BigBlock {
     @Override
     public void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
         boolean gone = !newState.is(this);
-        if (gone && level.getBlockEntity(pos) instanceof MachineBlockEntity m) Containers.dropContents(level, pos, m);
+        if (gone && level.getBlockEntity(pos) instanceof MachineBlockEntity m) {
+            Containers.dropContents(level, pos, m);
+            Containers.dropContents(level, pos, m.plateItems());
+        }
         super.onRemove(state, level, pos, newState, movedByPiston);
         if (!gone) return;
         BigBlock.clear(level, pos, spec.radius(), spec.height());

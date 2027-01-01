@@ -1,0 +1,108 @@
+package io.github.pirut.clamorworks.gear;
+
+import io.github.pirut.clamorworks.core.Waking;
+import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.machine.TuningForkItem;
+import io.github.pirut.clamorworks.skarn.GeodeBlockEntity;
+import io.github.pirut.clamorworks.skarn.SkarnEntity;
+import io.github.pirut.clamorworks.skarn.SkarnWorld;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Long shells on their way. They are no entities: between the gun and the nest lies land that isn't loaded. The chunk they fall in is, by the
+ * time they get there.
+ */
+final class LongShots {
+    private static final double RADIUS = 6;
+    /** Ticks between two warnings about the same gun. */
+    private static final int WARN_EVERY = 600;
+
+    private record Shot(BlockPos gun, Vec3 to, long due, double damage) {}
+
+    private static final Map<ServerLevel, List<Shot>> ALL = new IdentityHashMap<>();
+    private static final Map<BlockPos, Long> WARNED = new java.util.HashMap<>();
+
+    static void launch(ServerLevel level, BlockPos gun, Vec3 from, Vec3 to, int ticks, double damage) {
+        ALL.computeIfAbsent(level, k -> new ArrayList<>()).add(new Shot(gun, to, level.getGameTime() + ticks, damage));
+        BlockPos at = BlockPos.containing(to);
+        // The ticket of a portal: it lets go by itself after fifteen seconds
+        level.getChunkSource().addRegionTicket(TicketType.PORTAL, new ChunkPos(at), 2, at);
+        GearNet.longShot(level, from, to, ticks);
+    }
+
+    static void tick(MinecraftServer server) {
+        if (ALL.isEmpty() || !server.tickRateManager().runsNormally()) return;
+        for (Map.Entry<ServerLevel, List<Shot>> e : ALL.entrySet()) {
+            ServerLevel level = e.getKey();
+            long now = level.getGameTime();
+            List<Shot> due = null;
+            for (Iterator<Shot> i = e.getValue().iterator(); i.hasNext(); ) {
+                Shot s = i.next();
+                if (now < s.due || !level.isLoaded(BlockPos.containing(s.to)) && now < s.due + 60) continue;
+                i.remove();
+                if (due == null) due = new ArrayList<>();
+                due.add(s);
+            }
+            if (due != null) for (Shot s : due) land(level, s);
+        }
+    }
+
+    static void clear() {
+        ALL.clear();
+        WARNED.clear();
+    }
+
+    private static void land(ServerLevel level, Shot s) {
+        BlockPos at = BlockPos.containing(s.to);
+        if (!level.isLoaded(at)) return;
+        GeodeBlockEntity nest = Targets.nest(level, at);
+        boolean hit = nest != null;
+        // The burst hurts nests in its circle by itself
+        Bursts.burst(level, s.to.add(0, 0.6, 0), RADIUS, s.damage, null, null);
+        level.playSound(null, s.to.x, s.to.y, s.to.z, SoundEvents.DEEPSLATE_BREAK, SoundSource.BLOCKS, 4, 0.5f);
+        if (level.isLoaded(s.gun) && level.getBlockEntity(s.gun) instanceof LongGunBlockEntity gun) gun.landed(level, at, hit);
+        if (hit) answer(level, at, s.gun);
+    }
+
+    /** They come to see who that was: all who stand round the nest, and if those are few some that it wakes. */
+    private static void answer(ServerLevel level, BlockPos nest, BlockPos gun) {
+        int n = 0;
+        for (SkarnEntity e : level.getEntitiesOfClass(SkarnEntity.class, new AABB(nest).inflate(44), SkarnEntity::isAlive)) {
+            if (n >= 24) break;
+            e.march(gun);
+            n++;
+        }
+        SkarnWorld world = SkarnWorld.of(level);
+        long now = level.getGameTime();
+        Long last = WARNED.get(gun);
+        boolean tell = last == null || Math.abs(now - last) > WARN_EVERY;
+        if (n < 8 && tell) {
+            Waking.Wave wave = Waking.wave(world.waking(), 60, level.random.nextLong()).capped(12 + world.grade() * 6);
+            n += world.begin(level, nest, gun, wave);
+        }
+        if (n == 0 || !tell) return;
+        WARNED.put(gun.immutable(), now);
+        for (ServerPlayer p : level.players()) {
+            if (p.distanceToSqr(Vec3.atCenterOf(gun)) > 200 * 200) continue;
+            p.displayClientMessage(Txt.of("long_gun.answer", "The nest answers: about %s Skarn are coming for the Long Gun, from the %s", n,
+                    TuningForkItem.way(nest.getX() - gun.getX(), nest.getZ() - gun.getZ())), false);
+        }
+        level.playSound(null, gun, SoundEvents.BELL_BLOCK, SoundSource.BLOCKS, 3, 0.7f);
+    }
+
+    private LongShots() {}
+}

@@ -1,8 +1,8 @@
 package io.github.pirut.clamorworks.skarn;
 
+import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.TechState;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import javax.annotation.Nullable;
@@ -23,7 +23,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -36,7 +35,7 @@ import net.minecraft.world.phys.shapes.CollisionContext;
  * <p>Angles are the model's: yaw 0 looks north and grows towards west, pitch grows upwards.
  */
 public abstract class TurretBlockEntity extends BlockEntity {
-    private static final float TURN = 13, ON_TARGET = 4;
+    private static final float TURN = 18, ON_TARGET = 5;
 
     protected float yaw, pitch;
     /** Client: a tick ago. */
@@ -83,8 +82,9 @@ public abstract class TurretBlockEntity extends BlockEntity {
 
     void tick(Level level) {
         if (level instanceof ServerLevel server) {
-            if (--lookIn <= 0) {
-                lookIn = 7;
+            if (--lookIn <= 0 || creature != null && !creature.isAlive()) {
+                // A quiet turret looks less often
+                lookIn = creature != null ? 6 : 14;
                 choose(server);
             }
             Vec3 aim = aim(1);
@@ -126,6 +126,19 @@ public abstract class TurretBlockEntity extends BlockEntity {
         return Math.abs(Mth.wrapDegrees(wantYaw - yaw)) < ON_TARGET && Math.abs(wantPitch - pitch) < ON_TARGET;
     }
 
+    /** Degrees between the barrel and a creature. */
+    protected float off(Entity e) {
+        Vec3 d = e.position().add(0, e.getBbHeight() * 0.5, 0).subtract(pivot());
+        return Math.abs(Mth.wrapDegrees((float) Mth.atan2(-d.x, -d.z) * Mth.RAD_TO_DEG - yaw));
+    }
+
+    /** From the pivot towards a point, as far as {@link #range} or the first solid block: where a beam ends. */
+    protected Vec3 beamEnd(Level level, Vec3 towards) {
+        Vec3 from = pivot(), way = towards.subtract(from).normalize(), to = from.add(way.scale(range()));
+        BlockHitResult hit = level.clip(new ClipContext(from.add(way.scale(0.9)), to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
+        return hit.getType() == HitResult.Type.MISS ? to : hit.getLocation();
+    }
+
     public float yaw(float partialTick) {
         return Mth.rotLerp(partialTick, yawO, yaw);
     }
@@ -134,24 +147,54 @@ public abstract class TurretBlockEntity extends BlockEntity {
         return Mth.lerp(partialTick, pitchO, pitch);
     }
 
-    private void choose(ServerLevel level) {
+    /** Those in range, to choose from; shared, as turrets look one after the other. */
+    private static final SkarnEntity[] IN_RANGE = new SkarnEntity[600];
+    private static final SkarnEntity[] FIRST = new SkarnEntity[4];
+    private static final double[] FIRST_D = new double[FIRST.length];
+
+    /**
+     * Picks whom to shoot: the nearest awake Skarn in sight, since those are at the wall, but not one that other turrets have already
+     * promised enough to kill. Guards asleep round a nest are left to sleep.
+     */
+    protected void choose(ServerLevel level) {
         if (!able()) {
             target(null, null);
             return;
         }
         Vec3 from = pivot();
-        if (creature != null && valid(level, creature, from)) return;
-        List<SkarnEntity> near = level.getEntitiesOfClass(SkarnEntity.class, new AABB(from, from).inflate(range()), SkarnEntity::isAlive);
-        near.sort(Comparator.comparingDouble(e -> e.distanceToSqr(from)));
-        int looks = 8;
-        for (SkarnEntity e : near) {
-            if (looks-- <= 0) break;
-            if (valid(level, e, from)) {
-                target(e, null);
-                return;
+        long now = level.getGameTime();
+        SkarnWorld world = SkarnWorld.of(level);
+        int n = world.swarm().near(from.x, from.z, range(), IN_RANGE), found = 0;
+        for (int i = 0; i < n; i++) {
+            SkarnEntity e = IN_RANGE[i];
+            IN_RANGE[i] = null;
+            if (e != creature && e.spoken(now) <= 0) continue;
+            double d = e.distanceToSqr(from);
+            if (d > range() * range()) continue;
+            // The few nearest, in order: looking along a line is the dear part
+            int at = found < FIRST.length ? found++ : FIRST.length;
+            for (; at > 0 && FIRST_D[at - 1] > d; at--) {
+                if (at == FIRST.length) continue;
+                FIRST[at] = FIRST[at - 1];
+                FIRST_D[at] = FIRST_D[at - 1];
             }
+            if (at == FIRST.length) continue;
+            FIRST[at] = e;
+            FIRST_D[at] = d;
         }
-        BlockPos nest = SkarnWorld.of(level).nearestGeode(worldPosition);
+        SkarnEntity best = null;
+        for (int i = 0; i < found; i++) {
+            if (best == null && valid(level, FIRST[i], from)) best = FIRST[i];
+            FIRST[i] = null;
+        }
+        if (best != null) {
+            // Not from one to the other and back: the one it is on will do unless it is much farther off
+            boolean stay = creature != null && best != creature && creature.spoken(now) > 0 && creature.distanceToSqr(from) < 2 * best.distanceToSqr(from)
+                    && valid(level, creature, from);
+            if (!stay) target(best, null);
+            return;
+        }
+        BlockPos nest = world.nearestGeode(worldPosition);
         boolean sees = nest != null && nest.closerToCenterThan(from, range()) && level.isLoaded(nest)
                 && level.getBlockState(nest).getBlock() instanceof GeodeBlock && clear(level, from, Vec3.atBottomCenterOf(nest).add(0, 1.1, 0), nest);
         target(null, sees ? nest : null);
@@ -160,7 +203,8 @@ public abstract class TurretBlockEntity extends BlockEntity {
     private boolean valid(ServerLevel level, SkarnEntity e, Vec3 from) {
         if (!e.isAlive() || e.level() != level || e.distanceToSqr(from) > range() * range()) return false;
         // The middle, or for tall ones the top
-        return clear(level, from, e.position().add(0, e.getBbHeight() * 0.55, 0), null) || clear(level, from, e.position().add(0, e.getBbHeight() * 0.9, 0), null);
+        return clear(level, from, e.position().add(0, e.getBbHeight() * 0.55, 0), null)
+                || e.getBbHeight() > 1 && clear(level, from, e.position().add(0, e.getBbHeight() * 0.9, 0), null);
     }
 
     /** Nothing solid between. {@code end}: a geode whose own blocks don't count. */
@@ -170,8 +214,16 @@ public abstract class TurretBlockEntity extends BlockEntity {
         if (far < 1.2) return true;
         // From outside the turret's own upper block
         Vec3 start = from.add(way.scale(0.9 / far));
-        BlockHitResult hit = level.clip(new ClipContext(start, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
-        return hit.getType() == HitResult.Type.MISS || end != null && BigBlock.resolve(level, hit.getBlockPos()).equals(end);
+        for (int walls = 0; walls < 4; walls++) {
+            BlockHitResult hit = level.clip(new ClipContext(start, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
+            if (hit.getType() == HitResult.Type.MISS || end != null && BigBlock.resolve(level, hit.getBlockPos()).equals(end)) return true;
+            // Fences and walls stop feet half a block above what there is to see of them: bolts go over
+            double over = hit.getBlockPos().getY() + 1, beyond = hit.getLocation().distanceTo(from) + 1.1;
+            if (hit.getLocation().y < over || beyond >= far) return false;
+            start = from.add(way.scale(beyond / far));
+            if (start.y < over) return false;
+        }
+        return false;
     }
 
     private void target(@Nullable SkarnEntity e, @Nullable BlockPos nest) {
@@ -194,16 +246,32 @@ public abstract class TurretBlockEntity extends BlockEntity {
 
     // ------------------------------------------------------------------ hurting
 
-    /** Hurts the target, with what research adds. Turrets don't wait for the moment of grace after another hit. */
-    protected void damage(ServerLevel level, double amount) {
+    /** What an amount of damage is with what research adds. */
+    protected float raised(ServerLevel level, double amount) {
         if (--bonusIn <= 0) {
             bonusIn = 20;
-            bonus = 1 + Math.max(0, TechState.get(level.getServer()).research().bonus("turret_damage"));
+            bonus = 1 + Math.max(0, TechState.get(level.getServer()).research().bonus(TechTree.TURRET_DAMAGE));
         }
-        float dealt = (float) (amount * bonus);
+        return (float) (amount * bonus);
+    }
+
+    /** What it aims at, if that is a Skarn. */
+    @Nullable
+    protected SkarnEntity creature() {
+        return creature;
+    }
+
+    /** Turrets don't wait for the moment of grace after another hit. */
+    protected static void shoot(ServerLevel level, SkarnEntity e, float damage) {
+        e.invulnerableTime = 0;
+        e.hurt(level.damageSources().generic(), damage);
+    }
+
+    /** Hurts the target. */
+    protected void damage(ServerLevel level, double amount) {
+        float dealt = raised(level, amount);
         if (creature != null && creature.isAlive()) {
-            creature.invulnerableTime = 0;
-            creature.hurt(level.damageSources().generic(), dealt);
+            shoot(level, creature, dealt);
         } else if (geode != null && level.getBlockEntity(geode) instanceof GeodeBlockEntity nest) {
             nest.hurt(level, dealt, null);
         }

@@ -1,11 +1,12 @@
 package io.github.pirut.clamorworks.machine;
 
+import io.github.pirut.clamorworks.core.TechTree;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 
 /** The sunplate: power by daylight, less in rain, none under a roof or where there is no sky. */
 final class SunWork extends Work {
-    private double sun;
+    private double sun, more;
     private int look;
 
     SunWork(MachineBlockEntity m) {
@@ -16,6 +17,7 @@ final class SunWork extends Work {
     void tick(ServerLevel level) {
         if (--look <= 0) {
             look = 20;
+            more = TechState.get(level.getServer()).bonus(TechTree.SUN);
             sun = light(level, m.getBlockPos().above());
         }
         if (sun <= 0) m.halt(Status.DARK, 0);
@@ -31,7 +33,13 @@ final class SunWork extends Work {
 
     @Override
     double supply() {
-        return spec.powerMake() * sun;
+        return spec.powerMake() * sun * (1 + more);
+    }
+
+    /** For the screen: what it makes at noon. */
+    @Override
+    int dial(int i) {
+        return i == 0 ? (int) Math.round(spec.powerMake() * (1 + more) * 10) : 0;
     }
 
     @Override

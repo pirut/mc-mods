@@ -6,6 +6,7 @@ import io.github.pirut.clamorworks.core.FluidAmount;
 import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Recipes;
+import io.github.pirut.clamorworks.core.plate.Tuning;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Player;
@@ -23,6 +24,10 @@ final class RecipeWork extends Work {
 
     private final Tank[] tanks;
     private Recipe recipe;
+    /** Set if the recipe is one of the crafting table's. */
+    private Crafts.Craft craft;
+    /** Such a recipe's id while there is no level yet to look it up in. */
+    private String pending;
     private Item[] in = {}, out = {};
     /** One of the first product. */
     private ItemStack product = ItemStack.EMPTY;
@@ -45,18 +50,32 @@ final class RecipeWork extends Work {
     @Nullable
     @Override
     Recipe recipe() {
+        lookUp();
         return recipe;
+    }
+
+    /** Crafting-table recipes belong to the level, which a block entity only gets after it was read. */
+    private void lookUp() {
+        if (pending == null || m.getLevel() == null) return;
+        Recipe r = Crafts.recipe(m.getLevel(), pending);
+        pending = null;
+        if (r != null && can(spec, r)) set(r);
+    }
+
+    private boolean fits(int input, ItemStack stack) {
+        return craft == null ? stack.is(in[input]) : craft.takes(input, stack);
     }
 
     @Override
     ItemStack product() {
+        lookUp();
         return product;
     }
 
     /** It takes shape under the hammer. */
     @Override
     ItemStack workpiece() {
-        return spec.category() == Category.CRAFT ? product : ItemStack.EMPTY;
+        return spec.category() == Category.CRAFT ? product() : ItemStack.EMPTY;
     }
 
     @Override
@@ -67,15 +86,21 @@ final class RecipeWork extends Work {
     @Override
     boolean choose(@Nullable Recipe r, @Nullable Player player) {
         if (r != null && !can(spec, r) || r == null && spec.category() == Category.REFINE) return false;
-        if (r == recipe) return true;
+        pending = null;
+        if (same(r)) return true;
         set(r);
         progress = 0;
         m.sortInputs(player);
         return true;
     }
 
+    private boolean same(@Nullable Recipe r) {
+        return r == null ? recipe == null : recipe != null && r.id().equals(recipe.id());
+    }
+
     private void set(@Nullable Recipe r) {
         recipe = r;
+        craft = r != null && Crafts.isCraft(r) && m.getLevel() != null ? Crafts.craft(m.getLevel(), r.id()) : null;
         in = new Item[r == null ? 0 : r.in().size()];
         out = new Item[r == null ? 0 : r.out().size()];
         for (int i = 0; i < in.length; i++) in[i] = ModItems.item(r.in().get(i).item());
@@ -89,14 +114,24 @@ final class RecipeWork extends Work {
         }
     }
 
-    /** Client: the recipe the server told us of. */
-    void show(@Nullable Recipe r) {
-        if (r != recipe) set(r);
+    /** Client: the recipe the server told us of, by id; empty for none. */
+    void show(String id) {
+        pending = null;
+        if (id.indexOf(':') >= 0) {
+            if (recipe != null && recipe.id().equals(id)) return;
+            set(null);
+            pending = id;
+            lookUp();
+            return;
+        }
+        Recipe r = Recipes.byId(id);
+        if (!same(r)) set(r);
     }
 
     @Override
     void tick(ServerLevel level) {
         ready = false;
+        lookUp();
         if (recipe == null) {
             m.halt(Status.CHOOSE, 0);
             return;
@@ -107,7 +142,7 @@ final class RecipeWork extends Work {
         }
         for (int i = 0; i < in.length; i++) {
             ItemStack have = m.input(i);
-            if (have.is(in[i]) && have.getCount() >= recipe.in().get(i).count()) continue;
+            if (fits(i, have) && have.getCount() >= recipe.in().get(i).count()) continue;
             m.halt(Status.NEEDS_ITEM, Item.getId(in[i]));
             return;
         }
@@ -134,10 +169,30 @@ final class RecipeWork extends Work {
             return;
         }
         m.run(power);
-        progress += spec.speed() * power;
+        progress += m.speed() * power;
         if (progress < recipe.ticks()) return;
         progress -= recipe.ticks();
         finish();
+    }
+
+    private double extra;
+
+    /** Now and then a round for nothing. Not of the crafting table's recipes: blocks that come apart again would grow. */
+    private void extra() {
+        if (m.extra() <= 0 || craft != null || !Tuning.stretches(recipe)) return;
+        extra = Math.min(2, extra + m.extra());
+        if (extra < 1) return;
+        for (int i = 0; i < out.length; i++) if (!m.fits(i, out[i], recipe.out().get(i).count())) return;
+        FluidAmount made = recipe.fluidOut();
+        if (made != null && tanks[FLUIDS_IN].room() < made.amount()) return;
+        extra -= 1;
+        for (int i = 0; i < out.length; i++) m.put(i, new ItemStack(out[i], recipe.out().get(i).count()));
+        if (made != null) tanks[FLUIDS_IN].amount += made.amount();
+    }
+
+    @Override
+    double bonus() {
+        return extra;
     }
 
     private void finish() {
@@ -145,12 +200,14 @@ final class RecipeWork extends Work {
         for (int i = 0; i < recipe.fluidIn().size(); i++) tanks[i].amount -= recipe.fluidIn().get(i).amount();
         for (int i = 0; i < out.length; i++) m.put(i, new ItemStack(out[i], recipe.out().get(i).count()));
         if (recipe.fluidOut() != null) tanks[FLUIDS_IN].amount += recipe.fluidOut().amount();
+        extra();
         m.setChanged();
     }
 
     @Override
     boolean takes(int input, ItemStack stack) {
-        return input < in.length && stack.is(in[input]);
+        lookUp();
+        return input < in.length && fits(input, stack);
     }
 
     @Override
@@ -171,14 +228,18 @@ final class RecipeWork extends Work {
 
     @Override
     void save(CompoundTag tag) {
-        if (recipe != null) tag.putString("recipe", recipe.id());
+        if (recipe != null || pending != null) tag.putString("recipe", pending != null ? pending : recipe.id());
         tag.putDouble("progress", progress);
+        tag.putDouble("extra", extra);
     }
 
     @Override
     void load(CompoundTag tag) {
-        Recipe r = Recipes.byId(tag.getString("recipe"));
+        String id = tag.getString("recipe");
+        Recipe r = Recipes.byId(id);
         if (r != null && can(spec, r)) set(r);
+        else if (id.indexOf(':') >= 0) pending = id;
         progress = tag.getDouble("progress");
+        extra = tag.getDouble("extra");
     }
 }

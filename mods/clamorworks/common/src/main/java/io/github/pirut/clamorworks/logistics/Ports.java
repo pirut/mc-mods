@@ -1,6 +1,8 @@
 package io.github.pirut.clamorworks.logistics;
 
 import io.github.pirut.clamorworks.machine.BigBlock;
+import io.github.pirut.clamorworks.machine.Furnaces;
+import io.github.pirut.clamorworks.world.EntityPorts;
 import io.github.pirut.clamorworks.world.ItemPort;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
@@ -11,6 +13,7 @@ import net.minecraft.world.WorldlyContainerHolder;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -38,11 +41,13 @@ public final class Ports {
         BlockState state = level.getBlockState(at);
         BlockEntity be = state.hasBlockEntity() ? level.getBlockEntity(at) : null;
         if (be instanceof ItemPort port) return port;
+        if (be instanceof AbstractFurnaceBlockEntity furnace) return Furnaces.port(furnace);
         if (state.getBlock() instanceof WorldlyContainerHolder holder) {
             WorldlyContainer c = holder.getContainer(state, level, at);
             return c == null ? null : new ContainerPort(c, side);
         }
-        if (!(be instanceof Container c)) return null;
+        // No block entity: perhaps a train car stands there
+        if (!(be instanceof Container c)) return be == null ? EntityPorts.at(level, pos) : null;
         if (be instanceof ChestBlockEntity && state.getBlock() instanceof ChestBlock chest) {
             c = ChestBlock.getContainer(chest, state, level, at, true);
             if (c == null) return null;
@@ -50,7 +55,7 @@ public final class Ports {
         return new ContainerPort(c, side);
     }
 
-    /** A chest, barrel, furnace, hopper or another mod's container, seen as an {@link ItemPort}. */
+    /** A chest, barrel, hopper or another mod's container, seen as an {@link ItemPort}. */
     private record ContainerPort(Container box, @Nullable Direction side) implements ItemPort {
         @Override
         public ItemStack extract(Predicate<ItemStack> want, int max, boolean simulate) {

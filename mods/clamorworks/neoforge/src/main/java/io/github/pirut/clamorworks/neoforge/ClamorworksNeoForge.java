@@ -4,11 +4,15 @@ import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.Platform;
 import io.github.pirut.clamorworks.Reg;
 import io.github.pirut.clamorworks.skarn.SkarnContent;
+import io.github.pirut.clamorworks.world.BlockUse;
 import net.minecraft.core.Registry;
+import net.minecraft.world.InteractionResult;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.registries.RegisterEvent;
 
 /** NeoForge fires RegisterEvent once per registry, in an order where blocks come before items and block entities. */
@@ -21,6 +25,11 @@ public final class ClamorworksNeoForge {
             for (Reg<?> r : Reg.in(e.getRegistryKey())) register(e.getRegistry(), r);
         });
         modBus.addListener((EntityAttributeCreationEvent e) -> SkarnContent.attributes((type, builder) -> e.put(type, builder.build())));
+        NeoForge.EVENT_BUS.addListener((PlayerInteractEvent.RightClickBlock e) -> {
+            if (!BlockUse.fire(e.getEntity(), e.getHand(), e.getHitVec())) return;
+            e.setCanceled(true);
+            e.setCancellationResult(InteractionResult.sidedSuccess(e.getLevel().isClientSide));
+        });
         if (dist.isClient()) ClamorworksNeoForgeClient.init(modBus);
     }
 

@@ -61,7 +61,7 @@ public final class LookHud {
         if (hit.getType() != HitResult.Type.BLOCK || !(hit instanceof BlockHitResult block)) return null;
         BlockPos pos = BigBlock.resolve(mc.level, block.getBlockPos()).immutable();
         BlockState state = mc.level.getBlockState(pos);
-        Component line = Look.what(state);
+        Component line = Look.what(mc.level, pos, state);
         if (line == null) return null;
         name = state.getBlock().getName();
         what = line;

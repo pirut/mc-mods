@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.logistics;
 
 import io.github.pirut.clamorworks.core.belt.BeltGraph;
 import io.github.pirut.clamorworks.core.belt.BeltPath;
+import io.github.pirut.clamorworks.world.Builder;
 import io.github.pirut.clamorworks.world.ItemPort;
 import java.util.ArrayList;
 import java.util.List;
@@ -15,6 +16,8 @@ import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -22,7 +25,7 @@ import net.minecraft.world.level.block.state.BlockState;
  * Ties one belt, dive or divider to its cell in the level's {@link BeltWorld}, where its items live and move. It puts
  * the cell there when it enters the level, takes it out when it leaves, and saves what is on it; it does not tick.
  */
-public final class BeltBlockEntity extends BlockEntity implements ItemPort {
+public final class BeltBlockEntity extends BlockEntity implements ItemPort, Builder {
     /** Null while this isn't in a level. */
     private BeltGraph.Cell<ItemStack> cell;
     /** What goes on the cell once there is one. */
@@ -177,6 +180,18 @@ public final class BeltBlockEntity extends BlockEntity implements ItemPort {
         applyFilter();
         setChanged();
         Sync.send(this);
+    }
+
+    /** For plans: a divider's filter. */
+    @Override
+    public void copySettings(CompoundTag out) {
+        if (level != null && !filter.isEmpty()) out.put("filter", filter.save(level.registryAccess()));
+    }
+
+    @Override
+    public void pasteSettings(CompoundTag in, Mirror mirror, Rotation rotation) {
+        if (level == null || !(getBlockState().getBlock() instanceof DividerBlock)) return;
+        setFilter(ItemStack.parseOptional(level.registryAccess(), in.getCompound("filter")));
     }
 
     void filterArrived(ItemStack stack) {

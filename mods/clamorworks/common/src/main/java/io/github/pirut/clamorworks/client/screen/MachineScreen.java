@@ -1,17 +1,21 @@
 package io.github.pirut.clamorworks.client.screen;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.client.ClientTech;
 import io.github.pirut.clamorworks.core.Category;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.FluidAmount;
-import io.github.pirut.clamorworks.core.Ing;
 import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Recipes;
 import io.github.pirut.clamorworks.core.Research;
 import io.github.pirut.clamorworks.core.Tech;
 import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.core.heat.Exchange;
+import io.github.pirut.clamorworks.core.heat.Reactor;
+import io.github.pirut.clamorworks.core.plate.Tuning;
+import io.github.pirut.clamorworks.machine.Crafts;
 import io.github.pirut.clamorworks.machine.MachineBlockEntity;
 import io.github.pirut.clamorworks.machine.MachineLayout;
 import io.github.pirut.clamorworks.machine.MachineMenu;
@@ -19,17 +23,25 @@ import io.github.pirut.clamorworks.machine.MachineNet;
 import io.github.pirut.clamorworks.machine.Status;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.LodeBlock;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
 
 /** The screen of every machine, laid out by {@link MachineLayout} and drawn with {@link Ui}'s parts. */
@@ -40,11 +52,29 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
     /** The still's choice of recipe, at the right of the title. */
     private static final int CUT_X = 99, CUT_Y = 4, CUT_W = 70, CUT_H = 14;
 
+    private static final int PAGE_X = 116, PAGE_Y = 3;
+    private static final ItemStack SEARCH_ICON = new ItemStack(Items.SPYGLASS), TABLE_ICON = new ItemStack(Items.CRAFTING_TABLE);
+
+    /**
+     * For the logic package, set at client start: a machine's condition in a few words (null if it has none and always
+     * runs), and what a click on that line does. While {@code condition} itself is null the line isn't there.
+     */
+    public static Function<MachineMenu, Component> condition;
+    public static Consumer<MachineMenu> editCondition;
+
     private final MachineSpec spec;
     private final MachineLayout layout;
-    /** What the tray holds. */
-    private final List<Recipe> tray;
+    /** The tray's two pages: our recipes, and the crafting table's. Only fabricators have the second. */
+    private boolean minecraftPage;
+    /** Whether the tray has been turned to the chosen recipe, or by the player. */
+    private boolean turned;
+    /** What the tray holds: the page's recipes, as far as they match the search. */
+    private List<Recipe> tray = List.of();
     private int firstRow;
+    /** Takes the title's place while it is open. Fabricators only. */
+    private EditBox search;
+    private boolean searching;
+    private String sought = "";
     /** The pointer, from the panel's corner. */
     private int mx, my;
     /** What the pointer is on, if that has something to say. */
@@ -54,15 +84,18 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
     private int oreIn;
     private Component oreName = Component.empty();
     private float oreLeft;
+    private int oreUnits;
 
     /** The bell's, and the still's; null on other machines. */
     private Button ring, cut;
+    /** The reactor's drive. */
+    private Button less, more;
+    private static final int DRIVE_X = 111;
 
     public MachineScreen(MachineMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
         spec = menu.spec;
         layout = MachineLayout.of(spec);
-        tray = layout.picker ? Recipes.in(spec.category()) : List.of();
         imageWidth = MachineLayout.WIDTH;
         imageHeight = layout.height;
     }
@@ -70,15 +103,28 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
     @Override
     protected void init() {
         super.init();
-        // Start with the chosen recipe in view
-        Recipe r = menu.recipe();
-        int at = r == null ? -1 : tray.indexOf(r);
-        if (at >= 0) firstRow = Mth.clamp(at / MachineLayout.PICK_COLUMNS - 1, 0, lastRow());
-        ring = cut = null;
+        search = null;
+        if (spec.category() == Category.CRAFT) {
+            search = addRenderableWidget(new EditBox(font, leftPos + 8, topPos + 4, 104, 14, Txt.of("screen.search", "Search")));
+            search.setHint(Txt.of("screen.search", "Search"));
+            search.setMaxLength(30);
+            search.setValue(sought);
+            search.setResponder(text -> {
+                sought = text;
+                fillTray();
+            });
+            search.visible = searching;
+        }
+        fillTray();
+        ring = cut = less = more = null;
         switch (spec.category()) {
             case RESEARCH -> {
                 button(Txt.of("screen.open_loom", "Open research"), 7, BUTTON_Y, 109, 16, () -> minecraft.setScreen(new LoomScreen(this, menu)));
                 button(Txt.of("screen.din", "Noise"), 122, BUTTON_Y, 47, 16, () -> minecraft.setScreen(new DinScreen(this)));
+            }
+            case REACTOR -> {
+                less = button(Component.literal("-"), DRIVE_X, 4, 14, 14, () -> MachineNet.turn(menu, menu.dial(0) - 1));
+                more = button(Component.literal("+"), DRIVE_X + 44, 4, 14, 14, () -> MachineNet.turn(menu, menu.dial(0) + 1));
             }
             case BELL -> ring = button(Txt.of("screen.ring", "Ring"), 7, BUTTON_Y, 162, 16, () -> MachineNet.ringBell(menu));
             case REFINE -> cut = button(Component.empty(), CUT_X, CUT_Y, CUT_W, CUT_H, this::nextCut);
@@ -93,9 +139,24 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
         return addRenderableWidget(Button.builder(label, b -> press.run()).bounds(leftPos + x, topPos + y, w, h).build());
     }
 
+    /** Turns to the chosen recipe, once, as soon as the server has said which one that is. */
+    private void turnToChosen() {
+        Recipe r = menu.recipe();
+        if (turned || r == null || !layout.picker) return;
+        turned = true;
+        minecraftPage = r.id().indexOf(':') >= 0;
+        fillTray();
+        for (int at = 0; at < tray.size(); at++) {
+            if (tray.get(at).id().equals(r.id())) firstRow = Mth.clamp(at / MachineLayout.PICK_COLUMNS - 1, 0, lastRow());
+        }
+    }
+
     /** Keeps the buttons in step with the machine. */
     private void refresh() {
+        turnToChosen();
         if (ring != null) ring.active = menu.status() == Status.BELL_READY;
+        if (less != null) less.active = menu.dial(0) > 0;
+        if (more != null) more.active = menu.dial(0) < Reactor.DRIVES;
         if (cut == null) return;
         Recipe r = menu.recipe();
         cut.visible = r != null;
@@ -136,7 +197,9 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
         g.pose().pushPose();
         g.pose().translate(leftPos, topPos, 0);
         Ui.panel(g, imageWidth, imageHeight);
-        Ui.text(g, title, 8, 7, Theme.LABEL);
+        if (!searching) Ui.clipped(g, title, 8, 7, search == null ? 160 : 106, Theme.LABEL);
+        if (search != null) pages(g);
+        side(g);
         if (layout.picker) tray(g);
         slots(g);
         arrow(g);
@@ -155,6 +218,16 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
                 if (r != null && Ui.in(mx, my, CUT_X, CUT_Y, CUT_W, CUT_H)) note = Words.recipe(r, spec, true);
                 status(g);
             }
+            case REACTOR -> {
+                int drive = menu.dial(0);
+                Component of = of(drive, Reactor.DRIVES);
+                Ui.text(g, of, DRIVE_X + 29 - font.width(of) / 2, 7, Theme.LABEL);
+                if (Ui.in(mx, my, DRIVE_X, 3, 58, 16)) {
+                    note = List.of(Txt.of("reactor.drive", "Drive: how hard it is pushed"), Txt.of("reactor.drive_heat", "%s heat a tick", (int) Reactor.heatAt(drive)),
+                            Txt.of("reactor.drive_cost", "More drive is louder and wrings less out of a cell"));
+                }
+                status(g);
+            }
             default -> status(g);
         }
         g.pose().popPose();
@@ -171,19 +244,22 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
             if (s.hasItem() || i >= spec.inputs()) continue;
             boolean hot = Ui.in(mx, my, s.x - 1, s.y - 1, 18, 18);
             if (layout.picker && r != null && i < r.in().size()) {
-                Ing want = r.in().get(i);
-                Ui.faint(g, ModItems.stack(want.item(), 1), s.x, s.y, Theme.SLOT_VEIL);
-                if (want.count() > 1) Ui.count(g, String.valueOf(want.count()), s.x, s.y, Theme.PLATE_LIGHT);
-                if (hot) note = List.of(Words.item(want, true));
+                int count = r.in().get(i).count();
+                Ui.faint(g, Words.example(r, i), s.x, s.y, Theme.SLOT_VEIL);
+                if (count > 1) Ui.count(g, String.valueOf(count), s.x, s.y, Theme.PLATE_LIGHT);
+                if (hot) note = List.of(Words.ingredient(r, i));
             } else if (spec.category() == Category.RESEARCH) {
                 ItemStack card = ModItems.stack(CARDS[i], 1);
                 Ui.faint(g, card, s.x, s.y, Theme.SLOT_VEIL);
                 if (hot) note = List.of(card.getHoverName());
+            } else if (spec.category() == Category.REACTOR) {
+                ItemStack want = ModItems.stack(i == 0 ? "ember_cell" : "frame", 1);
+                Ui.faint(g, want, s.x, s.y, Theme.SLOT_VEIL);
+                if (hot) note = List.of(want.getHoverName(), i == 0 ? Txt.of("reactor.cells", "Burnt one after the other") : Txt.of("reactor.frame", "Mends it, should it crack"));
             } else if (spec.category() == Category.BELL) {
                 Ui.faint(g, ModItems.stack("bell_cast", 1), s.x, s.y, Theme.SLOT_VEIL);
             }
         }
-        if (layout.fuelBar && layout.fuel != null) Ui.flame(g, layout.fuel[0] + 1, layout.fuel[1] - 16, menu.burn());
     }
 
     private void arrow(GuiGraphics g) {
@@ -222,7 +298,10 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
                 Ui.flame(g, b.x() + 3, b.y() + 11, menu.burn());
                 if (hot) note = List.of(Txt.of("screen.fuel_left", "%s%% of this piece left", Math.round(menu.burn() * 100)));
             }
-            case ORE -> Ui.block(g, Txt.of("screen.ore", "Ore"), oreName, b.x(), b.y(), b.w(), oreLeft, Theme.PLATE);
+            case ORE -> {
+                Ui.block(g, Txt.of("screen.ore", "Ore"), oreName, b.x(), b.y(), b.w(), oreLeft, Theme.PLATE);
+                if (hot) note = List.of(oreName, Txt.of("screen.ore_left", "About %s left", oreUnits));
+            }
             case TANK_0, TANK_1, TANK_2 -> {
                 int t = b.show().ordinal() - MachineLayout.Show.TANK_0.ordinal();
                 Fluid f = menu.fluid(t);
@@ -241,14 +320,48 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
             }
             case SUN -> {
                 boolean night = menu.progress() <= 0;
-                int now = Math.round(menu.progress() * (float) spec.powerMake());
-                Ui.block(g, Txt.of("screen.power", "Power"), night ? Txt.of("screen.night", "Night") : of(now, (int) spec.powerMake()), b.x(), b.y(), b.w(),
+                float noon = menu.dial(0) / 10f;
+                int now = Math.round(menu.progress() * noon);
+                Ui.block(g, Txt.of("screen.power", "Power"), night ? Txt.of("screen.night", "Night") : of(now, Math.round(noon)), b.x(), b.y(), b.w(),
                         menu.progress(), Theme.COPPER);
                 if (hot) power();
             }
             case STORED -> {
-                Ui.block(g, Txt.of("screen.stored", "Stored"), of(menu.count(), (int) spec.store()), b.x(), b.y(), b.w(), menu.count() / (float) spec.store(), Theme.COPPER);
+                Ui.block(g, Txt.of("screen.stored", "Stored"), of(menu.count(), menu.dial(0)), b.x(), b.y(), b.w(), menu.count() / Math.max(1f, menu.dial(0)), Theme.COPPER);
                 if (hot) power();
+            }
+            case HEAT -> {
+                float top = spec.category() == Category.REACTOR ? (float) Reactor.CRACK : (float) Exchange.HIGH;
+                int t = menu.count();
+                boolean reactor = spec.category() == Category.REACTOR, tuned = t >= Reactor.SONG_LOW && t <= Reactor.SONG_HIGH;
+                int color = !reactor ? Theme.FIRE : t >= Reactor.ALARM ? Theme.ALERT : tuned ? 0xFF6FB093 : Theme.FIRE;
+                Ui.block(g, Txt.of("screen.heat", "Heat"), Txt.of("screen.degrees", "%s°", t), b.x(), b.y(), b.w(), t / top, color);
+                if (reactor) {
+                    // Where it sings
+                    Ui.fill(g, b.x() + (int) (b.w() * Reactor.SONG_LOW / top), b.y() + 19, 1, 10, 0xFF6FB093);
+                    Ui.fill(g, b.x() + (int) (b.w() * Reactor.SONG_HIGH / top), b.y() + 19, 1, 10, 0xFF6FB093);
+                }
+                if (hot) {
+                    note = reactor ? List.of(Txt.of("reactor.band", "In tune from %s to %s degrees", (int) Reactor.SONG_LOW, (int) Reactor.SONG_HIGH),
+                            Txt.of("reactor.crack", "Cracks at %s", (int) Reactor.CRACK)) : List.of(Txt.of("exchange.band", "Steam from %s degrees, full pace at %s", (int) Exchange.LOW, (int) Exchange.HIGH));
+                }
+            }
+            case SONG -> {
+                Ui.block(g, Txt.of("screen.song", "In tune"), percent(menu.dial(1) / 100f), b.x(), b.y(), b.w(), menu.dial(1) / 100f, 0xFF6FB093);
+                if (hot) note = List.of(Txt.of("reactor.song", "Grows while it is kept warm and steady"), Txt.of("reactor.song_gives", "Cells last longer and come out glowing"));
+            }
+            case CELL -> Ui.block(g, Txt.of("screen.cell", "Cell"), percent(menu.progress()), b.x(), b.y(), b.w(), menu.progress(), Theme.FIRE);
+            case GLOW -> Ui.block(g, Txt.of("screen.makes", "Makes"), number(menu.dial(2)), b.x(), b.y(), b.w(), menu.dial(2) / (float) Reactor.heatAt(Reactor.DRIVES), Theme.COPPER);
+            case FLOW -> {
+                int f = menu.dial(0) - 1;
+                float fill = menu.dial(1) / (float) (20 * spec.speed() * Math.max(1, menu.pace()) / 100);
+                Ui.block(g, f < 0 || f >= Fluid.values().length ? Txt.of("screen.nothing", "Nothing") : Status.fluidTitle(Fluid.values()[f]),
+                        Txt.of("screen.a_second", "%s a second", menu.dial(1)), b.x(), b.y(), b.w(), fill, f < 0 || f >= Fluid.values().length ? Theme.PLATE : Fluid.values()[f].color());
+            }
+            case REACH -> {
+                Ui.text(g, Txt.of("screen.tunes", "Machines tuned"), b.x(), b.y(), Theme.SOFT);
+                Ui.text(g, number(menu.count()), b.x(), b.y() + 10, Theme.LABEL);
+                if (hot) note = List.of(Txt.of("mast.reach", "Up to %s blocks away", Tuning.REACH), Txt.of("mast.share", "Its plates count %s%% there", Math.round(Tuning.SHARE * 100)));
             }
             case CASTS -> {
                 boolean full = menu.count() >= MachineSpec.BELL_CASTS;
@@ -280,7 +393,8 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
         Component net = Txt.of("power.net", "Network: wants %s, makes %s", menu.networkDemand(), menu.networkSupply());
         Component stored = Txt.of("power.stored", "Stored: %s", menu.networkStored());
         if (spec.powerUse() > 0) {
-            note = List.of(Txt.of("power.gets", "Gets %s of %s", Math.round(menu.power() * spec.powerUse()), (int) spec.powerUse()), net, stored);
+            double wants = spec.powerUse() * menu.use() / 100;
+            note = List.of(Txt.of("power.gets", "Gets %s of %s", Math.round(menu.power() * wants), Math.round(wants)), net, stored);
         } else {
             note = List.of(net, stored);
         }
@@ -324,6 +438,50 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
 
     // ------------------------------------------------------------------ the recipe tray
 
+    private void fillTray() {
+        firstRow = 0;
+        if (!layout.picker) return;
+        List<Recipe> page = Recipes.in(spec.category());
+        if (minecraftPage && minecraft.level != null) page = Crafts.all(minecraft.level).stream().map(Crafts.Craft::recipe).toList();
+        String want = searching ? sought.trim().toLowerCase(Locale.ROOT) : "";
+        tray = want.isEmpty() ? page : page.stream().filter(r -> Words.made(r).getString().toLowerCase(Locale.ROOT).contains(want)).toList();
+    }
+
+    /** The small plates at the right of the title: search, our recipes, the crafting table's. */
+    private void pages(GuiGraphics g) {
+        for (int i = 0; i < 3; i++) {
+            int x = PAGE_X + 18 * i;
+            boolean on = i == 0 ? searching : minecraftPage == (i == 2), hot = Ui.in(mx, my, x, PAGE_Y, 17, 15);
+            Ui.raised(g, x, PAGE_Y, 17, 15, on ? Theme.COPPER : Theme.PLATE, on ? Theme.COPPER_LIGHT : Theme.PLATE_LIGHT, on ? Theme.COPPER_DARK : Theme.PLATE_DARK);
+            g.pose().pushPose();
+            g.pose().translate(x + 2.5f, PAGE_Y + 1.5f, 0);
+            g.pose().scale(0.75f, 0.75f, 0.75f);
+            g.renderItem(i == 0 ? SEARCH_ICON : i == 1 ? ModItems.stack("cog", 1) : TABLE_ICON, 0, 0);
+            g.pose().popPose();
+            if (!hot) continue;
+            note = List.of(i == 0 ? Txt.of("screen.search", "Search") : i == 1 ? Txt.of("screen.page_ours", "Factory recipes")
+                    : Txt.of("screen.page_minecraft", "Minecraft recipes"));
+        }
+    }
+
+    private boolean pageClicked() {
+        if (search == null || !Ui.in(mx, my, PAGE_X, PAGE_Y, 54, 15)) return false;
+        turned = true;
+        int i = (mx - PAGE_X) / 18;
+        if (i == 0) {
+            searching = !searching;
+            search.visible = searching;
+            if (!searching) search.setValue("");
+        } else if (minecraftPage == (i == 2)) {
+            return false;
+        } else {
+            minecraftPage = i == 2;
+        }
+        fillTray();
+        setFocused(searching ? search : null);
+        return true;
+    }
+
     private int lastRow() {
         return Math.max(0, Mth.positiveCeilDiv(tray.size(), MachineLayout.PICK_COLUMNS) - MachineLayout.PICK_ROWS);
     }
@@ -343,7 +501,7 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
             Recipe r = tray.get(n);
             int x = MachineLayout.PICK_X + 18 * (i % MachineLayout.PICK_COLUMNS), y = MachineLayout.PICK_Y + 18 * (i / MachineLayout.PICK_COLUMNS);
             boolean open = ClientTech.unlocked(r) && fits(r);
-            if (r == chosen) {
+            if (chosen != null && r.id().equals(chosen.id())) {
                 Ui.raised(g, x - 1, y - 1, 18, 18, Theme.COPPER, Theme.COPPER_LIGHT, Theme.COPPER_DARK);
                 Ui.fill(g, x + 1, y + 1, 14, 14, Theme.PLATE);
             } else if (open) {
@@ -402,12 +560,106 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
     }
 
     private boolean click() {
+        if (pageClicked()) return true;
+        if (onCondition()) {
+            editCondition.accept(menu);
+            return true;
+        }
         int n = trayAt(mx, my);
         if (n < 0) return false;
-        Recipe r = tray.get(n);
+        Recipe r = tray.get(n), chosen = menu.recipe();
         if (!ClientTech.unlocked(r) || !fits(r)) return false;
-        MachineNet.pickRecipe(menu, r == menu.recipe() ? null : r.id());
+        MachineNet.pickRecipe(menu, chosen != null && chosen.id().equals(r.id()) ? null : r.id());
+        // Done typing: the inventory key closes the screen again
+        setFocused(null);
         return true;
+    }
+
+    /** While the search has the keyboard, letters are letters, and not the key that closes the inventory. */
+    @Override
+    public boolean keyPressed(int key, int scan, int modifiers) {
+        if (key != InputConstants.KEY_ESCAPE && search != null && search.canConsumeInput()) {
+            search.keyPressed(key, scan, modifiers);
+            return true;
+        }
+        return super.keyPressed(key, scan, modifiers);
+    }
+
+    /** The side panel is part of the screen: a click there doesn't throw away what is on the pointer. */
+    @Override
+    protected boolean hasClickedOutside(double mouseX, double mouseY, int guiLeft, int guiTop, int button) {
+        return super.hasClickedOutside(mouseX, mouseY, guiLeft, guiTop, button)
+                && !(sideHeight() > 0 && Ui.in(mouseX - guiLeft, mouseY - guiTop, MachineLayout.SIDE_X, MachineLayout.SIDE_Y, MachineLayout.SIDE_W, sideHeight()));
+    }
+
+    // ------------------------------------------------------------------ the side panel
+
+    /** How high the side panel is: as much as it holds, 0 if that is nothing. */
+    private int sideHeight() {
+        int plates = plateRows();
+        int line = condition == null ? 0 : 10 * conditionLines().size() + 3;
+        return plates + line == 0 ? 0 : plates + line + 13;
+    }
+
+    private List<FormattedCharSequence> conditionLines() {
+        Component text = condition.apply(menu);
+        return font.split(text == null ? Txt.of("screen.always", "Always runs") : text, MachineLayout.SIDE_W - 14);
+    }
+
+    private int conditionY() {
+        return MachineLayout.SIDE_Y + 8 + plateRows();
+    }
+
+    /** How high the plates are, with the bar under them. */
+    private int plateRows() {
+        int n = menu.plateCount();
+        return n == 0 ? 0 : Mth.positiveCeilDiv(n, MachineLayout.PLATE_COLUMNS) * 18 + 10;
+    }
+
+    /** What the plates come to, and how close the next thing for nothing is. */
+    private void plates(GuiGraphics g) {
+        int n = menu.plateCount(), y = MachineLayout.SIDE_Y + 7 + plateRows() - 9;
+        if (n == 0) return;
+        Ui.gauge(g, MachineLayout.SIDE_X + 7, y, MachineLayout.SIDE_W - 14, 6, menu.bonus(), BONUS);
+        boolean slot = false;
+        for (int i = 0; i < n; i++) slot |= !menu.slots.get(menu.firstPlate() + i).hasItem() && Ui.in(mx, my, MachineLayout.plate(i)[0] - 1, MachineLayout.plate(i)[1] - 1, 18, 18);
+        if (!slot && !Ui.in(mx, my, MachineLayout.SIDE_X + 6, y - 1, MachineLayout.SIDE_W - 12, 8)) return;
+        List<Component> lines = new ArrayList<>();
+        if (slot) lines.add(Txt.of("screen.plate_slot", "For a tuning plate"));
+        if (spec.category() != Category.MAST) {
+            lines.add(Txt.of("tuned.pace", "Speed %s%%", menu.pace()));
+            if (spec.powerUse() > 0 || spec.fuel()) lines.add(spec.fuel() ? Txt.of("tuned.fuel", "Fuel %s%%", menu.use()) : Txt.of("tuned.power", "Power %s%%", menu.use()));
+            lines.add(Txt.of("tuned.noise", "Noise %s%%", menu.noise()));
+            lines.add(Txt.of("tuned.extra", "Extra output %s%%", menu.extra()));
+            if (!slot && menu.extra() > 0) lines.add(Txt.of("tuned.next", "Next one for nothing: %s%%", Math.round(menu.bonus() * 100)));
+        }
+        note = lines;
+    }
+
+    private static final int BONUS = 0xFFF0C23C;
+
+    private boolean onCondition() {
+        return condition != null && editCondition != null
+                && Ui.in(mx, my, MachineLayout.SIDE_X + 5, conditionY() - 1, MachineLayout.SIDE_W - 10, 10 * conditionLines().size() + 1);
+    }
+
+    /** Tuning plates (their slots are drawn with the others) and, under them, when the machine may run. */
+    private void side(GuiGraphics g) {
+        int high = sideHeight();
+        if (high == 0) return;
+        g.pose().pushPose();
+        g.pose().translate(MachineLayout.SIDE_X, MachineLayout.SIDE_Y, 0);
+        Ui.panel(g, MachineLayout.SIDE_W, high);
+        g.pose().popPose();
+        plates(g);
+        if (condition == null) return;
+        int y = conditionY();
+        boolean hot = onCondition();
+        for (FormattedCharSequence s : conditionLines()) {
+            g.drawString(font, s, MachineLayout.SIDE_X + 7, y, hot ? Theme.COPPER_DARK : Theme.LABEL, false);
+            y += 10;
+        }
+        if (hot) note = List.of(Txt.of("screen.condition", "Click to choose when it runs"));
     }
 
     @Override
@@ -422,28 +674,28 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
     // ------------------------------------------------------------------ small things
 
     private void lookDown() {
-        BlockPos at = menu.pos();
         if (minecraft == null || minecraft.level == null) return;
-        LodeBlock kind = null;
+        Item kind = null;
         boolean mixed = false;
-        float left = 0;
-        List<BlockPos> lodes = MachineBlockEntity.lodesUnder(minecraft.level, at, spec);
-        for (BlockPos p : lodes) {
+        oreUnits = 0;
+        for (BlockPos p : MachineBlockEntity.lodesUnder(minecraft.level, menu.pos(), spec)) {
             BlockState s = minecraft.level.getBlockState(p);
-            if (!(s.getBlock() instanceof LodeBlock lode)) continue;
-            mixed |= kind != null && kind != lode;
-            kind = lode;
-            left += (s.getValue(LodeBlock.RICHNESS) + 1f) / (LodeBlock.MAX_RICHNESS + 1);
+            Item gives = LodeBlock.digs(s);
+            mixed |= kind != null && kind != gives;
+            kind = gives;
+            oreUnits += LodeBlock.unitsLeft(s);
         }
         int across = spec.radius() * 2 + 3;
-        oreLeft = left / (across * across);
+        oreLeft = (float) oreUnits / (across * across * (LodeBlock.MAX_RICHNESS + 1) * LodeBlock.UNITS_PER_STEP);
         oreName = kind == null ? Txt.of("ore.none", "None") : mixed ? Txt.of("ore.mixed", "Mixed")
-                : switch (BuiltInRegistries.BLOCK.getKey(kind).getPath()) {
-                    case "lode_iron" -> Txt.of("ore.iron", "Iron");
-                    case "lode_copper" -> Txt.of("ore.copper", "Copper");
-                    case "lode_coal" -> Txt.of("ore.coal", "Coal");
-                    case "lode_stone" -> Txt.of("ore.stone", "Stone");
-                    default -> kind.getName();
+                : switch (BuiltInRegistries.ITEM.getKey(kind).getPath()) {
+                    case "raw_iron" -> Txt.of("ore.iron", "Iron");
+                    case "raw_copper" -> Txt.of("ore.copper", "Copper");
+                    case "raw_gold" -> Txt.of("ore.gold", "Gold");
+                    case "redstone" -> Txt.of("ore.redstone", "Redstone");
+                    case "lapis_lazuli" -> Txt.of("ore.lapis", "Lapis");
+                    case "cobblestone" -> Txt.of("ore.stone", "Stone");
+                    default -> kind.getDescription();
                 };
     }
 

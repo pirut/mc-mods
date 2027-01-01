@@ -28,6 +28,8 @@ public final class MachineClientState {
     private Fluid window;
     private float level, lastLevel, levelTarget;
     private int ring = -1;
+    /** What a thermometer on it shows, 0..1; below 0 if it has none. */
+    private float gauge = -1, gaugeTo = -1;
     private boolean started;
 
     MachineClientState(MachineBlockEntity m) {
@@ -50,6 +52,16 @@ public final class MachineClientState {
             if (window == null) this.level = lastLevel = levelTarget;
             window = fluid;
         }
+    }
+
+    void gauge(float to) {
+        gaugeTo = to;
+        if (gauge < 0) gauge = to;
+    }
+
+    /** 0..1, or below 0. */
+    public float gauge() {
+        return gauge;
     }
 
     /** The great bell was struck this many ticks ago. */
@@ -99,6 +111,7 @@ public final class MachineClientState {
         lastLevel = level;
         level += (levelTarget - level) * 0.1f;
         if (ring >= 0) ring++;
+        gauge += (gaugeTo - gauge) * 0.1f;
         if (rate > 0.05f) effects(world);
     }
 
@@ -106,6 +119,7 @@ public final class MachineClientState {
     private static float pace(MachineSpec spec) {
         return switch (spec) {
             case FLYWHEEL -> 3;
+            case TURBINE -> 2.5f;
             case STEAM_ENGINE -> 1.2f;
             default -> 1;
         };
@@ -161,6 +175,24 @@ public final class MachineClientState {
             case ENGINE -> {
                 if (t % 20 == 0) sound(world, SoundEvents.PISTON_CONTRACT, 0.05f + 0.06f * rate, 0.4f + 0.2f * rate);
                 if (t % 30 == 0) puff(world, ParticleTypes.WHITE_SMOKE, x, y + top, z, 0.4);
+            }
+            case MAST -> {
+                if (t % 60 == 0) sound(world, SoundEvents.AMETHYST_BLOCK_RESONATE, 0.35f, 0.5f);
+            }
+            case MOVE -> {
+                if (t % 26 == 0) sound(world, SoundEvents.PISTON_CONTRACT, 0.06f, 1.4f);
+            }
+            case REACTOR -> {
+                // A low hum that climbs with the heat
+                if (t % 64 == 0) sound(world, SoundEvents.BEACON_AMBIENT, 0.6f + 1.2f * rate, 0.5f + Math.max(0, gauge));
+                if (t % 9 == 0) puff(world, gauge > 0.78f ? ParticleTypes.LAVA : ParticleTypes.FLAME, x, y + top, z, 0.5);
+            }
+            case EXCHANGE -> {
+                if (t % 50 == 0) sound(world, SoundEvents.LAVA_EXTINGUISH, 0.06f, 0.7f + 0.2f * r.nextFloat());
+                if (t % 14 == 0) puff(world, ParticleTypes.CLOUD, x, y + top, z, 0.3);
+            }
+            case TURBINE -> {
+                if (t % 56 == 0) sound(world, SoundEvents.BEACON_AMBIENT, 0.3f + 0.5f * rate, 1.4f + 0.5f * rate);
             }
             case RESEARCH -> {
                 if (t % 38 == 0) sound(world, SoundEvents.BOOK_PAGE_TURN, 0.3f, 1.3f + 0.3f * r.nextFloat());

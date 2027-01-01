@@ -16,7 +16,7 @@ Install it on the server and on every player's game.
 2. **Make cogs.** 3 iron ingots and 1 coal in a crafting table make 4. Most early recipes start with them, and the
    recipe book shows each one as soon as you hold a part of it.
 3. **Burner drill on a lode, coal in it.** It hands ore out of its front. Put a **stone belt** there.
-4. **Burner arm, stone kiln, burner arm, chest.** An arm takes from behind it and puts down in front of it. Now you
+4. **Burner arm, furnace, burner arm, chest.** An arm takes from behind it and puts down in front of it. Now you
    have ingots without lifting a finger, except for coal: a belt with ore in one lane and coal in the other fixes that.
 5. **Steam.** An **water pump** at water, a **boiler** with coal, a **steam engine**, pipes between them. One pump
    feeds three boilers. **Power poles** carry the power.
@@ -49,8 +49,9 @@ The long goal is the **great bell**: sixty castings, a lot of power, one note, a
 | Burner, Swing, Long, Quick Arm | moves items. Burns fuel; runs on power; reaches two blocks; twice as fast, with a filter |
 | Power Pole, Tall Power Pole | power within 3 or 5 blocks, wires up to 8 or 20 |
 | Pipe, Tank | one fluid per connected run |
-| Burner Drill, Ore Drill | mines the lode below, 3 by 3 on fuel or 5 by 5 on power |
-| Stone Kiln, Arc Kiln | smelts, on fuel or on power and 2.5 times as fast |
+| Burner Drill, Ore Drill | mines lodes and Minecraft's own ore below it: 3 by 3 and 4 deep on fuel, or 5 by 5 and 8 deep on power |
+| Furnace, Blast Furnace, Smoker | Minecraft's own: arms put ore and fuel in and take the result out, from any side |
+| Arc Kiln | smelts on power, five times as fast as a furnace |
 | Stone, Iron, Diamond Fabricator | makes one chosen recipe, at half, full, double speed |
 | Water Pump, Boiler, Steam Engine | water, steam, 60 power |
 | Solar Panel, Battery | 6 power by day; stores 2000 |

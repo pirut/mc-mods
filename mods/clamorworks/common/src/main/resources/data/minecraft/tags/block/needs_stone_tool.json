@@ -1,7 +1,6 @@
 {
   "replace": false,
   "values": [
-    "clamorworks:bulwark",
     "clamorworks:geode",
     "clamorworks:lode_iron",
     "clamorworks:lode_copper"

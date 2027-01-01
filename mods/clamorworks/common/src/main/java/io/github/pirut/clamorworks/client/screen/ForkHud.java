@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.client.screen;
 
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.client.SkarnClient;
+import io.github.pirut.clamorworks.client.gear.GearHud;
 import io.github.pirut.clamorworks.skarn.DinMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -35,6 +36,7 @@ public final class ForkHud {
     /** Over the game's own HUD: both loaders call this one, so the label at the crosshair goes along. */
     public static void render(GuiGraphics g, float partial) {
         LookHud.render(g);
+        GearHud.render(g, partial);
         Minecraft mc = Minecraft.getInstance();
         if (!shown || mc.options.hideGui || mc.level == null) return;
         float v = Mth.lerp(partial, lastDin, din);

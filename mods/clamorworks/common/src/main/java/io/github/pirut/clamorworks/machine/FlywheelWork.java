@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.machine;
 
+import io.github.pirut.clamorworks.core.TechTree;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
@@ -7,6 +8,9 @@ import net.minecraft.util.Mth;
 /** The flywheel: takes what power is left over, gives it back when there is too little. The fuller, the faster. */
 final class FlywheelWork extends Work {
     private double stored;
+    /** Research puts more into the same jars. */
+    private double more;
+    private int look;
 
     FlywheelWork(MachineBlockEntity m) {
         super(m);
@@ -14,9 +18,24 @@ final class FlywheelWork extends Work {
 
     @Override
     void tick(ServerLevel level) {
-        double full = stored / spec.store();
+        if (--look <= 0) {
+            look = 40;
+            more = TechState.get(level.getServer()).bonus(TechTree.BATTERY);
+        }
+        double full = stored / capacity();
         if (full < 0.005) m.halt(Status.IDLE, 0);
         else m.run(full);
+    }
+
+    @Override
+    double capacity() {
+        return spec.store() * (1 + more);
+    }
+
+    /** For the screen, which only knows what it holds as built. */
+    @Override
+    int dial(int i) {
+        return i == 0 ? (int) capacity() : 0;
     }
 
     @Override
@@ -26,26 +45,28 @@ final class FlywheelWork extends Work {
 
     @Override
     void addStored(double delta) {
-        stored = Mth.clamp(stored + delta, 0, spec.store());
+        stored = Mth.clamp(stored + delta, 0, capacity());
     }
 
     @Override
     float progress() {
-        return (float) (stored / spec.store());
+        return (float) (stored / capacity());
     }
 
     @Override
     int signal() {
-        return (int) (15 * stored / spec.store());
+        return (int) (15 * stored / capacity());
     }
 
     @Override
     void save(CompoundTag tag) {
         tag.putDouble("stored", stored);
+        tag.putDouble("more", more);
     }
 
     @Override
     void load(CompoundTag tag) {
-        stored = Mth.clamp(tag.getDouble("stored"), 0, spec.store());
+        more = Math.max(0, tag.getDouble("more"));
+        stored = Mth.clamp(tag.getDouble("stored"), 0, capacity());
     }
 }

@@ -37,10 +37,9 @@ BLOCKS = {
     'pylon': ('Tall Power Pole', 'Powers 5 blocks around. Wires reach 20.'),
     'pipe': ('Pipe', 'Carries one fluid.'),
     'tank': ('Tank', 'Holds as much as 25 pipes.'),
-    'burner_drill': ('Burner Drill', 'Mines a lode, 3 by 3. Burns fuel.'),
-    'bore': ('Ore Drill', 'Mines a lode, 5 by 5. Loud.'),
-    'stone_kiln': ('Stone Kiln', 'Smelts. Burns fuel.'),
-    'arc_kiln': ('Arc Kiln', 'Smelts two and a half times as fast, on power.'),
+    'burner_drill': ('Burner Drill', 'Mines lodes and ore below it, 3 by 3 and 4 deep. Burns fuel.'),
+    'bore': ('Ore Drill', 'Mines lodes and ore below it, 5 by 5 and 8 deep. Loud.'),
+    'arc_kiln': ('Arc Kiln', 'Smelts on power, five times as fast as a furnace.'),
     'stone_fabricator': ('Stone Fabricator', 'Makes one recipe over and over. Half speed.'),
     'iron_fabricator': ('Iron Fabricator', 'Makes one recipe over and over.'),
     'diamond_fabricator': ('Diamond Fabricator', 'Makes one recipe over and over. Double speed.'),
@@ -54,8 +53,6 @@ BLOCKS = {
     'flywheel': ('Battery', 'Stores 2000 power.'),
     'reckoner': ('Research Desk', 'Eats punch cards, does research.'),
     'great_bell': ('Great Bell', 'Takes 60 castings. Then ring it.'),
-    'bulwark': ('Reinforced Wall', 'A wall. Slow to break, even for Skarn.'),
-    'felt_panel': ('Sound Panel', 'Soaks up noise, so the Skarn sleep on.'),
     'bolt_turret': ('Crossbow Turret', 'Shoots Skarn. Needs clips.'),
     'lens_turret': ('Beam Turret', 'Burns Skarn. Uses 20 power while it fires.'),
     'geode': ('Skarn Nest', 'Skarn sleep here. Noise wakes them.'),
@@ -65,6 +62,7 @@ BLOCKS = {
 }
 ITEMS = {
     'cog': ('Cog', None), 'wire_coil': ('Wire Coil', None), 'relay': ('Relay', None), 'logic_core': ('Logic Core', None),
+    'steel_blend': ('Steel Blend', 'Smelt it in any furnace to get steel.'),
     'steel_ingot': ('Steel Ingot', None), 'motor': ('Motor', None), 'tar': ('Tar', None), 'resin': ('Resin', None),
     'sulfur': ('Sulfur', None), 'cell': ('Cell', None), 'frame': ('Frame', None),
     'bolt_clip': ('Bolt Clip', 'For bolt turrets.'),
@@ -98,13 +96,14 @@ EXTRA = {
 # ---------------------------------------------------------------------------------------------------------- blocks
 # Blocks that drop nothing by themselves: their code decides, or they can't be picked up.
 NO_LOOT = {'lode_iron', 'lode_copper', 'lode_coal', 'lode_stone', 'seep', 'filler', 'geode'}
-AXE = {'felt_panel'}
+AXE = set()
 SHOVEL = {'seep'}
-NEEDS_STONE = {'bulwark', 'lode_iron', 'lode_copper', 'geode'}
+NEEDS_STONE = {'lode_iron', 'lode_copper', 'geode'}
 
 for _m in MORE:
     NO_LOOT |= set(_m.get('no_loot', []))
     AXE |= set(_m.get('axe', []))
+    EXTRA.update(_m.get('extra', {}))  # any other translation: {full key: text}
 
 
 def write_data(rel, obj):
@@ -187,9 +186,10 @@ def hand_recipes():
 
 
 def recipes():
+    hand = hand_recipes()  # first: if core doesn't compile, the old ones stay
     for folder in (f'{NS}/recipe', f'{NS}/advancement/recipes'):
         shutil.rmtree(os.path.join(DATA, folder), ignore_errors=True)  # so a renamed recipe leaves nothing behind
-    for r in hand_recipes():
+    for r in hand:
         name = r['id'].split(':')[-1].split('/')[-1]
         full = f'{NS}:{name}'
         total = sum(i['count'] for i in r['in'])
@@ -208,6 +208,18 @@ def recipes():
             'criteria': {**parts, 'has_the_recipe': {'trigger': 'minecraft:recipe_unlocked', 'conditions': {'recipe': full}}},
             'requirements': [[*parts, 'has_the_recipe']],
             'rewards': {'recipes': [full]}})
+
+
+# What the game's own furnaces make of our items: id -> (ingredient, result, ticks in a furnace). A blast furnace takes half.
+FURNACE = {'steel_ingot': ('steel_blend', 'steel_ingot', 200)}
+
+
+def furnace_recipes():
+    for name, (ingredient, result, ticks) in FURNACE.items():
+        for kind, time in (('smelting', ticks), ('blasting', ticks // 2)):
+            write_data(f'{NS}/recipe/{name}_from_{kind}.json', {
+                'type': f'minecraft:{kind}', 'category': 'misc', 'ingredient': {'item': f'{NS}:{ingredient}'},
+                'result': {'id': f'{NS}:{result}'}, 'experience': 0.5, 'cookingtime': time})
 
 
 def check_solid():
@@ -242,6 +254,7 @@ def build():
     loot_tables()
     tags()
     recipes()
+    furnace_recipes()
     for key, where in check(): print(f'  missing translation: {key} ({where})', file=sys.stderr)
     for name in check_solid(): print(f'  see-through block texture: {name}', file=sys.stderr)
 

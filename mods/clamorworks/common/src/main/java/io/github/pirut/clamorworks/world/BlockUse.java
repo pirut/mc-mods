@@ -1,0 +1,36 @@
+package io.github.pirut.clamorworks.world;
+
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.BlockHitResult;
+
+/**
+ * A right click on any block, vanilla ones included, before the block itself or the item in hand gets to see it: how a tag goes onto a
+ * chest without opening the chest. Add listeners while the mod starts up; both loaders call {@link #fire}.
+ */
+public final class BlockUse {
+    public interface Listener {
+        /**
+         * Called on both sides, for each hand in turn; the player is not a spectator. Return true if the click was for you: nothing else
+         * happens with it then. Both sides must come to the same answer, and only the server may change anything.
+         */
+        boolean use(Player player, InteractionHand hand, BlockHitResult hit);
+    }
+
+    private static final List<Listener> ALL = new CopyOnWriteArrayList<>();
+
+    public static void listen(Listener l) {
+        ALL.add(l);
+    }
+
+    /** For the loaders. */
+    public static boolean fire(Player player, InteractionHand hand, BlockHitResult hit) {
+        if (player.isSpectator()) return false;
+        for (Listener l : ALL) if (l.use(player, hand, hit)) return true;
+        return false;
+    }
+
+    private BlockUse() {}
+}

@@ -3,6 +3,12 @@
   "category": "misc",
   "ingredients": [
     {
+      "item": "minecraft:cauldron"
+    },
+    {
+      "item": "minecraft:campfire"
+    },
+    {
       "item": "minecraft:stone"
     },
     {
@@ -22,12 +28,6 @@
     },
     {
       "item": "clamorworks:pipe"
-    },
-    {
-      "item": "minecraft:iron_ingot"
-    },
-    {
-      "item": "minecraft:iron_ingot"
     }
   ],
   "result": {

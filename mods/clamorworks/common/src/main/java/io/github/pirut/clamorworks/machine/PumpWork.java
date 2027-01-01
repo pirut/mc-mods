@@ -46,12 +46,13 @@ final class PumpWork extends Work {
             m.haltForPower();
             return;
         }
-        part += spec.speed() * power;
+        double pace = m.speed() * (1 + m.extra());
+        part += pace * power;
         int n = Math.min((int) part, tanks[0].room());
         part = Math.min(1, part - n);
         tanks[0].amount += n;
         // A tank that only just gets emptied in time is not a pump at full pace
-        m.run(power * Math.min(1, (n + 1) / spec.speed()));
+        m.run(power * Math.min(1, (n + 1) / pace));
     }
 
     private static boolean water(BlockGetter level, BlockPos pos) {

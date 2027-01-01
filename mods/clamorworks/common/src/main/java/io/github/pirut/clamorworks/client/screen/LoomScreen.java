@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.client.screen;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.client.ClientTech;
 import io.github.pirut.clamorworks.core.Recipe;
@@ -11,10 +12,15 @@ import io.github.pirut.clamorworks.machine.MachineMenu;
 import io.github.pirut.clamorworks.machine.MachineNet;
 import io.github.pirut.clamorworks.machine.Txt;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FormattedText;
@@ -24,7 +30,10 @@ import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
 
-/** The loom: every tech as a small plate that turns to copper as it is worked out, tied to the ones it needs by thread. Opened from a reckoner, whose menu stays open behind it. */
+/**
+ * Research: every tech as a small plate that turns to copper as it is worked out, tied to the ones it needs. The board can
+ * be dragged and zoomed, shown one system at a time, and searched. Opened from a reckoner, whose menu stays open behind it.
+ */
 public final class LoomScreen extends Screen {
     /** The game's own deepslate tiles, darkened, behind the plates. */
     private static final ResourceLocation GROUND = ResourceLocation.withDefaultNamespace("textures/block/deepslate_tiles.png");
@@ -32,12 +41,48 @@ public final class LoomScreen extends Screen {
     /** The board's corner in the panel. */
     private static final int FIELD_X = 8, FIELD_Y = 19;
     private static final int CARD_W = 44, CARD_H = 28, STEP_X = 60, STEP_Y = 40, MARGIN = 12;
+    /** From nearly all of it at once to the size at which everything can be read. */
+    private static final double[] ZOOMS = {0.25, 0.35, 0.5, 0.7, 1};
+    /** Below this a plate only shows its icon. */
+    private static final double SMALL = 0.45;
+    /** What is typed when nothing is called that. */
+    private static final int NOTHING = 0xFF6060;
+    private static final int TABS_X = 62, TAB_Y = 3, SEARCH_W = 86;
+
+    /** A system has the rows {@code from} to {@code to} of the board to itself (docs/SPEC2.md). */
+    private record Area(Component name, String icon, int from, int to) {
+        boolean has(Tech t) {
+            return t.y() >= from && t.y() <= to;
+        }
+    }
+
+    private static final List<Area> SYSTEMS = List.of(
+            new Area(Txt.of("system.all", "Everything"), "minecraft:book", 0, Integer.MAX_VALUE),
+            new Area(Txt.of("system.factory", "Factory"), "clamorworks:cog", 0, 7),
+            new Area(Txt.of("system.trains", "Trains"), "minecraft:rail", 8, 9),
+            new Area(Txt.of("system.drones", "Drones"), "minecraft:feather", 10, 12),
+            new Area(Txt.of("system.logic", "Logic"), "minecraft:comparator", 13, 14),
+            new Area(Txt.of("system.gear", "Gear and defence"), "minecraft:crossbow", 15, 18),
+            new Area(Txt.of("system.heavy", "Heavy industry"), "minecraft:blast_furnace", 19, Integer.MAX_VALUE));
 
     private final Screen back;
     private final MachineMenu menu;
     /** The panel's corner and size. */
     private int left, top, w, h;
-    /** The field's point at its top left corner. */
+    /** The systems that have any techs. */
+    private final List<Area> tabs = new ArrayList<>();
+    private Area system = SYSTEMS.get(0);
+    /** What is on the board: the system's techs, and those of others that they hang on. */
+    private final List<Tech> shown = new ArrayList<>();
+    private final Set<String> shownIds = new HashSet<>();
+    /** Where each row of techs is on the board: rows without any take no room. */
+    private final Map<Integer, Integer> rows = new HashMap<>();
+    private double zoom = 1;
+    private EditBox search;
+    private String sought = "";
+    /** What the search found; empty while there is none. */
+    private final List<Tech> found = new ArrayList<>();
+    /** The board's point at the field's top left corner. */
     private double camX, camY;
     /** Where it is easing to, if it is. */
     private double goalX, goalY;
@@ -54,25 +99,71 @@ public final class LoomScreen extends Screen {
         this.menu = menu;
         Research r = ClientTech.research();
         picked = r.current == null ? null : TechTree.byId(r.current);
-        if (picked == null) {
-            for (Tech t : TechTree.all()) {
-                if (!r.canStart(t.id())) continue;
-                picked = t;
-                break;
-            }
+        if (picked == null) picked = first(system);
+        for (Area s : SYSTEMS) if (TechTree.all().stream().anyMatch(s::has)) tabs.add(s);
+        show(system);
+    }
+
+    /** Puts one system's techs on the board. */
+    private void show(Area s) {
+        system = s;
+        shown.clear();
+        shownIds.clear();
+        for (Tech t : TechTree.all()) if (s.has(t)) shownIds.add(t.id());
+        for (Tech t : TechTree.all()) if (s.has(t)) shownIds.addAll(t.needs());
+        for (Tech t : TechTree.all()) if (shownIds.contains(t.id())) shown.add(t);
+        rows.clear();
+        shown.stream().map(Tech::y).distinct().sorted().forEach(y -> rows.put(y, rows.size()));
+    }
+
+    /** The tech to look at first on the board of a system: one that can be started, if there is any. */
+    private static Tech first(Area s) {
+        Tech first = null;
+        for (Tech t : TechTree.all()) {
+            if (!s.has(t)) continue;
+            if (ClientTech.research().canStart(t.id())) return t;
+            if (first == null) first = t;
         }
-        if (picked == null) picked = TechTree.all().get(0);
+        return first;
+    }
+
+    /** Techs whose name, or anything they unlock, has the words in it. */
+    private void find(String words) {
+        sought = words;
+        found.clear();
+        String want = words.trim().toLowerCase(Locale.ROOT);
+        search.setTextColor(Theme.WHITE & 0xFFFFFF);
+        if (want.isEmpty()) return;
+        if (system != SYSTEMS.get(0)) show(SYSTEMS.get(0));
+        for (Tech t : TechTree.all()) {
+            boolean hit = t.name().toLowerCase(Locale.ROOT).contains(want);
+            for (Recipe r : Recipes.unlockedBy(t.id())) hit |= Words.made(r).getString().toLowerCase(Locale.ROOT).contains(want);
+            if (hit) found.add(t);
+        }
+        if (found.isEmpty()) search.setTextColor(NOTHING);
+        else if (!found.contains(picked)) centre(found.get(0));
+    }
+
+    private void pick(Tech t) {
+        picked = t;
+        refresh();
+        centre(t);
     }
 
     @Override
     protected void init() {
-        w = Mth.clamp(width - 16, 176, 400);
-        h = Mth.clamp(height - 16, 200, 260);
+        w = Mth.clamp(width - 16, 176, 520);
+        h = Mth.clamp(height - 16, 200, 340);
         left = (width - w) / 2;
         top = (height - h) / 2;
         start = addRenderableWidget(Button.builder(Component.empty(), b -> {
             if (ready(ClientTech.research())) MachineNet.startTech(menu, picked.id());
         }).bounds(left + w - 75, top + h - 25, 67, 18).build());
+        search = addRenderableWidget(new EditBox(font, left + w - 8 - SEARCH_W, top + 3, SEARCH_W, 14, Txt.of("screen.search", "Search")));
+        search.setHint(Txt.of("screen.search", "Search"));
+        search.setMaxLength(30);
+        search.setValue(sought);
+        search.setResponder(this::find);
         refresh();
         if (!placed) {
             placed = true;
@@ -92,8 +183,8 @@ public final class LoomScreen extends Screen {
     private void refresh() {
         Research r = ClientTech.research();
         start.active = ready(r);
-        start.setMessage(r.has(picked.id()) ? Txt.of("loom.done", "Done") : picked.id().equals(r.current) ? Txt.of("loom.working", "Working")
-                : start.active ? Txt.of("loom.start", "Start") : Txt.of("loom.locked", "Locked"));
+        start.setMessage(picked.id().equals(r.current) ? Txt.of("loom.working", "Working") : start.active ? Txt.of("loom.start", "Start")
+                : r.has(picked.id()) ? Txt.of("loom.done", "Done") : Txt.of("loom.locked", "Locked"));
     }
 
     private int fieldW() {
@@ -108,26 +199,53 @@ public final class LoomScreen extends Screen {
         return MARGIN + STEP_X * t.x();
     }
 
-    private static int cardY(Tech t) {
-        return MARGIN + STEP_Y * t.y();
+    private int cardY(Tech t) {
+        return MARGIN + STEP_Y * rows.get(t.y());
+    }
+
+    /** How much of the board is in the field. */
+    private double viewW() {
+        return fieldW() / zoom;
+    }
+
+    private double viewH() {
+        return fieldH() / zoom;
     }
 
     private void centre(Tech t) {
-        goalX = cardX(t) + CARD_W / 2.0 - fieldW() / 2.0;
-        goalY = cardY(t) + CARD_H / 2.0 - fieldH() / 2.0;
+        goalX = cardX(t) + CARD_W / 2.0 - viewW() / 2;
+        goalY = cardY(t) + CARD_H / 2.0 - viewH() / 2;
         easing = true;
     }
 
     /** Keeps the cards in reach. */
     private void hold() {
-        int right = 0, bottom = 0;
-        for (Tech t : TechTree.all()) {
-            right = Math.max(right, cardX(t) + CARD_W + MARGIN);
-            bottom = Math.max(bottom, cardY(t) + CARD_H + MARGIN);
+        double x0 = Double.MAX_VALUE, y0 = Double.MAX_VALUE, x1 = 0, y1 = 0;
+        for (Tech t : shown) {
+            x0 = Math.min(x0, cardX(t) - MARGIN);
+            y0 = Math.min(y0, cardY(t) - MARGIN);
+            x1 = Math.max(x1, cardX(t) + CARD_W + MARGIN);
+            y1 = Math.max(y1, cardY(t) + CARD_H + MARGIN);
         }
-        // A board smaller than the field sits in its middle
-        camX = right <= fieldW() ? (right - fieldW()) / 2.0 : Mth.clamp(camX, 0, right - fieldW());
-        camY = bottom <= fieldH() ? (bottom - fieldH()) / 2.0 : Mth.clamp(camY, 0, bottom - fieldH());
+        camX = held(camX, x0, x1, viewW());
+        camY = held(camY, y0, y1, viewH());
+    }
+
+    /** What is smaller than the field sits in its middle. */
+    private static double held(double cam, double from, double to, double view) {
+        return to - from <= view ? (from + to - view) / 2 : Mth.clamp(cam, from, to - view);
+    }
+
+    /** Zooms by steps, keeping what is at a point of the field (in its pixels) where it is. */
+    private void zoom(int steps, double atX, double atY) {
+        int now = 0;
+        while (now < ZOOMS.length - 1 && ZOOMS[now] < zoom - 1e-6) now++;
+        double to = ZOOMS[Mth.clamp(now + steps, 0, ZOOMS.length - 1)];
+        camX += atX / zoom - atX / to;
+        camY += atY / zoom - atY / to;
+        zoom = to;
+        easing = false;
+        hold();
     }
 
     @Override
@@ -162,19 +280,28 @@ public final class LoomScreen extends Screen {
         g.pose().pushPose();
         g.pose().translate(left, top, 0);
         Ui.text(g, title, 8, 7, Theme.LABEL);
-        Tech now = r.current == null ? null : TechTree.byId(r.current);
-        if (now != null) Ui.right(g, Component.literal(now.name() + " " + Mth.floor(r.fraction() * 100) + "%"), w - 8, 7, Theme.LABEL);
         List<Component> note = footer(g, r, mx, my);
+        for (int i = 0; i < tabs.size(); i++) if (tab(g, i, mx, my)) note = List.of(tabs.get(i).name);
 
         g.enableScissor(left + FIELD_X, top + FIELD_Y, left + FIELD_X + fieldW(), top + FIELD_Y + fieldH());
-        int cx = Mth.floor(camX), cy = Mth.floor(camY);
-        for (int x = -Math.floorMod(cx, 16); x < fieldW(); x += 16) {
-            for (int y = -Math.floorMod(cy, 16); y < fieldH(); y += 16) g.blit(GROUND, FIELD_X + x, FIELD_Y + y, 0, 0, 16, 16, 16, 16);
-        }
+        // Whole pixels at full size, or the writing in the plates would swim
+        double cx = zoom == 1 ? Math.floor(camX) : camX, cy = zoom == 1 ? Math.floor(camY) : camY;
+        g.blit(GROUND, FIELD_X, FIELD_Y, (float) (cx * zoom), (float) (cy * zoom), fieldW(), fieldH(), 16, 16);
         Ui.fill(g, FIELD_X, FIELD_Y, fieldW(), fieldH(), GROUND_SHADE);
-        g.pose().translate(FIELD_X - cx, FIELD_Y - cy, 0);
-        threads(g, r);
-        for (Tech t : TechTree.all()) card(g, r, t);
+        g.pose().translate(FIELD_X, FIELD_Y, 0);
+        g.pose().scale((float) zoom, (float) zoom, 1);
+        g.pose().translate(-cx, -cy, 0);
+        List<Tech> inView = new ArrayList<>();
+        for (Tech t : shown) if (inView(t)) inView.add(t);
+        // Thousands of little rectangles, so all in one go; then the icons, then the veils over them
+        g.drawManaged(() -> {
+            threads(g, r);
+            for (Tech t : inView) card(g, r, t);
+        });
+        for (Tech t : inView) icon(g, r, t);
+        g.drawManaged(() -> Ui.over(g, () -> {
+            for (Tech t : inView) veil(g, r, t);
+        }));
         g.disableScissor();
         g.pose().popPose();
 
@@ -183,9 +310,31 @@ public final class LoomScreen extends Screen {
         if (hot != null && hot != picked && !dragging) Ui.note(g, List.of(Component.literal(hot.name())), mouseX, mouseY);
     }
 
+    /** One of the small plates that choose a system. True if the pointer is on it. */
+    private boolean tab(GuiGraphics g, int i, int mx, int my) {
+        int x = TABS_X + 18 * i;
+        boolean on = tabs.get(i) == system;
+        Ui.raised(g, x, TAB_Y, 17, 15, on ? Theme.COPPER : Theme.PLATE, on ? Theme.COPPER_LIGHT : Theme.PLATE_LIGHT, on ? Theme.COPPER_DARK : Theme.PLATE_DARK);
+        g.pose().pushPose();
+        g.pose().translate(x + 2.5f, TAB_Y + 1.5f, 0);
+        g.pose().scale(0.75f, 0.75f, 0.75f);
+        Ui.item(g, ModItems.stack(tabs.get(i).icon, 1), 0, 0);
+        g.pose().popPose();
+        return Ui.in(mx, my, x, TAB_Y, 17, 15);
+    }
+
+    private boolean inView(Tech t) {
+        int x = cardX(t), y = cardY(t);
+        return x + CARD_W + 4 > camX && x - 4 < camX + viewW() && y + CARD_H + 4 > camY && y - 4 < camY + viewH();
+    }
+
     /** The picked tech in words, and what the pointer should say about it (or null). */
     private List<Component> footer(GuiGraphics g, Research r, int mx, int my) {
-        Ui.text(g, picked.name(), 8, h - 60, Theme.LABEL);
+        int round = r.level(picked.id()) + (picked.id().equals(r.current) ? 1 : 0);
+        Ui.text(g, !TechTree.endless(picked.id()) || round == 0 ? Component.literal(picked.name()) : Txt.of("loom.round", "%s, round %s", picked.name(), round),
+                8, h - 60, Theme.LABEL);
+        Tech now = r.current == null ? null : TechTree.byId(r.current);
+        if (now != null) Ui.right(g, Component.literal((now == picked ? "" : now.name() + " ") + Mth.floor(r.fraction() * 100) + "%"), w - 8, h - 60, Theme.ALERT);
         List<FormattedCharSequence> blurb = font.split(FormattedText.of(picked.blurb()), w - 16);
         for (int i = 0; i < Math.min(2, blurb.size()); i++) g.drawString(font, blurb.get(i), 8, h - 48 + 10 * i, Theme.SOFT, false);
         int x = 8;
@@ -197,7 +346,7 @@ public final class LoomScreen extends Screen {
             if (Ui.in(mx, my, x, h - 24, 18, 18)) note = List.of(card.getHoverName());
             x += 18;
         }
-        Ui.text(g, "x " + picked.units(), x + 4, h - 20, Theme.LABEL);
+        Ui.text(g, "x " + r.units(picked), x + 4, h - 20, Theme.LABEL);
         if (note == null && Ui.in(mx, my, 8, h - 62, w - 92, 36)) note = unlocks();
         if (note == null && !r.has(picked.id()) && !ready(r) && Ui.in(mx, my, w - 75, h - 25, 67, 18)) note = missing(r);
         return note == null || note.isEmpty() ? null : note;
@@ -207,13 +356,19 @@ public final class LoomScreen extends Screen {
     private List<Component> unlocks() {
         List<Component> out = new ArrayList<>();
         for (Recipe r : Recipes.unlockedBy(picked.id())) out.add(Words.made(r));
+        if (TechTree.endless(picked.id())) out.add(Txt.of("loom.endless", "Again and again, and dearer every time"));
         picked.bonus().forEach((key, by) -> {
             Component what = switch (key) {
                 case TechTree.ARM_SPEED -> Txt.of("bonus.arm_speed", "arm speed");
                 case TechTree.BORE_YIELD -> Txt.of("bonus.bore_yield", "drill yield");
                 case TechTree.TURRET_DAMAGE -> Txt.of("bonus.turret_damage", "turret damage");
-                case TechTree.FELT -> Txt.of("bonus.felt", "felt");
-                default -> Component.literal(key);
+                case TechTree.FELT -> Txt.of("bonus.felt", "noise soaked up by wool");
+                case TechTree.WORK_SPEED -> Txt.of("bonus.work_speed", "machine speed");
+                case TechTree.PLATES -> Txt.of("bonus.plates", "tuning plate effect");
+                case TechTree.HUSH -> Txt.of("bonus.hush", "quiet");
+                case TechTree.BATTERY -> Txt.of("bonus.battery", "battery size");
+                case TechTree.SUN -> Txt.of("bonus.sun", "solar power");
+                default -> Component.translatableWithFallback("clamorworks.bonus." + key, key.replace('_', ' '));
             };
             MutableComponent line = Component.literal("+" + Math.round(by * 100) + "% ");
             out.add(line.append(what));
@@ -238,10 +393,10 @@ public final class LoomScreen extends Screen {
         for (int pass = 0; pass < 6; pass++) {
             int kind = pass % 3;
             boolean upright = pass >= 3;
-            for (Tech t : TechTree.all()) {
+            for (Tech t : shown) {
                 for (String id : t.needs()) {
                     Tech from = TechTree.byId(id);
-                    if (from == null || (r.has(t.id()) ? 2 : r.has(id) ? 1 : 0) != kind) continue;
+                    if (from == null || !shownIds.contains(id) || (r.has(t.id()) ? 2 : r.has(id) ? 1 : 0) != kind) continue;
                     int color = kind == 2 ? Theme.COPPER : kind == 1 ? Theme.PLATE_LIGHT : Theme.DIM_LIGHT;
                     int x0 = cardX(from) + CARD_W, y0 = cardY(from) + CARD_H / 2 - 1, x1 = cardX(t), y1 = cardY(t) + CARD_H / 2 - 1;
                     int mid = x1 - 5 - 3 * (t.y() % 4);
@@ -268,8 +423,7 @@ public final class LoomScreen extends Screen {
 
     private void card(GuiGraphics g, Research r, Tech t) {
         int x = cardX(t), y = cardY(t);
-        if (x + CARD_W + 4 < camX || x - 4 > camX + fieldW() || y + CARD_H + 4 < camY || y - 4 > camY + fieldH()) return;
-        boolean done = r.has(t.id()), working = t.id().equals(r.current), ready = !done && !working && r.canStart(t.id());
+        boolean working = t.id().equals(r.current), done = r.has(t.id()) && !working, ready = !done && !working && r.canStart(t.id());
         boolean open = done || working || ready;
         Ui.outline(g, x - 1, y - 1, CARD_W + 2, CARD_H + 2, t == picked ? Theme.WHITE : THREAD_EDGE);
         if (t == picked) Ui.outline(g, x - 2, y - 2, CARD_W + 4, CARD_H + 4, Theme.WHITE);
@@ -283,10 +437,8 @@ public final class LoomScreen extends Screen {
             Ui.raised(g, x, y, lit, CARD_H, Theme.COPPER, Theme.COPPER_LIGHT, Theme.COPPER_DARK);
             Ui.fill(g, x + lit - 1, y + 1, 1, CARD_H - 2, ticks / 10 % 2 == 0 ? Theme.FIRE_CORE : Theme.FIRE);
         }
+        if (zoom < SMALL) return;
         Ui.sunken(g, x + 4, y + 5, 18, 18, open ? Theme.SLOT : Theme.DIM_DARK);
-        ItemStack icon = ModItems.stack(t.icon(), 1);
-        if (open) Ui.item(g, icon, x + 5, y + 6);
-        else Ui.faint(g, icon, x + 5, y + 6, Theme.DIM_VEIL);
         if (!open) return;
         // The holes: each tech has its own pattern, punched column by column as the work goes on
         int pattern = t.id().hashCode() * 0x9E3779B1;
@@ -300,6 +452,31 @@ public final class LoomScreen extends Screen {
         }
     }
 
+    private void icon(GuiGraphics g, Research r, Tech t) {
+        ItemStack icon = ModItems.stack(t.icon(), 1);
+        if (zoom >= SMALL) {
+            Ui.item(g, icon, cardX(t) + 5, cardY(t) + 6);
+            if (TechTree.endless(t.id()) && r.level(t.id()) > 0) Ui.count(g, String.valueOf(r.level(t.id())), cardX(t) + 5, cardY(t) + 6, Theme.WHITE);
+            return;
+        }
+        // From afar the icon is all there is to see
+        g.pose().pushPose();
+        g.pose().translate(cardX(t) + CARD_W / 2f - 13, cardY(t) + CARD_H / 2f - 13, 0);
+        g.pose().scale(1.625f, 1.625f, 1);
+        Ui.item(g, icon, 0, 0);
+        g.pose().popPose();
+    }
+
+    /** Over what can't be had yet, and over what the search didn't find. */
+    private void veil(GuiGraphics g, Research r, Tech t) {
+        int x = cardX(t), y = cardY(t);
+        if (!found.isEmpty() && !found.contains(t)) Ui.fill(g, x, y, CARD_W, CARD_H, 0xB0202024);
+        else if (!r.has(t.id()) && !t.id().equals(r.current) && !r.canStart(t.id())) {
+            if (zoom < SMALL) Ui.fill(g, x, y, CARD_W, CARD_H, Theme.DIM_VEIL);
+            else Ui.fill(g, x + 5, y + 6, 16, 16, Theme.DIM_VEIL);
+        }
+    }
+
     // ------------------------------------------------------------------ input
 
     private boolean inField(double mouseX, double mouseY) {
@@ -309,14 +486,25 @@ public final class LoomScreen extends Screen {
     /** The card at a point of the screen, or null. */
     private Tech at(double mouseX, double mouseY) {
         if (!inField(mouseX, mouseY)) return null;
-        double x = mouseX - left - FIELD_X + Mth.floor(camX), y = mouseY - top - FIELD_Y + Mth.floor(camY);
-        for (Tech t : TechTree.all()) if (Ui.in(x, y, cardX(t) - 2, cardY(t) - 2, CARD_W + 4, CARD_H + 4)) return t;
+        double x = (mouseX - left - FIELD_X) / zoom + camX, y = (mouseY - top - FIELD_Y) / zoom + camY;
+        for (Tech t : shown) if (Ui.in(x, y, cardX(t) - 2, cardY(t) - 2, CARD_W + 4, CARD_H + 4)) return t;
         return null;
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        double mx = mouseX - left, my = mouseY - top;
+        if (button == 0 && Ui.in(mx, my, TABS_X, TAB_Y, 18 * tabs.size(), 15)) {
+            show(tabs.get((int) (mx - TABS_X) / 18));
+            search.setValue("");
+            if (!system.has(picked)) picked = first(system);
+            centre(picked);
+            refresh();
+            Ui.click();
+            return true;
+        }
         if (button != 0 || !inField(mouseX, mouseY)) return super.mouseClicked(mouseX, mouseY, button);
+        setFocused(null);
         dragging = true;
         dragged = 0;
         easing = false;
@@ -327,8 +515,8 @@ public final class LoomScreen extends Screen {
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dx, double dy) {
         if (!dragging || button != 0) return super.mouseDragged(mouseX, mouseY, button, dx, dy);
         dragged += Math.abs(dx) + Math.abs(dy);
-        camX -= dx;
-        camY -= dy;
+        camX -= dx / zoom;
+        camY -= dy / zoom;
         hold();
         return true;
     }
@@ -340,9 +528,7 @@ public final class LoomScreen extends Screen {
         Tech t = dragged < 4 ? at(mouseX, mouseY) : null;
         if (t != null) {
             if (t != picked) Ui.click();
-            picked = t;
-            refresh();
-            centre(t);
+            pick(t);
         }
         return true;
     }
@@ -350,17 +536,27 @@ public final class LoomScreen extends Screen {
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         if (!inField(mouseX, mouseY)) return false;
-        easing = false;
-        // The board is wider than it is high: the wheel goes along it, shift goes up and down
-        if (hasShiftDown()) camY -= scrollY * 20;
-        else camX -= scrollY * 30;
-        camX -= scrollX * 30;
-        hold();
+        if (hasShiftDown() || scrollX != 0) {
+            easing = false;
+            camX -= (scrollX + (hasShiftDown() ? scrollY : 0)) * 30 / zoom;
+            hold();
+        } else {
+            zoom((int) Math.signum(scrollY), mouseX - left - FIELD_X, mouseY - top - FIELD_Y);
+        }
         return true;
     }
 
     @Override
     public boolean keyPressed(int key, int scan, int modifiers) {
+        // Enter goes through what the search found; while it has the keyboard, letters are only letters
+        if (search.canConsumeInput() && key != InputConstants.KEY_ESCAPE) {
+            if ((key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER) && !found.isEmpty()) {
+                pick(found.get((found.indexOf(picked) + 1) % found.size()));
+                return true;
+            }
+            search.keyPressed(key, scan, modifiers);
+            return true;
+        }
         if (minecraft.options.keyInventory.matches(key, scan)) {
             onClose();
             return true;

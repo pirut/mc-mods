@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "clamorworks:block/long_gun"
+    },
+    "facing=east": {
+      "model": "clamorworks:block/long_gun",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "clamorworks:block/long_gun",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "clamorworks:block/long_gun",
+      "y": 270
+    }
+  }
+}

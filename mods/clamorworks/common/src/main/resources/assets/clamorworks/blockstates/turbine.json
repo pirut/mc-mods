@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "clamorworks:block/turbine"
+    },
+    "facing=east": {
+      "model": "clamorworks:block/turbine",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "clamorworks:block/turbine",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "clamorworks:block/turbine",
+      "y": 270
+    }
+  }
+}

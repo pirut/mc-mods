@@ -43,10 +43,6 @@ public final class SkarnContent {
 
     // ------------------------------------------------------------------ defence
 
-    public static final Reg<BulwarkBlock> BULWARK = block("bulwark", () -> new BulwarkBlock(
-            BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_LIGHT_GRAY).strength(6f, 24f).sound(SoundType.STONE)));
-    public static final Reg<FeltPanelBlock> FELT_PANEL = block("felt_panel", () -> new FeltPanelBlock(
-            BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_GRAY).strength(0.8f).sound(SoundType.WOOL).ignitedByLava()));
     public static final Reg<TurretBlock> BOLT_TURRET = block("bolt_turret", () -> new TurretBlock(turret(), false));
     public static final Reg<TurretBlock> LENS_TURRET = block("lens_turret", () -> new TurretBlock(turret(), true));
     public static final Reg<GeodeBlock> GEODE = block("geode", () -> new GeodeBlock(
@@ -61,6 +57,9 @@ public final class SkarnContent {
             () -> Platform.get().blockEntityType(GeodeBlockEntity::new, List.of(GEODE.get())));
 
     // ------------------------------------------------------------------ creatures
+
+    /** Ticks between two words from the server about where a Skarn is. Vanilla's 3 would be a flood of packets for hundreds. */
+    static final int TELL_EVERY = 5;
 
     public static final Reg<EntityType<SkarnChipper>> CHIPPER = creature(SkarnKind.CHIPPER, SkarnChipper::new);
     public static final Reg<EntityType<SkarnRam>> RAM = creature(SkarnKind.RAM, SkarnRam::new);
@@ -90,7 +89,7 @@ public final class SkarnContent {
      */
     public static List<Placed> placedFeatures() {
         List<Placed> out = new ArrayList<>();
-        for (String id : List.of("lode_iron", "lode_copper", "lode_coal", "lode_stone", "seep", "geode")) {
+        for (String id : List.of("lode_iron", "lode_copper", "lode_coal", "lode_stone", "lode_ember", "seep", "geode")) {
             out.add(new Placed(ResourceKey.create(Registries.PLACED_FEATURE, Clamorworks.id(id)), GenerationStep.Decoration.UNDERGROUND_ORES));
         }
         return out;
@@ -153,7 +152,7 @@ public final class SkarnContent {
 
     private static <E extends SkarnEntity> Reg<EntityType<E>> creature(SkarnKind kind, EntityType.EntityFactory<E> factory) {
         return Reg.of(Registries.ENTITY_TYPE, kind.id, () -> EntityType.Builder.of(factory, MobCategory.MONSTER)
-                .sized(kind.width, kind.height).fireImmune().clientTrackingRange(10).build(kind.id));
+                .sized(kind.width, kind.height).fireImmune().clientTrackingRange(9).updateInterval(TELL_EVERY).build(kind.id));
     }
 
     private SkarnContent() {}

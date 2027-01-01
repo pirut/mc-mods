@@ -54,12 +54,12 @@ final class ResearchWork extends Work {
             m.setChanged();
             left = 1;
         }
-        double step = Math.min(left, spec.speed() * power / now.ticks());
+        double step = Math.min(left, m.speed() * power / now.ticks());
         left -= step;
         if (left < 1e-6) left = 0;
         m.run(power);
         // If another tech was picked meanwhile, what is left of these cards counts for that one
-        state.work(level.getServer(), step);
+        state.work(level.getServer(), step * (1 + m.extra()));
     }
 
     @Nullable
