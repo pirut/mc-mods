@@ -2,9 +2,12 @@ package io.github.pirut.clamorworks.demo;
 
 import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.ModItems;
+import io.github.pirut.clamorworks.core.Fluid;
+import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.core.belt.BeltGraph;
 import io.github.pirut.clamorworks.logistics.BeltBlockEntity;
 import io.github.pirut.clamorworks.logistics.DiveBlock;
+import io.github.pirut.clamorworks.logistics.FluidGrid;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
 import io.github.pirut.clamorworks.machine.MachineBlockEntity;
 import io.github.pirut.clamorworks.skarn.LodeBlock;
@@ -72,6 +75,9 @@ public abstract class Part {
 
     /** Every server tick while it stands. */
     protected void watch() {}
+
+    /** Once more, for who comes late: another group for the turrets to shoot at, for example. Not every part has something. */
+    public void again() {}
 
     /** Something died, anywhere. */
     protected void died(LivingEntity entity, DamageSource source) {}
@@ -316,11 +322,58 @@ public abstract class Part {
     }
 
     protected final void pipe(int x0, int z0, int x1, int z1) {
+        run("pipe", x0, z0, x1, z1);
+    }
+
+    /** A pipe with a little of a fluid in it, so nothing else gets in first while everything starts. */
+    protected final void pipe(Fluid fluid, int x0, int z0, int x1, int z1) {
+        for (BlockPos p : run("pipe", x0, z0, x1, z1)) load(p, held(fluid, 20));
+    }
+
+    /** Blocks that join up with their neighbours, in a straight line. They do that when everything stands. */
+    protected final List<BlockPos> run(String id, int x0, int z0, int x1, int z1) {
         int dx = Integer.signum(x1 - x0), dz = Integer.signum(z1 - z0);
+        List<BlockPos> out = new ArrayList<>();
         for (int x = x0, z = z0; ; x += dx, z += dz) {
-            joints.add(put(x, 0, z, "pipe", null));
-            if (x == x1 && z == z1) return;
+            out.add(put(x, 0, z, id, null));
+            if (x == x1 && z == z1) break;
         }
+        joints.addAll(out);
+        return out;
+    }
+
+    /** A tank, three by three, with something in it if {@code amount} is more than 0. */
+    protected final BlockPos tank(int x, int z, Fluid fluid, int amount) {
+        BlockPos p = put(x, 0, z, "tank", BACK);
+        if (amount > 0) load(p, held(fluid, amount));
+        return p;
+    }
+
+    private static CompoundTag held(Fluid fluid, int amount) {
+        CompoundTag tag = new CompoundTag();
+        tag.putString("fluid", fluid.id());
+        tag.putInt("amount", amount);
+        return tag;
+    }
+
+    /** What a pipe or tank holds of a fluid; 0 if it is something else. */
+    protected final int amount(BlockPos p, Fluid fluid) {
+        FluidGrid.Held h = FluidGrid.of(level).held(p);
+        return h != null && h.fluid() == fluid ? h.amount() : 0;
+    }
+
+    /** The first pylon is the one the part's power is measured at. */
+    protected final void pylon(int x, int z) {
+        BlockPos p = put(x, 0, z, "pylon", null);
+        if (post == null) post = p;
+    }
+
+    /** A battery that is full. */
+    protected final void battery(String name, int x, int z) {
+        machine("flywheel", name, x, z, BACK);
+        CompoundTag work = new CompoundTag();
+        work.putDouble("stored", MachineSpec.FLYWHEEL.store());
+        loadWork(machines.get(name), work);
     }
 
     protected final void lode(String id, int x0, int x1, int z0, int z1) {

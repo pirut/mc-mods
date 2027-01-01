@@ -82,9 +82,9 @@ final class FactoryPart extends Part {
         int in = x + (13 - reach) / 2;
         dive(tier, in, 6, in + reach + 1, 6, RIGHT);
         bridge(tier, x + 10, 11, x + 4, LEFT);
-        List<BlockPos> belts = List.copyOf(belts.subList(from, belts.size()));
+        List<BlockPos> ring = List.copyOf(belts.subList(from, belts.size()));
         later(5, () -> {
-            for (BlockPos p : belts) {
+            for (BlockPos p : ring) {
                 if (!(level.getBlockEntity(p) instanceof BeltBlockEntity be) || be.cell() == null) continue;
                 for (int at : new int[] {190, 62}) {
                     be.cell().insert(BeltGraph.LEFT, at, ModItems.stack(left, 1));

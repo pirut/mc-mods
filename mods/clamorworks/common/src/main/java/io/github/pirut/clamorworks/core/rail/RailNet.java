@@ -432,6 +432,24 @@ public final class RailNet {
         }
     }
 
+    /**
+     * Gives a station another name. If it was the only one by its old name, routes that had it in them follow.
+     */
+    public void rename(Station s, String name) {
+        String old = s.name;
+        if (old.equals(name)) return;
+        s.name = name;
+        boolean last = true;
+        for (Station o : graph.stations.values()) last &= !o.name.equals(old);
+        if (last && !old.isEmpty()) for (Train t : trains.values()) for (Stop p : t.stops) if (p.station.equals(old)) p.station = name;
+        for (Train t : new ArrayList<>(s.booked)) {
+            if (t.route == null || t.route.goal != s || t.stops.get(t.stop).station.equals(name)) continue;
+            unbook(t);
+            lose(t);
+        }
+        for (Train t : trains.values()) t.unplanned |= t.next != null && t.next.goal == s;
+    }
+
     public void removeStation(int x, int y, int z) {
         Station s = graph.removeStation(x, y, z);
         if (s == null) return;

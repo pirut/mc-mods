@@ -148,6 +148,21 @@ public final class Train {
         return !auto && speed == 0;
     }
 
+    /** Whether it stands at a station, as its route says. */
+    public boolean loading() {
+        return state == State.LOADING;
+    }
+
+    /** Whether it is between stations, moving or waiting. */
+    public boolean underWay() {
+        return state == State.GOING;
+    }
+
+    /** It ran into something: loses a share of its speed, 0..1. */
+    public void slow(double by) {
+        speed *= 1 - Math.max(0, Math.min(1, by));
+    }
+
     public long nose() {
         return nose;
     }
