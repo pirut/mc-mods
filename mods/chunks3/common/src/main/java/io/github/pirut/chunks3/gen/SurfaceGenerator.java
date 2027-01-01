@@ -200,7 +200,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
     /**
      * Batch 18x18 ground/water and 16x16 surface evaluation for a far column starting at {@code (x0, z0)}.
      * Subclasses may override this to share corners, fuse noise passes, and skip border biomes.
-     * {@code ground} entries under water are raised to at least {@code water - 16 * (1 << level)}.
+     * {@code ground} entries under water are raised to at least {@code water} less the larger of a column's width and {@link FarColumn#DEEPEST}.
      */
     protected void farGrid(int level, int x0, int z0, boolean preview, int[] ground, int[] water, Surface[] surfaces) {
         int v = 1 << level, width = 16 * v, half = v >> 1;
