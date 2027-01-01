@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.logic;
 
 import com.mojang.serialization.MapCodec;
+import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.logic.Comparer;
 import io.github.pirut.clamorworks.core.logic.SignalGraph;
 import io.github.pirut.clamorworks.machine.Txt;
@@ -10,7 +11,9 @@ import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -116,6 +119,12 @@ public final class LogicBlock extends Block implements Knotted {
             if (state.getValue(ON)) neighbours(server, pos, state);
         }
         super.onRemove(state, level, pos, next, moving);
+    }
+
+    /** The spanner turns it instead. */
+    @Override
+    public ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player, InteractionHand hand, BlockHitResult hit) {
+        return stack.is(ModItems.SPANNER.get()) ? ItemInteractionResult.SKIP_DEFAULT_BLOCK_INTERACTION : ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
     }
 
     @Override

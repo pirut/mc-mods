@@ -212,6 +212,11 @@ public final class BeltBlockEntity extends BlockEntity implements ItemPort, Buil
         setFilter(filter);
     }
 
+    /** Whether its condition on a signal cable keeps it still, on either side. */
+    public boolean held() {
+        return stopped;
+    }
+
     private void applyRules() {
         if (cell == null) return;
         cell.rule(firstOut, filterOut, firstIn);

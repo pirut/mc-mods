@@ -41,6 +41,7 @@ public final class ShotsMod {
         String dir = System.getenv("CLAMORWORKS_SHOTS_OUT");
         out = dir == null ? null : Path.of(dir);
         if (out == null) return;
+        NeoForge.EVENT_BUS.addListener(ClientTickEvent.Pre.class, e -> hold());
         NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, e -> tick());
         NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Post.class, e -> frame());
         ServerEvents.onDeath((entity, source) -> {
@@ -55,6 +56,16 @@ public final class ShotsMod {
         synchronized (DEATHS) {
             return DEATHS.values().stream().mapToInt(Integer::intValue).sum();
         }
+    }
+
+    /** The use key is held down: guns take the game's note of it away every tick, so it has to be pressed again each time. */
+    volatile boolean use;
+    private boolean used;
+
+    private void hold() {
+        if (!use && !used) return;
+        Minecraft.getInstance().options.keyUse.setDown(use);
+        used = use;
     }
 
     private void tick() {

@@ -1,17 +1,34 @@
 package io.github.pirut.clamorworksshots;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import io.github.pirut.clamorworks.DemoCommand;
 import io.github.pirut.clamorworks.ModItems;
+import io.github.pirut.clamorworks.core.rail.CarKind;
+import io.github.pirut.clamorworks.core.rail.RailGraph;
+import io.github.pirut.clamorworks.core.rail.Train;
+import io.github.pirut.clamorworks.demo.DemoGear;
+import io.github.pirut.clamorworks.demo.Demos;
+import io.github.pirut.clamorworks.demo.Part;
+import io.github.pirut.clamorworks.demo.Site;
+import io.github.pirut.clamorworks.demo.Zoo;
+import io.github.pirut.clamorworks.gear.GearNet;
+import io.github.pirut.clamorworks.gear.Vehicle;
+import io.github.pirut.clamorworks.logic.LogicNet;
 import io.github.pirut.clamorworks.logistics.BeltWorld;
 import io.github.pirut.clamorworks.machine.MachineBlockEntity;
 import io.github.pirut.clamorworks.machine.MachineMenu;
 import io.github.pirut.clamorworks.machine.MachineNet;
+import io.github.pirut.clamorworks.plan.PlanNet;
+import io.github.pirut.clamorworks.rail.CarEntity;
+import io.github.pirut.clamorworks.rail.RailWorld;
 import io.github.pirut.clamorworks.skarn.SkarnEntity;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
+import io.github.pirut.clamorworks.skarn.Swarm;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletionException;
@@ -19,6 +36,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import net.minecraft.client.CameraType;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.ReceivingLevelScreen;
@@ -35,8 +54,10 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.Item;
@@ -44,11 +65,13 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import org.lwjgl.glfw.GLFW;
 
 /**
  * What the driver does, in order. Runs on its own thread and hands work to the client and the server. Places are in the
- * demo's own axes ({@link DemoCommand.Site#point}): x to the right, z away, y up. A step that fails is noted and the rest
+ * demo's own axes ({@link Site#point}): x to the right, z away, y up. A step that fails is noted and the rest
  * still runs, so one broken screen doesn't cost the other pictures.
  */
 final class Script implements Runnable {
@@ -61,7 +84,11 @@ final class Script implements Runnable {
     private final ShotsMod mod;
     private final Map<String, String> facts = new LinkedHashMap<>();
     private final List<String> failures = new ArrayList<>();
-    private DemoCommand.Site site;
+    /** The part of the demo the camera is at: places are on its axes. */
+    private Site site;
+    private Part factory;
+    /** Where the player stood at first: every part's place follows from it. */
+    private BlockPos start;
 
     Script(ShotsMod mod) {
         this.mod = mod;
@@ -106,15 +133,20 @@ final class Script implements Runnable {
             level.setDayTime(MORNING);
             level.setWeatherParameters(1000000, 0, false, false);
             p.getInventory().clearContent();
-            site = DemoCommand.demo(level, p.blockPosition(), Direction.NORTH);
+            start = p.blockPosition();
         });
         long built = System.currentTimeMillis();
+        factory = build(Demos.FACTORY);
+        if (factory == null) throw new IllegalStateException("no factory");
+        at(factory);
+        // These take a while to get going, so they start now. The others begin when the camera is there
+        Part logic = build("logic"), heat = build("heat"), trains = build("trains");
 
         step("items", this::items);
         world("01-loops", 0, 17, -12, 0, 0, 10);
 
         step("running", () -> {
-            waitFor("the demo to work", 480_000, () -> "true".equals(ask(p -> DemoCommand.facts(site)).get("works")));
+            waitFor("the demo to work", 480_000, () -> "true".equals(ask(p -> Demos.check(factory)).all().get("works")));
             facts.put("seconds_until_works", String.valueOf((System.currentTimeMillis() - built) / 1000));
         });
         step("facts", this::checkFacts);
@@ -138,7 +170,16 @@ final class Script implements Runnable {
         });
         world("06-curve-and-slope", 31, 4, 16, 24, 0, 10);
         world("07-dive", -25, 2.6, 2, -20, 0, 6.5);
-        world("08-merge", -8, 6, 24, -2, 0, 31);
+        String[] tiers = {"stone", "iron", "diamond"};
+        for (int i = 0; i < 3; i++) {
+            // From where a player stands: the left end of the loop, its corner, its bridge, its side road
+            int x = -28 + 21 * i;
+            world("08-belt-" + tiers[i] + "-straight", x + 1, 1.7, 4.2, x + 1, 0.2, 6);
+            world("08-belt-" + tiers[i] + "-curve", x + 15.6, 1.9, 4.2, x + 13.7, 0.2, 6.3);
+            world("08-belt-" + tiers[i] + "-slope", x + 8, 1.9, 8.4, x + 10, 0.6, 11);
+            world("08-belt-" + tiers[i] + "-side", x + 10.4, 1.9, 14, x + 12, 0.2, 11.3);
+        }
+        world("09-merge", -8, 6, 24, -2, 0, 31);
         world("09-divider", 27.5, 5, 35, 33, 0, 31);
         world("10-arms", 1.5, 3.2, 27.5, 6, 0.8, 33);
 
@@ -157,7 +198,7 @@ final class Script implements Runnable {
         for (String name : new String[] {"burner_drill", "bore_copper_1", "arc_kiln_copper_1", "fabricator_cards", "fabricator_clips",
                 "diamond_fabricator", "mixer", "still", "boiler_1", "steam_engine_1", "flywheel", "great_bell"}) {
             step("screen " + name, () -> {
-                open(name);
+                open(factory, name);
                 mod.shot("30-screen-" + name.replace('_', '-'), true);
                 close();
             });
@@ -170,6 +211,16 @@ final class Script implements Runnable {
             });
             Thread.sleep(3000);
             mod.shot("42-din-map", true);
+            close();
+        });
+        step("works map", () -> {
+            client(() -> {
+                KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_M));
+                return null;
+            });
+            Thread.sleep(3000);
+            if (client(() -> mc().screen == null)) throw new IllegalStateException("the map did not open");
+            mod.shot("42-works-map", true);
             close();
         });
         step("fork", () -> {
@@ -185,10 +236,401 @@ final class Script implements Runnable {
             });
         });
 
+        if (logic != null) logic(logic);
+        if (heat != null) heat(heat);
+        if (trains != null) trains(trains);
+        drones();
+        gear();
+
+        at(factory);
         fov(WIDE);
         step("zoo", this::zoo);
-        step("attack", this::attack);
         step("bell", this::bell);
+        step("attack", this::attack);
+        step("swarm by night", () -> swarm("night", NIGHT, 33, 0, 31, 30, 9, 16, 54, 0, 34));
+    }
+
+    // ------------------------------------------------------------------ the other parts
+
+    /** Builds a part in its place. A part that can't be built is a failure, and the rest goes on. */
+    private Part build(String id) throws Exception {
+        Demos.Built b = ask(p -> Demos.buildBeside(id, p.serverLevel(), start, Direction.NORTH));
+        if (b.part() == null) failures.add(id + " was not built: " + b.trouble());
+        return b.part();
+    }
+
+    private void at(Part p) {
+        site = p.site;
+    }
+
+    /** Waits for a part to do all it should, and notes its facts whether it does or not. */
+    private void works(Part p, int seconds) {
+        step(p.id(), () -> {
+            long since = System.currentTimeMillis();
+            try {
+                waitFor(p.id() + " to work", seconds * 1000L, () -> ask(x -> Demos.check(p)).works());
+                facts.put(p.id() + ".seconds_until_works", String.valueOf((System.currentTimeMillis() - since) / 1000));
+            } finally {
+                ask(x -> Demos.check(p)).all().forEach((k, v) -> facts.put(p.id() + "." + k, v));
+                writeFacts();
+            }
+        });
+    }
+
+    private void screen(String name, Step open) {
+        step("screen " + name, () -> {
+            open.run();
+            waitFor("the screen of " + name, 20_000, () -> client(() -> mc().screen != null));
+            Thread.sleep(900);
+            mod.shot("31-screen-" + name, true);
+            close();
+        });
+    }
+
+    private void logic(Part p) throws Exception {
+        at(p);
+        fov(WIDE);
+        look(2, 4, -5, 1, 0.5, 3);
+        works(p, 180);
+        world("80-logic", 3, 4.5, -5, 1, 0.3, 3);
+        fov(NEAR);
+        world("81-logic-desks", 0.5, 2.2, -4.5, 0.5, 0.5, 0);
+        world("82-logic-sign", 0, 1.5, -2.4, 0, 0.7, 0);
+        world("83-sensor-and-cable", 4.5, 2.6, 0.8, 2, 1.2, 4);
+        world("84-divider", 7, 2.4, 6.5, 4, 0.3, 9);
+        screen("condition", () -> edit(5, 1, 0));
+        screen("comparer", () -> edit(2, 0, 0));
+        screen("calculator", () -> edit(-2, 0, 0));
+        screen("constant-board", () -> edit(-4, 0, 0));
+        screen("sensor", () -> edit(2, 1, 4));
+        screen("divider", () -> use(site.at(4, 0, 9), Direction.UP, 3, 2.2, 7));
+        screen("ledger", () -> client(() -> {
+            LogicNet.openLedger.run();
+            return null;
+        }));
+    }
+
+    /** Asks for the signal settings of a block, from near by. */
+    private void edit(int x, int y, int z) throws Exception {
+        look(x + 1.5, y + 2, z - 3, x, y, z);
+        BlockPos pos = site.at(x, y, z);
+        client(() -> {
+            LogicNet.edit(pos);
+            return null;
+        });
+    }
+
+    /** A click with an empty hand on the middle of a block's side, from a place near by. */
+    private void use(BlockPos pos, Direction side, double x, double y, double z) throws Exception {
+        look(site.point(x, y, z), Vec3.atCenterOf(pos));
+        Vec3 on = Vec3.atCenterOf(pos).add(side.getStepX() * 0.5, side.getStepY() * 0.5, side.getStepZ() * 0.5);
+        client(() -> {
+            mc().gameMode.useItemOn(mc().player, InteractionHand.MAIN_HAND, new BlockHitResult(on, side, pos, false));
+            return null;
+        });
+    }
+
+    private void heat(Part p) throws Exception {
+        at(p);
+        fov(WIDE);
+        look(10, 9, -7, 9, 0, 12);
+        works(p, 300);
+        world("85-heat", 12, 13, -9, 11, 0, 13);
+        fov(NEAR);
+        world("86-reactor", -4, 4.2, 2, 1, 1.2, 8);
+        world("87-exchanger-and-turbines", 15, 5.5, 1, 9, 0.8, 9);
+        world("88-masts", 2, 6, 13, 0, 1, 25);
+        world("89-pump-and-tunnel", 28, 3.2, 4, 31, 0.5, 9);
+        world("90-stills", 32, 6.5, 24, 25, 1.2, 14);
+        for (String name : new String[] {"reactor", "exchanger", "turbine_1", "mast_2", "bore_plates", "pump", "still_light"}) {
+            step("screen " + name, () -> {
+                open(p, name);
+                mod.shot("31-screen-" + name.replace('_', '-'), true);
+                close();
+            });
+        }
+    }
+
+    private void trains(Part p) throws Exception {
+        at(p);
+        fov(WIDE);
+        look(0, 12, -8, 0, 0, 20);
+        works(p, 300);
+        world("98-trains", 0, 22, -10, 0, 0, 22);
+        fov(NEAR);
+        step("train being loaded", () -> {
+            look(7, 3.4, 28, 3.5, 0.6, 22);
+            standing(6, 22);
+            mod.shot("98-train-loading", false);
+        });
+        step("train at the crossing", () -> {
+            look(-16, 3, 17.5, -10, 0.5, 22);
+            passing(-10, 22);
+            mod.shot("98-train-at-the-crossing", false);
+        });
+        world("98-signals", -14.5, 2.2, 19, -12, 0.8, 21);
+        step("oil at the tanks", () -> {
+            look(17, 3.4, 15.5, 21, 0.6, 11);
+            standing(22, 12);
+            mod.shot("98-oil-at-the-tanks", false);
+        });
+        screen("station", () -> use(site.at(6, 0, 21), Direction.WEST, 3.5, 2, 19.5));
+        screen("train-route", () -> {
+            look(6, 3, 18, 5, 0.6, 22);
+            server(q -> {
+                // A car without a seat shows its train to whoever uses it
+                for (CarEntity car : q.serverLevel().getEntitiesOfClass(CarEntity.class, q.getBoundingBox().inflate(60))) {
+                    if (car.kind() != CarKind.CARGO) continue;
+                    car.interact(q, InteractionHand.MAIN_HAND);
+                    return;
+                }
+                throw new IllegalStateException("no cargo car near by");
+            });
+        });
+        step("riding the train", () -> {
+            server(q -> {
+                for (CarEntity car : q.serverLevel().getEntitiesOfClass(CarEntity.class, q.getBoundingBox().inflate(60))) {
+                    if (car.kind() != CarKind.ENGINE) continue;
+                    if (!q.startRiding(car, true)) throw new IllegalStateException("nobody gets into the engine");
+                    return;
+                }
+                throw new IllegalStateException("no engine near by");
+            });
+            try {
+                waitFor("the seat", 20_000, () -> client(() -> mc().player.getVehicle() instanceof CarEntity));
+                client(() -> {
+                    mc().options.setCameraType(CameraType.THIRD_PERSON_BACK);
+                    return null;
+                });
+                Thread.sleep(3000);
+                mod.shot("98-riding-the-train", true);
+            } finally {
+                client(() -> {
+                    mc().options.setCameraType(CameraType.FIRST_PERSON);
+                    return null;
+                });
+                server(q -> {
+                    q.stopRiding();
+                });
+            }
+        });
+    }
+
+    /** Waits until a train stands with its front at a rail. */
+    private void standing(int x, int z) throws Exception {
+        waitFor("a train at " + x + " " + z, 90_000, () -> ask(q -> front(q, site.at(x, 0, z), 1, true)));
+    }
+
+    /** Waits until the front of a moving train is just past a rail. */
+    private void passing(int x, int z) throws Exception {
+        waitFor("a train to pass " + x + " " + z, 120_000, () -> ask(q -> front(q, site.at(x, 0, z), 4, false)));
+    }
+
+    private static boolean front(ServerPlayer p, BlockPos at, double near, boolean stands) {
+        for (Train t : RailWorld.of(p.serverLevel()).net.trains()) {
+            RailGraph.Cell c = t.stepCell(t.noseStep());
+            if (t.standing() == stands && new BlockPos(c.x, c.y, c.z).closerThan(at, near)) return true;
+        }
+        return false;
+    }
+
+    /** Built when the camera is there, to see them at it. */
+    private void drones() throws Exception {
+        look(factory.site.point(-76, 9, 76), factory.site.point(-76, 1, 96));
+        Part p = build("drones");
+        if (p == null) return;
+        at(p);
+        fov(WIDE);
+        step("drones at work", () -> {
+            look(3, 7, -4, -1, 1, 14);
+            // The plan stands there as a picture of itself after three seconds
+            Thread.sleep(3500);
+            mod.shot("91-plan-to-be-built", false);
+            Thread.sleep(6000);
+            mod.shot("92-drones-at-work", false);
+            look(-3, 3.2, 5, -7, 1.5, 11);
+            mod.shot("93-building", false);
+        });
+        works(p, 300);
+        world("94-drones-done", 3, 7, -4, -1, 1, 14);
+        fov(NEAR);
+        world("95-drone-tower", 5, 5, 9, 0, 2, 16);
+        world("96-tagged-chest", 1.2, 1.5, 2.4, 0, 0.4, 5);
+        screen("drone-request", () -> use(site.at(0, 0, 5), Direction.SOUTH, 0.6, 1.8, 2.5));
+        screen("drone-tower", () -> {
+            look(4, 3, 11, 0, 1, 16);
+            BlockPos tower = site.at(0, 0, 16);
+            server(q -> {
+                if (!(q.serverLevel().getBlockEntity(tower) instanceof net.minecraft.world.MenuProvider m)) throw new IllegalStateException("no tower");
+                q.openMenu(m);
+            });
+        });
+        step("plan in hand", () -> {
+            look(-3, 3.5, 4, -7, 1, 11);
+            server(q -> {
+                q.getInventory().setItem(0, ModItems.stack("plan", 1));
+                q.getInventory().selected = 0;
+            });
+            client(() -> mc().player.getInventory().selected = 0);
+            Thread.sleep(800);
+            BlockPos a = site.at(-9, 0, 9), b = site.at(-5, 3, 13);
+            client(() -> {
+                PlanNet.copy(a, b);
+                return null;
+            });
+            Thread.sleep(1500);
+            look(3, 4, 1, 3, 0, 9);
+            Thread.sleep(1500);
+            mod.shot("97-plan-preview", true);
+            client(() -> {
+                mc().options.keyShift.setDown(true);
+                return null;
+            });
+            Thread.sleep(400);
+            client(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
+            Thread.sleep(1500);
+            client(() -> {
+                mc().options.keyShift.setDown(false);
+                return null;
+            });
+            if (client(() -> mc().screen == null)) throw new IllegalStateException("the plan's screen did not open");
+            mod.shot("31-screen-plan", true);
+            close();
+        });
+        empty();
+    }
+
+    private void gear() throws Exception {
+        look(factory.site.point(0, 9, 140), factory.site.point(0, 1, 162));
+        Part p = build("gear");
+        if (p == null) return;
+        at(p);
+        fov(NEAR);
+        world("100-weapon-rack", -14, 2.2, -2.5, -14, 1.2, 4);
+        world("101-vehicles", 3, 2.6, -5.5, 2.5, 1.2, 4);
+        fov(WIDE);
+        world("102-turrets", -2, 7, 3, 1, 0.5, 20);
+        works(p, 240);
+        fov(NEAR);
+        world("103-flame-turret", -7.5, 2.6, 15.5, -4, 1, 18);
+        world("104-long-gun", 4.5, 3.4, 6.5, 1, 1.4, 11);
+        world("105-listening-post", 19, 4, 7, 15, 2, 12);
+        world("106-lens-and-bolt", 12.5, 3, 11, 7, 0.8, 16);
+        fov(WIDE);
+        for (String gun : new String[] {"repeater_rifle", "scatter_gun", "blast_launcher", "flame_lance"}) step("firing " + gun, () -> fire(p, gun));
+        step("plug-ins", () -> {
+            look(0, 2, -4, 0, 1, 4);
+            server(q -> {
+                EquipmentSlot[] slots = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
+                List<ItemStack> suit = DemoGear.suit();
+                for (int i = 0; i < slots.length; i++) q.setItemSlot(slots[i], suit.get(i));
+            });
+            Thread.sleep(1500);
+            client(() -> {
+                GearNet.openPlugs.run();
+                return null;
+            });
+            Thread.sleep(900);
+            if (client(() -> mc().screen == null)) throw new IllegalStateException("the plug-in screen did not open");
+            mod.shot("31-screen-plug-ins", true);
+            close();
+        });
+        for (String rig : new String[] {"buggy", "crawler", "walker"}) step("driving the " + rig, () -> drive(rig));
+        empty();
+        step("swarm by day", () -> swarm("day", MORNING, 0, 0, 16, 0, 12, -2, 0, 0, 22));
+    }
+
+    /** A gun in the hand, fired over the wall at a group that is on its way. */
+    private void fire(Part p, String gun) throws Exception {
+        server(q -> {
+            q.getInventory().clearContent();
+            q.getInventory().setItem(0, ModItems.stack(gun, 1));
+            q.getInventory().selected = 0;
+            p.again();
+        });
+        client(() -> mc().player.getInventory().selected = 0);
+        boolean near = gun.equals("scatter_gun") || gun.equals("flame_lance");
+        look(-4, 1.7, near ? 21 : 13, -3, 0.9, 32);
+        Thread.sleep(1500);
+        mod.use = true;
+        try {
+            Thread.sleep(700);
+            mod.shot("107-firing-" + gun.replace('_', '-'), true);
+        } finally {
+            mod.use = false;
+        }
+    }
+
+    /** In the seat for a moment, seen from behind, along the grass in front of the floor. */
+    private void drive(String rig) throws Exception {
+        look(-14, 3, -12, -10, 1, -8);
+        int id = ask(q -> {
+            for (Vehicle v : q.serverLevel().getEntitiesOfClass(Vehicle.class, new AABB(site.point(-60, -10, -40), site.point(60, 20, 50)))) {
+                if (!v.rig.id.equals(rig)) continue;
+                Vec3 at = site.point(-14, 0.1, -8);
+                v.moveTo(at.x, at.y, at.z, Direction.EAST.toYRot(), 0);
+                q.getAbilities().flying = false;
+                q.onUpdateAbilities();
+                if (!q.startRiding(v, true)) throw new IllegalStateException("nobody gets into the " + rig);
+                return v.getId();
+            }
+            throw new IllegalStateException("the " + rig + " is gone");
+        });
+        waitFor("the seat of the " + rig, 20_000, () -> client(() -> mc().player.getVehicle() != null && mc().player.getVehicle().getId() == id));
+        Vec3 from = ask(q -> q.serverLevel().getEntity(id).position());
+        client(() -> {
+            mc().options.setCameraType(CameraType.THIRD_PERSON_BACK);
+            mc().player.setYRot(Direction.EAST.toYRot() - 35);
+            mc().player.setXRot(18);
+            mc().options.keyUp.setDown(true);
+            return null;
+        });
+        try {
+            Thread.sleep(2500);
+            mod.shot("108-driving-" + rig, true);
+        } finally {
+            client(() -> {
+                mc().options.keyUp.setDown(false);
+                mc().options.setCameraType(CameraType.FIRST_PERSON);
+                return null;
+            });
+        }
+        double went = ask(q -> q.serverLevel().getEntity(id).position()).distanceTo(from);
+        facts.put("driven_" + rig, String.format(Locale.ROOT, "%.1f", went));
+        server(q -> {
+            q.stopRiding();
+        });
+        Thread.sleep(500);
+        if (went < 2) throw new IllegalStateException("the " + rig + " only went " + went + " blocks");
+    }
+
+    private void empty() throws Exception {
+        server(p -> {
+            p.getInventory().clearContent();
+        });
+    }
+
+    /** Four hundred from all sides, seen from a place on the part's axes: when they come, and when the turrets are at them. */
+    private void swarm(String name, int time, int x, int y, int z, double fromX, double fromY, double fromZ, double atX, double atY, double atZ) throws Exception {
+        time(time);
+        look(fromX, fromY, fromZ, atX, atY, atZ);
+        BlockPos target = site.at(x, y, z);
+        int before = ShotsMod.deaths(), came = ask(p -> SkarnWorld.of(p.serverLevel()).swarm(target, 400, 36));
+        facts.put("swarm_" + name + "_came", String.valueOf(came));
+        Thread.sleep(5000);
+        mod.shot("110-swarm-" + name + "-a", false);
+        Thread.sleep(5000);
+        mod.shot("110-swarm-" + name + "-b", false);
+        // At player height, in the middle of it
+        look(fromX, 3, fromZ, atX, 1, atZ);
+        mod.shot("110-swarm-" + name + "-c", false);
+        Swarm.Stats s = ask(p -> SkarnWorld.of(p.serverLevel()).swarm().stats());
+        double tick = ask(p -> p.server.getAverageTickTimeNanos() / 1e6);
+        facts.put("swarm_" + name, String.format(Locale.ROOT, "%d awake, swarm %.2f ms (worst %.2f), tick %.2f ms, %d fps, %d killed",
+                s.awake(), s.average(), s.worst(), tick, client(() -> mc().getFps()), ShotsMod.deaths() - before));
+        server(p -> p.serverLevel().getEntitiesOfClass(SkarnEntity.class, new AABB(target).inflate(150)).forEach(SkarnEntity::discard));
+        time(MORNING);
+        writeFacts();
     }
 
     /** Every item in a big box, to see all the icons. */
@@ -211,9 +653,9 @@ final class Script implements Runnable {
     }
 
     private void checkFacts() throws Exception {
-        facts.putAll(ask(p -> DemoCommand.facts(site)));
+        facts.putAll(ask(p -> Demos.check(factory)).all());
         // The same belts as the client has them: it runs a couple of ticks behind, so a few items may be on either side of an end
-        int[] server = ask(p -> DemoCommand.beltItems(site.level, site)), client = client(() -> DemoCommand.beltItems(mc().level, site));
+        int[] server = ask(p -> Part.beltItems(p.serverLevel(), factory)), client = client(() -> Part.beltItems(mc().level, factory));
         facts.put("server_belts", server[0] + " with " + server[1] + " items");
         facts.put("client_belts", client[0] + " with " + client[1] + " items");
         int fps = client(() -> mc().getFps());
@@ -227,7 +669,7 @@ final class Script implements Runnable {
     }
 
     private void research() throws Exception {
-        open("reckoner");
+        open(factory, "reckoner");
         mod.shot("40-screen-reckoner", true);
         // The button to the board lies between the card slots and the inventory
         client(() -> {
@@ -238,15 +680,21 @@ final class Script implements Runnable {
         });
         Thread.sleep(1500);
         mod.shot("41-research-board", true);
+        client(() -> {
+            for (int i = 0; i < 8; i++) mc().screen.mouseScrolled(mc().screen.width / 2.0, mc().screen.height / 2.0, 0, -1);
+            return null;
+        });
+        Thread.sleep(800);
+        mod.shot("41-research-board-zoomed-out", true);
         close();
     }
 
     private void zoo() throws Exception {
         // Go there first, so its chunks are loaded
-        look(-110, 12, -14, -110, 0, 10);
-        DemoCommand.Site zoo = ask(p -> DemoCommand.zoo(p.serverLevel(), site.at(-110, 0, -4), Direction.NORTH));
+        look(110, 12, -14, 110, 0, 10);
+        Site zoo = ask(p -> Zoo.build(p.serverLevel(), site.at(110, 0, -4), Direction.NORTH));
         for (int grade = 0; grade < 4; grade++) {
-            int z = DemoCommand.Site.zooRow(grade);
+            int z = Zoo.row(grade);
             look(zoo.point(2, 4.5, z - 12), zoo.point(2, 1.6, z));
             Thread.sleep(1500);
             mod.shot("50-skarn-grade-" + (grade + 1), false);
@@ -255,7 +703,7 @@ final class Script implements Runnable {
         mod.shot("51-skarn-close", false);
         // Its geodes would join in the attack
         server(p -> {
-            for (int grade = 0; grade < 4; grade++) p.serverLevel().removeBlock(zoo.at(18, 0, DemoCommand.Site.zooRow(grade)), false);
+            for (int grade = 0; grade < 4; grade++) p.serverLevel().removeBlock(zoo.at(Zoo.GEODES_X, 0, Zoo.row(grade)), false);
             p.serverLevel().getEntitiesOfClass(SkarnEntity.class, new AABB(zoo.point(-30, -4, -10), zoo.point(30, 20, 80))).forEach(SkarnEntity::discard);
         });
     }
@@ -291,7 +739,7 @@ final class Script implements Runnable {
 
     private void bell() throws Exception {
         time(MORNING);
-        open("great_bell");
+        open(factory, "great_bell");
         client(() -> {
             if (!(mc().player.containerMenu instanceof MachineMenu menu)) throw new IllegalStateException("no bell menu");
             MachineNet.ringBell(menu);
@@ -362,16 +810,17 @@ final class Script implements Runnable {
     }
 
     /** Stands in front of a machine of the demo and opens its screen. */
-    private void open(String name) throws Exception {
-        BlockPos pos = site.machines.get(name);
+    private void open(Part p, String name) throws Exception {
+        BlockPos pos = p.machines.get(name);
+        if (pos == null) throw new IllegalStateException("the demo has no " + name);
         boolean bell = name.equals("great_bell");
         int r = bell ? 2 : 1;
         Vec3 middle = Vec3.atBottomCenterOf(pos);
         // Above the belts and the machine opposite, and near enough to keep the screen open
         look(middle.add(bell ? 4 : 1.5, bell ? 4 : 4.9, r + (bell ? 6 : 3)), middle.add(0, bell ? 3 : 1, 0));
-        server(p -> {
-            if (!(p.serverLevel().getBlockEntity(pos) instanceof MachineBlockEntity m)) throw new IllegalStateException("no " + name + " at " + pos);
-            p.openMenu(m);
+        server(q -> {
+            if (!(q.serverLevel().getBlockEntity(pos) instanceof MachineBlockEntity m)) throw new IllegalStateException("no " + name + " at " + pos);
+            q.openMenu(m);
         });
         waitFor("the screen of " + name, 20_000, () -> client(() -> mc().player.containerMenu instanceof MachineMenu
                 && mc().screen instanceof AbstractContainerScreen<?>));

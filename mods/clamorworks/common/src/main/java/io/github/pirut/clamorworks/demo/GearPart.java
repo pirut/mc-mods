@@ -28,7 +28,6 @@ import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
@@ -58,7 +57,8 @@ final class GearPart extends Part {
 
     @Override
     protected void build() {
-        floor(-22, 22, -2, 32, 10);
+        // Far enough back for the Skarn and their geode to stand on it, wherever this is built
+        floor(-22, 22, -2, 50, 10);
         rack();
         guns();
         park("buggy", GearContent.BUGGY.get(), -5, 4, "bolt_clip", 32);
@@ -109,7 +109,6 @@ final class GearPart extends Part {
         for (int x = -16; x <= 16; x++) {
             if (x < -7 || x > -1) put(x, 0, 23, Blocks.DEEPSLATE_BRICK_WALL.defaultBlockState());
         }
-        for (int x = -2; x <= 2; x++) for (int z = 44; z <= 48; z++) level.setBlock(site.at(x, -1, z), FLOOR, Block.UPDATE_ALL);
         geode = put(0, 0, 46, "geode", null);
     }
 

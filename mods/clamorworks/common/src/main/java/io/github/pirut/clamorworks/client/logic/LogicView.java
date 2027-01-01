@@ -5,6 +5,7 @@ import io.github.pirut.clamorworks.core.logic.Tie;
 import io.github.pirut.clamorworks.logic.KnotKind;
 import io.github.pirut.clamorworks.logic.LogicNet;
 import io.github.pirut.clamorworks.logic.Names;
+import io.github.pirut.clamorworks.machine.MachineBlockEntity;
 import io.github.pirut.clamorworks.machine.MachineMenu;
 import io.github.pirut.clamorworks.machine.Txt;
 import java.util.ArrayList;
@@ -16,6 +17,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 /** Opens the screens of things on a cable, keeps them fresh, and knows the condition of the machine whose screen is open. */
@@ -61,6 +63,24 @@ public final class LogicView {
         if (s != null && s.pos.equals(pos)) s.live(tag);
     }
 
+    public static void divider(CompoundTag tag) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level != null) mc.setScreen(new DividerScreen(tag, ItemStack.parseOptional(mc.level.registryAccess(), tag.getCompound("filter"))));
+    }
+
+    public static void page(CompoundTag tag) {
+        if (Minecraft.getInstance().screen instanceof LedgerScreen s) s.page(tag);
+    }
+
+    public static void tiles(CompoundTag tag) {
+        MapStore.tiles(tag);
+    }
+
+    public static void marks(CompoundTag tag) {
+        MapStore.here();
+        MapStore.marks = tag;
+    }
+
     // ------------------------------------------------------------------ the line on a machine's screen
 
     private static BlockPos machine;
@@ -71,6 +91,7 @@ public final class LogicView {
     /** In a few words; null if it always runs. Asked for every frame: the answer comes from the server now and then. */
     @Nullable
     public static Component condition(MachineMenu menu) {
+        if (!MachineBlockEntity.takesCondition(menu.spec)) return Component.empty();
         BlockPos pos = menu.pos();
         long now = System.nanoTime();
         if (!pos.equals(machine)) {

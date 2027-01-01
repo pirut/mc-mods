@@ -22,6 +22,7 @@ import io.github.pirut.clamorworks.logistics.FluidGrid;
 import io.github.pirut.clamorworks.logistics.PipeBlockEntity;
 import io.github.pirut.clamorworks.logistics.PostBlockEntity;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
+import io.github.pirut.clamorworks.rail.RailWorld;
 import io.github.pirut.clamorworks.skarn.BoltTurretBlockEntity;
 import io.github.pirut.clamorworks.skarn.Din;
 import io.github.pirut.clamorworks.skarn.GeodeBlockEntity;
@@ -70,6 +71,9 @@ public final class Look {
             case "quick_arm" -> Txt.of("look.quick_arm", "Moves items from behind it to in front of it, fast");
             case "line_post" -> Txt.of("look.line_post", "Brings power to the machines around it");
             case "pylon" -> Txt.of("look.pylon", "Carries power over long distances");
+            case "station_post" -> Txt.of("look.station_post", "Trains stop here. Use it to name the station");
+            case "rail_signal" -> Txt.of("look.rail_signal", "Lets one train at a time onto the track behind it");
+            case "chain_signal" -> Txt.of("look.chain_signal", "Lets a train in only if it can get out again. Put it before crossings");
             case "pipe" -> Txt.of("look.pipe", "Carries water, steam and other fluids");
             case "tank" -> Txt.of("look.tank", "Stores a lot of one fluid");
             case "burner_drill" -> Txt.of("look.burner_drill", "Mines the ore below it. Burns fuel");
@@ -171,6 +175,8 @@ public final class Look {
         if (state.getBlock() instanceof PipeDiveBlock) return PipeDiveBlock.describe(level, pos, state);
         if (state.getBlock() instanceof HeatPipeBlock) return HeatLook.degrees(HeatGrid.at(level, pos));
         if (be instanceof PipeBlockEntity) return FluidGrid.of(level).describe(pos);
+        Component rail = RailWorld.describe(level, pos, state);
+        if (rail != null) return rail;
         if (be instanceof PostBlockEntity) return post(PowerGrid.statsAt(level, pos));
         if (be instanceof BoltTurretBlockEntity turret && turret.shotsLeft() <= 0) return todo(Txt.of("look.now.no_bolts", "Empty. Put bolt clips in"));
         if (be instanceof TurretBlockEntity turret) return turret.status();

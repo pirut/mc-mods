@@ -103,10 +103,10 @@ public final class Cables {
         boolean there = world.graph().linked(color, a.node.id, from.side, b.node.id, side);
         if (a.knobs[color] == 0) a.knobs[color] = HANDS.getOrDefault(player.getUUID(), 0);
         grip(b, state, color, hit);
-        world.toggle(color, a, from.side, b, side);
+        SignalWorld.Done done = world.toggle(color, a, from.side, b, side);
         if (there) {
             ItemStack back = new ItemStack(LogicContent.cable(color));
-            if (!player.hasInfiniteMaterials() && !player.getInventory().add(back)) player.drop(back, false);
+            if (done == SignalWorld.Done.TAKEN && !player.hasInfiniteMaterials() && !player.getInventory().add(back)) player.drop(back, false);
             player.displayClientMessage(Txt.of("cable.off", "Cable taken off"), true);
         } else {
             stack.consume(1, player);

@@ -31,9 +31,9 @@ public final class Demos {
         KINDS.put(FACTORY, new Kind(FactoryPart::new, 0, 0));
         KINDS.put("logic", new Kind(LogicPart::new, -70, 0));
         KINDS.put("heat", new Kind(HeatPart::new, -88, 24));
-        KINDS.put("trains", new Kind(TrainPart::new, 0, 80));
+        KINDS.put("trains", new Kind(TrainPart::new, 0, 92));
         KINDS.put("drones", new Kind(DronePart::new, -76, 80));
-        KINDS.put("gear", new Kind(GearPart::new, 0, 124));
+        KINDS.put("gear", new Kind(GearPart::new, 0, 148));
     }
 
     /** What came of building: null for a part that stands, else why it doesn't. */

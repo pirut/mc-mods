@@ -22,8 +22,8 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.InteractionResult;
 
 public final class ClamorworksFabric implements ModInitializer {
-    /** Things that others are made of come first: a block item needs its block, a tab icon its item. */
-    private static final List<ResourceKey<? extends Registry<?>>> ORDER = List.of(Registries.BLOCK, Registries.ENTITY_TYPE, Registries.ITEM,
+    /** Things that others are made of come first: an item may come with a component, a block item needs its block, a tab icon its item. */
+    private static final List<ResourceKey<? extends Registry<?>>> ORDER = List.of(Registries.DATA_COMPONENT_TYPE, Registries.BLOCK, Registries.ENTITY_TYPE, Registries.ITEM,
             Registries.BLOCK_ENTITY_TYPE, Registries.MENU, Registries.FEATURE, Registries.SOUND_EVENT, Registries.PARTICLE_TYPE,
             Registries.CREATIVE_MODE_TAB);
 

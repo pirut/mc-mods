@@ -1,0 +1,268 @@
+package io.github.pirut.clamorworks.rail;
+
+import io.github.pirut.clamorworks.core.rail.Car;
+import io.github.pirut.clamorworks.core.rail.CarKind;
+import io.github.pirut.clamorworks.core.rail.Stop;
+import io.github.pirut.clamorworks.core.rail.Train;
+import java.util.ArrayList;
+import java.util.List;
+import javax.annotation.Nullable;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
+
+/**
+ * Behind the train's screen: the fuel of its first engine, and its route. Slots: 3 for fuel, the player's 27, the hotbar. Everything else the screen shows
+ * comes in messages ({@link RailMsg}). It can also be opened from a station, far from the train: then the fuel is out of reach.
+ */
+public final class TrainMenu extends AbstractContainerMenu {
+    public static final int WIDTH = 248, HEIGHT = 234, FUEL_X = 182, FUEL_Y = 162, INVENTORY_Y = 151, FUEL = 3, MOST_STOPS = 24;
+
+    /** Server only. */
+    @Nullable
+    private final RailWorld world;
+    private final int trainId;
+    private int age;
+    /** The last change from the client that was taken in. */
+    private int heard;
+
+    /** Client: what the server told last. */
+    public Info info = new Info();
+
+    /** What the screen shows of a train. */
+    public static final class Info {
+        public boolean known, auto, near, trouble;
+        public int id, stop, cars, edit;
+        public String name = "";
+        public List<Stop> stops = new ArrayList<>();
+        public List<String> stations = List.of();
+        public Component status = Component.empty();
+        /** 0..1, or below 0 if it has no such cars. */
+        public float cargo = -1, tanks = -1, heat;
+    }
+
+    /** Client. */
+    public TrainMenu(int id, Inventory inventory) {
+        this(id, inventory, new SimpleContainer(FUEL), null, 0);
+    }
+
+    private TrainMenu(int id, Inventory inventory, Container fuel, @Nullable RailWorld world, int train) {
+        super(RailContent.TRAIN_MENU.get(), id);
+        this.world = world;
+        this.trainId = train;
+        for (int i = 0; i < FUEL; i++) addSlot(new FuelSlot(fuel, i, FUEL_X + i * 18, FUEL_Y));
+        for (int row = 0; row < 3; row++) for (int c = 0; c < 9; c++) addSlot(new Slot(inventory, 9 + row * 9 + c, 8 + c * 18, INVENTORY_Y + row * 18));
+        for (int c = 0; c < 9; c++) addSlot(new Slot(inventory, c, 8 + c * 18, INVENTORY_Y + 58));
+    }
+
+    static void open(ServerPlayer player, Train t) {
+        RailWorld w = RailWorld.of(player.serverLevel());
+        Container fuel = new SimpleContainer(FUEL);
+        for (Car c : t.cars()) {
+            if (c.kind != CarKind.ENGINE) continue;
+            fuel = CarBox.of(c).items;
+            break;
+        }
+        Container box = fuel;
+        player.openMenu(new SimpleMenuProvider((id, inventory, p) -> new TrainMenu(id, inventory, box, w, t.id), Component.literal(t.name)));
+        if (player.containerMenu instanceof TrainMenu m) m.tell(player);
+    }
+
+    @Nullable
+    private Train train() {
+        return world == null ? null : world.net.train(trainId);
+    }
+
+    /** Whether a player can reach the train with their hands. */
+    private boolean near(Player player) {
+        if (world == null) return info.near;
+        Train t = train();
+        if (t == null) return false;
+        for (Car c : t.cars()) {
+            CarEntity e = CarBox.of(c).entity;
+            if (e != null && !e.isRemoved() && e.distanceToSqr(player) < 100) return true;
+        }
+        return false;
+    }
+
+    @Override
+    public boolean stillValid(Player player) {
+        return world == null || train() != null;
+    }
+
+    // ------------------------------------------------------------------ messages
+
+    @Override
+    public void broadcastChanges() {
+        super.broadcastChanges();
+        if (world == null || ++age % 10 != 0) return;
+        for (ServerPlayer p : world.level.players()) if (p.containerMenu == this) tell(p);
+    }
+
+    private void tell(ServerPlayer player) {
+        Train t = train();
+        if (t == null) return;
+        CompoundTag tag = new CompoundTag();
+        tag.putInt("menu", containerId);
+        tag.putInt("id", t.id);
+        tag.putString("name", t.name);
+        tag.putBoolean("auto", t.auto());
+        tag.putBoolean("near", near(player));
+        tag.putBoolean("trouble", t.mood().trouble());
+        tag.putInt("stop", t.stop());
+        tag.putInt("cars", t.cars().size());
+        tag.putInt("edit", heard);
+        tag.put("stops", stops(t.stops()));
+        ListTag names = new ListTag();
+        for (String s : world.stationNames()) names.add(net.minecraft.nbt.StringTag.valueOf(s));
+        tag.put("stations", names);
+        tag.putString("status", Component.Serializer.toJson(RailWords.status(t), net.minecraft.core.RegistryAccess.EMPTY));
+        double cargo = 0, tanks = 0, heat = 0;
+        int boxes = 0, barrels = 0;
+        for (Car c : t.cars()) {
+            if (c.kind == CarKind.TANK) {
+                barrels++;
+                tanks += c.load;
+            } else if (c.kind.carries()) {
+                boxes++;
+                cargo += c.load;
+            } else if (c.kind == CarKind.ENGINE) {
+                heat = Math.max(heat, Math.min(1, c.heat / 1600));
+            }
+        }
+        tag.putFloat("cargo", boxes == 0 ? -1 : (float) (cargo / boxes));
+        tag.putFloat("tanks", barrels == 0 ? -1 : (float) (tanks / barrels));
+        tag.putFloat("heat", (float) heat);
+        RailMsg.info(player, tag);
+    }
+
+    /** Client: a message about this menu's train. */
+    void read(CompoundTag tag) {
+        Info i = new Info();
+        i.known = true;
+        i.id = tag.getInt("id");
+        i.name = tag.getString("name");
+        i.auto = tag.getBoolean("auto");
+        i.near = tag.getBoolean("near");
+        i.trouble = tag.getBoolean("trouble");
+        i.stop = tag.getInt("stop");
+        i.cars = tag.getInt("cars");
+        i.edit = tag.getInt("edit");
+        i.stops = stops(tag.getList("stops", Tag.TAG_COMPOUND));
+        ListTag names = tag.getList("stations", Tag.TAG_STRING);
+        List<String> all = new ArrayList<>();
+        for (int n = 0; n < names.size(); n++) all.add(names.getString(n));
+        i.stations = all;
+        Component status = Component.Serializer.fromJson(tag.getString("status"), net.minecraft.core.RegistryAccess.EMPTY);
+        if (status != null) i.status = status;
+        i.cargo = tag.getFloat("cargo");
+        i.tanks = tag.getFloat("tanks");
+        i.heat = tag.getFloat("heat");
+        info = i;
+    }
+
+    public static ListTag stops(List<Stop> stops) {
+        ListTag list = new ListTag();
+        for (Stop s : stops) {
+            CompoundTag c = new CompoundTag();
+            c.putString("station", s.station);
+            c.putByte("leave", (byte) s.leave.ordinal());
+            c.putInt("seconds", s.seconds);
+            c.putInt("most", s.atMost);
+            list.add(c);
+        }
+        return list;
+    }
+
+    static List<Stop> stops(ListTag list) {
+        List<Stop> out = new ArrayList<>();
+        for (int i = 0; i < Math.min(list.size(), MOST_STOPS); i++) {
+            CompoundTag c = list.getCompound(i);
+            String name = StationPostBlockEntity.clean(c.getString("station"));
+            if (!name.isEmpty()) out.add(new Stop(name, Stop.Leave.of(c.getByte("leave")), c.getInt("seconds"), c.getInt("most")));
+        }
+        return out;
+    }
+
+    /** Server: what a player did on the screen. */
+    void edit(CompoundTag tag) {
+        Train t = train();
+        if (t == null || world == null) return;
+        heard = tag.getInt("edit");
+        if (tag.contains("name")) {
+            String name = StationPostBlockEntity.clean(tag.getString("name"));
+            if (!name.isEmpty()) t.name = name;
+        }
+        if (tag.contains("stops")) {
+            List<Stop> stops = stops(tag.getList("stops", Tag.TAG_COMPOUND));
+            // Where it is going stays the same if that stop is still there
+            int at = t.stop();
+            String now = at < t.stops().size() ? t.stops().get(at).station : "";
+            boolean same = at < stops.size() && stops.get(at).station.equals(now);
+            if (same) {
+                t.stops().clear();
+                t.stops().addAll(stops);
+            } else {
+                int to = 0;
+                for (int i = 0; i < stops.size(); i++) if (stops.get(i).station.equals(now)) to = i;
+                world.net.setStops(t, stops, to);
+            }
+        }
+        if (tag.contains("go")) {
+            if (tag.getBoolean("go")) world.net.start(t);
+            else world.net.stop(t);
+        }
+        if (tag.contains("send")) world.net.send(t, tag.getInt("send"));
+        world.setDirty();
+    }
+
+    // ------------------------------------------------------------------ slots
+
+    @Override
+    public ItemStack quickMoveStack(Player player, int index) {
+        Slot slot = slots.get(index);
+        if (!slot.hasItem()) return ItemStack.EMPTY;
+        ItemStack stack = slot.getItem(), before = stack.copy();
+        int hotbar = FUEL + 27, end = hotbar + 9;
+        boolean moved;
+        if (index < FUEL) moved = moveItemStackTo(stack, FUEL, end, true);
+        else moved = CarBox.fuel(stack) > 0 && near(player) && moveItemStackTo(stack, 0, FUEL, false)
+                || (index < hotbar ? moveItemStackTo(stack, hotbar, end, false) : moveItemStackTo(stack, FUEL, hotbar, false));
+        if (!moved) return ItemStack.EMPTY;
+        if (stack.isEmpty()) slot.setByPlayer(ItemStack.EMPTY);
+        else slot.setChanged();
+        return before;
+    }
+
+    private final class FuelSlot extends Slot {
+        FuelSlot(Container box, int index, int x, int y) {
+            super(box, index, x, y);
+        }
+
+        @Override
+        public boolean mayPlace(ItemStack stack) {
+            return CarBox.fuel(stack) > 0 && reach();
+        }
+
+        @Override
+        public boolean mayPickup(Player player) {
+            return near(player);
+        }
+
+        private boolean reach() {
+            if (world == null) return info.near;
+            for (ServerPlayer p : world.level.players()) if (p.containerMenu == TrainMenu.this) return near(p);
+            return false;
+        }
+    }
+}

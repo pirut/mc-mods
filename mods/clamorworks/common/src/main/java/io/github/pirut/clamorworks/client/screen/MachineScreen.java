@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.client.ClientTech;
 import io.github.pirut.clamorworks.client.heat.HeatPanel;
+import io.github.pirut.clamorworks.client.logic.LedgerScreen;
 import io.github.pirut.clamorworks.core.Category;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.FluidAmount;
@@ -55,7 +56,7 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
 
     /**
      * For the logic package, set at client start: a machine's condition in a few words (null if it has none and always
-     * runs), and what a click on that line does. While {@code condition} itself is null the line isn't there.
+     * runs; empty if it can't have one), and what a click on that line does. While {@code condition} itself is null the line isn't there.
      */
     public static Function<MachineMenu, Component> condition;
     public static Consumer<MachineMenu> editCondition;
@@ -118,8 +119,9 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
         if (heavy != null) heavy.init(this::button);
         switch (spec.category()) {
             case RESEARCH -> {
-                button(Txt.of("screen.open_loom", "Open research"), 7, BUTTON_Y, 109, 16, () -> minecraft.setScreen(new LoomScreen(this, menu)));
-                button(Txt.of("screen.din", "Noise"), 122, BUTTON_Y, 47, 16, () -> minecraft.setScreen(new DinScreen(this)));
+                button(Txt.of("screen.research", "Research"), 7, BUTTON_Y, 66, 16, () -> minecraft.setScreen(new LoomScreen(this, menu)));
+                button(Txt.of("screen.ledger", "Ledger"), 76, BUTTON_Y, 45, 16, () -> minecraft.setScreen(new LedgerScreen(this)));
+                button(Txt.of("screen.din", "Noise"), 124, BUTTON_Y, 45, 16, () -> minecraft.setScreen(new DinScreen(this)));
             }
             case BELL -> ring = button(Txt.of("screen.ring", "Ring"), 7, BUTTON_Y, 162, 16, () -> MachineNet.ringBell(menu));
             case REFINE -> cut = button(Component.empty(), CUT_X, CUT_Y, CUT_W, CUT_H, this::nextCut);
@@ -553,7 +555,7 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
     /** How high the side panel is: as much as it holds, 0 if that is nothing. */
     private int sideHeight() {
         int plates = plateRows();
-        int line = condition == null ? 0 : 10 * conditionLines().size() + 3;
+        int line = condition == null || conditionLines().isEmpty() ? 0 : 10 * conditionLines().size() + 3;
         return plates + line == 0 ? 0 : plates + line + 13;
     }
 
@@ -606,7 +608,7 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
         Ui.panel(g, MachineLayout.SIDE_W, high);
         g.pose().popPose();
         plates(g);
-        if (condition == null) return;
+        if (condition == null || conditionLines().isEmpty()) return;
         int y = conditionY();
         boolean hot = onCondition();
         for (FormattedCharSequence s : conditionLines()) {

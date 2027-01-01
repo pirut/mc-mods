@@ -38,6 +38,8 @@ public final class Comparer implements SignalGraph.Brain {
     public Comparer(Settings set, boolean on) {
         this.set = set;
         this.on = on;
+        // Until it has heard something: most give a fixed strength
+        strength = on && set.red.is(Term.Kind.NUMBER) ? Math.max(0, Math.min(15, set.red.number())) : 0;
     }
 
     public boolean on() {

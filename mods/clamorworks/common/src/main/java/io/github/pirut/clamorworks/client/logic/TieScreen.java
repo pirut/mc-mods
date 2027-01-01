@@ -98,7 +98,7 @@ final class TieScreen extends LogicScreen {
             };
             if (when == null && sort != Ties.Sort.PORT) what = Txt.of("logic.idle", "The cable does nothing here");
             Ui.text(g, what, 8, 21, Theme.SOFT);
-            if (when != null) Ui.right(g, yes(met), W - 8, 21, Theme.SOFT);
+            if (when != null && cables > 0) Ui.right(g, yes(met), W - 8, 21, Theme.SOFT);
         } else if (sort == Ties.Sort.SIGN) {
             Ui.text(g, show.isEmpty() ? Txt.of("logic.sign_all", "Shows the largest numbers") : Txt.of("logic.sign", "Shows"), 8, 21, Theme.SOFT);
         }

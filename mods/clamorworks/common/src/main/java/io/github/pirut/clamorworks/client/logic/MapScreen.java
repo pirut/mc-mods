@@ -1,0 +1,450 @@
+package io.github.pirut.clamorworks.client.logic;
+
+import io.github.pirut.clamorworks.ModItems;
+import io.github.pirut.clamorworks.client.screen.Theme;
+import io.github.pirut.clamorworks.client.screen.Ui;
+import io.github.pirut.clamorworks.logic.LogicNet;
+import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Works;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.ChunkPos;
+import org.jetbrains.annotations.Nullable;
+
+/** The Works Map: the land as the game's own maps show it, and on it what the works are about. Drag to move, turn the wheel to zoom. */
+public final class MapScreen extends Screen {
+    private static final double[] ZOOMS = {0.25, 0.5, 1, 2, 4};
+    private static final int EDGE = 6, MAP_X = 7, MAP_Y = 20, SIDE = 26, FOOT = 18;
+    private static final int UNKNOWN = 0xFF3A342B, UNKNOWN_2 = 0xFF40392F;
+    private static final int[] ORE = {0xFFD8AF93, 0xFFC56F4E, 0xFF2B2B31, 0xFF9A9A9A, 0xFFF09A32};
+    private static final int ASK_EVERY = 5;
+
+    /** A layer with a button. */
+    private record Layer(String id, Component name, String icon) {}
+
+    /** Kept while the game runs. */
+    private static final Set<String> OFF = new HashSet<>(Set.of("noise", "power"));
+    private static int zoom = 2;
+
+    @Nullable
+    private final Screen back;
+    private final List<Layer> layers = new ArrayList<>();
+    private double viewX, viewZ;
+    private int w, h, age;
+    private boolean placed, dragging;
+    private List<Component> note = List.of();
+
+    public MapScreen(@Nullable Screen back) {
+        super(Txt.of("map.title", "Works Map"));
+        this.back = back;
+        layers.add(new Layer("belts", Txt.of("map.belts", "Belts"), "stone_belt"));
+        layers.add(new Layer("power", Txt.of("map.power", "Where power reaches"), "line_post"));
+        layers.add(new Layer("turrets", Txt.of("map.turrets", "Turrets"), "bolt_turret"));
+        layers.add(new Layer("noise", Txt.of("map.noise", "Noise"), "minecraft:bell"));
+        layers.add(new Layer("nests", Txt.of("map.nests", "Skarn nests"), "geode"));
+        layers.add(new Layer("lodes", Txt.of("map.lodes", "Lodes"), "minecraft:raw_iron"));
+        for (Works.Layer l : Works.mapLayers().values()) layers.add(new Layer(l.id(), l.name(), l.icon()));
+    }
+
+    private static boolean on(String layer) {
+        return !OFF.contains(layer);
+    }
+
+    private double scale() {
+        return ZOOMS[zoom];
+    }
+
+    // ------------------------------------------------------------------ asking
+
+    private void ask() {
+        MapStore.here();
+        CompoundTag t = new CompoundTag();
+        t.putInt("x", Mth.floor(viewX) >> 4);
+        t.putInt("z", Mth.floor(viewZ) >> 4);
+        t.putInt("w", Mth.ceil(w / scale() / 32) + 1);
+        t.putInt("h", Mth.ceil(h / scale() / 32) + 1);
+        if (MapStore.fresh) t.putBoolean("fresh", true);
+        MapStore.fresh = false;
+        ListTag want = new ListTag();
+        for (Layer l : layers) if (on(l.id)) want.add(StringTag.valueOf(l.id));
+        t.put("layers", want);
+        LogicNet.askMap(t);
+    }
+
+    @Override
+    public void tick() {
+        if (++age % ASK_EVERY == 0) ask();
+    }
+
+    // ------------------------------------------------------------------ widgets
+
+    @Override
+    protected void init() {
+        w = width - 2 * EDGE - MAP_X - SIDE - 7;
+        h = height - 2 * EDGE - MAP_Y - FOOT - 6;
+        if (!placed && minecraft.player != null) {
+            placed = true;
+            viewX = minecraft.player.getX();
+            viewZ = minecraft.player.getZ();
+        }
+        int y = height - EDGE - FOOT - 2;
+        addRenderableWidget(Button.builder(Txt.of("map.here", "To me"), b -> {
+            if (minecraft.player == null) return;
+            viewX = minecraft.player.getX();
+            viewZ = minecraft.player.getZ();
+            ask();
+        }).bounds(EDGE + MAP_X, y, 50, 16).build());
+        addRenderableWidget(Button.builder(Component.literal("-"), b -> zoom(-1, EDGE + MAP_X + w / 2.0, EDGE + MAP_Y + h / 2.0)).bounds(EDGE + MAP_X + 54, y, 16, 16).build());
+        addRenderableWidget(Button.builder(Component.literal("+"), b -> zoom(1, EDGE + MAP_X + w / 2.0, EDGE + MAP_Y + h / 2.0)).bounds(EDGE + MAP_X + 72, y, 16, 16).build());
+        if (!(back instanceof LedgerScreen)) {
+            addRenderableWidget(Button.builder(Txt.of("map.ledger", "Ledger"), b -> minecraft.setScreen(new LedgerScreen(this))).bounds(width - EDGE - 57, y, 50, 16).build());
+        }
+        ask();
+    }
+
+    /** Steps in or out so that what is under a place on the screen stays there. */
+    private void zoom(int by, double sx, double sy) {
+        int to = Mth.clamp(zoom + by, 0, ZOOMS.length - 1);
+        if (to == zoom) return;
+        double bx = blockX(sx), bz = blockZ(sy);
+        zoom = to;
+        viewX += bx - blockX(sx);
+        viewZ += bz - blockZ(sy);
+        ask();
+    }
+
+    private double blockX(double sx) {
+        return viewX + (sx - EDGE - MAP_X - w / 2.0) / scale();
+    }
+
+    private double blockZ(double sy) {
+        return viewZ + (sy - EDGE - MAP_Y - h / 2.0) / scale();
+    }
+
+    /** On the screen. */
+    private double screenX(double x) {
+        return EDGE + MAP_X + w / 2.0 + (x - viewX) * scale();
+    }
+
+    private double screenY(double z) {
+        return EDGE + MAP_Y + h / 2.0 + (z - viewZ) * scale();
+    }
+
+    // ------------------------------------------------------------------ drawing
+
+    @Override
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partial) {
+        renderTransparentBackground(g);
+        MapStore.here();
+        note = new ArrayList<>();
+        g.pose().pushPose();
+        g.pose().translate(EDGE, EDGE, 0);
+        Ui.panel(g, width - 2 * EDGE, height - 2 * EDGE);
+        Ui.text(g, title, 8, 7, Theme.LABEL);
+        Ui.sunken(g, MAP_X - 1, MAP_Y - 1, w + 2, h + 2, UNKNOWN);
+        g.pose().popPose();
+        boolean over = onMap(mouseX, mouseY);
+        g.enableScissor(EDGE + MAP_X, EDGE + MAP_Y, EDGE + MAP_X + w, EDGE + MAP_Y + h);
+        unknown(g);
+        ground(g);
+        if (on("power")) power(g);
+        if (on("noise")) noise(g);
+        if (on("lodes")) lodes(g, over, mouseX, mouseY);
+        if (on("turrets")) turrets(g, over, mouseX, mouseY);
+        if (on("nests")) nests(g, over, mouseX, mouseY);
+        more(g, over, mouseX, mouseY);
+        players(g, over, mouseX, mouseY, partial);
+        alerts(g, over, mouseX, mouseY);
+        g.disableScissor();
+        buttons(g, mouseX, mouseY);
+        if (over) {
+            Component at = Component.literal(Mth.floor(blockX(mouseX)) + ", " + Mth.floor(blockZ(mouseY)));
+            Ui.text(g, at, EDGE + MAP_X + 94, height - EDGE - FOOT + 2, Theme.SOFT);
+        }
+    }
+
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
+        super.render(g, mouseX, mouseY, partial);
+        if (!dragging) Ui.note(g, note, mouseX, mouseY);
+    }
+
+    private boolean onMap(double x, double y) {
+        return Ui.in(x, y, EDGE + MAP_X, EDGE + MAP_Y, w, h);
+    }
+
+    /** Parchment where nobody has been: squares of four chunks, so that one sees it move. */
+    private void unknown(GuiGraphics g) {
+        double size = 64 * scale();
+        int x0 = Mth.floor(blockX(EDGE + MAP_X) / 64), x1 = Mth.floor(blockX(EDGE + MAP_X + w) / 64), z0 = Mth.floor(blockZ(EDGE + MAP_Y) / 64), z1 = Mth.floor(blockZ(EDGE + MAP_Y + h) / 64);
+        for (int z = z0; z <= z1; z++) {
+            for (int x = x0; x <= x1; x++) {
+                if ((x + z & 1) == 0) continue;
+                int sx = Mth.floor(screenX(x * 64.0)), sy = Mth.floor(screenY(z * 64.0));
+                Ui.fill(g, sx, sy, Mth.ceil(size), Mth.ceil(size), UNKNOWN_2);
+            }
+        }
+    }
+
+    private void ground(GuiGraphics g) {
+        int x0 = Mth.floor(blockX(EDGE + MAP_X)) >> 7, x1 = Mth.floor(blockX(EDGE + MAP_X + w)) >> 7, z0 = Mth.floor(blockZ(EDGE + MAP_Y)) >> 7, z1 = Mth.floor(blockZ(EDGE + MAP_Y + h)) >> 7;
+        boolean belts = on("belts");
+        float s = (float) scale();
+        for (int pass = 0; pass < (belts ? 2 : 1); pass++) {
+            for (int z = z0; z <= z1; z++) {
+                for (int x = x0; x <= x1; x++) {
+                    MapStore.Sheet sheet = MapStore.SHEETS.get(ChunkPos.asLong(x, z));
+                    if (sheet == null) continue;
+                    sheet.ready();
+                    g.pose().pushPose();
+                    g.pose().translate(screenX(x * 128.0), screenY(z * 128.0), 0);
+                    g.pose().scale(s, s, 1);
+                    g.blit(pass == 0 ? sheet.ground : sheet.belts, 0, 0, 0, 0, MapStore.SHEET, MapStore.SHEET, MapStore.SHEET, MapStore.SHEET);
+                    g.pose().popPose();
+                }
+            }
+        }
+    }
+
+    private void power(GuiGraphics g) {
+        int[] p = MapStore.marks.getIntArray("power");
+        g.drawManaged(() -> {
+            for (int i = 0; i + 3 < p.length; i += 4) {
+                int r = p[i + 2], color = p[i + 3] < 0 ? 0x28FFFFFF : p[i + 3] >= 99 ? 0x3040A0FF : 0x48FF5030;
+                int x0 = Mth.floor(screenX(p[i] - r)), x1 = Mth.ceil(screenX(p[i] + r + 1)), y0 = Mth.floor(screenY(p[i + 1] - r)), y1 = Mth.ceil(screenY(p[i + 1] + r + 1));
+                Ui.fill(g, x0, y0, x1 - x0, y1 - y0, color);
+            }
+        });
+    }
+
+    private void noise(GuiGraphics g) {
+        int[] n = MapStore.marks.getIntArray("noise");
+        g.drawManaged(() -> {
+            for (int i = 0; i + 2 < n.length; i += 3) {
+                // Twice as loud is one step: 1, 2, 4 .. 256 and more
+                float much = Math.min(1, (float) (Math.log(n[i + 2] + 1) / Math.log(256)));
+                int alpha = 24 + (int) (much * 130), green = 210 - (int) (much * 170);
+                int x0 = Mth.floor(screenX(n[i] * 16.0)), x1 = Mth.floor(screenX(n[i] * 16.0 + 16)), y0 = Mth.floor(screenY(n[i + 1] * 16.0)), y1 = Mth.floor(screenY(n[i + 1] * 16.0 + 16));
+                Ui.fill(g, x0, y0, x1 - x0, y1 - y0, alpha << 24 | 0xF0 << 16 | green << 8 | 0x30);
+            }
+        });
+    }
+
+    private void lodes(GuiGraphics g, boolean over, int mx, int my) {
+        for (var e : MapStore.ORES.long2ByteEntrySet()) {
+            int ore = e.getByteValue();
+            if (ore <= 0 || ore > ORE.length) continue;
+            double x = screenX(ChunkPos.getX(e.getLongKey()) * 16 + 8), y = screenY(ChunkPos.getZ(e.getLongKey()) * 16 + 8);
+            if (!onMap(x, y)) continue;
+            int sx = Mth.floor(x) - 2, sy = Mth.floor(y) - 2;
+            Ui.fill(g, sx - 1, sy - 1, 7, 7, Theme.EDGE);
+            Ui.raised(g, sx, sy, 5, 5, ORE[ore - 1], Theme.shade(ORE[ore - 1], 0.4f), Theme.shade(ORE[ore - 1], -0.35f));
+            if (over && Ui.in(mx, my, sx - 1, sy - 1, 7, 7)) {
+                note.add(switch (ore) {
+                    case 1 -> Txt.of("map.iron", "Iron lode");
+                    case 2 -> Txt.of("map.copper", "Copper lode");
+                    case 3 -> Txt.of("map.coal", "Coal lode");
+                    case 4 -> Txt.of("map.stone", "Stone lode");
+                    default -> Txt.of("map.ember", "Ember lode");
+                });
+            }
+        }
+    }
+
+    private void turrets(GuiGraphics g, boolean over, int mx, int my) {
+        for (var e : MapStore.TURRETS.long2ObjectEntrySet()) {
+            int cx = ChunkPos.getX(e.getLongKey()) * 16, cz = ChunkPos.getZ(e.getLongKey()) * 16;
+            for (byte b : e.getValue()) {
+                double x = screenX(cx + (b & 15) + 0.5), y = screenY(cz + (b >> 4 & 15) + 0.5);
+                if (!onMap(x, y)) continue;
+                int sx = Mth.floor(x), sy = Mth.floor(y);
+                Ui.fill(g, sx - 2, sy - 2, 5, 5, Theme.EDGE);
+                Ui.fill(g, sx - 1, sy - 1, 3, 3, 0xFF5DE0D3);
+                if (over && Math.abs(mx - sx) <= 2 && Math.abs(my - sy) <= 2) note.add(Txt.of("map.turret", "Turret"));
+            }
+        }
+    }
+
+    private static final int[][] GRADES = {{0xFF5F6B7A, 0xFFFFB347}, {0xFF8E4F3C, 0xFFFFFFFF}, {0xFFD8D3C2, 0xFFC4283C}, {0xFF232128, 0xFF7DFFA8}};
+
+    private void nests(GuiGraphics g, boolean over, int mx, int my) {
+        int[] n = MapStore.marks.getIntArray("nests");
+        int[] c = GRADES[Mth.clamp(MapStore.marks.getInt("grade"), 0, 3)];
+        for (int i = 0; i + 2 < n.length; i += 3) {
+            double x = screenX(n[i] + 0.5), y = screenY(n[i + 1] + 0.5);
+            if (!onMap(x, y)) continue;
+            int sx = Mth.floor(x), sy = Mth.floor(y);
+            Ui.fill(g, sx - 3, sy - 3, 7, 6, Theme.EDGE);
+            Ui.fill(g, sx - 2, sy - 2, 5, 4, c[0]);
+            Ui.fill(g, sx - 1, sy - 1, 1, 1, c[1]);
+            Ui.fill(g, sx + 1, sy - 1, 1, 1, c[1]);
+            if (over && note.isEmpty() && Math.abs(mx - sx) <= 3 && Math.abs(my - sy) <= 3) note.add(Txt.of("map.nest", "Skarn nest, %s%% awake", n[i + 2]));
+        }
+    }
+
+    /** Trains, drones and whatever else another system shows. */
+    private void more(GuiGraphics g, boolean over, int mx, int my) {
+        ListTag all = MapStore.marks.getList("more", Tag.TAG_COMPOUND);
+        for (int i = 0; i < all.size(); i++) {
+            CompoundTag l = all.getCompound(i);
+            if (!on(l.getString("id"))) continue;
+            int[] lines = l.getIntArray("lines");
+            for (int k = 0; k + 4 < lines.length; k += 5) line(g, screenX(lines[k] + 0.5), screenY(lines[k + 1] + 0.5), screenX(lines[k + 2] + 0.5), screenY(lines[k + 3] + 0.5), lines[k + 4]);
+            ListTag marks = l.getList("marks", Tag.TAG_COMPOUND);
+            for (int k = 0; k < marks.size(); k++) {
+                CompoundTag m = marks.getCompound(k);
+                double x = screenX(m.getDouble("x")), y = screenY(m.getDouble("z"));
+                if (!onMap(x, y)) continue;
+                int sx = Mth.floor(x), sy = Mth.floor(y), color = m.getInt("color") | 0xFF000000;
+                if (m.contains("yaw")) pointer(g, sx, sy, AlertView.way(m.getFloat("yaw")), color);
+                else {
+                    Ui.fill(g, sx - 2, sy - 2, 5, 5, Theme.EDGE);
+                    Ui.fill(g, sx - 1, sy - 1, 3, 3, color);
+                }
+                if (!over || !m.contains("name") || Math.abs(mx - sx) > 4 || Math.abs(my - sy) > 4 || note.size() > 8) continue;
+                Component name = Component.Serializer.fromJson(m.getString("name"), RegistryAccess.EMPTY);
+                if (name != null) note.add(name);
+            }
+        }
+    }
+
+    private void line(GuiGraphics g, double x0, double y0, double x1, double y1, int color) {
+        double dx = x1 - x0, dy = y1 - y0;
+        int n = (int) Math.min(2000, Math.max(Math.abs(dx), Math.abs(dy)) + 1);
+        g.drawManaged(() -> {
+            for (int i = 0; i <= n; i++) {
+                double x = x0 + dx * i / n, y = y0 + dy * i / n;
+                if (onMap(x, y)) Ui.fill(g, Mth.floor(x), Mth.floor(y), 1, 1, color | 0xFF000000);
+            }
+        });
+    }
+
+    private static void pointer(GuiGraphics g, int x, int y, int way, int color) {
+        for (int[] d : new int[][] {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) AlertView.arrow(g, x + d[0], y + d[1], way, Theme.EDGE);
+        AlertView.arrow(g, x, y, way, color);
+    }
+
+    private void players(GuiGraphics g, boolean over, int mx, int my, float partial) {
+        LocalPlayer me = minecraft.player;
+        ListTag list = MapStore.marks.getList("players", Tag.TAG_COMPOUND);
+        for (int i = 0; i < list.size(); i++) {
+            CompoundTag p = list.getCompound(i);
+            if (me != null && p.hasUUID("id") && p.getUUID("id").equals(me.getUUID())) continue;
+            int x = Mth.floor(screenX(p.getDouble("x"))), y = Mth.floor(screenY(p.getDouble("z")));
+            pointer(g, x, y, AlertView.way(p.getFloat("yaw")), 0xFF79A6F0);
+            if (over && Math.abs(mx - x) <= 4 && Math.abs(my - y) <= 4) note.add(Component.literal(p.getString("name")));
+        }
+        if (me != null) pointer(g, Mth.floor(screenX(me.getX())), Mth.floor(screenY(me.getZ())), AlertView.way(me.getViewYRot(partial)), Theme.WHITE);
+    }
+
+    private void alerts(GuiGraphics g, boolean over, int mx, int my) {
+        ListTag list = MapStore.marks.getList("alerts", Tag.TAG_COMPOUND);
+        Works.Alert[] kinds = Works.Alert.values();
+        for (int i = 0; i < list.size(); i++) {
+            CompoundTag a = list.getCompound(i);
+            int k = a.getInt("kind");
+            if (k < 0 || k >= kinds.length) continue;
+            double x = screenX(a.getInt("x") + 0.5), y = screenY(a.getInt("z") + 0.5);
+            // Off the map: at its edge, in that direction
+            int sx = Mth.clamp(Mth.floor(x), EDGE + MAP_X + 5, EDGE + MAP_X + w - 6), sy = Mth.clamp(Mth.floor(y), EDGE + MAP_Y + 5, EDGE + MAP_Y + h - 6);
+            int color = age / 5 % 2 == 0 ? AlertView.color(kinds[k]) : Theme.WHITE;
+            Ui.fill(g, sx - 4, sy - 4, 9, 9, Theme.EDGE);
+            Ui.fill(g, sx - 3, sy - 3, 7, 7, color);
+            Ui.fill(g, sx, sy - 2, 1, 3, Theme.EDGE);
+            Ui.fill(g, sx, sy + 2, 1, 1, Theme.EDGE);
+            if (over && Math.abs(mx - sx) <= 4 && Math.abs(my - sy) <= 4) note.add(Component.empty().append(AlertView.name(kinds[k])).append(": " + a.getString("what")));
+        }
+    }
+
+    /** The layers, one under the other at the right. */
+    private void buttons(GuiGraphics g, int mx, int my) {
+        for (int i = 0; i < layers.size(); i++) {
+            Layer l = layers.get(i);
+            int x = buttonX(), y = buttonY(i);
+            boolean on = on(l.id);
+            Ui.raised(g, x - 1, y - 1, 18, 18, on ? Theme.COPPER : Theme.DIM, on ? Theme.COPPER_LIGHT : Theme.DIM_LIGHT, on ? Theme.COPPER_DARK : Theme.DIM_DARK);
+            Ui.item(g, ModItems.stack(l.icon, 1), x, y);
+            if (!on) Ui.over(g, () -> Ui.fill(g, x, y, 16, 16, Theme.DIM_VEIL));
+            if (Ui.in(mx, my, x - 1, y - 1, 18, 18)) note = List.of(l.name, on ? Txt.of("map.shown", "Shown. Click to hide") : Txt.of("map.hidden", "Hidden. Click to show"));
+        }
+    }
+
+    private int buttonX() {
+        return width - EDGE - SIDE + 2;
+    }
+
+    private static int buttonY(int i) {
+        return EDGE + MAP_Y + 1 + 19 * i;
+    }
+
+    // ------------------------------------------------------------------ input
+
+    @Override
+    public boolean mouseClicked(double x, double y, int button) {
+        for (int i = 0; i < layers.size(); i++) {
+            if (!Ui.in(x, y, buttonX() - 1, buttonY(i) - 1, 18, 18)) continue;
+            Ui.click();
+            if (!OFF.remove(layers.get(i).id)) OFF.add(layers.get(i).id);
+            ask();
+            return true;
+        }
+        if (onMap(x, y) && button == 0) {
+            dragging = true;
+            return true;
+        }
+        return super.mouseClicked(x, y, button);
+    }
+
+    @Override
+    public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
+        if (!dragging) return super.mouseDragged(x, y, button, dx, dy);
+        viewX -= dx / scale();
+        viewZ -= dy / scale();
+        return true;
+    }
+
+    @Override
+    public boolean mouseReleased(double x, double y, int button) {
+        if (dragging) ask();
+        dragging = false;
+        return super.mouseReleased(x, y, button);
+    }
+
+    @Override
+    public boolean mouseScrolled(double x, double y, double dx, double dy) {
+        if (dy == 0 || !onMap(x, y)) return super.mouseScrolled(x, y, dx, dy);
+        zoom((int) Math.signum(dy), x, y);
+        return true;
+    }
+
+    @Override
+    public boolean keyPressed(int key, int scan, int modifiers) {
+        if (super.keyPressed(key, scan, modifiers)) return true;
+        if (!minecraft.options.keyInventory.matches(key, scan) && !AlertView.MAP.matches(key, scan)) return false;
+        onClose();
+        return true;
+    }
+
+    @Override
+    public void onClose() {
+        minecraft.setScreen(back);
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
+}

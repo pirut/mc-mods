@@ -1,0 +1,167 @@
+package io.github.pirut.clamorworks.client.logic;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import io.github.pirut.clamorworks.Clamorworks;
+import io.github.pirut.clamorworks.client.screen.Theme;
+import io.github.pirut.clamorworks.client.screen.Ui;
+import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Works;
+import io.github.pirut.lib.Loader;
+import io.github.pirut.mcmods.lib.PropertiesFile;
+import java.nio.file.Path;
+import java.util.EnumSet;
+import java.util.Locale;
+import java.util.Properties;
+import java.util.Set;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.toasts.Toast;
+import net.minecraft.client.gui.components.toasts.ToastComponent;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.util.Mth;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import org.lwjgl.glfw.GLFW;
+
+/** Alerts on the client: a note in the corner with an arrow that points to the place, and which kinds the player doesn't want to hear of. */
+public final class AlertView {
+    public static final KeyMapping LEDGER = new KeyMapping("key.clamorworks.ledger", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_O, "key.categories.clamorworks"),
+            MAP = new KeyMapping("key.clamorworks.map", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_M, "key.categories.clamorworks");
+
+    private static final Works.Alert[] KINDS = Works.Alert.values();
+    private static Set<Works.Alert> muted;
+
+    static Component name(Works.Alert a) {
+        return switch (a) {
+            case ATTACKED -> Txt.of("alert.attacked", "Under attack");
+            case DESTROYED -> Txt.of("alert.destroyed", "Destroyed");
+            case NO_POWER -> Txt.of("alert.no_power", "Too little power");
+            case NO_AMMO -> Txt.of("alert.no_ammo", "Out of ammunition");
+            case NO_FUEL -> Txt.of("alert.no_fuel", "Out of fuel");
+            case TRAIN_STUCK -> Txt.of("alert.train_stuck", "Train stuck");
+            case ALARM -> Txt.of("alert.alarm", "Alarm");
+        };
+    }
+
+    static int color(Works.Alert a) {
+        return switch (a) {
+            case ATTACKED, DESTROYED -> 0xFFE0523A;
+            case ALARM -> 0xFFF6D24A;
+            default -> Theme.FIRE;
+        };
+    }
+
+    private static Item icon(Works.Alert a) {
+        return switch (a) {
+            case ATTACKED -> Items.IRON_SWORD;
+            case DESTROYED -> Items.TNT;
+            case NO_POWER -> Items.REDSTONE_TORCH;
+            case NO_AMMO -> Items.ARROW;
+            case NO_FUEL -> Items.COAL;
+            case TRAIN_STUCK -> Items.MINECART;
+            case ALARM -> Items.NOTE_BLOCK;
+        };
+    }
+
+    // ------------------------------------------------------------------ which ones are told
+
+    private static Path file() {
+        return Loader.get().configDir().resolve("clamorworks-client.properties");
+    }
+
+    private static Set<Works.Alert> mutedSet() {
+        if (muted == null) {
+            muted = EnumSet.noneOf(Works.Alert.class);
+            Properties p = PropertiesFile.read(file(), (path, e) -> Clamorworks.LOG.warn("Could not read {}", path, e));
+            for (Works.Alert a : KINDS) if (PropertiesFile.bool(p, key(a), false)) muted.add(a);
+        }
+        return muted;
+    }
+
+    private static String key(Works.Alert a) {
+        return "mute_" + a.name().toLowerCase(Locale.ROOT);
+    }
+
+    static boolean muted(Works.Alert a) {
+        return mutedSet().contains(a);
+    }
+
+    static void mute(Works.Alert a, boolean mute) {
+        if (mute) mutedSet().add(a);
+        else mutedSet().remove(a);
+        StringBuilder text = new StringBuilder("# Clamorworks, this player's own settings. true: no note in the corner about it.\n");
+        for (Works.Alert k : KINDS) text.append(key(k)).append('=').append(muted(k)).append('\n');
+        PropertiesFile.writeText(file(), text.toString(), (path, e) -> Clamorworks.LOG.warn("Could not write {}", path, e));
+    }
+
+    // ------------------------------------------------------------------ notes
+
+    public static void alert(CompoundTag tag) {
+        int k = tag.getInt("kind");
+        if (k < 0 || k >= KINDS.length || muted(KINDS[k])) return;
+        Component what = Component.Serializer.fromJson(tag.getString("what"), RegistryAccess.EMPTY);
+        Minecraft mc = Minecraft.getInstance();
+        mc.getToasts().addToast(new Note(KINDS[k], BlockPos.of(tag.getLong("pos")), what == null ? Component.empty() : what));
+        mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BELL.value(), KINDS[k] == Works.Alert.ALARM ? 1.2f : 0.7f));
+    }
+
+    private record Note(Works.Alert kind, BlockPos at, Component what) implements Toast {
+        private static final ResourceLocation BACKGROUND = ResourceLocation.withDefaultNamespace("toast/advancement");
+        private static final long SHOWN_FOR = 6000;
+
+        @Override
+        public Visibility render(GuiGraphics g, ToastComponent toasts, long shown) {
+            g.blitSprite(BACKGROUND, 0, 0, width(), height());
+            Ui.item(g, new ItemStack(icon(kind)), 8, 8);
+            Ui.clipped(g, name(kind), 30, 7, width() - 62, color(kind));
+            Ui.clipped(g, what, 30, 18, width() - 62, Theme.WHITE);
+            LocalPlayer p = toasts.getMinecraft().player;
+            if (p != null) {
+                double dx = at.getX() + 0.5 - p.getX(), dz = at.getZ() + 0.5 - p.getZ();
+                int far = (int) Math.round(Math.sqrt(dx * dx + dz * dz));
+                // 0 = straight ahead, clockwise
+                double turn = Math.toDegrees(Math.atan2(-dx, dz)) - p.getYRot();
+                arrow(g, width() - 18, 11, Math.floorMod((int) Math.round(turn / 45), 8), color(kind));
+                String n = String.valueOf(far);
+                Ui.text(g, n, width() - 17 - Ui.font().width(n) / 2, 19, 0xFFAAAAAA);
+            }
+            return shown < SHOWN_FOR * toasts.getNotificationDisplayTimeMultiplier() ? Visibility.SHOW : Visibility.HIDE;
+        }
+    }
+
+    private static final String[] UP = {"...#...", "..###..", ".#####.", "...#...", "...#...", "...#...", "......."};
+    private static final String[] SLANT = {".......", "..#####", "....###", "...#.##", "..#...#", ".#.....", "......."};
+
+    /** A 7 x 7 arrow round a middle, in one of eight directions: 0 up, then clockwise. */
+    static void arrow(GuiGraphics g, int cx, int cy, int way, int color) {
+        String[] rows = way % 2 == 0 ? UP : SLANT;
+        for (int y = 0; y < 7; y++) {
+            for (int x = 0; x < 7; x++) {
+                if (rows[y].charAt(x) != '#') continue;
+                int px = x - 3, py = y - 3;
+                for (int i = 0; i < way / 2; i++) {
+                    int t = px;
+                    px = -py;
+                    py = t;
+                }
+                Ui.fill(g, cx + px, cy + py, 1, 1, color);
+            }
+        }
+    }
+
+    /** The direction of a yaw on a map with north up, as for {@link #arrow}. */
+    static int way(float yaw) {
+        return Math.floorMod(Math.round(Mth.wrapDegrees(yaw + 180) / 45), 8);
+    }
+
+    private AlertView() {}
+}

@@ -397,9 +397,13 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
 
     // ------------------------------------------------------------------ signal cables
 
-    /** Everything but the bell, which is rung by hand, and what makes power by itself. */
     @Override
     public boolean takesCondition() {
+        return takesCondition(spec);
+    }
+
+    /** Everything but the bell, which is rung by hand, and what makes or keeps power by itself. */
+    public static boolean takesCondition(MachineSpec spec) {
         return switch (spec.category()) {
             case BELL, SUN, FLYWHEEL -> false;
             default -> true;

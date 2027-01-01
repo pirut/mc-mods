@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""CI only: starts Clamorworks on a dedicated NeoForge server (Gradle's runServer), builds the demo over RCON, asks it how
-it is running, stops the server, and fails on a crash or any logged error that names the mod.
+"""CI only: starts Clamorworks on a dedicated server (Gradle's runServer, for the loader in CLAMORWORKS_LOADER), builds every
+part of the demo over RCON, waits until each does what it should, sends a big swarm and measures what it costs, stops the
+server, and fails on a part that doesn't work, a slow swarm, a crash or any logged error that names the mod.
 
 Usage, from the repo root: python3 mods/clamorworks/neoforge/src/shots/server_smoke.py LOG_FILE
 """
@@ -21,13 +22,17 @@ ROOT = os.path.normpath(os.path.join(NEOFORGE, '../../..'))
 LOADER = os.environ.get('CLAMORWORKS_LOADER', 'neoforge')
 RUN = os.path.join(NEOFORGE, 'run') if LOADER == 'neoforge' else os.path.join(ROOT, 'mods/clamorworks/fabric/run-server')
 PORT, RCON_PORT = 25599, 25598
-START_LIMIT_S, STOP_LIMIT_S, WORKS_LIMIT_S = 900, 120, 300
+START_LIMIT_S, STOP_LIMIT_S, WORKS_LIMIT_S = 900, 120, 420
+PARTS = ('factory', 'logic', 'heat', 'trains', 'drones', 'gear')
+# What the swarm may take of a server tick on average, in milliseconds, with this many Skarn
+SWARM, SWARM_LIMIT_MS = 400, 12.0
 
 # The game says this about every modded entity type; it means nothing.
 NOISE = re.compile(r'No data fixer registered')
 ERROR = re.compile(r'[/\[]ERROR\]|^\s*(?:Caused by: |Exception in thread "[^"]+" )?[\w.$]+(?:Exception|Error)(?:[: ]|$)')
 OURS = re.compile(r'clamorworks|pirut', re.IGNORECASE)
 # Data packs report broken recipes, loot tables and tags at these loggers without always naming a class of ours.
+BAD = re.compile(r'Unknown|Incorrect|unexpected error|not loaded', re.IGNORECASE)
 DATA = re.compile(r"Parsing error loading|Couldn't parse|Couldn't load|Failed to parse|Unbound values|Missing data pack", re.IGNORECASE)
 
 
@@ -86,6 +91,44 @@ def errors(lines):
     return list(dict.fromkeys(out))
 
 
+def demo(rcon, proc, problems):
+    """Everything side by side, high above the terrain so nothing is cut: it lies north of the spot, x -104..48, z -202..-2."""
+    # Two calls: one may cover 256 chunks at most
+    rcon.cmd('forceload add -112 -96 63 15')
+    rcon.cmd('forceload add -112 -224 63 -97')
+    time.sleep(30)
+    answer = rcon.cmd('execute positioned 0 200 0 rotated 180 0 run clamorworks demo all')
+    if BAD.search(answer) or 'could not be built' in answer: problems.append(f'demo all: {answer}')
+    # Ore has to travel the whole line before the first card reaches the reckoner; the others are quicker
+    end, left, facts = time.monotonic() + WORKS_LIMIT_S, list(PARTS), {}
+    while left and time.monotonic() < end and proc.poll() is None:
+        time.sleep(15)
+        for part in list(left):
+            facts[part] = rcon.cmd(f'clamorworks demo check {part}')
+            if 'works=true' in facts[part]: left.remove(part)
+    for part in left: problems.append(f'the {part} part is not running as it should: {facts.get(part)}')
+    # And all of them still do when the last one has got there
+    for part in PARTS:
+        if part not in left and 'works=true' not in rcon.cmd(f'clamorworks demo check {part}'):
+            problems.append(f'the {part} part worked for a while and then stopped')
+
+
+def swarm(rcon, problems):
+    """What a big attack on the factory costs: it comes over the demo's floor, with the turrets firing."""
+    answer = rcon.cmd(f'execute positioned 0 200 -40 run clamorworks swarm {SWARM} 36')
+    if BAD.search(answer): problems.append(f'swarm: {answer}')
+    time.sleep(15)
+    answer = rcon.cmd('execute positioned 0 200 -40 run clamorworks din')
+    found = dict(re.findall(r'(\w+)=(-?[\d.]+)', answer))
+    print('swarm:', ' '.join(f'{k}={found.get(k)}' for k in ('skarn', 'swarm_ms', 'swarm_worst_ms', 'tick_ms')), flush=True)
+    try:
+        took = float(found['swarm_ms'])
+    except (KeyError, ValueError):
+        problems.append(f'no swarm_ms in: {answer}')
+        return
+    if took > SWARM_LIMIT_MS: problems.append(f'the swarm takes {took} ms a tick, more than {SWARM_LIMIT_MS}')
+
+
 def main():
     log_path = sys.argv[1]
     password = prepare()
@@ -123,22 +166,11 @@ def main():
                 time.sleep(1)
         if rcon is None:
             raise AssertionError('RCON never accepted a connection')
-        # High above the terrain, so the demo's platform cuts nothing. It lies north of the spot: x -46..48, z -78..-2.
-        rcon.cmd('forceload add -64 -96 63 15')
-        time.sleep(20)
-        answer = rcon.cmd('execute positioned 0 200 0 rotated 180 0 run clamorworks demo')
-        if re.search(r'Unknown|Incorrect|error|not loaded', answer, re.IGNORECASE):
-            raise AssertionError(f'the demo command failed: {answer}')
-        # Ore has to travel the whole line before the first card reaches the reckoner
-        end, facts = time.monotonic() + WORKS_LIMIT_S, ''
-        while 'works=true' not in facts and time.monotonic() < end and proc.poll() is None:
-            time.sleep(10)
-            facts = rcon.cmd('clamorworks demo check')
-        if 'works=true' not in facts:
-            problems.append(f'the demo is not running as it should: {facts}')
-        for command in ('clamorworks din', 'clamorworks tech the_great_bell', 'execute positioned 0 200 0 run clamorworks wave 5'):
+        demo(rcon, proc, problems)
+        swarm(rcon, problems)
+        for command in ('clamorworks tech the_great_bell', 'execute positioned 0 200 0 run clamorworks wave 5'):
             answer = rcon.cmd(command)
-            if re.search(r'Unknown|Incorrect|unexpected error', answer, re.IGNORECASE): problems.append(f'{command}: {answer}')
+            if BAD.search(answer): problems.append(f'{command}: {answer}')
         time.sleep(5)
         rcon.cmd('save-all')
         try:
@@ -163,7 +195,7 @@ def main():
         for p in problems:
             print(f'::error::{p}')
         sys.exit(1)
-    print('ok: started, built the demo, stopped, no errors')
+    print('ok: started, every part of the demo works, the swarm is quick enough, stopped, no errors')
 
 
 if __name__ == '__main__':

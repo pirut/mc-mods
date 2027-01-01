@@ -16,9 +16,11 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
@@ -76,6 +78,15 @@ public final class SignalWorld extends SavedData {
         }
     }
 
+    /** A cable, always written from the same end. */
+    private record Cord(int color, long a, int sideA, long b, int sideB) {
+        static Cord of(int color, long a, int sideA, long b, int sideB) {
+            return a < b || a == b && sideA <= sideB ? new Cord(color, a, sideA, b, sideB) : new Cord(color, b, sideB, a, sideA);
+        }
+    }
+
+    /** Cables that came with a plan. Nobody paid for them, so nobody gets them back. */
+    private final Set<Cord> gifts = new HashSet<>();
     private ServerLevel level;
     private final SignalGraph graph = new SignalGraph();
     private final Long2ObjectOpenHashMap<Knot> knots = new Long2ObjectOpenHashMap<>();
@@ -198,9 +209,11 @@ public final class SignalWorld extends SavedData {
         return true;
     }
 
-    /** Ties two blocks together, or takes that cable off if it is there. Returns true if there is one now. */
-    boolean toggle(int color, Knot a, int sideA, Knot b, int sideB) {
-        boolean there = graph.linked(color, a.node.id, sideA, b.node.id, sideB);
+    enum Done { TIED, TAKEN, GIFT_TAKEN }
+
+    /** Ties two blocks together, or takes that cable off if it is there. */
+    Done toggle(int color, Knot a, int sideA, Knot b, int sideB) {
+        boolean there = graph.linked(color, a.node.id, sideA, b.node.id, sideB), gift = there && gifts.remove(Cord.of(color, a.node.id, sideA, b.node.id, sideB));
         if (there) graph.unlink(color, a.node.id, sideA, b.node.id, sideB);
         else graph.link(color, a.node.id, sideA, b.node.id, sideB);
         touched(a);
@@ -214,7 +227,7 @@ public final class SignalWorld extends SavedData {
             tidy(a);
             tidy(b);
         }
-        return !there;
+        return !there ? Done.TIED : gift ? Done.GIFT_TAKEN : Done.TAKEN;
     }
 
     /** A block that isn't made for cables needs no place here without one, unless the player has set something already. */
@@ -238,7 +251,7 @@ public final class SignalWorld extends SavedData {
         return n;
     }
 
-    /** Takes all cables off a block. Returns how many there were of each colour. */
+    /** Takes all cables off a block. Returns how many there were of each colour, without those nobody paid for. */
     int[] cut(Knot k) {
         int[] n = new int[SignalGraph.COLORS];
         List<long[]> ends = new ArrayList<>();
@@ -247,7 +260,7 @@ public final class SignalWorld extends SavedData {
         List<Knot> left = new ArrayList<>();
         for (long[] e : ends) {
             if (!graph.unlink((int) e[0], k.node.id, (int) e[1], e[2], (int) e[3])) continue;
-            n[(int) e[0]]++;
+            if (!gifts.remove(Cord.of((int) e[0], k.node.id, (int) e[1], e[2], (int) e[3]))) n[(int) e[0]]++;
             Knot o = knots.get(e[2]);
             if (o != null && o != k) left.add(o);
         }
@@ -371,7 +384,7 @@ public final class SignalWorld extends SavedData {
     public static CompoundTag copy(ServerLevel level, BlockPos pos) {
         SignalWorld w = of(level);
         Knot k = w.knot(pos);
-        if (k == null) return null;
+        if (k == null || k.node.cables() == 0 && k.set.equals(k.first)) return null;
         CompoundTag tag = new CompoundTag();
         tag.putString("set", k.set);
         if (k.node.cables() > 0) {
@@ -391,14 +404,11 @@ public final class SignalWorld extends SavedData {
     /**
      * Sets a block that was just built as {@link #copy} found another one, and ties its cables to those of its neighbours that are there already;
      * the others tie theirs when their turn comes. {@code turn} turns a step between two blocks (and a knob) the way the plan was turned.
-     *
-     * @return how many cables of each colour were strung: they are to be paid for by whoever builds
      */
-    public static int[] paste(ServerLevel level, BlockPos pos, CompoundTag tag, UnaryOperator<BlockPos> turn) {
-        int[] strung = new int[SignalGraph.COLORS];
+    public static void paste(ServerLevel level, BlockPos pos, CompoundTag tag, UnaryOperator<BlockPos> turn) {
         SignalWorld w = of(level);
         Knot k = w.make(pos);
-        if (k == null) return strung;
+        if (k == null) return;
         if (k.kind.good(tag.getString("set"))) w.set(k, tag.getString("set"));
         int[] knobs = tag.getIntArray("knobs");
         for (int c = 0; c < SignalGraph.COLORS && c < knobs.length; c++) if (knobs[c] != 0) k.knobs[c] = Cables.turned(knobs[c], turn);
@@ -409,11 +419,11 @@ public final class SignalWorld extends SavedData {
             BlockPos step = turn.apply(new BlockPos(to[0], to[1], to[2])), other = pos.offset(step);
             if (!level.isLoaded(other) || !other.closerThan(pos, Cables.LONGEST + 0.5) && !Cables.posts(level, pos, other)) continue;
             Knot o = step.equals(BlockPos.ZERO) ? k : w.make(other);
-            if (o == null || w.graph.linked(to[3], k.node.id, to[4], o.node.id, to[5]) || !w.toggle(to[3], k, to[4], o, to[5])) continue;
-            strung[to[3]]++;
+            if (o == null || w.graph.linked(to[3], k.node.id, to[4], o.node.id, to[5]) || o == k && to[4] == to[5]) continue;
+            w.toggle(to[3], k, to[4], o, to[5]);
+            w.gifts.add(Cord.of(to[3], k.node.id, to[4], o.node.id, to[5]));
         }
         w.tidy(k);
-        return strung;
     }
 
     // ------------------------------------------------------------------ saving
@@ -451,7 +461,7 @@ public final class SignalWorld extends SavedData {
                 if (other < n.id || other == n.id && otherSide < side) return;
                 cables.add(n.id);
                 cables.add(other);
-                cables.add((long) (color | side << 1 | otherSide << 2));
+                cables.add((long) (color | side << 1 | otherSide << 2 | (gifts.contains(Cord.of(color, n.id, side, other, otherSide)) ? 8 : 0)));
             });
         }
         tag.put("knots", list);
@@ -479,6 +489,7 @@ public final class SignalWorld extends SavedData {
         for (int i = 0; i + 2 < cables.length; i += 3) {
             int bits = (int) cables[i + 2];
             if (!w.graph.link(bits & 1, cables[i], bits >> 1 & 1, cables[i + 1], bits >> 2 & 1)) continue;
+            if ((bits & 8) != 0) w.gifts.add(Cord.of(bits & 1, cables[i], bits >> 1 & 1, cables[i + 1], bits >> 2 & 1));
             w.versions.put(ChunkPos.asLong(BlockPos.of(cables[i])), 1);
             w.versions.put(ChunkPos.asLong(BlockPos.of(cables[i + 1])), 1);
         }

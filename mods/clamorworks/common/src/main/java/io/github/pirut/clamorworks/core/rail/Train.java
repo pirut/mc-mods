@@ -181,6 +181,11 @@ public final class Train {
         quiet = 0;
     }
 
+    /** Whether nothing went in or out for some ticks. */
+    public boolean quietFor(int ticks) {
+        return quiet >= ticks;
+    }
+
     /** Whether any engine has a fire going. */
     public boolean hot() {
         return hot;

@@ -5,6 +5,7 @@ import io.github.pirut.clamorworks.core.ledger.Ledger;
 import io.github.pirut.clamorworks.core.logic.SignalGraph;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.SkarnEntity;
+import io.github.pirut.clamorworks.world.Builder;
 import io.github.pirut.clamorworks.world.SignalPort;
 import io.github.pirut.clamorworks.world.Works;
 import io.github.pirut.lib.ServerEvents;
@@ -13,11 +14,14 @@ import java.util.List;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.material.MapColor;
@@ -40,6 +44,22 @@ public final class LogicContent {
         LogicNet.init();
         Cables.init();
         SignalPort.Hook.allowed = SignalWorld::allowed;
+        // Plans take the cables along, and what every block on them is set to
+        Builder.extra("cables", new Builder.Extra() {
+            @Override
+            public void copy(ServerLevel level, BlockPos pos, CompoundTag out) {
+                CompoundTag t = SignalWorld.copy(level, pos);
+                if (t != null) out.merge(t);
+            }
+
+            @Override
+            public void paste(ServerLevel level, BlockPos pos, CompoundTag in, Mirror mirror, Rotation rotation) {
+                SignalWorld.paste(level, pos, in, p -> {
+                    int[] t = Builder.turn(p.getX(), p.getZ(), mirror, rotation);
+                    return new BlockPos(t[0], p.getY(), t[1]);
+                });
+            }
+        });
         Works.hooks(new Works.Hooks() {
             @Override
             public void count(ServerLevel level, String what, long n, boolean made) {

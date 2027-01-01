@@ -173,6 +173,7 @@ public abstract class FlowBlock extends BaseEntityBlock {
     protected void carry(Level level, BlockPos pos, BlockState state, Entity entity) {
         // A player moves on their own client; here on the server the push would only pile up
         if (entity.isPassenger() || entity instanceof Player p && (!level.isClientSide || p.isShiftKeyDown())) return;
+        if (level.getBlockEntity(pos) instanceof BeltBlockEntity be && be.held()) return;
         double v = tier.blocksPerTick();
         BeltShape shape = shape(state);
         double[] at = local(state.getValue(FACING), entity.getX() - pos.getX(), entity.getZ() - pos.getZ());

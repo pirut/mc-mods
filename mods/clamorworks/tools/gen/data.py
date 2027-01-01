@@ -44,7 +44,7 @@ BLOCKS = {
     'iron_fabricator': ('Iron Fabricator', 'Makes one recipe over and over.'),
     'diamond_fabricator': ('Diamond Fabricator', 'Makes one recipe over and over. Double speed.'),
     'mixer': ('Chemical Mixer', 'Works with fluids.'),
-    'still': ('Oil Still', 'Splits oil into tar and vapor.'),
+    'still': ('Oil Still', 'Draws one cut from oil at a time. Each leaves tar.'),
     'intake_pump': ('Water Pump', 'Place it on or beside water.'),
     'seep_jack': ('Oil Pump', 'Pumps oil. Place it on an oil seep.'),
     'boiler': ('Boiler', 'Turns water into steam. Burns fuel.'),
@@ -65,8 +65,8 @@ ITEMS = {
     'steel_blend': ('Steel Blend', 'Smelt it in any furnace to get steel.'),
     'steel_ingot': ('Steel Ingot', None), 'motor': ('Motor', None), 'tar': ('Tar', None), 'resin': ('Resin', None),
     'sulfur': ('Sulfur', None), 'cell': ('Cell', None), 'frame': ('Frame', None),
-    'bolt_clip': ('Bolt Clip', 'For bolt turrets.'),
-    'hard_clip': ('Hard Clip', 'For bolt turrets. Hits harder.'),
+    'bolt_clip': ('Bolt Clip', 'For crossbow turrets and rifles.'),
+    'hard_clip': ('Hard Clip', 'For crossbow turrets and rifles. Hits harder.'),
     'skarn_shard': ('Skarn Shard', None),
     'brass_card': ('Brass Card', 'For the research desk.'), 'verdigris_card': ('Verdigris Card', 'For the research desk.'),
     'iron_card': ('Iron Card', 'For the research desk.'), 'tar_card': ('Tar Card', 'For the research desk.'),
@@ -93,6 +93,7 @@ EXTRA = {
     'itemGroup.clamorworks': 'Clamorworks',
     'key.categories.clamorworks': 'Clamorworks',
     'key.clamorworks.plan_turn': 'Plan: turn', 'key.clamorworks.plan_flip': 'Plan: mirror', 'key.clamorworks.plan_undo': 'Plan: take back the last paste',
+    'key.clamorworks.ledger': 'Works Ledger', 'key.clamorworks.map': 'Works Map',
 }
 
 # ---------------------------------------------------------------------------------------------------------- blocks
@@ -246,8 +247,10 @@ def check():
         for m in re.finditer(r'\btranslatable\(\s*' + STRING + r'\s*([,)+])', src):
             key, dynamic = unescape(m.group(1)), m.group(2) == '+'
             known = any(k.startswith(key) for k in lang) if dynamic else key in lang
-            if not known and not key.startswith(('container.inventory', 'gui.', 'options.', 'commands.')):
+            if not known and not key.startswith(('container.inventory', 'gui.', 'options.', 'commands.', 'color.minecraft.')):
                 missing.append((key + ('*' if dynamic else ''), os.path.relpath(path, JAVA)))
+        for m in re.finditer(r'\bKeyMapping\(\s*' + STRING, src):
+            if unescape(m.group(1)) not in lang: missing.append((unescape(m.group(1)), os.path.relpath(path, JAVA)))
     return missing
 
 

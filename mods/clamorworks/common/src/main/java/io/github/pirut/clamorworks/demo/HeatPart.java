@@ -21,6 +21,8 @@ import net.minecraft.nbt.Tag;
 final class HeatPart extends Part {
     private static final int DRIVE = 2;
     private static final double WARM = 600;
+    /** More than the drops the pipes start with. */
+    private static final int SOME = 100;
 
     private BlockPos heavy, light, vapor;
 
@@ -153,7 +155,7 @@ final class HeatPart extends Part {
         double pace = level.getBlockEntity(machines.get("bore_tuned")) instanceof PlateHolder p ? p.tuning().speed() : 0;
         f.put("bore_by_masts", Math.round(pace * 100) + "%");
         f.need("reactor_power", power().supply() > 100).need("reactor_in_tune", temp >= Reactor.SONG_LOW && temp <= Reactor.SONG_HIGH && song > 0.3)
-                .need("heavy_under_the_wall", amount(heavy, Fluid.HEAVY) > 0).need("light", amount(light, Fluid.LIGHT) > 0).need("vapor", amount(vapor, Fluid.VAPOR) > 0)
+                .need("heavy_under_the_wall", amount(heavy, Fluid.HEAVY) > SOME).need("light", amount(light, Fluid.LIGHT) > SOME).need("vapor", amount(vapor, Fluid.VAPOR) > SOME)
                 .need("masts_tune", pace > 1.2);
     }
 }

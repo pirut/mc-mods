@@ -4,11 +4,13 @@ import io.github.pirut.clamorworks.core.logic.SignalGraph;
 import io.github.pirut.clamorworks.logic.LogicBlock;
 import io.github.pirut.clamorworks.logic.SignalWorld;
 import io.github.pirut.clamorworks.logistics.BeltBlockEntity;
+import java.util.Arrays;
 import java.util.function.UnaryOperator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -106,14 +108,17 @@ final class LogicPart extends Part {
 
     private void cable(int color, BlockPos a, int sideA, BlockPos b, int sideB) {
         BlockPos step = b.subtract(a);
+        int[] to = {step.getX(), step.getY(), step.getZ(), color, sideA, sideB};
         CompoundTag tag = new CompoundTag(), one = new CompoundTag();
-        one.putIntArray("to", new int[] {step.getX(), step.getY(), step.getZ(), color, sideA, sideB});
+        one.putIntArray("to", to);
         ListTag cables = new ListTag();
         cables.add(one);
         tag.put("cables", cables);
-        if (SignalWorld.paste(level, a, tag, UnaryOperator.identity())[color] == 0) {
-            throw new IllegalStateException("no cable from " + level.getBlockState(a) + " to " + level.getBlockState(b));
-        }
+        SignalWorld.paste(level, a, tag, UnaryOperator.identity());
+        CompoundTag now = SignalWorld.copy(level, a);
+        ListTag there = now == null ? new ListTag() : now.getList("cables", Tag.TAG_COMPOUND);
+        for (int i = 0; i < there.size(); i++) if (Arrays.equals(there.getCompound(i).getIntArray("to"), to)) return;
+        throw new IllegalStateException("no cable from " + level.getBlockState(a) + " to " + level.getBlockState(b));
     }
 
     @Override
