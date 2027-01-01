@@ -32,7 +32,7 @@ final class SoundChecks {
 
     /** src/main, wherever this is run from. */
     private static Path root() {
-        for (String s : new String[] {"src/main", "main", "common/src/main", "mods/clamorworks/common/src/main"}) if (Files.isRegularFile(Path.of(s, "resources/assets/clamorworks/sounds.json"))) return Path.of(s);
+        for (String s : new String[] {"../common/src/main", "src/main", "main", "common/src/main", "mods/clamorworks/common/src/main"}) if (Files.isRegularFile(Path.of(s, "resources/assets/clamorworks/sounds.json"))) return Path.of(s);
         throw new AssertionError("no sounds.json: run this from mods/clamorworks/common");
     }
 
