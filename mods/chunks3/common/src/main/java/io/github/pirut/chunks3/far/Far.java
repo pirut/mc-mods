@@ -131,6 +131,20 @@ public final class Far {
 
     private Far() {}
 
+    /**
+     * A place worth more than the ground round it, as a statue or a sign on a hill: within {@code radius} blocks of it the far
+     * terrain is {@code finer} levels finer than its distance alone makes it, down to {@link #MIN_LEVEL}. Every level more is
+     * four times the columns there, so a sight is only as wide as the thing itself.
+     */
+    public record Sight(int x, int z, int radius, int finer) {
+        /** The widest and the finest a sight may be. */
+        public static final int MAX_RADIUS = 512, MAX_FINER = 3;
+        public Sight {
+            radius = Math.clamp(radius, 0, MAX_RADIUS);
+            finer = Math.clamp(finer, 0, MAX_FINER);
+        }
+    }
+
     /** Distance to the nearest edge of the coarsest level's square, in blocks. */
     public static float reach() { return outer() * (float) width(MAX_LEVEL); }
 
@@ -261,7 +275,7 @@ public final class Far {
      * would otherwise cover it all, and while their many columns came in, the horizon and the
      * square's corners stood empty.
      */
-    private static int hole(int level, int hole, int outer) {
+    public static int hole(int level, int hole, int outer) {
         if (level == MAX_LEVEL) return Math.min(hole, outer - 1);
         if (level == MIN_LEVEL) return Math.min(hole, MAX_BLOCK_HOLE);
         return hole;
