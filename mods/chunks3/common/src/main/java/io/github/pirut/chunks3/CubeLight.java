@@ -164,6 +164,11 @@ public final class CubeLight {
         }
     }
 
+    /** How much light a block takes on top of the one level every step costs. */
+    public static int opacity(BlockState state) {
+        return state.isAir() ? 0 : state.getLightBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+    }
+
     /**
      * Cubes not loaded, for the light to pass or not: as the loaded one beside them ends. Its rock, its water, a cave or
      * an overhang goes on past the edge, as far under the column's own sky top as it is under the edge's, and over that is
@@ -227,11 +232,6 @@ public final class CubeLight {
                 }
             }
         }
-    }
-
-    /** How much light a block takes on top of the one level every step costs. */
-    public static int opacity(BlockState state) {
-        return state.isAir() ? 0 : state.getLightBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
     }
 
     private static void light(Field field, @Nullable PalettedContainer<BlockState>[] containers, @Nullable int[][] tops, int cy, int skyLow, int skyHigh) {
