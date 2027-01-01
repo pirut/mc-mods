@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- A far distance past the default now only moves the edge of the far terrain: it no longer also makes every level
+  sharper, which made twice the distance cost about four times the columns. A saved distance above 11 has its
+  sharpness moved up once to keep the picture it had, with a new choice, Sharpest+, between Sharpest and Extreme.
+
 ## 0.1.0-beta.16
 
 - Chunks3: zero depth lines at any altitude and shallow water LOD fixes (#205)
