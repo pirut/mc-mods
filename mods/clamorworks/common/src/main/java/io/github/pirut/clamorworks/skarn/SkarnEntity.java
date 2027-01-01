@@ -109,6 +109,7 @@ public abstract class SkarnEntity extends Monster {
             case CHIPPER -> 1;
             case RAM, LOBBER -> 6;
             case MONOLITH -> 50;
+            case SPIRE -> 25;
         };
     }
 

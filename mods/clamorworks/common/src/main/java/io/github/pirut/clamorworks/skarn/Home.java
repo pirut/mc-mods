@@ -11,6 +11,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.levelgen.FlatLevelSource;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.RandomState;
 
@@ -44,7 +45,8 @@ final class Home {
         int bottom = level.getMinBuildHeight(), height = level.getHeight(), sea = generator.getSeaLevel();
         // Not the level itself: this is kept as long as the level is
         LevelHeightAccessor bounds = LevelHeightAccessor.create(bottom, height);
-        boolean here = level.dimension() == Level.OVERWORLD;
+        // A flat world has no lodes, and no others
+        boolean here = level.dimension() == Level.OVERWORLD && !(generator instanceof FlatLevelSource);
         land = !here ? null : new HomeLodes.Land() {
             @Override
             public int height(int x, int z) {

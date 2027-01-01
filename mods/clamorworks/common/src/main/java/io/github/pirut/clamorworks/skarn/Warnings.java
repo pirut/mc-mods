@@ -69,7 +69,7 @@ final class Warnings {
 
     /** It is over. {@code lost}: blocks of the works they broke. */
     static void over(ServerLevel level, BlockPos works, int fell, int lost, End end) {
-        Component what = end == End.WON ? Txt.of("skarn.lost", "The Skarn have lain down. Nothing of yours is left standing here.")
+        MutableComponent what = end == End.WON ? Txt.of("skarn.lost", "The Skarn have lain down. Nothing of yours is left standing here.")
                 : end == End.GAVE_UP ? Txt.of("skarn.gave_up", "The Skarn got nowhere and have lain down. %s fell.", fell)
                 : lost == 0 ? Txt.of("skarn.held", "The attack is over: %s Skarn fell, and nothing of yours.", fell)
                 : Txt.of("skarn.over", "The attack is over: %s Skarn fell. They broke %s of your blocks.", fell, lost);

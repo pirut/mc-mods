@@ -220,7 +220,7 @@ public final class HandbookScreen extends Screen {
         int before = rows.size();
         Ways.Source source = Ways.source(id);
         if (source != null) words(found(source), Theme.SOFT, 0);
-        for (Ways.Way way : Ways.making(id)) way(way);
+        for (Ways.Way way : openFirst(Ways.making(id))) way(way);
         for (Ways.Way way : ofTheGame(id, stack, true)) way(way);
         if (rows.size() == before) {
             words(id.startsWith("minecraft:") ? Txt.of("page.vanilla", "Minecraft's own. Found in the world, or made by its own recipes.")
@@ -232,10 +232,7 @@ public final class HandbookScreen extends Screen {
         int burns = Fuel.ticks(stack);
         if (burns > 0) users(Txt.of("page.fuel", "Fuel: burns for %s in", Words.seconds(burns)), Ways.burners());
         for (Ways.Use use : Ways.uses(id)) users(says(use.role()), use.by());
-        List<Ways.Way> using = new ArrayList<>(Ways.using(id));
-        // What can be made already comes first
-        using.sort((a, b) -> Boolean.compare(ClientTech.has(b.tech()), ClientTech.has(a.tech())));
-        for (Ways.Way way : using) way(way);
+        for (Ways.Way way : openFirst(Ways.using(id))) way(way);
         List<Ways.Way> theirs = ofTheGame(id, stack, false);
         if (rows.size() == before && theirs.isEmpty()) {
             words(spec != null || !id.startsWith("minecraft:") && stack.getItem() instanceof BlockItem ? Txt.of("page.place", "To be placed and used. No recipe asks for it.")
@@ -244,6 +241,13 @@ public final class HandbookScreen extends Screen {
         if (theirs.isEmpty()) return;
         heading(Txt.of("page.use_minecraft", "In Minecraft's own recipes"));
         for (Ways.Way way : theirs) way(way);
+    }
+
+    /** What can be done already comes first, what still needs research after it. */
+    private static List<Ways.Way> openFirst(List<Ways.Way> ways) {
+        List<Ways.Way> out = new ArrayList<>(ways);
+        out.sort((a, b) -> Boolean.compare(ClientTech.has(b.tech()), ClientTech.has(a.tech())));
+        return out;
     }
 
     /** A picture twice the size, the name, and what it is in plain words. */
@@ -476,7 +480,7 @@ public final class HandbookScreen extends Screen {
     private static Component more(Ways.Note n) {
         return switch (n) {
             case NONE -> null;
-            case ON_TOP -> Txt.of("way.on_top", "Put it on top");
+            case ON_TOP -> Txt.of("way.on_top", "Place it on top");
             case AT_WATER -> Txt.of("way.at_water", "On or beside water");
             case BURNS_FUEL -> Txt.of("way.burns", "Burns fuel, such as coal");
             case NEEDS_HEAT -> Txt.of("way.heat", "With heat pipes from a reactor");

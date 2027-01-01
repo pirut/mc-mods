@@ -1,9 +1,9 @@
 {
   "blocks": {
-    "high_speed_rail": ["High-Speed Rail", "Trains go more than twice as fast on it. Use it on a plain rail to swap the two."],
-    "station_post": ["Station Post", "Stand where the train comes from and put it beside the rail. Use it to name the station."],
+    "high_speed_rail": ["High-Speed Rail", "Use it on a plain rail to swap the two."],
+    "station_post": ["Station Post", "Stand where the train comes from and put it beside the rail."],
     "rail_signal": ["Rail Signal", "Stand where the train comes from and put it beside the rail. One train at a time goes past it."],
-    "chain_signal": ["Chain Signal", "Put it before a crossing: trains only go in if they can get out again."]
+    "chain_signal": ["Chain Signal", "Stand where the train comes from and put it beside the rail."]
   },
   "items": {
     "engine": ["Engine", "Pulls a train. Better fuel than coal pulls harder. Put it on any rail, get in and drive, or give it a route."],

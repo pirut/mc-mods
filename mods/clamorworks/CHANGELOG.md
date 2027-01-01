@@ -17,4 +17,5 @@ First version.
 - **Din**: machines are loud, sound spreads over the land, and nests that hear it send the Skarn. Wool, leaves, moss and snow soak it up.
 - **The Skarn**: four kinds in four grades, in waves of up to hundreds.
 - Look at any block to see what it does and what it is waiting for.
+- **H** on any item shows how it's made and what it is for, or a list of everything.
 - `/clamorworks demo` builds a working factory to look at, `/clamorworks demo all` a working piece of everything.

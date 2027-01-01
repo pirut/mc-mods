@@ -187,7 +187,7 @@ public final class Look {
         Component rail = RailWorld.describe(level, pos, state);
         if (rail != null) return rail;
         if (be instanceof PostBlockEntity post) return post.whyOff() != null ? post.whyOff() : post(PowerGrid.statsAt(level, pos));
-        if (be instanceof BoltTurretBlockEntity turret && turret.shotsLeft() <= 0) return todo(Txt.of("look.now.no_bolts", "Empty. Put bolt clips in"));
+        if (be instanceof BoltTurretBlockEntity turret && turret.shotsLeft() <= 0) return todo(Txt.of("look.now.no_bolts", "Empty. Put clips in"));
         if (be instanceof TurretBlockEntity turret) return turret.status();
         if (be instanceof DefenceBlockEntity d) return d.status();
         if (be instanceof GeodeBlockEntity) {

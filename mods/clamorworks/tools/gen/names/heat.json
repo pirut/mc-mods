@@ -10,7 +10,7 @@
   ],
   "pipe_dive": [
    "Pipe Tunnel",
-   "Takes a pipe underground, up to 12 blocks. Place one at each end."
+   "Reaches up to 12 blocks. Place one at each end."
   ],
   "ember_reactor": [
    "Ember Reactor",
@@ -22,11 +22,11 @@
   ],
   "heat_exchanger": [
    "Heat Exchanger",
-   "Turns water into dry steam for turbines. Works from 260 degrees, at full pace from 700. Hot water from a turbine takes less heat."
+   "Works from 260 degrees, at full pace from 700. Hot water from a turbine takes less heat."
   ],
   "turbine": [
    "Turbine",
-   "Turns dry steam into 360 power, and gives hot water back. Lead that to the exchanger again."
+   "Makes 360 power, and gives hot water back. Lead that to the exchanger again."
   ],
   "lode_ember": [
    "Ember Lode",
