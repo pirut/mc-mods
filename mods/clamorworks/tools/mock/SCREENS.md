@@ -73,7 +73,7 @@ One row: cells have items at y = 34, the arrow is at y = 42, blocks start at y =
 | seep_jack | block (8, w 118) "Crude"; block (138) "Power" |
 | sunplate | block (8, w 161) "Power", "6 of 6" or "Night" |
 | flywheel | block (8, w 161) "Stored", "1240 of 2000" |
-| reckoner | six cells (8+18i, 34); block (138) "Power"; button `(7,62,109,16)` "Open the loom" in place of the status |
+| reckoner | six cells (8+18i, 34); block (138) "Power"; button `(7,62,109,16)` "Open research" in place of the status |
 | great_bell | cell (8,34); block (32, w 82) "Castings", "12 of 60"; block (138) "Power"; button `(7,62,162,16)` "Ring", off until it can |
 | bolt_turret | cells (8,34) (26,34); block (56, w 113) "Shots", "42" |
 | lens_turret | block (8, w 161) "Power" |
@@ -84,7 +84,7 @@ One row: cells have items at y = 34, the arrow is at y = 42, blocks start at y =
 
 | part | place |
 | --- | --- |
-| title | (8, 7) "Loom"; right-aligned at W-8 the current tech, "Linked Up 42%" |
+| title | (8, 7) "Research" (`screen.loom`); right-aligned at W-8 the current tech, "Linked Up 42%" |
 | field | `sunken(7, 18, W-14, H-88)`; inside it, clipped 1 px in, deepslate tiles darkened by 78000000, moving with the drag. A click on a card picks it and eases it to the middle (0.25 of the gap a tick) |
 | name, blurb | (8, H-60) and (8, H-48), the blurb wrapped to W-16, two lines, 10 px apart, SOFT |
 | cost | items at (8+18i, H-24), then "x 40" at (12+18n, H-20) |
@@ -109,7 +109,7 @@ COPPER when both are done, PLATE_LIGHT when only the needed one is, else DIM_LIG
 
 | part | place |
 | --- | --- |
-| title | (8, 7) "Din" |
+| title | (8, 7) "Noise" (`screen.din`) |
 | map | `sunken(7, 25, 138, 138)`; inside `(8,26,136,136)`: 17 x 17 chunks, 8 px each, player's chunk in the middle, north up |
 | ground | grass 7f9650, water 4b6ca8, chunk that soaks sound (woods, snow, felt) 55753d, each with three 2 px speckles in a lighter and a darker tone |
 | loudness | a raised copper block centred in each cell: 1+ 2x2, 5+ 4x4, 15+ 6x6; 40+ the whole 8x8 in FIRE |

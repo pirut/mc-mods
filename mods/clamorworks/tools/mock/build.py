@@ -98,10 +98,11 @@ def main():
         if pic: items[name] = tile(pic)
     known = core()
     craft = [{'out': (r['out'] or [[r['id'], 1]])[0][0], 'n': (r['out'] or [['', 1]])[0][1], 'need': dict(r['in']), 'ticks': r['ticks'], 'tech': r['tech']} for r in known['recipes'] if r['cat'] == 'CRAFT']
-    lang, names, look = os.path.join(ASSETS, 'lang', 'en_us.json'), {}, {}
+    lang, names, look, titles = os.path.join(ASSETS, 'lang', 'en_us.json'), {}, {}, {}
     if os.path.exists(lang):
         with open(lang) as f: words = json.load(f)
         look = {k[len('clamorworks.look.'):]: v for k, v in words.items() if re.match(r'clamorworks\.look\.[a-z_]+$', k)}   # what the game says when you look at a block
+        titles = {k: words[f'clamorworks.screen.{k}'] for k in ('loom', 'din') if f'clamorworks.screen.{k}' in words}
         names = {k.split('.')[-1]: v for k, v in words.items() if re.match(r'(item|block|entity)\.clamorworks\.[a-z_]+$', k)}
     with open(os.path.join(ASSETS, '../../../java/io/github/pirut/clamorworks/logistics/PostKind.java')) as f:   # where wires hang: {px either side, height}
         posts = {m[1]: [[float(a), float(b)] for a, b in re.findall(r'\{([\d.]+)f?, ([\d.]+)f?\}', m[2])] for m in re.finditer(r'\("(\w+)".*?new float\[\]\[\] \{(.*?)\}\)', f.read())}
@@ -113,7 +114,7 @@ def main():
         m['tex'] = used_here
         for b in m['bones']:
             b['quads'] = [[used_here.index(q['t']), q['g'], *q['n'], *q['v']] for q in b['quads']]
-    data = json.dumps({'models': models, 'atlas': atlas([*blocks.values(), *items.values()]), 'block': list(blocks), 'item': list(items), 'recipes': craft, 'techs': known['techs'], 'names': names, 'look': look, 'posts': posts}, separators=(',', ':')).encode()
+    data = json.dumps({'models': models, 'atlas': atlas([*blocks.values(), *items.values()]), 'block': list(blocks), 'item': list(items), 'recipes': craft, 'techs': known['techs'], 'names': names, 'look': look, 'titles': titles, 'posts': posts}, separators=(',', ':')).encode()
     packed = b64(gzip.compress(data, 9, mtime=0))
 
     js = '\n'.join(f'// ---- {p}\n{read(p)}' for p in PARTS).replace('__THREE_URL__', THREE)

@@ -4,7 +4,7 @@ const blockOf = id => id.replace(/_belt_.*$/, '_belt').replace(/_dive_.*$/, '_di
 const title = id => { const b = blockOf(id); return DATA.names?.[b]?.replace(/^Skarn (?=\w)/, '') ?? b.replace(/^skarn_/, '').split('_').map(s => s[0].toUpperCase() + s.slice(1)).join(' '); };
 const PART = { left: 'left turn', right: 'right turn', up: 'going up', down: 'going down', in: 'way in', out: 'way out' };
 /** The name in the model list, where every part of a belt is its own entry. */
-const nameOf = id => { const p = PART[/_(?:belt|dive)_([a-z]+)$/.exec(id)?.[1]]; return title(id) + (p ? `, ${p}` : ''); };
+const nameOf = id => { const p = PART[/_(?:belt|dive)_([a-z]+)$/.exec(id)?.[1]]; return title(id) + (p ? `, ${p}` : id === 'pipe_core' ? ', joint' : ''); };
 
 const RATE = { stone: 10, iron: 20, diamond: 40 }, UNDER = { stone: 4, iron: 6, diamond: 8 };
 /** The Skarn say nothing about themselves in the game, so these lines are the page's own. Blocks use the line the game shows when you look at them. */

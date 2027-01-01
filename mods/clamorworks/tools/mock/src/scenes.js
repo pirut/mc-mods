@@ -188,7 +188,7 @@ function worksScene() {
 
   B.run([[4, 0, 3], [6, 0, 3]], 'stone'); B.run([[4, 0, 9], [6, 0, 9]], 'stone'); B.run([[2, 0, 14], [4, 0, 14]], 'stone');
   const line = (x, z1, tier, ids, den) => { jobs.push(feeder(B, B.put(x, 0, 0, 2, { tier, kind: 'out' }), ids, den)); B.run([[x, 0, 1], [x, 0, z1 - 1]], tier); jobs.push(drain(B, B.put(x, 0, z1, 2, { tier, kind: 'in' }))); };
-  line(12, 16, 'iron', [['iron_ingot', 'copper_ingot', 'iron_ingot'], ['wire_coil', 'coal', 'wire_coil']], [.34, .8]); line(18, 14, 'diamond', [['copper_ingot', 'copper_ingot', 'iron_ingot'], ['coal', 'copper_ingot', 'iron_ingot']], [.6, .6]);
+  line(12, 14, 'iron', [['iron_ingot', 'copper_ingot', 'iron_ingot'], ['wire_coil', 'coal', 'wire_coil']], [.34, .8]); line(18, 14, 'diamond', [['copper_ingot', 'copper_ingot', 'iron_ingot'], ['coal', 'copper_ingot', 'iron_ingot']], [.6, .6]);
   B.run([[14, 0, 8], [16, 0, 8]], 'stone'); B.run([[20, 0, 9], [22, 0, 9]], 'stone');
   B.link(); B.build(w);
   const spill = (M, c) => { let l = 0; return () => { if (M.done && B.spawn(M.out, c, l, 24)) { M.done--; l ^= 1; } }; };
@@ -204,7 +204,7 @@ function worksScene() {
   // water in, steam across
   for (let z = 16; z < 19; z++) for (let x = -3; x < 3; x++) { w.quad('mock_water', [[x, -.13, z + 1, 0, 16], [x + 1, -.13, z + 1, 16, 16], [x + 1, -.13, z, 16, 0], [x, -.13, z, 0, 0]], [0, 1, 0]); for (const [dx, dz, c, n] of [[0, -1, [0, 0, 1, 0], [0, 0, 1]], [0, 1, [1, 1, 0, 1], [0, 0, -1]], [-1, 0, [0, 1, 0, 0], [1, 0, 0]], [1, 0, [1, 0, 1, 1], [-1, 0, 0]]]) if (!pond(x + dx, z + dz)) w.quad('mock_dirt', [[x + c[0], -1, z + c[1], 0, 16], [x + c[2], -1, z + c[3], 16, 16], [x + c[2], 0, z + c[3], 16, 0], [x + c[0], 0, z + c[1], 0, 0]], n); }
   w.place('intake_pump', 3, 0, 17, 1, { anim: 'work' });
-  pipes(w, [[4, 17], [5, 17], [6, 17], [7, 17]], [[3, 17], [7, 16]]); pipes(w, [[9, 15], [10, 15], [11, 15]], [[8, 15], [12, 15]]); pipes(w, [[13, 15], [14, 15]], [[12, 15], [15, 15]]);
+  pipes(w, [[4, 17], [5, 17], [6, 17], [7, 17]], [[3, 17], [7, 16]]); pipes(w, [[9, 15], [10, 15], [11, 15], [12, 15], [13, 15], [14, 15]], [[8, 15], [15, 15]]);
   const posts = [[6, 6, 'line_post'], [11, 6, 'line_post'], [13, 13, 'line_post'], [18, 16, 'line_post'], [19, 9, 'line_post'], [19, 3, 'line_post'], [6, 12, 'pylon']];
   poles(w, posts, [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 1], [0, 6], [6, 2]]);
   w.finish();
@@ -213,14 +213,17 @@ function worksScene() {
   const puffs = boil.m.bones.some(b => b.name.startsWith('puff'));
   const step = makeTicker(() => { all(); if (!puffs && w.ticks % 8 === 0) fx.puff(top[0], top[1] + .1, top[2], { c: [.95, .95, .95], a: .85, s: .22 });
     setCharge(wheel, w.ticks / 20); });
-  return { world: w, belts: B, mach, box: [-.4, -1.8, -.4, 24.4, 5, 18.4], view: { fit: [0, 0, 1, 17, 2.4, 12.5], yaw: -24, pitch: 40, r: 14, out: .34, tall: { yaw: -118, pitch: 46, fit: [1, 0, 1.4, 17.4, 2.6, 6.8] } },
-    labels: labelsFor(w, [/_fabricator|_kiln|^bore|^boiler|engine|flywheel|reckoner|sunplate|burner_drill|pump/], ['swing_arm', 'stone_belt', 'iron_belt', 'burner_arm', 'diamond_belt', 'pylon', 'quick_arm', 'line_post', 'pipe']),
+  return { world: w, belts: B, mach, box: [-.4, -1.8, -.4, 24.4, 5, 18.4], view: { fit: [0, 0, 1, 17, 2.4, 12.5], yaw: -24, pitch: 40, r: 14, out: .34, tall: { yaw: -118, pitch: 46, fit: [1, 0, 1.4, 18.6, 2.6, 6.8] } },
+    labels: labelsFor(w, [/_fabricator|_kiln|^bore|^boiler|engine|flywheel|reckoner|sunplate|burner_drill|pump/], ['swing_arm', 'stone_belt', 'iron_belt', 'burner_arm', 'diamond_belt', 'pylon', 'line_post', 'pipe']),
     step, frame(f, dt) { sky(dt); B.draw(w, f); for (const a of arms) a.frame(w, f, dt); fx.draw(w, dt); return f; } };
 }
-/** A core in every cell and an arm towards each neighbour, as in blockstates/pipe.json. */
+/** Straight pieces in a run, else a joint with an arm towards each neighbour, as in blockstates/pipe.json. */
 function pipes(w, cells, ends) {
   const has = (x, z) => [...cells, ...ends].some(c => c[0] === x && c[1] === z);
-  for (const [x, z] of cells) { w.place('pipe_core', x, 0, z, 0); for (let d = 0; d < 4; d++) if (has(x + DX[d], z + DZ[d])) w.place('pipe_arm_north', x, 0, z, d); }
+  for (const [x, z] of cells) {
+    const on = [0, 1, 2, 3].filter(d => has(x + DX[d], z + DZ[d])); if (on.length === 2 && on[1] - on[0] === 2) { w.place('pipe_straight', x, 0, z, on[0]); continue; }
+    w.place('pipe_core', x, 0, z, 0); for (const d of on) w.place('pipe_arm_north', x, 0, z, d);
+  }
 }
 
 // ------------------------------------------------------------------------------------------------ 3. under attack
