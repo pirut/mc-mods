@@ -1,5 +1,6 @@
 package io.github.pirut.chunks3;
 
+import io.github.pirut.chunks3.gen.CubeGenerator;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -32,6 +33,11 @@ final class FailureRetries {
     private final LinkedHashMap<String, Integer> lastLogBySignature = new LinkedHashMap<>(16, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) { return size() > MAX_LOG_SIGNATURES; }
     };
+
+    /** One that only asks to be asked again is missing something for now, whether or not the generator says that as well. */
+    static FailureRetries of(CubeGenerator generator) {
+        return new FailureRetries(failure -> generator.missingData(failure) || generator.askAgain(failure));
+    }
 
     FailureRetries(Predicate<Throwable> missingData) { this(missingData, MAX_ENTRIES); }
 
