@@ -1,5 +1,7 @@
 package io.github.pirut.clamorworks.drone;
 
+import java.util.List;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
@@ -13,7 +15,7 @@ import net.minecraft.world.item.ItemStack;
 
 /** A Drone Tower's slots (only drones go in), and how its net is doing. */
 public final class TowerMenu extends AbstractContainerMenu {
-    public static final int COLUMNS = 6, HEIGHT = 190, INVENTORY_Y = 108;
+    public static final int COLUMNS = 6, HEIGHT = 206, INVENTORY_Y = 124;
 
     private final Container box;
     private final ContainerData data;
@@ -89,6 +91,30 @@ public final class TowerMenu extends AbstractContainerMenu {
 
     public boolean noStore() {
         return number(TowerBlockEntity.D_NO_STORE) != 0;
+    }
+
+    /** Power the whole net draws. */
+    public int draw() {
+        return number(TowerBlockEntity.D_DRAW);
+    }
+
+    /** Power a piece took that was brought lately; 0 if nothing was. */
+    public int each() {
+        return number(TowerBlockEntity.D_EACH);
+    }
+
+    /** What goes the same way all the time and should be on a belt, or a train if it is {@link #far}: AIR for nothing. */
+    public Item habit() {
+        return Item.byId(number(TowerBlockEntity.D_HABIT));
+    }
+
+    public boolean far() {
+        return number(TowerBlockEntity.D_HABIT_FAR) != 0;
+    }
+
+    /** {@link #habit} in numbers, and what would be better. */
+    public List<Component> habitNote() {
+        return DroneLevel.note(habit(), number(TowerBlockEntity.D_HABIT_RATE), number(TowerBlockEntity.D_HABIT_POWER), far());
     }
 
     /** What the net is short of: EMPTY from the first that isn't there. */

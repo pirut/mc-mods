@@ -34,6 +34,8 @@ final class LogicPart extends Part {
     private BlockPos counted, comparer, lamp, sign;
     private int from, until;
     private boolean lit;
+    private String kept = "";
+    private boolean keptAll;
     private int changes, late, latest, wrong, longestWrong, goldSorted, strays;
 
     LogicPart(Site site) {
@@ -48,6 +50,10 @@ final class LogicPart extends Part {
     @Override
     protected void build() {
         floor(-18, 9, -2, 14, 6);
+        // While there is still room: where the ledger's corner of the floor stays empty
+        Keeps keeps = new Keeps(level, site.at(7, 0, 6));
+        kept = keeps.run();
+        keptAll = keeps.fine();
         powerhouse("logic", -16, 4);
         pylon(1, 7);
         pylon(-7, 8);
@@ -123,6 +129,7 @@ final class LogicPart extends Part {
 
     @Override
     protected void watch() {
+        if (!level.isLoaded(comparer) || !level.isLoaded(counted)) return;
         boolean on = on(comparer), now = level.getBlockState(lamp).is(Blocks.REDSTONE_LAMP) && level.getBlockState(lamp).getValue(RedstoneLampBlock.LIT);
         late = on == now ? 0 : late + 1;
         latest = Math.max(latest, late);
@@ -155,7 +162,7 @@ final class LogicPart extends Part {
         StringBuilder text = new StringBuilder();
         BlockEntity be = level.getBlockEntity(sign);
         if (be instanceof SignBlockEntity s) for (int i = 0; i < 4; i++) text.append(i == 0 ? "" : "/").append(s.getFrontText().getMessage(i, false).getString().trim());
-        f.put("sign", text.toString().replace(' ', '_'));
+        f.put("sign", text.toString().replace(' ', '_')).put("settings", kept).need("settings_kept", keptAll);
         f.need("lamp_follows", changes >= 2 && latest <= SLOW).need("comparer_right", longestWrong <= SLOW).need("sign_counts", text.toString().matches("(?s).*\\d.*"))
                 .need("gold_sorted", goldSorted > 0 && strays == 0);
     }

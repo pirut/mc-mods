@@ -1,0 +1,27 @@
+{
+  "parent": "clamorworks:works/tar",
+  "display": {
+    "icon": {
+      "id": "clamorworks:volt_card"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.volt.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.volt.description"
+    },
+    "frame": "goal"
+  },
+  "criteria": {
+    "has": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "clamorworks:volt_card"
+          }
+        ]
+      }
+    }
+  }
+}

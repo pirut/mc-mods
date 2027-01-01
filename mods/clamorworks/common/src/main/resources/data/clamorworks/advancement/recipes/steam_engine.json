@@ -1,12 +1,12 @@
 {
   "parent": "minecraft:recipes/root",
   "criteria": {
-    "has_piston": {
+    "has_cauldron": {
       "trigger": "minecraft:inventory_changed",
       "conditions": {
         "items": [
           {
-            "items": "minecraft:piston"
+            "items": "minecraft:cauldron"
           }
         ]
       }
@@ -50,7 +50,7 @@
   },
   "requirements": [
     [
-      "has_piston",
+      "has_cauldron",
       "has_iron_block",
       "has_pipe",
       "has_cog",

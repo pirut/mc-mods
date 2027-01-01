@@ -17,6 +17,7 @@
     "main": ["io.github.pirut.clamorworks.fabric.ClamorworksFabric"],
     "client": ["io.github.pirut.clamorworks.fabric.ClamorworksFabricClient"]
   },
+  "mixins": ["clamorworks.mixins.json"],
   "depends": {
     "fabricloader": ">=${loader_version}",
     "fabric-api": "*",

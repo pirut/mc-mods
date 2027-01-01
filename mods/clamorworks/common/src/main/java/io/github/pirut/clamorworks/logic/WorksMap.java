@@ -5,7 +5,6 @@ import io.github.pirut.clamorworks.gear.DefenceBlockEntity;
 import io.github.pirut.clamorworks.logistics.BeltBlockEntity;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
 import io.github.pirut.clamorworks.skarn.Din;
-import io.github.pirut.clamorworks.skarn.LodeBlock;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
 import io.github.pirut.clamorworks.skarn.TurretBlockEntity;
 import io.github.pirut.clamorworks.world.Works;
@@ -22,7 +21,6 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -43,8 +41,8 @@ import net.minecraft.world.level.material.MapColor;
  * whoever has the map open.
  */
 final class WorksMap {
-    /** Lodes by the last part of their id: "lode_" and this. Index 0 is a tile's 1. */
-    static final List<String> ORES = List.of("iron", "copper", "coal", "stone", "ember");
+    /** Lodes by the last part of their id: "lode_" and this; and where oil wells up. Index 0 is a tile's 1. */
+    static final List<String> ORES = List.of("iron", "copper", "coal", "stone", "ember", "seep");
     /** Chunks around a player that are drawn. */
     private static final int RANGE = 8;
     /** Seconds until a chunk is looked at again: one with works in it, and any other. */
@@ -120,7 +118,7 @@ final class WorksMap {
                 }
                 colors[z * 16 + x] = color.getPackedId(light);
                 above[x] = y;
-                if (ore == 0 && s.getBlock() instanceof LodeBlock) ore = ore(s);
+                if (ore == 0) ore = (byte) (1 + Finds.kind(s));
             }
         }
         long[] belts = new long[4];
@@ -133,11 +131,6 @@ final class WorksMap {
         // A drill on a lode hides it: what was seen before still counts
         if (ore == 0 && old != null) ore = old.ore;
         return new MapRegion.Tile(colors, belts, turrets.toByteArray(), ore, now);
-    }
-
-    private static byte ore(BlockState s) {
-        String id = BuiltInRegistries.BLOCK.getKey(s.getBlock()).getPath();
-        return (byte) (1 + ORES.indexOf(id.startsWith("lode_") ? id.substring(5) : id));
     }
 
     /** The highest block of a column that has a colour. Under a roof, the floor of the first cave below its middle. */
@@ -252,6 +245,11 @@ final class WorksMap {
                 }
             });
             tag.putIntArray("nests", nests.toIntArray());
+            IntArrayList spires = new IntArrayList();
+            SkarnWorld.of(level).forEachSpire((pos, grade) -> {
+                if (pos.getX() >= x0 && pos.getX() < x1 && pos.getZ() >= z0 && pos.getZ() < z1 && spires.size() < 3000) spires.addAll(IntArrayList.of(pos.getX(), pos.getZ()));
+            });
+            tag.putIntArray("spires", spires.toIntArray());
             tag.putInt("grade", SkarnWorld.of(level).grade());
         }
         if (layers.contains("power")) {

@@ -36,6 +36,7 @@ public class BigBlockItem extends BlockItem {
     @Override
     public void appendHoverText(ItemStack stack, Item.TooltipContext context, List<Component> lines, TooltipFlag flag) {
         super.appendHoverText(stack, context, lines, flag);
+        Packed.tip(stack, lines);
         Txt.tip(getDescriptionId(), lines);
     }
 }

@@ -31,7 +31,8 @@ public final class LogicLook {
             case TIE -> {
                 Condition c = ((Tie) k.node.brain()).set().when();
                 if (k.node.cables() == 0) return null;
-                if (c == null) return Txt.of("look.now.tied", "On a signal cable");
+                // The label says already that those of the game's own are on one
+                if (c == null) return Ties.sort(level, k.pos, level.getBlockState(k.pos)) == Ties.Sort.PORT ? Txt.of("look.now.tied", "On a signal cable") : null;
                 return k.tie.met() ? Txt.of("look.now.when_met", "Cable: %s. Yes", Names.of(c)) : Txt.of("look.now.when_not", "Cable: %s. No", Names.of(c));
             }
             case SENSOR -> {
@@ -42,7 +43,7 @@ public final class LogicLook {
             }
             case CALCULATOR -> {
                 Calculator c = (Calculator) k.node.brain();
-                MutableComponent sum = Component.empty().append(each(c.a().text(), Names.of(c.a()))).append(" " + c.op().sign + " ").append(each(c.b().text(), Names.of(c.b())));
+                MutableComponent sum = Names.of(c);
                 return k.node.next().isEmpty() ? sum : sum.append(" = ").append(list(k.node.next()));
             }
             case COMPARER -> {
@@ -55,10 +56,6 @@ public final class LogicLook {
                 return c.lines().isEmpty() ? Txt.of("look.now.board_empty", "Open it to write numbers on it") : list(k.node.next());
             }
         }
-    }
-
-    private static Component each(String term, Component name) {
-        return term.equals("*each") ? Txt.of("term.each_sum", "Each signal") : name;
     }
 
     /** The first few, and how many more there are. */

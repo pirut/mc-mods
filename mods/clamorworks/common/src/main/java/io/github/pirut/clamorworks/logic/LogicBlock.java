@@ -141,7 +141,7 @@ public final class LogicBlock extends Block implements Knotted {
         if (!(state.getBlock() instanceof LogicBlock b) || b.kind != KnotKind.COMPARER) return;
         SignalWorld.Knot k = SignalWorld.of(level).knot(pos);
         boolean changed = state.getValue(ON) != c.on();
-        if (changed) level.setBlock(pos, state.setValue(ON, c.on()), UPDATE_CLIENTS);
+        if (changed) level.setBlock(pos, state.setValue(ON, c.on()), SignalWorld.SHOW);
         if (k == null || !changed && k.strength == c.strength()) return;
         k.strength = c.strength();
         b.neighbours(level, pos, state);

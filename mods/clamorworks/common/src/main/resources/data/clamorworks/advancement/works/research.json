@@ -1,0 +1,20 @@
+{
+  "parent": "clamorworks:works/steam",
+  "display": {
+    "icon": {
+      "id": "clamorworks:reckoner"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.research.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.research.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "code": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

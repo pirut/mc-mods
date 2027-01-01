@@ -22,6 +22,8 @@ public final class PlanText {
     public static final int MAX_TEXT = 1_000_000;
     private static final int MAX_BYTES = 6_000_000, MAX_STRING = 32_000, MAX_PLANS = 64, MAX_PALETTE = 4_096;
     private static final int VERSION = 1;
+    /** Tags in tags in a block's settings. What is really copied has a few; the game can't read a file back that has hundreds. */
+    private static final int DEEPEST = 32;
 
     /** A plan with the name and picture (an item id) it had. */
     public record Named(String name, String icon, PlanShape shape) {}
@@ -165,12 +167,32 @@ public final class PlanText {
         for (int i = 0; i < set; i++) {
             int cell = in.number();
             String s = in.string();
-            if (cell >= size) throw new Bad("garbled");
+            if (cell >= size || tooDeep(s)) throw new Bad("garbled");
             if (!s.isEmpty()) settings.put(cell, s);
         }
         PlanShape p = PlanShape.of(sx, sy, sz, palette, at, what, settings);
         if (p == null) throw new Bad("garbled");
         return p;
+    }
+
+    /** Whether a block's settings, written as text, hold lists and tags in each other more deeply than anything honest does. Look before parsing them. */
+    public static boolean tooDeep(String settings) {
+        int deep = 0;
+        char quote = 0;
+        for (int i = 0; i < settings.length(); i++) {
+            char c = settings.charAt(i);
+            if (quote != 0) {
+                if (c == '\\') i++;
+                else if (c == quote) quote = 0;
+            } else if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '{' || c == '[') {
+                if (++deep > DEEPEST) return true;
+            } else if (c == '}' || c == ']') {
+                deep--;
+            }
+        }
+        return false;
     }
 
     private static byte[] inflate(byte[] packed) throws Bad {

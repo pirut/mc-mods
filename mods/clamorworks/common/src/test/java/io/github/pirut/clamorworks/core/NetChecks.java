@@ -113,6 +113,19 @@ final class NetChecks {
         f.add(0, 0, Double.NaN);
         f.add(0, 0, -5);
         Check.equal(0.0, f.total(), "nonsense is ignored");
+        // Through the ground: far works are heard where no noise arrives, less so the farther off they are and the more wool is round them.
+        DinField far = new DinField(), padded = new DinField();
+        Check.equal(0.0, far.rumble(3, 3), "silence");
+        for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) padded.soak(x, z, 25);
+        for (int i = 0; i < 600; i++) {
+            far.add(0, 0, 600);
+            padded.add(0, 0, 600);
+            far.step();
+            padded.step();
+        }
+        Check.that(far.at(18, 0) == 0 && far.rumble(18, 0) > 5, "heard where nothing arrives: " + far.rumble(18, 0));
+        for (int d = 0; d < 40; d++) Check.that(far.rumble(d + 1, 0) < far.rumble(d, 0), "softer with distance");
+        Check.that(padded.rumble(18, 0) < 0.7 * far.rumble(18, 0), "wool helps: " + padded.rumble(18, 0) + " to " + far.rumble(18, 0));
         // Save and load.
         Random r = new Random(3);
         for (int i = 0; i < 500; i++) f.add(r.nextInt(60) - 30, r.nextInt(60) - 30, r.nextDouble() * 90);
@@ -195,6 +208,13 @@ final class NetChecks {
                 Check.that(Waking.fill(level) >= Waking.WAVE_MIN, "full nests send someone");
                 longer = p;
             }
+            int spires = 0;
+            for (double level = 0; level <= 1.0001; level += 0.1) {
+                int n = Waking.spires(level, 12, level * 20, seed);
+                Check.that(n >= spires && n <= Waking.SPIRES && n <= Waking.spires(level, 20, level * 20, seed) && n <= Waking.spires(level, 12, level * 20 + 9, seed), "older nests, never fewer spires: " + n);
+                spires = n;
+            }
+            Check.that(Waking.spires(0, 6, 0, seed) <= 1 && Waking.spires(1, 20, 30, seed) >= 6 && Waking.spires(1, 0, 30, seed) == 0, "few at first, many at the end");
             Waking.Wave late = Waking.wave(0.9, 200, seed);
             Check.that(late.capped(100).size() == 100 && late.capped(100).monoliths() == late.monoliths() && late.capped(9999).equals(late) && late.capped(0).size() == 0, "capped");
             Check.that(late.times(1).equals(late) && late.times(0).size() == 0 && Math.abs(late.times(0.5).size() * 2 - late.size()) < 8, "times");

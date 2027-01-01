@@ -4,8 +4,10 @@ import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.client.screen.Theme;
 import io.github.pirut.clamorworks.client.screen.Ui;
 import io.github.pirut.clamorworks.gear.GearNet;
+import io.github.pirut.clamorworks.logic.Finds;
 import io.github.pirut.clamorworks.logic.LogicNet;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.skarn.SkarnSpire;
 import io.github.pirut.clamorworks.world.Works;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -28,9 +30,11 @@ import org.jetbrains.annotations.Nullable;
 /** The Works Map: the land as the game's own maps show it, and on it what the works are about. Drag to move, turn the wheel to zoom. */
 public final class MapScreen extends Screen {
     private static final double[] ZOOMS = {0.25, 0.5, 1, 2, 4};
-    private static final int EDGE = 6, MAP_X = 7, MAP_Y = 20, SIDE = 26, FOOT = 18;
+    private static final int EDGE = 6, MAP_X = 7, MAP_Y = 20, NARROW = 26, FOOT = 18;
+    /** From this width on the layers have their names beside them. */
+    private static final int ROOMY = 480;
     private static final int UNKNOWN = 0xFF3A342B, UNKNOWN_2 = 0xFF40392F;
-    private static final int[] ORE = {0xFFD8AF93, 0xFFC56F4E, 0xFF2B2B31, 0xFF9A9A9A, 0xFFF09A32};
+    private static final int[] ORE = {0xFFD8AF93, 0xFFC56F4E, 0xFF2B2B31, 0xFF9A9A9A, 0xFFF09A32, 0xFF17131C};
     private static final int ASK_EVERY = 5;
 
     /** A layer with a button. */
@@ -44,7 +48,7 @@ public final class MapScreen extends Screen {
     private final Screen back;
     private final List<Layer> layers = new ArrayList<>();
     private double viewX, viewZ;
-    private int w, h, age;
+    private int w, h, age, side = NARROW;
     private boolean placed, dragging;
     private List<Component> note = List.of();
     /** The open list of orders: its corner on the screen and the place on the map it is about. */
@@ -55,12 +59,17 @@ public final class MapScreen extends Screen {
         super(Txt.of("map.title", "Works Map"));
         this.back = back;
         layers.add(new Layer("belts", Txt.of("map.belts", "Belts"), "stone_belt"));
-        layers.add(new Layer("power", Txt.of("map.power", "Where power reaches"), "line_post"));
+        layers.add(new Layer("power", Txt.of("map.power", "Power reach"), "line_post"));
         layers.add(new Layer("turrets", Txt.of("map.turrets", "Turrets"), "bolt_turret"));
         layers.add(new Layer("noise", Txt.of("map.noise", "Noise"), "minecraft:bell"));
         layers.add(new Layer("nests", Txt.of("map.nests", "Skarn nests"), "geode"));
-        layers.add(new Layer("lodes", Txt.of("map.lodes", "Lodes"), "minecraft:raw_iron"));
+        layers.add(new Layer("lodes", Txt.of("map.lodes", "Lodes and oil"), "minecraft:raw_iron"));
         for (Works.Layer l : Works.mapLayers().values()) layers.add(new Layer(l.id(), l.name(), l.icon()));
+    }
+
+    /** Switches a layer on, for a screen that leads here. */
+    static void show(String layer) {
+        OFF.remove(layer);
     }
 
     private static boolean on(String layer) {
@@ -97,7 +106,9 @@ public final class MapScreen extends Screen {
 
     @Override
     protected void init() {
-        w = width - 2 * EDGE - MAP_X - SIDE - 7;
+        side = NARROW;
+        if (width >= ROOMY) for (Layer l : layers) side = Math.max(side, Math.min(110, NARROW + 3 + font.width(l.name)));
+        w = width - 2 * EDGE - MAP_X - side - 7;
         h = height - 2 * EDGE - MAP_Y - FOOT - 6;
         if (!placed && minecraft.player != null) {
             placed = true;
@@ -301,13 +312,7 @@ public final class MapScreen extends Screen {
             Ui.fill(g, sx - 1, sy - 1, 7, 7, Theme.EDGE);
             Ui.raised(g, sx, sy, 5, 5, ORE[ore - 1], Theme.shade(ORE[ore - 1], 0.4f), Theme.shade(ORE[ore - 1], -0.35f));
             if (over && Ui.in(mx, my, sx - 1, sy - 1, 7, 7)) {
-                note.add(switch (ore) {
-                    case 1 -> Txt.of("map.iron", "Iron lode");
-                    case 2 -> Txt.of("map.copper", "Copper lode");
-                    case 3 -> Txt.of("map.coal", "Coal lode");
-                    case 4 -> Txt.of("map.stone", "Stone lode");
-                    default -> Txt.of("map.ember", "Ember lode");
-                });
+                note.add(Finds.name(ore - 1));
             }
         }
     }
@@ -340,6 +345,17 @@ public final class MapScreen extends Screen {
             Ui.fill(g, sx - 1, sy - 1, 1, 1, c[1]);
             Ui.fill(g, sx + 1, sy - 1, 1, 1, c[1]);
             if (over && note.isEmpty() && Math.abs(mx - sx) <= 3 && Math.abs(my - sy) <= 3) note.add(Txt.of("map.nest", "Skarn nest, %s%% awake", n[i + 2]));
+        }
+        // Spires stand over the nests: tall, with one eye
+        int[] s = MapStore.marks.getIntArray("spires");
+        for (int i = 0; i + 1 < s.length; i += 2) {
+            double x = screenX(s[i] + 0.5), y = screenY(s[i + 1] + 0.5);
+            if (!onMap(x, y)) continue;
+            int sx = Mth.floor(x), sy = Mth.floor(y);
+            Ui.fill(g, sx - 2, sy - 6, 5, 9, Theme.EDGE);
+            Ui.fill(g, sx - 1, sy - 5, 3, 7, c[0]);
+            Ui.fill(g, sx, sy - 4, 1, 1, c[1]);
+            if (over && note.isEmpty() && Math.abs(mx - sx) <= 2 && my >= sy - 6 && my <= sy + 2) note.add(Txt.of("map.spire", "Skarn Spire. Throws %s blocks far", SkarnSpire.RANGE));
         }
     }
 
@@ -442,16 +458,18 @@ public final class MapScreen extends Screen {
             Ui.raised(g, x - 1, y - 1, 18, 18, on ? Theme.COPPER : Theme.DIM, on ? Theme.COPPER_LIGHT : Theme.DIM_LIGHT, on ? Theme.COPPER_DARK : Theme.DIM_DARK);
             Ui.item(g, ModItems.stack(l.icon, 1), x, y);
             if (!on) Ui.over(g, () -> Ui.fill(g, x, y, 16, 16, Theme.DIM_VEIL));
-            if (Ui.in(mx, my, x - 1, y - 1, 18, 18)) note = List.of(l.name, on ? Txt.of("map.shown", "Shown. Click to hide") : Txt.of("map.hidden", "Hidden. Click to show"));
+            if (side > NARROW) Ui.clipped(g, l.name, x + 20, y + 4, side - NARROW - 1, on ? Theme.LABEL : Theme.PLATE_DARK);
+            if (Ui.in(mx, my, x - 1, y - 1, side - 6, 18)) note = List.of(l.name, on ? Txt.of("map.shown", "Shown. Click to hide") : Txt.of("map.hidden", "Hidden. Click to show"));
         }
     }
 
     private int buttonX() {
-        return width - EDGE - SIDE + 2;
+        return width - EDGE - side + 2;
     }
 
-    private static int buttonY(int i) {
-        return EDGE + MAP_Y + 1 + 19 * i;
+    private int buttonY(int i) {
+        // Closer together where the window is low
+        return EDGE + MAP_Y + 1 + Math.max(16, Math.min(19, h / Math.max(1, layers.size()))) * i;
     }
 
     // ------------------------------------------------------------------ input
@@ -460,7 +478,7 @@ public final class MapScreen extends Screen {
     public boolean mouseClicked(double x, double y, int button) {
         if (clickOrders(x, y)) return true;
         for (int i = 0; i < layers.size(); i++) {
-            if (!Ui.in(x, y, buttonX() - 1, buttonY(i) - 1, 18, 18)) continue;
+            if (!Ui.in(x, y, buttonX() - 1, buttonY(i) - 1, side - 6, 18)) continue;
             Ui.click();
             if (!OFF.remove(layers.get(i).id)) OFF.add(layers.get(i).id);
             ask();

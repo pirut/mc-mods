@@ -21,13 +21,28 @@ final class RailChecks {
     private static final int N = 0, E = 1, S = 2, W = 3;
     private static final int[] DX = {0, 1, 0, -1}, DZ = {-1, 0, 1, 0};
 
+    /** What the next yards are built of. */
+    private enum Laying {
+        PLAIN, FAST,
+        /** Now this, now that. */
+        PATCHY;
+
+        boolean fast(int x, int z) {
+            return this == FAST || this == PATCHY && ((x >> 4) * 31 + (z >> 4) * 17 & 3) > 0;
+        }
+    }
+
+    private static Laying laying = Laying.PLAIN;
+
     /** A railway under test: builds track from rows of points, runs it and watches it. */
     private static final class Yard implements RailNet.Host {
         final RailNet net = new RailNet(this);
         final Map<Integer, Integer> arrivals = new HashMap<>();
         final Map<Integer, Station> last = new HashMap<>();
         final Map<Long, Integer> shapes = new HashMap<>();
-        boolean fuel = true;
+        boolean fuel = true, low;
+        /** Nobody meddles with trains or track: brakes never have to do more than they can, and signals hold. */
+        boolean calm;
         long burned;
         int ticks;
 
@@ -36,6 +51,11 @@ final class RailChecks {
             if (!fuel) return 0;
             burned++;
             return 1600;
+        }
+
+        @Override
+        public boolean low(Train train) {
+            return low;
         }
 
         @Override
@@ -65,7 +85,7 @@ final class RailChecks {
                 // Lies on the lower of two heights and slopes up to the other
                 if (a != null && a[1] > y) shape = up(sa);
                 if (b != null && b[1] > y) shape = up(sb);
-                if (net.graph.get(c[0], y, c[2]) == null) net.graph.put(c[0], y, c[2], shape, true);
+                if (net.graph.get(c[0], y, c[2]) == null) net.graph.put(c[0], y, c[2], shape, true, laying.fast(c[0], c[2]));
             }
         }
 
@@ -135,9 +155,11 @@ final class RailChecks {
             for (int i = 0; i < n; i++) {
                 Map<Integer, Long> noses = new HashMap<>();
                 Map<Integer, Integer> laid = new HashMap<>();
+                Map<Integer, Double> speeds = new HashMap<>();
                 for (Train t : net.trains()) {
                     noses.put(t.id, t.nose());
                     laid.put(t.id, t.relaid());
+                    speeds.put(t.id, t.speed());
                 }
                 net.tick();
                 ticks++;
@@ -149,7 +171,12 @@ final class RailChecks {
                     }
                     if (laid.get(t.id) == t.relaid()) {
                         long by = t.nose() - noses.get(t.id);
-                        Check.that(by >= 0 && by <= Train.TOP * 1.01 * RailGraph.BLOCK, "no train jumps: " + by);
+                        Check.that(by >= 0 && by <= net.top(true) * 1.16 * RailGraph.BLOCK, "no train jumps: " + by);
+                    }
+                    if (calm && speeds.containsKey(t.id)) {
+                        double brake = Train.BRAKE * net.brakes;
+                        Check.that(t.onFast() || t.speed() <= t.top(net, false) + brake + 1e-9, "fast only on fast track: " + t.speed());
+                        Check.that(speeds.get(t.id) - t.speed() <= brake * 2 + 1e-9, "brakes in time: " + speeds.get(t.id) + " to " + t.speed());
                     }
                 }
                 if (ticks % lookEvery == 0) look();
@@ -178,6 +205,7 @@ final class RailChecks {
                     at -= car.kind.length;
                 }
             }
+            if (calm) for (RailGraph.Signal s : net.graph.signals()) if (s.section() != null) Check.that(s.section().trains().size() <= 1, "nobody goes past a red signal");
             for (int i = 0; i < spots.size(); i++) {
                 for (int k = i + 1; k < spots.size(); k++) {
                     if (whose.get(i) == whose.get(k)) continue;
@@ -310,9 +338,9 @@ final class RailChecks {
                 if (what < 7) {
                     if (posts.containsKey(k)) continue;
                     int shape = r.nextInt(4) == 0 ? r.nextInt(10) : r.nextInt(2);
-                    boolean bendy = shape > 5 || r.nextInt(5) > 0;
-                    a.put(x, y, z, shape, bendy);
-                    rails.put(k, new int[] {x, y, z, shape, bendy ? 1 : 0});
+                    boolean bendy = shape > 5 || r.nextInt(5) > 0, fast = r.nextInt(3) == 0;
+                    a.put(x, y, z, shape, bendy, fast);
+                    rails.put(k, new int[] {x, y, z, shape, bendy ? 1 : 0, fast ? 1 : 0});
                 } else if (what < 9) {
                     a.remove(x, y, z);
                     rails.remove(k);
@@ -330,7 +358,7 @@ final class RailChecks {
             a.settle();
             RailGraph b = new RailGraph();
             for (int[] p : posts.values()) b.signal(p[0], p[1], p[2], p[3], p[4]);
-            for (int[] c : rails.values()) b.put(c[0], c[1], c[2], c[3], c[4] == 1);
+            for (int[] c : rails.values()) b.put(c[0], c[1], c[2], c[3], c[4] == 1, c[5] == 1);
             b.settle();
             String[] want = b.describe().split("\n"), got = a.describe().split("\n");
             Check.equal(want.length, got.length, "as many rails, round " + round);
@@ -363,7 +391,7 @@ final class RailChecks {
             fastest = Math.max(fastest, t.speed());
         }
         Check.that(t.station() == b, "gets there: " + y.moods());
-        Check.that(fastest > 0.7 && fastest <= Train.TOP, "at a good pace: " + fastest);
+        Check.that(fastest > 0.85 && fastest <= Train.PLAIN, "at a good pace: " + fastest);
         float[] p = Yard.spot(t, t.nose());
         Check.near(181, p[0], 1e-4, "stops with its front at the far edge of the rail beside the post");
         y.run(900, 1);
@@ -376,6 +404,299 @@ final class RailChecks {
         y.run(4200, 7);
         Check.that(y.arrivals.get(t.id) != null, "without fuel it crawls, but gets there: " + y.moods());
         Check.that(a.booked().size() + b.booked().size() <= 1, "and has only one station in mind");
+    }
+
+    /** Runs a full train some way from station to station: ticks to plain top speed, to high-speed top speed (0 if it never was that fast), and all in all. */
+    private static int[] dash(Laying on, int length, int cars, double top, double pull, double brakes) {
+        laying = on;
+        try {
+            Yard y = new Yard();
+            y.calm = true;
+            y.net.top = top;
+            y.net.pull = pull;
+            y.net.brakes = brakes;
+            y.track(0, 0, 0, length + 60, 0, 0);
+            y.station(40, 0, E, "A", 0);
+            Station b = y.station(length + 40, 0, E, "B", 0);
+            Train t = y.train(40, 0, E, cars);
+            for (Car c : t.cars()) c.load = 1;
+            y.go(t, timed("A", 1), timed("B", 9));
+            while (t.speed() == 0) y.run(1, 1);
+            int[] out = new int[3];
+            while (t.station() != b) {
+                y.run(1, 3);
+                out[2]++;
+                if (out[0] == 0 && t.speed() >= y.net.top(false) * 0.995) out[0] = out[2];
+                if (out[1] == 0 && t.speed() >= y.net.top(true) * 0.995) out[1] = out[2];
+                Check.that(out[2] < 6000, "gets there: " + y.moods());
+            }
+            Check.near(length + 41, Yard.spot(t, t.nose())[0], 1e-4, "stops on the mark");
+            return out;
+        } finally {
+            laying = Laying.PLAIN;
+        }
+    }
+
+    /** How quick trains feel: what the spec asks of one engine with two full cars, and of research. */
+    static void speeds() {
+        int[] plain = dash(Laying.PLAIN, 600, 2, 1, 1, 1), fast = dash(Laying.FAST, 600, 2, 1, 1, 1);
+        String said = String.format("plain top speed after %.1f s, high-speed after %.1f s; 600 blocks in %.1f and %.1f s", plain[0] / 20.0, fast[1] / 20.0, plain[2] / 20.0, fast[2] / 20.0);
+        System.out.println("      " + said);
+        Check.that(plain[0] > 64 && plain[0] < 92, said);
+        Check.that(fast[1] > 150 && fast[1] < 200, said);
+        Check.that(plain[1] == 0 && plain[2] >= 1.75 * fast[2], said);
+        // All there is to research, and with a longer train
+        int[] best = dash(Laying.FAST, 600, 2, 1.5, 2, 1.5), old = dash(Laying.PLAIN, 600, 2, 1.5, 2, 1.5), ten = dash(Laying.FAST, 600, 10, 1, 1, 1), slow = dash(Laying.PLAIN, 600, 10, 1, 1, 1);
+        // Getting going and stopping cost the quick one more: the longer the line, the better
+        double far = dash(Laying.PLAIN, 1000, 2, 1, 1, 1)[2] / (double) dash(Laying.FAST, 1000, 2, 1, 1, 1)[2];
+        Check.that(far >= 1.9, "twice as quick on a long line: " + far);
+        System.out.printf("      with all research 600 blocks in %.1f and %.1f s, high-speed top after %.1f s; ten full cars in %.1f and %.1f s; over 1000 blocks %.2f times as quick%n", old[2] / 20.0, best[2] / 20.0, best[1] / 20.0,
+                slow[2] / 20.0, ten[2] / 20.0, far);
+        Check.that(best[1] > 0 && best[2] < fast[2] && old[2] < plain[2], "research makes both quicker");
+        Check.that(ten[2] * 1.2 < slow[2], "a long train gains by it too");
+        // The way it takes to stop
+        laying = Laying.FAST;
+        Yard y = new Yard();
+        y.calm = true;
+        y.track(0, 0, 0, 600, 0, 0);
+        laying = Laying.PLAIN;
+        Train t = y.train(40, 0, E, 2);
+        while (t.speed() < Train.FAST - 1e-9) {
+            y.net.drive(t, 1, 0, 99);
+            y.run(1, 5);
+        }
+        long from = t.nose();
+        y.run(1, 1);
+        while (t.speed() > 0) y.run(1, 1);
+        double way = (t.nose() - from) / (double) RailGraph.BLOCK;
+        Check.that(way > 44 && way < 50, "a stop from high speed takes " + way + " blocks");
+    }
+
+    /** Lines of both kinds of rail with bends and hills in them, all sorts of trains, research and fuel: never fast on the wrong track, never past the mark. */
+    static void fastAndSlow() {
+        for (int seed = 0; seed < 40; seed++) {
+            Random r = new Random(seed);
+            laying = seed % 4 == 0 ? Laying.FAST : Laying.PATCHY;
+            Yard y = new Yard();
+            y.calm = true;
+            y.net.top = 1 + r.nextInt(4) * 0.25;
+            y.net.pull = 1 + r.nextInt(5) * 0.5;
+            y.net.brakes = 1 + r.nextInt(3) * 0.25;
+            int a = 60 + r.nextInt(200), b = 30 + r.nextInt(120);
+            y.track(0, 0, 0, a, 0, 0, a, 0, b, a + 40, 0, b, a + 60, 6, b, a + 90, 6, b, a + 120, 0, b, a + 300, 0, b);
+            laying = Laying.PLAIN;
+            y.station(34, 0, E, "A", 0);
+            y.station(34, 0, W, "A", 0);
+            y.station(a + 120 + r.nextInt(180), b, E, "B", 0);
+            int cars = r.nextInt(14);
+            Train t = y.train(34, 0, E, cars);
+            if (r.nextInt(3) == 0) y.net.place(y.net.graph.get(34 - 2 * cars - 2, 0, 0), E, y.net.newCar(CarKind.ENGINE));
+            y.net.couple(t, false);
+            for (Car c : t.cars()) {
+                c.load = r.nextDouble();
+                c.pull = 1 + r.nextDouble() * 0.3;
+                c.top = 1 + r.nextDouble() * 0.15;
+            }
+            y.go(t, timed("B", 1), timed("A", 1));
+            for (int i = 0; i < 4000; i++) {
+                y.run(1, 11);
+                Station s = t.station();
+                if (s != null) Check.near(s.dir == E ? s.x + 1 : s.x, Yard.spot(t, t.nose())[0], 1e-4, "its front is at the end of the rail beside the post");
+            }
+            Check.that(y.arrivals.getOrDefault(t.id, 0) >= 2, "goes there and back: " + seed + " " + y.moods());
+        }
+    }
+
+    /** Signals that are shut at any moment, before trains as fast as they get: those that can't stop any more have the track behind it already, the others stop. */
+    static void redAhead() {
+        for (int seed = 0; seed < 30; seed++) {
+            Random r = new Random(seed);
+            laying = Laying.FAST;
+            Yard y = new Yard();
+            y.calm = true;
+            y.net.top = 1.5;
+            y.net.pull = 3;
+            y.net.brakes = 1 + seed % 3 * 0.25;
+            y.track(0, 0, 0, 900, 0, 0);
+            laying = Laying.PLAIN;
+            y.station(30, 0, E, "A", 0);
+            Station b = y.station(890, 0, E, "B", 0);
+            List<RailGraph.Signal> all = new ArrayList<>();
+            for (int x = 50; x < 880; x += 4 + r.nextInt(60)) {
+                y.signal(x, 0, E, r.nextInt(4) == 0);
+                all.add(y.net.graph.signalAt(x, 0, 1));
+            }
+            Train t = y.train(30, 0, E, r.nextInt(8));
+            y.go(t, timed("A", 1), timed("B", 30));
+            for (int i = 0; i < 2400; i++) {
+                if (i % 7 == 0) {
+                    RailGraph.Signal s = all.get(r.nextInt(all.size()));
+                    s.shut = !s.shut && i < 1200;
+                }
+                Map<RailGraph.Signal, Boolean> mine = new HashMap<>();
+                for (RailGraph.Signal s : all) if (s.shut) mine.put(s, s.cell().user() == t);
+                y.run(1, 1);
+                for (RailGraph.Signal s : mine.keySet()) Check.that(mine.get(s) || s.cell().user() != t, "a shut signal keeps the track behind it");
+                if (i == 1200) for (RailGraph.Signal s : all) s.shut = false;
+            }
+            Check.that(t.station() == b, "and gets there when all are open: " + y.moods());
+        }
+    }
+
+    /** Two ways to the same place: the one that takes less time is picked, not the shorter one. */
+    static void byTime() {
+        for (int round = 0; round < 12; round++) {
+            int way = 120 + round * 40, off = 4 + round * 12;
+            int[] took = new int[2];
+            boolean[] first = new boolean[3];
+            for (int which = 0; which < 3; which++) {
+                // Straight on over plain rail, or round by high-speed rail; then each of them alone
+                Yard y = new Yard();
+                y.calm = true;
+                y.track(0, 0, 0, 40, 0, 0);
+                if (which != 1) y.track(40, 0, 0, 40 + way, 0, 0);
+                y.track(40 + way, 0, 0, 90 + way, 0, 0);
+                laying = Laying.FAST;
+                if (which != 0) {
+                    y.track(40, 0, 1, 40, 0, off, 40 + way, 0, off, 40 + way, 0, 1);
+                    if (which == 1) {
+                        y.net.graph.put(40, 0, 0, RailGraph.SW, true);
+                        y.net.graph.put(40 + way, 0, 0, RailGraph.SE, true);
+                    }
+                }
+                laying = Laying.PLAIN;
+                y.station(20, 0, E, "A", 0);
+                Station b = y.station(80 + way, 0, E, "B", 0);
+                Train t = y.train(20, 0, E, 3);
+                y.go(t, timed("A", 1), timed("B", 50));
+                int n = 0;
+                boolean round2 = false;
+                for (; t.station() != b; n++) {
+                    y.run(1, 9);
+                    round2 |= t.stepCell(t.noseStep()).z > 2;
+                    Check.that(n < 4000, "gets there " + which + ": " + y.moods());
+                }
+                if (which == 2) Check.that(n <= Math.min(took[0], took[1]) * 1.1 + 5, "takes the quicker way: " + n + " of " + took[0] + " and " + took[1]);
+                else took[which] = n;
+                first[which] = round2;
+            }
+            if (round == 0) Check.that(!first[2] || took[1] < took[0], "not round a corner for nothing");
+        }
+    }
+
+    /** What the game asks about the track before a train: its cells hang together, and it can be held back in time from any place on them. */
+    static void ahead() {
+        laying = Laying.FAST;
+        Yard y = city(23, 3, 2, 8, 4, false);
+        laying = Laying.PLAIN;
+        y.net.top = 1.5;
+        y.net.pull = 2;
+        int seen = 0;
+        for (int i = 0; i < 400; i++) {
+            y.run(7, 50);
+            for (Train t : y.net.trains()) {
+                List<Cell> way = new ArrayList<>();
+                y.net.ahead(t, 60, way::add);
+                Check.that(way.get(0) == t.stepCell(t.noseStep()) && way.size() <= 60, "begins under the front");
+                for (int k = 1; k < way.size(); k++) {
+                    boolean joined = false;
+                    for (int s = 0; s < 4; s++) joined |= way.get(k - 1).link(s) == way.get(k);
+                    Check.that(joined, "one rail after the other: " + way.get(k - 1) + " " + way.get(k));
+                }
+                seen += way.size();
+                if (t.goal() != null && way.size() < 60) Check.that(way.get(way.size() - 1) == t.goal().cell(), "up to the station");
+            }
+        }
+        Check.that(seen > 50_000, "most of them know where they go");
+        // Land that is only there up to some block, and further with every second
+        Yard z = new Yard();
+        z.calm = true;
+        z.net.top = 1.5;
+        z.net.pull = 3;
+        laying = Laying.FAST;
+        z.track(0, 0, 0, 900, 0, 0);
+        laying = Laying.PLAIN;
+        Train t = z.train(20, 0, E, 1);
+        double edge = 60;
+        for (int i = 0; i < 2000; i++) {
+            if (i % 40 == 39 && edge < 800) edge += 16 * (i / 40 % 5);
+            z.net.drive(t, 1, 0, 99);
+            z.net.stopWithin(t, edge - Yard.spot(t, t.nose())[0]);
+            z.run(1, 20);
+            Check.that(Yard.spot(t, t.nose())[0] <= edge + Train.BRAKE, "not past the edge");
+        }
+        Check.near(edge, Yard.spot(t, t.nose())[0], Train.BRAKE, "but up to it");
+    }
+
+    /** Lines of a route that are only for now and then. */
+    static void nowAndThen() {
+        Yard y = new Yard();
+        y.track(0, 0, 0, 60, 0, 0, 60, 0, 30, 0, 0, 30, 0, 0, 0);
+        y.station(20, 0, E, "A", 0);
+        y.station(50, 0, E, "B", 0);
+        y.station(40, 30, W, "Coal", 0);
+        Station c = y.station(10, 30, W, "Yard", 0);
+        Train t = y.train(20, 0, E, 2);
+        y.go(t, timed("A", 1), timed("B", 1), new Stop("Coal", Stop.Leave.TIME, 1, 0, Stop.When.LOW_FUEL), new Stop("Yard", Stop.Leave.TIME, 1, 0, Stop.When.SIGNAL));
+        List<String> been = new ArrayList<>();
+        for (int i = 0; i < 9000; i++) {
+            y.run(1, 50);
+            y.low = i >= 3000 && i < 6000;
+            c.signalled = i >= 6000;
+            if (t.station() != null && (been.isEmpty() || !been.get(been.size() - 1).equals(t.station().name))) been.add(t.station().name);
+        }
+        String all = String.join(" ", been);
+        int coal = all.indexOf("Coal"), yard = all.indexOf("Yard");
+        Check.that(all.startsWith("A B A B") && coal > 0 && yard > coal && all.indexOf("Coal", yard) < 0, "goes there only when it should: " + all);
+        Check.that(all.contains("B Coal A") && all.contains("B Yard A"), "in the order of the route: " + all);
+        y.low = true;
+        Yard z = new Yard();
+        z.net.read(y.net.write());
+        Check.that(z.net.train(t.id).stops().get(2).when == Stop.When.LOW_FUEL && z.net.train(t.id).stops().get(3).when == Stop.When.SIGNAL, "and that is saved");
+        // Nowhere else to go: it stays
+        Yard w = new Yard();
+        w.track(0, 0, 0, 100, 0, 0);
+        Station a = w.station(20, 0, E, "A", 0);
+        w.station(80, 0, E, "Coal", 0);
+        Train s = w.train(20, 0, E, 1);
+        w.go(s, timed("A", 1), new Stop("Coal", Stop.Leave.TIME, 1, 0, Stop.When.LOW_FUEL));
+        w.run(600, 20);
+        Check.that(s.station() == a, "stays where it is");
+        w.low = true;
+        w.run(300, 20);
+        Check.that(s.station() != a, "until there is a reason to go");
+    }
+
+    /** Cities of high-speed rail and of both kinds, with everything researched: nothing touches, nobody passes a red signal, all get on. */
+    static void fastCity() {
+        for (int seed = 20; seed < 28; seed++) {
+            laying = seed % 2 == 0 ? Laying.FAST : Laying.PATCHY;
+            Yard y = city(seed, 2 + seed % 3, 2 + seed % 2, 9, seed % 3 == 0 ? 7 : 4, seed % 4 > 1);
+            laying = Laying.PLAIN;
+            y.calm = true;
+            y.net.top = 1.5;
+            y.net.pull = 2;
+            y.net.brakes = seed % 3 == 0 ? 1 : 1.5;
+            int cars = y.cars();
+            y.run(5000, 5);
+            y.progress(2, "fast city " + seed);
+            y.run(7000, 13);
+            y.progress(4, "fast city " + seed + " later");
+            Check.equal(cars, y.cars(), "no car is lost or made");
+            // Rails swapped for the other kind while trains run on them
+            y.calm = false;
+            Random r = new Random(seed);
+            List<Cell> all = new ArrayList<>(y.net.graph.cells());
+            for (int i = 0; i < 400; i++) {
+                Cell c = all.get(r.nextInt(all.size()));
+                y.net.graph.put(c.x, c.y, c.z, c.shape(), true, !c.fast());
+                y.run(5, 5);
+            }
+            y.progress(1, "after the swaps");
+            RailNet again = new RailNet(y);
+            again.read(y.net.write());
+            Check.equal(y.net.graph.describe(), again.graph.describe(), "swapped rails make the same pieces as new ones");
+        }
     }
 
     /** A full train stops exactly where it should from any speed. */
@@ -809,6 +1130,130 @@ final class RailChecks {
             }
             Check.that(split > 5 && joined > 5, "there was some shunting: " + split + " " + joined);
         }
+    }
+
+    /**
+     * Rails taken from under trains, and then everything one can do to those, in any order, with saving and loading in between: nothing is thrown, no car is
+     * lost and none loses what is in it.
+     */
+    static void tornTrack() {
+        int saves = 0, torn = 0, split = 0, joined = 0, taken = 0, healed = 0;
+        for (int seed = 0; seed < 150; seed++) {
+            Random r = new Random(seed);
+            Yard y = new Yard();
+            // Bends, a slope and a crossing, on which a long train lies twice
+            laying = seed % 2 == 0 ? Laying.PLAIN : Laying.PATCHY;
+            y.track(0, 0, 0, 12, 0, 0, 12, 0, 8, 6, 0, 8, 6, 0, -8, 0, 0, -8, -6, 3, -8, -20, 3, -8);
+            y.track(12, 0, 20, 40, 0, 20);
+            laying = Laying.PLAIN;
+            y.signal(9, 0, E, false);
+            y.station(3, 0, E, "A", 0);
+            y.station(30, 20, E, "B", 0);
+            Map<Integer, Object> inside = new HashMap<>();
+            List<Integer> have = new ArrayList<>();
+            int[][] at = {{2 + r.nextInt(9), 0, E}, {6, -2 - r.nextInt(5), N}, {24 + r.nextInt(12), 20, r.nextBoolean() ? E : W}};
+            for (int[] a : at) {
+                Train t = y.train(a[0], a[1], a[2], r.nextInt(6));
+                if (t != null && r.nextBoolean()) y.go(t, timed("A", 1), timed("B", 1));
+            }
+            for (Train t : y.net.trains()) {
+                for (Car c : t.cars()) {
+                    c.box = new Object();
+                    inside.put(c.id, c.box);
+                    have.add(c.id);
+                }
+            }
+            List<int[]> out = new ArrayList<>();
+            Map<Long, Integer> shapes = new HashMap<>();
+            for (Cell c : y.net.graph.cells()) shapes.put(RailGraph.key(c.x, c.y, c.z), c.shape());
+            for (int step = 0; step < 60; step++) {
+                List<Train> all = new ArrayList<>(y.net.trains());
+                if (all.isEmpty()) break;
+                Train t = all.get(r.nextInt(all.size()));
+                switch (r.nextInt(12)) {
+                    case 0, 1, 2 -> {
+                        // One of the rails it stands on, or right before it
+                        long i = t.firstStep() + r.nextInt((int) (t.endStep() - t.firstStep()));
+                        Cell c = t.stepCell(i);
+                        if (y.net.graph.get(c.x, c.y, c.z) == null) break;
+                        y.net.graph.remove(c.x, c.y, c.z);
+                        out.add(new int[] {c.x, c.y, c.z, shapes.get(RailGraph.key(c.x, c.y, c.z))});
+                    }
+                    case 3 -> {
+                        // Put back, now and then lying another way, or as a rail that doesn't bend
+                        if (out.isEmpty()) break;
+                        int[] c = out.remove(r.nextInt(out.size()));
+                        int odd = r.nextInt(8);
+                        y.net.graph.put(c[0], c[1], c[2], odd == 0 ? r.nextInt(2) : c[3], odd != 1 || c[3] > 5);
+                        if (odd < 2) out.add(c);
+                    }
+                    case 4, 5 -> {
+                        if (t.cars().size() > 1 && y.net.split(t, 1 + r.nextInt(t.cars().size() - 1)) != null) split++;
+                    }
+                    case 6 -> {
+                        if (y.net.couple(t, r.nextBoolean()) != null) joined++;
+                    }
+                    case 7 -> {
+                        if (r.nextInt(3) > 0) break;
+                        Car c = t.cars().get(r.nextInt(t.cars().size()));
+                        y.net.take(t, c);
+                        have.remove((Integer) c.id);
+                        taken++;
+                    }
+                    case 8 -> {
+                        if (t.auto()) y.net.stop(t);
+                        else if (!t.stops().isEmpty()) y.net.start(t);
+                    }
+                    case 9 -> {
+                        for (int i = 0; i < 20; i++) {
+                            if (y.net.train(t.id) == t) y.net.drive(t, r.nextInt(3) - 1, r.nextInt(3) - 1, 0.5);
+                            y.net.tick();
+                        }
+                    }
+                    default -> {
+                        if (r.nextInt(3) == 0) y.net.settle();
+                        Yard z = new Yard();
+                        z.net.read(y.net.write(), c -> {
+                            throw new AssertionError("car " + c.id + " is lost");
+                        });
+                        for (Train o : z.net.trains()) {
+                            for (Car c : o.cars()) c.box = inside.get(c.id);
+                            Train was = y.net.train(o.id);
+                            float[] p = Yard.spot(was, was.nose()), q = Yard.spot(o, o.nose());
+                            Check.near(0, Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.abs(p[2] - q[2]), 1e-3, "stands where it stood");
+                        }
+                        y = z;
+                        saves++;
+                    }
+                }
+                int n = r.nextInt(4);
+                for (int i = 0; i < n; i++) y.net.tick();
+                List<Integer> now = new ArrayList<>();
+                for (Train o : y.net.trains()) {
+                    Check.that(!o.cars().isEmpty(), "no train without cars");
+                    for (Car c : o.cars()) {
+                        now.add(c.id);
+                        Check.that(c.box != null && c.box == inside.get(c.id), "with what was in it");
+                    }
+                    if (n > 0 && o.mood() == Mood.BROKEN_TRACK) torn++;
+                }
+                now.sort(null);
+                List<Integer> want = new ArrayList<>(have);
+                want.sort(null);
+                Check.equal(want, now, "every car is there, once: seed " + seed + " step " + step);
+                if (n > 0) y.look();
+            }
+            // All rails back as they were: whoever stands there can go on
+            for (int[] c : out) y.net.graph.put(c[0], c[1], c[2], c[3], true);
+            y.net.settle();
+            for (int i = 0; i < 5; i++) y.net.tick();
+            for (Train t : y.net.trains()) {
+                Check.that(t.mood() != Mood.BROKEN_TRACK, "the track is whole again: seed " + seed + " " + y.moods());
+                healed++;
+            }
+            y.look();
+        }
+        Check.that(saves > 250 && torn > 500 && split > 100 && joined > 10 && taken > 50 && healed > 150, "all of it happened: " + saves + " " + torn + " " + split + " " + joined + " " + taken + " " + healed);
     }
 
     static void saving() {

@@ -36,7 +36,7 @@ final class EngineWork extends Work {
         part = Math.min(1, part - n);
         steam.amount -= n;
         Works.used(level, Fluid.STEAM, n);
-        m.run(load);
+        m.run(Status.WORKING, offered < 0.99 && m.used() > 0.99 ? SHORT : 0, load);
     }
 
     @Override

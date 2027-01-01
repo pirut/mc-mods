@@ -88,7 +88,7 @@ def belt_yellow(w, h, ox, oy, r):
 def tags():
     for t in TAGS:
         m = Mk(f'tag_{t}'); p = m.bone('plate', None, (8, 8, -.5))
-        m.box(p, (4, 4, -1), (12, 12, 0), {'n': f'tag_{t}', 'all': 'iron'}, 's')
+        m.box(p, (4, 4, -1.5), (12, 12, 0), {'n': f'tag_{t}', 'all': 'iron'}, 's')        # thicker than a chest's latch sticks out
         m.save(block_model=False, item=False)
 
 

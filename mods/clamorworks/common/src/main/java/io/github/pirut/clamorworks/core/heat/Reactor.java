@@ -9,14 +9,28 @@ package io.github.pirut.clamorworks.core.heat;
  * Whoever jolts it, lets it cool or overdrives it starts that over. So the best reactor is one whose cooling is steady.
  *
  * <p>Cut off, it goes on warming for a while. Above {@link #ALARM} it cries out, at {@link #CRACK} it cracks: the cell is lost, and it has to be mended.
+ *
+ * <p>Up to drive {@link #GENTLE} it looks after itself: when too little of its heat is used it holds back, from {@link #HOLD_FROM} degrees on. The
+ * band of the song goes a little further than that, so it stays in tune with a quarter less load than it is set for; with less than that
+ * it is safe, but dull. Driven harder it can't hold back, and only its cooling keeps it whole.
  */
 public final class Reactor {
     public static final int DRIVES = 5;
+
+    /** Noise a tick at the highest drive, out of tune. */
+    public static double loudest() {
+        return NOISE[DRIVES];
+    }
+
     /** Added to the drive's number on the way to the screen while redstone holds it down. */
     public static final int CUT = 8;
     /** Heat units to warm the reactor by a degree. */
     public static final double MASS = 900;
     public static final double SONG_LOW = 560, SONG_HIGH = 760, ALARM = 900, CRACK = 1150;
+    /** A reactor that looks after itself begins to hold back at the first, and makes no new heat at the second. */
+    public static final double HOLD_FROM = 720, HOLD_OFF = 880;
+    /** The highest drive at which it looks after itself. */
+    public static final int GENTLE = 3;
     /** A cell is glowing when its song, averaged over its life, was at least this. */
     public static final double GLOWS = 0.70;
     /** A bright cell lasts this many times as long. */
@@ -53,6 +67,8 @@ public final class Reactor {
     private double left, sung;
     private boolean bright;
     private double after;
+    /** How far it holds back, 0..1. */
+    private double held;
     private boolean cracked;
     private int mending;
     private double made;
@@ -61,6 +77,7 @@ public final class Reactor {
     public Event tick(double temp, boolean cut) {
         made = -LEAK * (temp - HeatNet.AIR);
         after *= 1 - FADE;
+        held = cracked || drive > GENTLE ? 0 : clamp((temp - HOLD_FROM) / (HOLD_OFF - HOLD_FROM));
         if (cracked) {
             level = 0;
             made += after;
@@ -71,7 +88,7 @@ public final class Reactor {
         boolean singing = level > 0.5 && temp >= SONG_LOW && temp <= SONG_HIGH;
         song = clamp(song + (singing ? SONG_RISE : -SONG_FALL));
 
-        double heat = left > 0 ? at(HEAT, level) : 0;
+        double heat = left > 0 ? at(HEAT, level) * (1 - held) : 0;
         Event event = Event.NONE;
         if (heat > 0) {
             double used = heat / (at(CELL, level) * (1 + SONG_SAVES * song) * (bright ? BRIGHT : 1));
@@ -105,9 +122,19 @@ public final class Reactor {
     }
 
     public void load(boolean brightCell) {
-        left = 1;
-        sung = 0;
+        load(brightCell, 1, 0);
+    }
+
+    /** A cell already begun: what is left of it, and how it sang until then. */
+    public void load(boolean brightCell, double part, double sungSoFar) {
+        left = clamp(part);
+        sung = clamp(sungSoFar);
         bright = brightCell;
+    }
+
+    /** The cell is taken out. */
+    public void unload() {
+        left = sung = 0;
     }
 
     /** One tick of mending a cracked reactor that has cooled down. */
@@ -129,15 +156,21 @@ public final class Reactor {
     /** Noise a tick, at this temperature. */
     public double noise(double temp) {
         // In tune it is a hum; too hot it howls
-        return at(NOISE, level) * (1 - 0.3 * song) * (temp >= ALARM ? 2 : 1);
+        return at(NOISE, level) * (1 - 0.3 * song) * (1 - 0.6 * held) * (temp >= ALARM ? 2 : 1);
     }
 
     public int drive() { return drive; }
     public double level() { return level; }
+    /** 0..1, how far it holds itself back because too little of its heat is used. */
+    public double held() { return held; }
     /** 0..1, how well it has found its note. */
     public double song() { return song; }
     /** 0..1, what is left of the cell. */
     public double left() { return left; }
+    /** Whether that is a bright cell. */
+    public boolean bright() { return bright; }
+    /** How well that cell has sung so far, as a part of its life. */
+    public double sung() { return sung; }
     public boolean cracked() { return cracked; }
     /** 0..1 */
     public double mended() { return mending / (double) MEND_TICKS; }

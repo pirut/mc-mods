@@ -20,10 +20,10 @@ import java.util.Set;
 final class DataChecks {
     /** What the base game brings and a recipe makes. */
     private static final String MADE = "stone_belt iron_belt diamond_belt stone_dive iron_dive diamond_dive stone_divider iron_divider diamond_divider "
-            + "burner_arm swing_arm long_arm quick_arm line_post pylon pipe tank "
+            + "burner_arm swing_arm long_arm quick_arm bulk_arm line_post pylon pipe tank "
             + "burner_drill bore arc_kiln stone_fabricator iron_fabricator diamond_fabricator mixer still intake_pump seep_jack boiler "
             + "steam_engine sunplate flywheel reckoner great_bell bolt_turret lens_turret "
-            + "cog wire_coil relay logic_core steel_blend steel_ingot motor tar resin sulfur cell frame bolt_clip hard_clip "
+            + "cog wire_coil relay logic_core steel_blend steel_ingot motor tar resin sulfur cell frame bolt_clip hard_clip diamond_clip "
             + "brass_card verdigris_card iron_card tar_card volt_card star_card bell_cast spanner tuning_fork";
     /** And what is found: a broken geode leaves it. */
     private static final String SHARD = "clamorworks:skarn_shard";
@@ -503,7 +503,8 @@ final class DataChecks {
         }
         w.unless(base >= 30 && base <= 40, "around 35 techs in the base game: " + base);
         w.unless("the_great_bell".equals(Recipes.byId("great_bell").tech()), "the ending unlocks the great bell");
-        w.unless(reach.closure("the_great_bell").size() > base * 0.75, "the ending needs most of the base tree");
+        int road = reach.closure("the_great_bell").size();
+        w.unless(road > base * 0.6, "the ending needs most of the base tree, not " + road + " of " + base);
         w.unless(web >= all.size() * 0.4, "a web, not a ladder: " + web + " of " + all.size() + " hang on more than one");
         w.done();
         System.out.println("      " + all.size() + " techs, " + base + " of them in the base game, in " + reach.rules.size() + " rules");

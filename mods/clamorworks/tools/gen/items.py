@@ -186,22 +186,49 @@ def frame(i):
         for y in (0, 11): i.part(rect(x, y, x + 5, y + 5), 'deep', 3.2); i.dots([(x + 2, y + 2)], 'metal', 4)
 
 
-def bolts(i, xs, w, top, shaft, tip, clip, band):
-    for x in xs:
-        i.part(rect(x, top + 2, x + w, 13), shaft, 3); i.part(rect(x, top + 1, x + w, top + 6) | rect(x + 1, top, x + w - 1, top + 1), tip, 3)
-    i.part(rect(0, 10, 16, 15), clip, 3); i.dots([(x + w // 2, 12) for x in xs], band, 4); i.dots([(x + w // 2, 13) for x in xs], band, 1)
+def clip(i, heads, shaft, ramp, t, band):
+    """Bolts standing in a holder, points up. heads: (left edge, top, rows of the head) for every bolt."""
+    for x0, top, rows, key in heads:
+        n = len(rows[0])
+        i.part(rect(x0 + n // 2 - 1 - (n % 2 == 0) * 0, top + len(rows) - 1, x0 + n // 2 + 1 + n % 2, 13), *shaft, outline=False, grain=.2); i.rows(x0, top, rows, key)
+    i.part(rect(0, 10, 16, 16), ramp, t)
+    for x in range(1, 15): i.set(x, 12, tone(band[0], band[1] + (1 if x < 5 else 0))); i.set(x, 13, tone(band[0], band[1] - 1.6))
 
 
 @item
 def bolt_clip(i):
-    """Four iron bolts in a wooden clip."""
-    bolts(i, (1, 4, 8, 11), 4, 1, 'planks', 'metal', 'planks', 'metal')
+    """Stone: three bolts with blunt heads of knapped stone, in a wooden holder."""
+    k = {'k': ('stone', 0), 'a': ('stone', 5), 'b': ('stone', 3), 'c': ('stone', 1.4)}
+    clip(i, [(x, 4, ('.kkk', 'kabk', 'kbck', 'kbck', 'kkkk'), k) for x in (1, 6, 11)], ('planks', 3.4), 'planks', 3, ('stone', 3))
 
 
 @item
 def hard_clip(i):
-    """Three diamond-tipped bolts in a clip of deep stone."""
-    bolts(i, (0, 5, 10), 6, 0, 'steel', 'diamond', 'deep', 'diamond')
+    """Iron: four slim bolts with long bright points, in an iron holder."""
+    k = {'k': ('metal', 0), 'a': ('metal', 5), 'b': ('metal', 3)}
+    clip(i, [(x, 1, ('.a.', '.a.', 'kab', 'kab', 'kab', 'kab', 'kkk'), k) for x in (0, 4, 8, 12)], ('planks', 3), 'metal', 2.4, ('metal', 4))
+
+
+@item
+def diamond_clip(i):
+    """Diamond: three big barbed arrow heads, in a holder of deep stone with a diamond band."""
+    k = {'k': ('diamond', 0), 'a': ('diamond', 5), 'b': ('diamond', 3), 'c': ('diamond', 1.6)}
+    clip(i, [(x, y, ('..k..', '.kak.', '.kak.', 'kabck', 'kabck', 'kabck', 'kkckk'), k) for x, y in ((0, 2), (11, 2), (5, 0))], ('steel', 3), 'deep', 2.4, ('diamond', 3.4))
+
+
+@item
+def ember_shell(i):
+    """A fat pointed shell, black, on a copper foot. It has split, and the ember in its heart glares through the cracks."""
+    i.part(poly((8, -.6), (10.2, 2), (13, 4.6), (14.6, 8), (14.6, 14), (1.4, 14), (1.4, 8), (3, 4.6), (5.8, 2)), 'basalt', 3.4)
+    i.part(rect(2, 13, 14, 16), 'copper', 3)
+    i.dots([(5, 4), (4, 5), (4, 6), (3, 7), (6, 3)], 'basalt', 5)
+    hot = {(7, 7): 5, (8, 7): 5, (7, 8): 5, (8, 8): 5, (7, 9): 5, (8, 9): 5, (6, 8): 4, (9, 8): 4, (7, 6): 4, (8, 10): 4, (6, 7): 4, (9, 9): 4, (6, 9): 4, (9, 7): 4,       # the heart
+           (7, 5): 4, (8, 4): 3, (8, 3): 2, (10, 7): 3, (11, 6): 3, (12, 6): 2, (10, 10): 3, (11, 11): 3, (12, 11): 2, (5, 9): 3, (4, 10): 3, (3, 10): 2, (7, 11): 3, (6, 12): 2, (5, 7): 3, (8, 5): 3}
+    for (x, y) in hot:
+        for a, b in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+            if (x + a, y + b) not in hot and hot[x, y] > 2 and 2 < x + a < 13 and y + b < 13: i.set(x + a, y + b, tone('ember', .6))
+    for (x, y), t in hot.items(): i.set(x, y, tone('ember', t))
+    i.dots([(7, 7), (8, 7), (7, 8), (8, 8)], 'star', 5)
 
 
 CARDS = {  # material of the edge, its tone, holes in a 10 x 8 field

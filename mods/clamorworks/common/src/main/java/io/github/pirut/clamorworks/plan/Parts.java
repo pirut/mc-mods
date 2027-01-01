@@ -3,6 +3,9 @@ package io.github.pirut.clamorworks.plan;
 import io.github.pirut.clamorworks.drone.ItemKey;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.FillerBlock;
+import io.github.pirut.clamorworks.skarn.GeodeBlock;
+import io.github.pirut.clamorworks.skarn.LodeBlock;
+import io.github.pirut.clamorworks.skarn.SeepBlock;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -34,6 +37,7 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.level.material.Fluid;
 import org.jetbrains.annotations.Nullable;
 
 /** What it takes to build a block, of any mod: which state to plan, which item it costs, and which block stands for one that has several parts. */
@@ -45,7 +49,9 @@ public final class Parts {
     private static final Set<String> DOING = Set.of("lit", "powered", "extended", "triggered", "power", "has_book", "has_record", "has_bottle_0", "has_bottle_1", "has_bottle_2",
             "slot_0_occupied", "slot_1_occupied", "slot_2_occupied", "slot_3_occupied", "slot_4_occupied", "slot_5_occupied", "age", "charges", "bites", "honey_level", "berries", "occupied",
             "moisture", "stage", "hatch", "dusted", "cracked", "enabled", "crafting", "ominous", "trial_spawner_state", "vault_state", "sculk_sensor_phase", "tip", "distance", "level",
-            "attached", "disarmed", "unstable", "signal_fire", "waterlogged", "bloom", "can_summon", "shrieking", "tilt", "working");
+            "attached", "disarmed", "unstable", "signal_fire", "waterlogged", "bloom", "can_summon", "shrieking", "tilt", "working", "fluid", "eye");
+    /** How a block lies, which costs nothing to change after it is there. */
+    private static final Set<String> LIE = Set.of("facing", "axis", "half", "shape", "rotation", "face", "hinge", "attachment", "orientation", "delay", "mode");
     /** How many of an item are in one block. */
     private static final Set<String> COUNTS = Set.of("candles", "pickles", "layers", "flower_amount", "eggs", "segment_amount");
 
@@ -60,6 +66,8 @@ public final class Parts {
     public static BlockState plain(BlockState s) {
         Block b = s.getBlock();
         if (s.isAir() || b instanceof FillerBlock || b instanceof LiquidBlock || b instanceof GameMasterBlock || b instanceof PistonHeadBlock || b instanceof MovingPistonBlock) return null;
+        // What nobody can break nobody can build either: bedrock, the frames of an end portal
+        if (wild(s) || b.defaultDestroyTime() < 0) return null;
         if ((b instanceof DoorBlock || b instanceof DoublePlantBlock) && s.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER) return null;
         if (b instanceof BedBlock && s.getValue(BedBlock.PART) == BedPart.HEAD) return null;
         // What grew or was poured into something: the thing itself
@@ -72,6 +80,28 @@ public final class Parts {
         // Or it would rot away from under its builder
         if (s.hasProperty(LeavesBlock.PERSISTENT)) s = s.setValue(LeavesBlock.PERSISTENT, true);
         return s;
+    }
+
+    /** What the land brings: lodes, oil seeps and nests. No plan makes them, and no marker takes them away. */
+    static boolean wild(BlockState s) {
+        Block b = s.getBlock();
+        return b instanceof LodeBlock || b instanceof SeepBlock || b instanceof GeodeBlock;
+    }
+
+    /** A block that somebody put down, turned the way it was planned. Only how it lies changes: how many there are, and what it holds, has its price. */
+    static BlockState turned(BlockState there, BlockState planned) {
+        if (there.hasProperty(BlockStateProperties.EXTENDED) && there.getValue(BlockStateProperties.EXTENDED)) return there;
+        for (Property<?> p : there.getProperties()) {
+            if (planned.hasProperty(p) && (LIE.contains(p.getName()) || p == SlabBlock.TYPE)) there = copy(there, planned, p);
+        }
+        return there;
+    }
+
+    /** What a block that is always wet (kelp, seagrass) has to stand in; null for any other. */
+    @Nullable
+    static Fluid needs(BlockState s) {
+        if (s.hasProperty(BlockStateProperties.WATERLOGGED)) s = s.setValue(BlockStateProperties.WATERLOGGED, false);
+        return s.getFluidState().isEmpty() ? null : s.getFluidState().getType();
     }
 
     private static <T extends Comparable<T>> BlockState copy(BlockState to, BlockState from, Property<T> p) {

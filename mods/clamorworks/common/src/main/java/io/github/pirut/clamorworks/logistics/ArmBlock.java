@@ -96,9 +96,14 @@ public final class ArmBlock extends BaseEntityBlock {
             }
             return ItemInteractionResult.sidedSuccess(level.isClientSide);
         }
-        if (kind.burns() && ArmBlockEntity.burnTicks(stack) > 0) {
+        if (kind.burns() && ArmBlockEntity.fuelTicks(stack) > 0) {
             if (!level.isClientSide) {
-                if (arm.feed(stack)) stack.consume(1, player);
+                if (arm.feed(stack)) {
+                    Item rest = player.hasInfiniteMaterials() ? null : stack.getItem().getCraftingRemainingItem();
+                    stack.consume(1, player);
+                    // The bucket the lava was in
+                    if (rest != null) player.getInventory().placeItemBackInInventory(new ItemStack(rest));
+                }
                 player.displayClientMessage(arm.status(), true);
             }
             return ItemInteractionResult.sidedSuccess(level.isClientSide);

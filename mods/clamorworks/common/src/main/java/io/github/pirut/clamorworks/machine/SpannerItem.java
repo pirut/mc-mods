@@ -4,8 +4,10 @@ import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.skarn.GeodeBlock;
 import io.github.pirut.clamorworks.skarn.LodeBlock;
 import io.github.pirut.clamorworks.skarn.SeepBlock;
+import io.github.pirut.clamorworks.world.Packs;
 import java.util.List;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
@@ -44,7 +46,8 @@ public final class SpannerItem extends TipItem {
             if (level instanceof ServerLevel server) pickUp(server, pos, state, player, context.getItemInHand());
             return InteractionResult.sidedSuccess(level.isClientSide);
         }
-        BlockState turned = state.rotate(Rotation.CLOCKWISE_90);
+        // What goes by its neighbours, like the sides of a pipe, still does: a pipe stays as it is
+        BlockState turned = Block.updateFromNeighbourShapes(state.rotate(Rotation.CLOCKWISE_90), level, pos);
         if (turned == state) return InteractionResult.PASS;
         if (!level.isClientSide) {
             level.setBlock(pos, turned, Block.UPDATE_ALL);
@@ -56,9 +59,19 @@ public final class SpannerItem extends TipItem {
     private static void pickUp(ServerLevel level, BlockPos pos, BlockState state, Player player, ItemStack tool) {
         BlockEntity be = level.getBlockEntity(pos);
         List<ItemStack> drops = Block.getDrops(state, level, pos, be, player, tool);
+        // Fluid, charge and a begun cell stay on the item; things go to the player
+        if (be instanceof Packs inside) {
+            for (ItemStack s : drops) {
+                if (!s.is(state.getBlock().asItem())) continue;
+                inside.pack(s);
+                break;
+            }
+        }
         if (be instanceof MachineBlockEntity machine) machine.emptyInto(player);
         level.levelEvent(null, 2001, pos, Block.getId(state));
         level.removeBlock(pos, false);
-        if (!player.hasInfiniteMaterials()) for (ItemStack s : drops) player.getInventory().placeItemBackInInventory(s);
+        for (ItemStack s : drops) {
+            if (!player.hasInfiniteMaterials() || s.has(DataComponents.BLOCK_ENTITY_DATA)) player.getInventory().placeItemBackInInventory(s);
+        }
     }
 }

@@ -15,7 +15,9 @@ import io.github.pirut.clamorworks.machine.TechState;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.Din;
 import io.github.pirut.clamorworks.skarn.SkarnEntity;
+import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.ItemPort;
+import io.github.pirut.clamorworks.world.Step;
 import io.github.pirut.clamorworks.world.Works;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayDeque;
@@ -27,6 +29,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -87,6 +90,8 @@ public final class RailWorld extends SavedData implements RailNet.Host {
     private static final int TICKET_EVERY = 50;
     /** Blocks before its station at which a train has the land there loaded. */
     private static final double APPROACH = 110;
+    /** An engine is low on fuel when it has less than this left, in ticks of full work: eight pieces of coal. */
+    private static final int LOW_FUEL = 8 * 1600;
     /** What one pipe connection moves into or out of a standing train, each tick. */
     private static final int FLOW = 40;
 
@@ -98,6 +103,8 @@ public final class RailWorld extends SavedData implements RailNet.Host {
     private int at;
     private final ArrayDeque<BlockPos> fresh = new ArrayDeque<>();
     private final LongOpenHashSet queued = new LongOpenHashSet();
+    /** Detector rails that were held down when nobody could let go of them: their chunk was not loaded, or the world was closed. */
+    private final LongOpenHashSet stuck = new LongOpenHashSet();
     /** Junctions that were set while their chunk was not loaded. */
     private final LongOpenHashSet owed = new LongOpenHashSet();
 
@@ -106,17 +113,28 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         long nose = Long.MIN_VALUE;
         int relaid, cars;
         boolean moving;
+        /** On its way by itself. */
+        boolean bound;
         /** For each player who sees it: how the track was numbered, up to which step they know it, and what the list of cars was. */
         final Map<ServerPlayer, long[]> told = new HashMap<>();
         String status = "";
-        /** Detector rails it holds down. */
+        /** Detector rails it holds down, and the cars it had when that was seen to. */
         final Set<BlockPos> pressed = new LinkedHashSet<>();
+        int felt;
+        /** Who it ran into, and when: nobody is hit again in the next moment. */
+        final Map<Entity, Long> hits = new WeakHashMap<>();
         int hint;
+        /** A player rides on it. */
+        boolean ridden;
     }
 
     private final Map<Integer, Link> links = new HashMap<>();
     private final double[] front = new double[3], back = new double[3];
     private final float[] inside = new float[3];
+
+    /** A saved railway that made no sense to this version: nothing of it is thrown away. */
+    @Nullable
+    private CompoundTag unread;
 
     private RailWorld(ServerLevel level) {
         this.level = level;
@@ -161,6 +179,7 @@ public final class RailWorld extends SavedData implements RailNet.Host {
             net.pull = 1 + Math.max(0, r.bonus(RailBook.TRAIN_PULL));
             net.brakes = 1 + Math.max(0, r.bonus(RailBook.TRAIN_BRAKE));
         }
+        if (time % 20 == 0) release();
         if (net.trains().isEmpty()) {
             if (net.graph.signals().isEmpty() && net.graph.stations().isEmpty()) {
                 // Nobody needs to know this track any more
@@ -176,14 +195,16 @@ public final class RailWorld extends SavedData implements RailNet.Host {
             return;
         }
         for (Train t : net.trains()) {
-            drivers(t);
+            Link link = links.computeIfAbsent(t.id, k -> new Link());
+            drivers(t, link);
+            if (link.ridden) land(t);
             loads(t);
         }
         net.tick();
         lights(time);
         if (time % 5 == 0) fluids();
-        boolean tickets = time % TICKET_EVERY == 0 && RailConfig.load != RailConfig.Load.NEVER;
-        LongOpenHashSet chunks = tickets ? new LongOpenHashSet() : null;
+        boolean tickets = time % TICKET_EVERY == 0;
+        LongOpenHashSet chunks = time % 10 == 0 && RailConfig.load != RailConfig.Load.NEVER ? new LongOpenHashSet() : null;
         for (Train t : new ArrayList<>(net.trains())) {
             Link link = links.computeIfAbsent(t.id, k -> new Link());
             place(t, link, time);
@@ -191,12 +212,17 @@ public final class RailWorld extends SavedData implements RailNet.Host {
                 ahead(t);
                 run(t, link, time);
             }
-            if (time % 4 == 0) press(t, link);
+            if (time % 4 == 0 || t.speed() > 0.3) press(t, link);
+            if (t.auto() && t.speed() > 0) {
+                link.bound = true;
+            } else if (link.bound && t.auto() && t.mood() == io.github.pirut.clamorworks.core.rail.Mood.LOADING) {
+                link.bound = false;
+                Step.TRAIN.all(level.getServer());
+            }
             if ((time + t.id) % 4 == 0 || link.moving != t.speed() > 0) tell(t, link);
             if ((time + t.id) % 40 == 0) warn(t);
-            if (tickets) chunks(t, chunks);
+            if (chunks != null && (tickets || link.ridden)) chunks(t, link, chunks);
         }
-        if (time % 20 == 0) links.keySet().removeIf(id -> net.train(id) == null);
         setDirty();
     }
 
@@ -230,7 +256,7 @@ public final class RailWorld extends SavedData implements RailNet.Host {
     }
 
     private void look(BlockPos p, boolean add) {
-        if (!level.isLoaded(p)) return;
+        if (!Chunks.there(level, p)) return;
         BlockState state = level.getBlockState(p);
         RailGraph.Cell c = net.graph.get(p.getX(), p.getY(), p.getZ());
         int shape = Sides.shape(state);
@@ -239,38 +265,38 @@ public final class RailWorld extends SavedData implements RailNet.Host {
             return;
         }
         if (c == null && !add) return;
-        boolean bendy = Sides.bendy(state);
-        if (c != null && c.bendy() == bendy && c.shape() != shape && owed.remove(p.asLong())) {
+        boolean bendy = Sides.bendy(state), fast = Sides.fast(state);
+        if (c != null && c.fast() == fast && c.bendy() == bendy && c.shape() != shape && owed.remove(p.asLong())) {
             bent(c);
             return;
         }
         if (c != null && c.shape() == shape) owed.remove(p.asLong());
-        if (net.graph.put(p.getX(), p.getY(), p.getZ(), shape, bendy)) setDirty();
+        if (net.graph.put(p.getX(), p.getY(), p.getZ(), shape, bendy, fast)) setDirty();
         c = net.graph.get(p.getX(), p.getY(), p.getZ());
         for (int side = 0; side < 4; side++) {
             if (c.link(side) != null) continue;
             BlockPos q = p.relative(Sides.direction(side));
             for (int dy = 1; dy >= -1; dy--) {
                 BlockPos n = q.offset(0, dy, 0);
-                if (net.graph.get(n.getX(), n.getY(), n.getZ()) == null && level.isLoaded(n) && level.getBlockState(n).getBlock() instanceof BaseRailBlock) queue(n);
+                if (net.graph.get(n.getX(), n.getY(), n.getZ()) == null && Chunks.there(level, n) && level.getBlockState(n).getBlock() instanceof BaseRailBlock) queue(n);
             }
         }
     }
 
-    /** The next few rails a moving train comes to are looked at every tick: a gap stops it in time. */
+    /** The next few rails a moving train comes to are looked at every tick: nobody rides over a gap. */
     private void ahead(Train t) {
-        long from = t.noseStep() + 1, to = Math.min(t.endStep(), from + 3);
+        long from = t.noseStep() + 1, to = Math.min(t.endStep(), from + 3 + (long) Math.ceil(t.speed() * 2));
         for (long i = from; i < to; i++) {
             RailGraph.Cell c = t.stepCell(i);
             BlockPos p = new BlockPos(c.x, c.y, c.z);
-            if (level.isLoaded(p) && !(level.getBlockState(p).getBlock() instanceof BaseRailBlock)) net.graph.remove(c.x, c.y, c.z);
+            if (Chunks.there(level, p) && !(level.getBlockState(p).getBlock() instanceof BaseRailBlock)) net.graph.remove(c.x, c.y, c.z);
         }
     }
 
     @Override
     public void bent(RailGraph.Cell c) {
         BlockPos p = new BlockPos(c.x, c.y, c.z);
-        if (!level.isLoaded(p)) {
+        if (!Chunks.there(level, p)) {
             owed.add(p.asLong());
             return;
         }
@@ -283,13 +309,14 @@ public final class RailWorld extends SavedData implements RailNet.Host {
 
     /** Detector rails feel our cars as they do minecarts. */
     private void press(Train t, Link link) {
-        if (t.speed() == 0 && !link.pressed.isEmpty()) return;
+        if (t.speed() == 0 && !link.pressed.isEmpty() && link.felt == link.cars) return;
+        link.felt = link.cars;
         Set<BlockPos> now = new LinkedHashSet<>();
         for (long i = t.firstStep(); i <= t.noseStep(); i++) {
             RailGraph.Cell c = t.stepCell(i);
             if (c.bendy()) continue;
             BlockPos p = new BlockPos(c.x, c.y, c.z);
-            if (level.isLoaded(p) && level.getBlockState(p).getBlock() instanceof DetectorRailBlock) now.add(p);
+            if (Chunks.there(level, p, 2) && level.getBlockState(p).getBlock() instanceof DetectorRailBlock) now.add(p);
         }
         for (BlockPos p : now) if (link.pressed.add(p)) press(p, true);
         link.pressed.removeIf(p -> {
@@ -299,8 +326,29 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         });
     }
 
+    /** Lets go of what trains held down that are gone, and of what could not be let go of at the time. */
+    private void release() {
+        links.entrySet().removeIf(e -> {
+            if (net.train(e.getKey()) != null) return false;
+            for (BlockPos p : e.getValue().pressed) press(p, false);
+            return true;
+        });
+        if (stuck.isEmpty()) return;
+        for (long k : stuck.toLongArray()) {
+            BlockPos p = BlockPos.of(k);
+            if (!Chunks.there(level, p, 2) || trainAt(p) != null) continue;
+            stuck.remove(k);
+            press(p, false);
+        }
+        setDirty();
+    }
+
     private void press(BlockPos p, boolean down) {
-        if (!level.isLoaded(p)) return;
+        // It tells its neighbours: they have to be there too
+        if (!Chunks.there(level, p, 2)) {
+            if (!down) stuck.add(p.asLong());
+            return;
+        }
         BlockState s = level.getBlockState(p);
         if (!(s.getBlock() instanceof DetectorRailBlock) || s.getValue(DetectorRailBlock.POWERED) == down) return;
         level.setBlock(p, s.setValue(DetectorRailBlock.POWERED, down), Block.UPDATE_ALL);
@@ -338,7 +386,7 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         for (RailGraph.Signal s : net.graph.signals()) {
             if (i++ % 40 != turn) continue;
             BlockPos p = new BlockPos(s.x, s.y, s.z);
-            if (!level.isLoaded(p)) continue;
+            if (!Chunks.there(level, p)) continue;
             BlockState state = level.getBlockState(p);
             if (state.getBlock() instanceof SignalBlock) {
                 s.shut = state.getValue(SignalBlock.POWERED) || SignalBlock.Cable.holds(level, p);
@@ -353,7 +401,7 @@ public final class RailWorld extends SavedData implements RailNet.Host {
 
     private void light(RailGraph.Signal s) {
         BlockPos p = new BlockPos(s.x, s.y, s.z);
-        if (!level.isLoaded(p)) return;
+        if (!Chunks.there(level, p)) return;
         BlockState state = level.getBlockState(p);
         if (!(state.getBlock() instanceof SignalBlock)) return;
         SignalBlock.Lamp want = SignalBlock.Lamp.of(s.light);
@@ -398,17 +446,35 @@ public final class RailWorld extends SavedData implements RailNet.Host {
 
     @Override
     public int fuel(Train train, Car engine) {
-        int ticks = burn(CarBox.of(engine));
+        int ticks = burn(CarBox.of(engine), engine);
         // Engines of one train share
-        for (Car c : train.cars()) if (ticks == 0 && c.kind == CarKind.ENGINE && c != engine) ticks = burn(CarBox.of(c));
+        for (Car c : train.cars()) if (ticks == 0 && c.kind == CarKind.ENGINE && c != engine) ticks = burn(CarBox.of(c), engine);
         return ticks;
     }
 
-    private int burn(CarBox box) {
+    @Override
+    public boolean low(Train train) {
+        double sum = 0;
+        int engines = 0;
+        for (Car c : train.cars()) {
+            if (c.kind != CarKind.ENGINE) continue;
+            CarBox box = CarBox.of(c);
+            sum += c.heat;
+            for (int i = 0; i < box.items.getContainerSize(); i++) sum += (double) CarBox.fuel(box.items.getItem(i)) * box.items.getItem(i).getCount();
+            engines++;
+        }
+        return sum < engines * LOW_FUEL;
+    }
+
+    /** Takes one piece out of a box for an engine. */
+    private int burn(CarBox box, Car engine) {
         for (int i = 0; i < box.items.getContainerSize(); i++) {
             ItemStack s = box.items.getItem(i);
             int ticks = CarBox.fuel(s);
             if (ticks <= 0) continue;
+            double heat = CarBox.heat(s);
+            engine.pull = 1 + 0.3 * heat;
+            engine.top = 1 + 0.15 * heat;
             Works.used(level, s.getItem(), 1);
             Item left = s.getItem().getCraftingRemainingItem();
             s.shrink(1);
@@ -426,6 +492,7 @@ public final class RailWorld extends SavedData implements RailNet.Host {
             CarBox box = CarBox.of(c);
             // Small dents are hammered out on the way
             if (box.health < 1 && level.getGameTime() % 20 == 0) box.health = Math.min(1, box.health + 0.004f);
+            if (box.gun != null) box.gun.tick(level, t, this);
             if (box.changed) {
                 box.changed = false;
                 c.load = box.load();
@@ -443,7 +510,7 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         for (RailGraph.Station s : net.graph.stations()) {
             Train t = s.here();
             BlockPos p = new BlockPos(s.x, s.y, s.z);
-            if (t == null || !t.standing() || !level.isLoaded(p) || !(level.getBlockEntity(p) instanceof StationPostBlockEntity post)) continue;
+            if (t == null || !t.standing() || !Chunks.there(level, p) || !(level.getBlockEntity(p) instanceof StationPostBlockEntity post)) continue;
             Stop stop = t.stops().isEmpty() ? null : t.stops().get(Math.min(t.stop(), t.stops().size() - 1));
             boolean out = post.pipes() == StationPostBlockEntity.EMPTY || post.pipes() == StationPostBlockEntity.BY_ROUTE && stop != null && stop.leave == Stop.Leave.EMPTY;
             FluidGrid grid = FluidGrid.of(level);
@@ -484,7 +551,7 @@ public final class RailWorld extends SavedData implements RailNet.Host {
                 Train t = c == null ? null : c.user();
                 if (t == null || !t.standing()) continue;
                 Car car = t.carOn(c);
-                return car == null || CarBox.slots(car.kind) == 0 ? null : CarBox.of(car).port();
+                return car == null ? null : CarBox.of(car).port();
             }
         }
         if (!(level.getBlockState(pos).getBlock() instanceof BaseRailBlock)) return null;
@@ -504,9 +571,11 @@ public final class RailWorld extends SavedData implements RailNet.Host {
 
     // ------------------------------------------------------------------ cars in the world
 
+    /** Where a place on a train's track is, under it or before it. */
     private void point(Train t, long at, double[] to) {
         long i = t.noseStep();
         while (i > t.firstStep() && t.stepStart(i) > at) i--;
+        while (i + 1 < t.endStep() && t.stepStart(i + 1) <= at) i++;
         RailGraph.Cell c = t.stepCell(i);
         int way = t.stepWay(i), in = way & 3, out = way >> 2 & 3, climb = way >> 4 & 3;
         double length = (in ^ out) != 2 ? RailGraph.CURVE : climb != 0 ? RailGraph.SLOPE : RailGraph.BLOCK;
@@ -538,7 +607,7 @@ public final class RailWorld extends SavedData implements RailNet.Host {
             point(t, middle - axle, back);
             BlockPos here = BlockPos.containing((front[0] + back[0]) / 2, (front[1] + back[1]) / 2, (front[2] + back[2]) / 2);
             CarEntity e = box.entity;
-            if (e != null && (e.isRemoved() || !level.isLoaded(here))) {
+            if (e != null && (e.isRemoved() || !Chunks.there(level, here) && !e.isVehicle())) {
                 if (!e.isRemoved()) e.discard();
                 box.entity = e = null;
             }
@@ -562,17 +631,36 @@ public final class RailWorld extends SavedData implements RailNet.Host {
     private void run(Train t, Link link, long time) {
         Car first = t.cars().get(0);
         CarEntity nose = CarBox.of(first).entity;
-        if (time % 20 == 0) Din.emit(level, under(t, first), 1.5 * t.speed() / Train.TOP);
+        if (time % 20 == 0) Din.emit(level, under(t, first), 1.5 * t.speed() / Train.PLAIN);
         if (nose == null) return;
+        // All the way from where the front was a tick ago to where it will be in the next one, looked at every half block: it may be three blocks in a tick
         double v = t.speed();
-        point(t, t.nose(), front);
-        point(t, t.nose() - RailGraph.BLOCK, back);
-        Vec3 way = new Vec3(front[0] - back[0], 0, front[2] - back[2]).normalize();
-        AABB box = new AABB(front[0] - 0.55, front[1], front[2] - 0.55, front[0] + 0.55, front[1] + 1.4, front[2] + 0.55).expandTowards(way.scale(v + 0.1));
-        for (Entity e : level.getEntities(nose, box, e -> e.isAlive() && !(e instanceof CarEntity) && !(e.getVehicle() instanceof CarEntity) && !e.isSpectator())) hit(t, e, way, v);
+        long from = Math.max(t.nose() - (long) (v * RailGraph.BLOCK), t.stepStart(t.firstStep()) + RailGraph.BLOCK / 2), to = t.nose() + (long) ((v + 0.1) * RailGraph.BLOCK);
+        int n = 2 + (int) ((to - from) * 2 / RailGraph.BLOCK);
+        AABB[] spots = new AABB[n];
+        Vec3[] ways = new Vec3[n];
+        AABB all = null;
+        for (int i = 0; i < n; i++) {
+            long at = Math.min(t.stepStart(t.endStep() - 1) + RailGraph.CURVE, from + (to - from) * i / (n - 1));
+            point(t, at, front);
+            point(t, at - RailGraph.BLOCK / 2, back);
+            spots[i] = new AABB(front[0] - 0.55, front[1], front[2] - 0.55, front[0] + 0.55, front[1] + 1.4, front[2] + 0.55);
+            ways[i] = new Vec3(front[0] - back[0], 0, front[2] - back[2]).normalize();
+            all = all == null ? spots[i] : all.minmax(spots[i]);
+        }
+        for (Entity e : level.getEntities(nose, all, e -> e.isAlive() && !(e instanceof CarEntity) && !(e.getVehicle() instanceof CarEntity) && !e.isSpectator())) {
+            for (int i = n - 1; i >= 0; i--) {
+                if (!spots[i].intersects(e.getBoundingBox())) continue;
+                Long last = link.hits.get(e);
+                if (last != null && time - last < 10) break;
+                link.hits.put(e, time);
+                hit(t, e, ways[i], spots[i].getCenter(), v);
+                break;
+            }
+        }
     }
 
-    private void hit(Train t, Entity e, Vec3 way, double v) {
+    private void hit(Train t, Entity e, Vec3 way, Vec3 at, double v) {
         if (e instanceof AbstractMinecart cart) {
             // A loose cart is knocked along, and breaks if it is hit hard
             if (v > 0.45) cart.hurt(source(t, e), 12);
@@ -581,7 +669,7 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         }
         if (!(e instanceof LivingEntity l)) return;
         // Out of the way sideways, to the side it already is on
-        Vec3 off = l.position().subtract(front[0], l.getY(), front[2]);
+        Vec3 off = l.position().subtract(at);
         double side = off.x * -way.z + off.z * way.x;
         Vec3 out = new Vec3(-way.z, 0, way.x).scale(side >= 0 ? 1 : -1);
         float weight = l.getMaxHealth();
@@ -593,6 +681,8 @@ public final class RailWorld extends SavedData implements RailNet.Host {
             t.slow(Math.min(0.5, weight / 400));
             if (weight > 60) dent(t, Math.min(6, weight / 50));
         }
+        // Thrown, but not out of sight
+        v = Math.min(v, 1.1);
         l.push(way.x * v * 0.7 + out.x * (0.15 + v * 0.6), 0.1 + v * 0.35, way.z * v * 0.7 + out.z * (0.15 + v * 0.6));
         l.hurtMarked = true;
     }
@@ -609,20 +699,21 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         box.health = Math.max(0.05f, box.health - by / 48);
     }
 
-    private void drivers(Train t) {
+    private void drivers(Train t, Link link) {
+        link.ridden = false;
         for (Car c : t.cars()) {
-            if (c.kind != CarKind.ENGINE) continue;
             CarBox box = CarBox.of(c);
             if (box.entity == null || !(box.entity.getFirstPassenger() instanceof Player p)) continue;
+            link.ridden = true;
+            if (c.kind != CarKind.ENGINE) continue;
             int push = p.zza > 0.05f ? 1 : p.zza < -0.05f ? -1 : 0, steer = p.xxa > 0.05f ? -1 : p.xxa < -0.05f ? 1 : 0;
             if (t.auto()) {
                 // A train with a route only minds somebody who means it
-                Link link = links.computeIfAbsent(t.id, k -> new Link());
                 link.hint = push == 0 ? 0 : link.hint + 1;
                 if (link.hint < 8) return;
                 p.displayClientMessage(Txt.of("train.taken", "You drive. Its route is off until you press Go"), true);
             }
-            net.drive(t, c.flipped ? -push : push, c.flipped ? -steer : steer, c.flipped ? 0.3 : 99);
+            net.drive(t, c.flipped ? -push : push, c.flipped ? -steer : steer, c.flipped ? 0.45 : 99);
             return;
         }
     }
@@ -631,29 +722,48 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         boolean stuck = t.auto() && t.waited() > 2400;
         if (!t.auto() || !t.mood().trouble() && !stuck) return;
         Works.alert(level, under(t, t.cars().get(0)), t.mood() == io.github.pirut.clamorworks.core.rail.Mood.NO_FUEL ? Works.Alert.NO_FUEL : Works.Alert.TRAIN_STUCK,
-                Component.literal(t.name));
+                Component.literal(t.name).append(": ").append(RailWords.status(t)));
     }
 
     // ------------------------------------------------------------------ chunks
 
-    private void chunks(Train t, LongOpenHashSet chunks) {
+    private void chunks(Train t, Link link, LongOpenHashSet chunks) {
+        if (link.ridden && t.speed() > 0) way(t, 4, chunks);
         if (!t.auto()) return;
         boolean always = RailConfig.load == RailConfig.Load.ALWAYS;
         if (always || t.station() != null) {
             for (Car c : t.cars()) keep(under(t, c), chunks);
-            if (always && t.speed() > 0) keep(stepPos(t, Math.min(t.endStep() - 1, t.noseStep() + 20)), chunks);
+            if (always && t.speed() > 0 && !link.ridden) way(t, 3.5, chunks);
         }
         RailGraph.Station goal = t.goal();
         if (goal == null || goal.cell() == null) return;
         point(t, t.nose(), front);
-        if (Math.hypot(goal.x - front[0], goal.z - front[2]) > APPROACH) return;
+        // Fast ones are there before the land is asked for again
+        if (Math.hypot(goal.x - front[0], goal.z - front[2]) > APPROACH + t.speed() * 80) return;
         BlockPos p = new BlockPos(goal.x, goal.y, goal.z);
         for (double back = 0; back < t.length() + 8; back += 8) keep(p.relative(Sides.direction(goal.dir).getOpposite(), (int) back), chunks);
     }
 
-    private static BlockPos stepPos(Train t, long step) {
-        RailGraph.Cell c = t.stepCell(step);
-        return new BlockPos(c.x, c.y, c.z);
+    /** Keeps the land along a train's way loaded for as far as it gets in some seconds. */
+    private void way(Train t, double seconds, LongOpenHashSet chunks) {
+        int[] n = {0};
+        net.ahead(t, 24 + (int) (t.speed() * 20 * seconds), c -> {
+            if (n[0]++ % 12 == 0) keep(new BlockPos(c.x, c.y, c.z), chunks);
+        });
+    }
+
+    /** With a player on board a train doesn't run into land that isn't there yet: it slows down until it is. */
+    private void land(Train t) {
+        int[] n = {0, -1};
+        long[] last = {Long.MIN_VALUE};
+        net.ahead(t, (int) net.stopping(t) + 8, c -> {
+            int i = n[0]++;
+            long chunk = ChunkPos.asLong(c.x >> 4, c.z >> 4);
+            if (n[1] >= 0 || chunk == last[0]) return;
+            last[0] = chunk;
+            if (!level.isPositionEntityTicking(new BlockPos(c.x, c.y, c.z))) n[1] = i;
+        });
+        if (n[1] >= 0) net.stopWithin(t, n[1] * 0.78 - 3);
     }
 
     private void keep(BlockPos pos, LongOpenHashSet chunks) {
@@ -683,7 +793,7 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         String status = Component.Serializer.toJson(RailWords.status(t), RegistryAccess.EMPTY);
         boolean news = !status.equals(link.status);
         link.status = status;
-        long end = Math.min(t.endStep(), t.noseStep() + 3 + (long) Math.ceil(t.speed() * 12));
+        long end = Math.min(t.endStep(), t.noseStep() + 3 + (long) Math.ceil(t.speed() * 16));
         for (ServerPlayer p : see) {
             long[] knows = link.told.get(p);
             boolean all = knows == null || knows[0] != t.relaid() || knows[2] != link.cars;
@@ -772,9 +882,12 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         return CarBox.of(car).items;
     }
 
-    /** How a post or signal of ours is doing, in one line; null for any other block. */
+    /** How a post or signal of ours is doing, and how fast a rail may be run on, in one line; null for any other block. */
     @Nullable
     public static Component describe(ServerLevel level, BlockPos pos, BlockState state) {
+        if (state.getBlock() instanceof BaseRailBlock) {
+            return Txt.of("look.now.rail", "Trains: up to %s blocks a second", Math.round(of(level).net.top(Sides.fast(state)) * 20));
+        }
         if (state.getBlock() instanceof SignalBlock) return RailWords.signal(of(level).signalAt(pos));
         return state.getBlock() instanceof StationPostBlock ? RailWords.station(of(level).stationAt(pos)) : null;
     }
@@ -815,11 +928,16 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         net.settle();
     }
 
+    /** Whether a player may change trains and track at a place. */
+    static boolean may(Player player, BlockPos at) {
+        return player.mayBuild() && !player.isSpectator() && player.level().mayInteract(player, at);
+    }
+
     /** A car item used on a car: one more, at the end of the train that is nearer to that car. */
     void hitch(ServerPlayer player, CarEntity at, CarKind kind, ItemStack stack) {
         Train t = at.train();
         Car car = t == null ? null : t.car(at.carId());
-        if (car == null) return;
+        if (car == null || !may(player, at.blockPosition())) return;
         if (t.speed() != 0) {
             say(player, Txt.of("train.moving", "The train has to stand still"));
             return;
@@ -852,7 +970,7 @@ public final class RailWorld extends SavedData implements RailNet.Host {
     void spanner(ServerPlayer player, CarEntity at) {
         Train t = at.train();
         Car car = t == null ? null : t.car(at.carId());
-        if (car == null || !player.mayBuild()) return;
+        if (car == null || !may(player, at.blockPosition())) return;
         if (t.speed() != 0) {
             say(player, Txt.of("train.moving", "The train has to stand still"));
             return;
@@ -863,6 +981,7 @@ public final class RailWorld extends SavedData implements RailNet.Host {
                 ItemStack s = box.items.removeItemNoUpdate(i);
                 if (!s.isEmpty()) player.getInventory().placeItemBackInInventory(s);
             }
+            if (box.gun != null) player.getInventory().placeItemBackInInventory(box.gun.core.empty());
             if (!player.hasInfiniteMaterials()) player.getInventory().placeItemBackInInventory(CarEntity.item(car.kind));
             level.playSound(null, at.getX(), at.getY(), at.getZ(), SoundEvents.ARMOR_EQUIP_IRON.value(), SoundSource.NEUTRAL, 1, 0.8f);
             drop(t, car);
@@ -921,7 +1040,7 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         if (t.cars().size() != 1 || !t.cars().get(0).kind.vanilla()) return;
         Car car = t.cars().get(0);
         BlockPos p = under(t, car);
-        if (!level.isLoaded(p)) return;
+        if (!Chunks.there(level, p)) return;
         double x = p.getX() + 0.5, y = p.getY() + 0.0625, z = p.getZ() + 0.5;
         AbstractMinecart cart = switch (car.kind) {
             case CHEST_CART -> new MinecartChest(level, x, y, z);
@@ -945,6 +1064,7 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         CarBox box = CarBox.of(car);
         Containers.dropContents(level, at, box.items);
         box.items.clearContent();
+        if (box.gun != null) Containers.dropItemStack(level, at.getX(), at.getY() + 0.5, at.getZ(), box.gun.core.empty());
         if (item && level.getGameRules().getBoolean(GameRules.RULE_DOENTITYDROPS)) at.spawnAtLocation(CarEntity.item(car.kind));
         level.levelEvent(2001, at.blockPosition(), Block.getId(Blocks.IRON_BLOCK.defaultBlockState()));
         if (alert) Works.alert(level, at.blockPosition(), Works.Alert.DESTROYED, at.getDisplayName());
@@ -975,6 +1095,10 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         ListTag cars = new ListTag();
         for (Train t : net.trains()) for (Car c : t.cars()) cars.add(CarBox.of(c).save(registries));
         tag.put("cars", cars);
+        LongOpenHashSet held = new LongOpenHashSet(stuck);
+        for (Link l : links.values()) for (BlockPos p : l.pressed) held.add(p.asLong());
+        if (!held.isEmpty()) tag.putLongArray("held", held.toLongArray());
+        if (unread != null) tag.put("unread", unread);
         return tag;
     }
 
@@ -983,9 +1107,13 @@ public final class RailWorld extends SavedData implements RailNet.Host {
         try {
             w.net.read(tag.getByteArray("net"), lost -> Clamorworks.LOG.warn("Car {} has no track any more and is gone", lost.id));
         } catch (RuntimeException e) {
-            Clamorworks.LOG.error("The railway of {} could not be read", level.dimension().location(), e);
-            return new RailWorld(level);
+            Clamorworks.LOG.error("The railway of {} could not be read. It is kept in the file as it was", level.dimension().location(), e);
+            w = new RailWorld(level);
+            w.unread = tag.copy();
+            return w;
         }
+        for (long k : tag.getLongArray("held")) w.stuck.add(k);
+        if (tag.contains("unread")) w.unread = tag.getCompound("unread");
         Map<Integer, CompoundTag> boxes = new HashMap<>();
         ListTag cars = tag.getList("cars", Tag.TAG_COMPOUND);
         for (int i = 0; i < cars.size(); i++) boxes.put(cars.getCompound(i).getInt("id"), cars.getCompound(i));

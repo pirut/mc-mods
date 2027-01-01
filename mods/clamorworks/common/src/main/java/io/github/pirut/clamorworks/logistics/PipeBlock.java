@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.logistics;
 
 import com.mojang.serialization.MapCodec;
+import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.Txt;
@@ -13,7 +14,9 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -32,6 +35,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.level.pathfinder.PathComputationType;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
@@ -46,6 +50,8 @@ public final class PipeBlock extends BaseEntityBlock {
             Direction.NORTH, BlockStateProperties.NORTH, Direction.EAST, BlockStateProperties.EAST,
             Direction.SOUTH, BlockStateProperties.SOUTH, Direction.WEST, BlockStateProperties.WEST,
             Direction.UP, BlockStateProperties.UP, Direction.DOWN, BlockStateProperties.DOWN));
+    /** What shows behind its glass: a {@link Fluid}'s number and one, 0 for nothing. Only looks; {@link FluidGrid} knows what is in there. */
+    public static final IntegerProperty FLUID = IntegerProperty.create("fluid", 0, Fluid.values().length);
     private static final VoxelShape[] SHAPES = new VoxelShape[64];
 
     static {
@@ -62,7 +68,7 @@ public final class PipeBlock extends BaseEntityBlock {
 
     public PipeBlock(Properties properties) {
         super(properties);
-        BlockState s = stateDefinition.any();
+        BlockState s = stateDefinition.any().setValue(FLUID, 0);
         for (BooleanProperty p : SIDES.values()) s = s.setValue(p, false);
         registerDefaultState(s);
     }
@@ -75,6 +81,12 @@ public final class PipeBlock extends BaseEntityBlock {
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
         for (Direction d : Direction.values()) builder.add(SIDES.get(d));
+        builder.add(FLUID);
+    }
+
+    /** Whether two states of a pipe open to the same sides, whatever shows behind the glass. */
+    static boolean sameSides(BlockState a, BlockState b) {
+        return a.getBlock() instanceof PipeBlock && a.is(b.getBlock()) && a.setValue(FLUID, 0) == b.setValue(FLUID, 0);
     }
 
     @Override
@@ -118,6 +130,12 @@ public final class PipeBlock extends BaseEntityBlock {
     @Override
     public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
         return new PipeBlockEntity(pos, state);
+    }
+
+    /** Whatever is in the hand does its own work here: another pipe goes on, a block is built against it. */
+    @Override
+    public ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player, InteractionHand hand, BlockHitResult hit) {
+        return stack.isEmpty() ? ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION : ItemInteractionResult.SKIP_DEFAULT_BLOCK_INTERACTION;
     }
 
     @Override

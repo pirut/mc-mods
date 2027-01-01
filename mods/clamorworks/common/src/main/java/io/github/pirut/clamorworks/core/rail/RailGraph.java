@@ -38,6 +38,8 @@ public final class RailGraph {
         public final int x, y, z;
         int shape;
         boolean bendy;
+        /** High-speed rail. */
+        boolean fast;
         /** Sides it leads to. Bits stay when a train bends it another way, or two bendy rails side by side would lose each other. */
         int points;
         final Cell[] link = new Cell[4];
@@ -65,6 +67,10 @@ public final class RailGraph {
 
         public boolean bendy() {
             return bendy;
+        }
+
+        public boolean fast() {
+            return fast;
         }
 
         public boolean junction() {
@@ -151,6 +157,10 @@ public final class RailGraph {
         final boolean[] closed = new boolean[4];
         List<Station> stations = List.of();
         Section section;
+        /** Whether the next two are right: a rail may be swapped for a faster one without anything else changing. */
+        private boolean graded;
+        private long fast;
+        private int runs;
 
         // For the route finder: one entry for each end a train may come in by, and the same again for ways that got clear of a jam
         int search;
@@ -166,6 +176,29 @@ public final class RailGraph {
 
         long length(int in, int out) {
             return junction ? cells[0].length(in, out) : length();
+        }
+
+        /** How much of its length is high-speed rail. */
+        long fast() {
+            if (!graded) grade();
+            return fast;
+        }
+
+        /** In how many stretches that lies. */
+        int runs() {
+            if (!graded) grade();
+            return runs;
+        }
+
+        private void grade() {
+            graded = true;
+            fast = 0;
+            runs = 0;
+            for (int i = 0; i < cells.length; i++) {
+                if (!cells[i].fast) continue;
+                fast += junction ? BLOCK : starts[i + 1] - starts[i];
+                if (i == 0 || !cells[i - 1].fast) runs++;
+            }
         }
 
         /** The side of its last cell a train leaves by that goes out by an end. */
@@ -319,17 +352,35 @@ public final class RailGraph {
         return cells.size();
     }
 
-    /** A rail as it stands in the world. {@code bendy} for plain rails, which can be curves. Returns true if that was news. */
+    /** A rail as it stands in the world. */
     public boolean put(int x, int y, int z, int shape, boolean bendy) {
+        return put(x, y, z, shape, bendy, false);
+    }
+
+    /**
+     * A rail as it stands in the world.
+     *
+     * @param bendy it can be a curve, and so a junction
+     * @param fast  high-speed rail
+     * @return true if that was news
+     */
+    public boolean put(int x, int y, int z, int shape, boolean bendy, boolean fast) {
         long k = key(x, y, z);
         Cell c = cells.get(k);
-        if (c != null && c.shape == shape && c.bendy == bendy) return false;
+        boolean swapped = c != null && c.fast != fast;
+        if (swapped) {
+            // Nothing leads anywhere else by that: trains and their ways stay as they are
+            c.fast = fast;
+            if (c.piece != null) c.piece.graded = false;
+        }
+        if (c != null && c.shape == shape && c.bendy == bendy) return swapped;
         if (c == null) {
             c = new Cell(x, y, z);
             cells.put(k, c);
         }
         c.shape = shape;
         c.bendy = bendy;
+        c.fast = fast;
         c.points = SIDES[shape];
         dirty.add(k);
         return true;
@@ -343,6 +394,19 @@ public final class RailGraph {
         if (c.piece != null) lost.add(c.piece);
         dirty.add(k);
         return true;
+    }
+
+    /** Stands in for a rail that is missing under a train, as it would have to lie there. It is no part of the track. */
+    static Cell missing(int x, int y, int z, int in, int out, int climb) {
+        Cell c = new Cell(x, y, z);
+        c.gone = true;
+        int want = 1 << in | 1 << out;
+        for (int s = 0; s < SIDES.length; s++) {
+            int up = UPHILL[s];
+            if (SIDES[s] == want && (climb == 0 ? up < 0 : climb == 1 ? up == out : up == in)) c.shape = s;
+        }
+        c.points = SIDES[c.shape];
+        return c;
     }
 
     /** A junction was set to join two sides. Returns the shape it has now, or -1 if it had that already or can't. */
@@ -767,7 +831,8 @@ public final class RailGraph {
             names.merge(c.piece.section, me, (a, b) -> a.compareTo(b) < 0 ? a : b);
         }
         for (Cell c : cells.values()) {
-            StringBuilder b = new StringBuilder(c + " in " + names.get(c.piece.section) + (c.piece.junction ? " junction" : " of " + c.piece.cells.length));
+            StringBuilder b = new StringBuilder(c + " in " + names.get(c.piece.section) + (c.piece.junction ? " junction" : " of " + c.piece.cells.length)
+                    + (c.fast ? " fast " : " plain ") + c.piece.fast());
             for (int s = 0; s < 4; s++) b.append(' ').append(c.link[s]).append('/').append(c.signal(s));
             // A ring may be cut anywhere
             for (int e = 0; e < (c.piece.junction ? 4 : c.piece.next[0] == c.piece && c.piece.next[1] == c.piece ? 0 : 2); e++) {

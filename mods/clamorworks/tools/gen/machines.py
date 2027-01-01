@@ -97,7 +97,7 @@ def burner_drill():
     d = m.bone('weight', 'root', (8, 0, 6))
     drill(m, d, (8, 6), 1, 15, 1, 6.5, 2.5, 1.5); m.round(d, (8, 17.5, 6), 'y', 4, 3, 'sheet', 1, skip='fb')
     m.anim('work', 1.6, [(d, 'rot', [(0, 0, 0, 0), (1.6, 0, 720, 0)], 'linear'), (d, 'pos', [(0, 0, 0, 0), (.8, 0, -2, 0), (1.6, 0, 0, 0)], 'smooth'),
-                         (f, 'scale', [(0, 1, 1, 1), (.4, 1, .8, 1), (.8, 1, 1.1, 1), (1.2, 1, .86, 1), (1.6, 1, 1, 1)], 'smooth')] + chips(m, (8, 5), 2, 7, 3, .8 * 2) + puffs(m, (12.5, 32, 12.5), 2, 1.6, .5, 'steam'))
+                         (f, 'scale', [(0, 1, 1, 1), (.4, 1, .8, 1), (.8, 1, 1.1, 1), (1.2, 1, .86, 1), (1.6, 1, 1, 1)], 'smooth')] + chips(m, (8, 5), 2, 7, 3, .8 * 2) + puffs(m, (12.5, 32, 12.5), 3, 1.6, .45, 'steam'))
     m.done(particle='iron')
 
 
@@ -127,14 +127,15 @@ def bore():
 
 # ------------------------------------------------------------------------------------------------------- kilns
 def puffs(m, at, n, length, size, tex):
-    """n balls of smoke that grow out of a pipe at `at`, climb and shrink to nothing, one after the other. Returns their channels."""
+    """n ragged little clouds that come out of a pipe at `at`, swell as they climb, drift and thin out. Returns their channels."""
     (x, y, z), out, K = at, [], 16
     for i in range(n):
         q = m.bone(f'puff{i}', 'root', at)
-        m.box(q, (x - 4, y - 3, z - 4), (x + 4, y + 3, z + 4), tex); m.box(q, (x - 2, y + 1, z - 2), (x + 5, y + 6, z + 5), tex)
+        for a, c in (((-3, -2, -3), (3, 3, 3)), ((.5, -1, -4.5), (4.5, 2, -.5)), ((-5, 0, -.5), (-1.5, 3.5, 3.5)), ((-1.5, 2.5, -2), (2.5, 5, 2)), ((0, -3, 1), (4, 1, 4.5))):
+            m.box(q, tuple(p + d for p, d in zip(at, a)), tuple(p + d for p, d in zip(at, c)), tex, edge='ud')
         ts = [(round(k * length / K, 4), (k / K + i / n) % 1) for k in range(K + 1)]
-        grow = lambda p: size * ((.55 + .75 * p / .8) if p < .8 else 1.3 * (1 - p) / .2 + .02)
-        out += [(q, 'scale', [(t, *[round(grow(p), 3)] * 3) for t, p in ts], 'linear'), (q, 'pos', [(t, round(1.6 * math.sin(6 * p), 2), round(2 + 14 * p, 2), 0) for t, p in ts], 'linear')]
+        grow = lambda p: size * ((.35 + .75 * p / .6) if p < .6 else 1.1 * (1 - p) / .4 + .02)
+        out += [(q, 'scale', [(t, *[round(grow(p), 3)] * 3) for t, p in ts], 'linear'), (q, 'pos', [(t, round(1.6 * math.sin(6 * p + i), 2), round(1 + 24 * p, 2), round(5 * p * p, 2)) for t, p in ts], 'linear'), (q, 'rot', [(0, 0, 100 * i, 0), (length, 0, 100 * i, 0)], 'linear')]
     return out
 
 
@@ -360,7 +361,7 @@ def boiler():
     m.box(b, (-10, 29, 2), (2, 29.5, 14), {'u': 'sign_drop', 'side': 'iron'}, 'd')
     # steam pipe
     m.round(b, (18, 29, 8.5), 'y', 5, 6, 'sheet', 1, skip='fb'); m.round(b, (18, 31, 8.5), 'y', 5, 2, 'iron', 1, cap='dark', grow=.8)
-    m.anim('work', 2.1, [(f, 'scale', [(0, 1, 1, 1), (.35, 1, .78, 1), (.7, 1, 1.1, 1), (1.05, 1, .85, 1), (1.5, 1, 1.05, 1), (2.1, 1, 1, 1)], 'smooth')] + puffs(m, (18, 32, 8), 3, 2.1, 1, 'steam'))
+    m.anim('work', 2.1, [(f, 'scale', [(0, 1, 1, 1), (.35, 1, .78, 1), (.7, 1, 1.1, 1), (1.05, 1, .85, 1), (1.5, 1, 1.05, 1), (2.1, 1, 1, 1)], 'smooth')] + puffs(m, (18, 32, 8), 5, 2.1, .8, 'steam'))
     m.done(particle='sheet')
 
 

@@ -1,11 +1,14 @@
 name: Clamorworks screenshots
 
 # Runs Clamorworks for real on GitHub-hosted runners:
-#  - screenshots: a NeoForge client (Xvfb + Mesa llvmpipe) with the CI-only clamorworksshots driver
-#    (mods/clamorworks/neoforge/src/shots) builds every part of /clamorworks demo, checks that each works (facts.txt) and
-#    saves screenshots of them, of each screen, of the Skarn, and of 800 of them attacking by day and 400 by night.
-#  - server: a dedicated server of each loader starts with the mod, builds the same over RCON, checks each part, times a
-#    swarm of 800 and stops, with no errors.
+#  - screenshots: a client of each loader (Xvfb + Mesa llvmpipe) with the CI-only clamorworksshots driver
+#    (mods/clamorworks/shots) builds every part of /clamorworks demo, checks that each works (facts.txt) and saves
+#    screenshots. NeoForge's are of everything, each screen, the Skarn, and 800 of them attacking by day and 400 by night;
+#    Fabric's are of each screen and one or two of each system.
+#  - server: a dedicated server of each loader starts with the mod, builds the same over RCON, checks each part, makes every
+#    recipe once, times a swarm of 800 and stops, with no errors. In a second world it fills the "vault", stops in the middle
+#    of things, starts again and counts whether anything was lost or doubled; then an ember reactor cracks with reactor_blast
+#    on. In both worlds the lodes near the spawn have to be there.
 # Runs when a pull request has the screenshots:clamorworks label, or by hand.
 
 on:
@@ -22,8 +25,20 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (contains(github.event.pull_request.labels.*.name, 'screenshots:clamorworks') &&
        (github.event.action != 'labeled' || github.event.label.name == 'screenshots:clamorworks'))
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - loader: neoforge
+            jar: jar
+            pictures: all
+            artifact: clamorworks-screenshots
+          - loader: fabric
+            jar: remapJar
+            pictures: few
+            artifact: clamorworks-screenshots-fabric
     concurrency:
-      group: clamorworks-screenshots-${{ github.ref }}
+      group: clamorworks-screenshots-${{ matrix.loader }}-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -43,10 +58,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 imagemagick
       - name: Build
-        run: ./gradlew --console=plain :clamorworks:neoforge:jar :clamorworks:neoforge:shotsClasses
+        run: ./gradlew --console=plain :clamorworks:${{ matrix.loader }}:${{ matrix.jar }} :clamorworks:${{ matrix.loader }}:shotsClasses
       - name: Release jar carries no driver
         run: |
-          for jar in mods/clamorworks/neoforge/build/libs/*.jar; do
+          for jar in mods/clamorworks/${{ matrix.loader }}/build/libs/*.jar; do
             if unzip -l "$jar" | grep -q clamorworksshots; then echo "::error::$jar contains the screenshot driver"; exit 1; fi
           done
       - name: Take the screenshots
@@ -54,16 +69,17 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
           GALLIUM_DRIVER: llvmpipe
           ALSOFT_DRIVERS: 'null'
+          CLAMORWORKS_SHOTS: ${{ matrix.pictures }}
         run: |
           out="${{ runner.temp }}/clamorworks-shots"
-          mkdir -p "$out" mods/clamorworks/neoforge/run-shots
+          mkdir -p "$out" mods/clamorworks/${{ matrix.loader }}/run-shots
           printf '%s\n' renderDistance:8 simulationDistance:8 pauseOnLostFocus:false onboardAccessibility:false \
             tutorialStep:none narrator:0 joinedFirstServer:true skipMultiplayerWarning:true realmsNotifications:false \
             soundCategory_master:0.0 maxFps:60 enableVsync:false guiScale:2 bobView:false \
-            > mods/clamorworks/neoforge/run-shots/options.txt
+            > mods/clamorworks/${{ matrix.loader }}/run-shots/options.txt
           export CLAMORWORKS_SHOTS_OUT="$out"
           timeout 55m xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew --no-daemon --console=plain \
-            :clamorworks:neoforge:runShotsClient > "$out/client.log" 2>&1 || true
+            :clamorworks:${{ matrix.loader }}:runShotsClient > "$out/client.log" 2>&1 || true
           tail -n 80 "$out/client.log"
           grep '\[shots\]' "$out/client.log" || true
           echo '--- facts'
@@ -82,7 +98,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: clamorworks-screenshots
+          name: ${{ matrix.artifact }}
           path: ${{ runner.temp }}/clamorworks-shots/
           retention-days: 30
           if-no-files-found: warn
@@ -145,7 +161,7 @@ jobs:
         run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-central-mirror.gradle ~/.gradle/init.d/
       - name: Build
         run: ./gradlew --console=plain :clamorworks:${{ matrix.loader }}:classes
-      - name: Start a dedicated server, build and check every part of the demo, send a swarm, stop
+      - name: Start a dedicated server, check the demo, every recipe, a swarm, a restart and the lodes near the spawn
         env:
           CLAMORWORKS_LOADER: ${{ matrix.loader }}
         run: python3 mods/clamorworks/neoforge/src/shots/server_smoke.py "${{ runner.temp }}/clamorworks-server.log"

@@ -12,7 +12,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
@@ -73,9 +75,13 @@ public final class GunItem extends TipItem {
     /** "Bolt Clip, Hard Clip" */
     static Component ammo(Gun gun) {
         MutableComponent out = Component.empty();
-        for (int i = 0; i < gun.loads.size(); i++) {
-            if (i > 0) out.append(", ");
-            out.append(ModItems.item("clamorworks:" + gun.loads.get(i).item()).getDescription());
+        boolean more = false;
+        for (Gun.Load l : gun.loads) {
+            Item item = ModItems.item("clamorworks:" + l.item());
+            if (item == Items.AIR) continue;
+            if (more) out.append(", ");
+            out.append(item.getDescription());
+            more = true;
         }
         return out;
     }

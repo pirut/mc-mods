@@ -18,6 +18,8 @@ import java.util.Set;
 public final class TechTree {
     /** Arms swing this much faster. */
     public static final String ARM_SPEED = "arm_speed";
+    /** Steps, not a fraction: with each, every arm carries more at a swing. See {@link Hand}. */
+    public static final String ARM_LOAD = "arm_load";
     /** Drills and bores bring up this much more for the same richness. */
     public static final String BORE_YIELD = "bore_yield";
     /** Turrets hit this much harder. */
@@ -33,7 +35,7 @@ public final class TechTree {
     /** Batteries hold, and solar panels make, this much more. */
     public static final String BATTERY = "battery", SUN = "sun";
     /** Every bonus there is. A system with one of its own adds it here. */
-    public static final Set<String> BONUSES = Set.of(ARM_SPEED, BORE_YIELD, TURRET_DAMAGE, FELT, WORK_SPEED, PLATES, HUSH, BATTERY, SUN,
+    public static final Set<String> BONUSES = Set.of(ARM_SPEED, ARM_LOAD, BORE_YIELD, TURRET_DAMAGE, FELT, WORK_SPEED, PLATES, HUSH, BATTERY, SUN,
             GearBook.GUN_DAMAGE, GearBook.GUN_SPEED, GearBook.LONG_REACH, DroneBook.DRONE_SPEED, DroneBook.DRONE_LOAD,
             RailBook.TRAIN_SPEED, RailBook.TRAIN_PULL, RailBook.TRAIN_BRAKE);
 
@@ -41,6 +43,11 @@ public final class TechTree {
     private static final List<Tech> ALL;
     /** Endless techs, and how much dearer each round is than the last. */
     private static final Map<String, Double> ENDLESS = new LinkedHashMap<>();
+    /**
+     * One knob for how long a whole game takes: the units written in the lists are times this, but for the first few steps of ten or less.
+     * PaceChecks plays a game and prints the hours.
+     */
+    private static final double PACE = 2.5;
     /** No round takes more units than this. */
     private static final int MOST_UNITS = 20_000;
 
@@ -80,6 +87,8 @@ public final class TechTree {
         // Iron.
         add("second_shift", "Second Shift", "A fabricator that keeps going while the first one rests.",
                 "iron_fabricator", "turning_force heavy_type", "brass verdigris iron", 40, 200, "", 5, 3);
+        add("two_at_a_time", "Two at a Time", "Why go back for the second one? Every arm carries one more.",
+                "swing_arm", "steady_hands second_shift", "brass verdigris iron", 60, 220, "arm_load 1", 6, 1);
         add("black_water", "Black Water", "Something thick and dark wells up from below. Boil it and see.",
                 "still", "turning_force heavy_type", "brass verdigris iron", 50, 200, "", 4, 3);
         add("white_heat", "White Heat", "No fire, no smoke: only a spark too bright to look at.",
@@ -102,6 +111,8 @@ public final class TechTree {
                 "tar", "tar_press", "verdigris iron tar", 70, 260, "", 7, 3);
         add("counting_house", "Counting House", "Relays by the dozen behind one pane of glass, and now they count.",
                 "logic_core", "sour_bath tar_press", "verdigris iron tar", 90, 280, "", 7, 2);
+        add("the_big_scoop", "The Big Scoop", "A dozen at a swing. Trains stop waiting.",
+                "bulk_arm", "two_at_a_time counting_house", "verdigris iron tar", 95, 290, "", 8, 1);
         add("bottled_thunder", "Bottled Thunder", "Acid, copper and a lid that had better be tight.",
                 "cell", "sour_bath sun_and_wheel", "brass verdigris iron", 90, 280, "", 7, 1);
         add("good_bones", "Good Bones", "Steel ribs, light enough for one person to lift.",
@@ -112,6 +123,8 @@ public final class TechTree {
         // Volt.
         add("cut_and_polished", "Cut and Polished", "Diamond rails. Nothing else on the works keeps up.",
                 "diamond_belt", "volt_press iron_stride", "verdigris iron tar volt", 120, 360, "", 10, 1);
+        add("arms_full", "Arms Full", "Three to a hand, and the scoop piled high.",
+                "bulk_arm", "the_big_scoop volt_press", "iron tar volt", 130, 380, "arm_load 1", 9, 1);
         add("third_shift", "Third Shift", "The fabricator that makes the others look like they are thinking about it.",
                 "diamond_fabricator", "volt_press", "iron tar volt", 130, 380, "", 9, 3);
         add("burning_glass", "Burning Glass", "Gather enough light in one point and rock runs like wax.",
@@ -121,12 +134,14 @@ public final class TechTree {
 
         // Star.
         add("perfect_pitch", "Perfect Pitch", "Know the note the rock sleeps to, and the one that shatters it.",
-                "tuning_fork", "burning_glass star_press spun_wool", "tar volt star", 180, 480,
+                "tuning_fork", "burning_glass star_press spun_wool", "tar volt star", 110, 480,
                 "turret_damage 0.35, felt 0.3, arm_speed 0.2", 10, 6);
+        add("diamond_points", "Diamond Points", "The rock that walks is hard. This is harder, and has a splinter of it in the tip.",
+                "diamond_clip", "star_press burning_glass", "iron tar volt star", 120, 420, "", 10, 5);
         add("bell_metal", "Bell Metal", "Copper, gold and a pinch of Skarn, poured slowly.",
-                "bell_cast", "star_press third_shift", "iron tar volt star", 200, 520, "", 10, 3);
+                "bell_cast", "star_press third_shift", "iron tar volt star", 120, 520, "", 10, 3);
         add("the_great_bell", "The Great Bell", "One clear note, loud enough to tell the whole land it may rest.",
-                "great_bell", "bell_metal cut_and_polished", "brass verdigris iron tar volt star", 260, 600, "", 11, 2);
+                "great_bell", "bell_metal cut_and_polished", "brass verdigris iron tar volt star", 150, 600, "", 11, 2);
 
         for (Book b : Book.ALL) b.techs(TechTree::add);
 
@@ -191,7 +206,7 @@ public final class TechTree {
         List<String> after = needs.isEmpty() ? List.of() : List.of(needs.split(" "));
         if (BY_ID.containsKey(id)) throw new IllegalStateException("two techs called " + id);
         BY_ID.put(id, new Tech(id, name, blurb, icon.indexOf(':') < 0 ? "clamorworks:" + icon : icon, after,
-                Collections.unmodifiableMap(eats), units, ticks, Collections.unmodifiableMap(gives), x, y));
+                Collections.unmodifiableMap(eats), units <= 10 ? units : (int) Math.round(units * PACE / 5) * 5, ticks, Collections.unmodifiableMap(gives), x, y));
     }
 
     private TechTree() {}

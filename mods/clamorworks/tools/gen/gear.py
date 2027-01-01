@@ -101,10 +101,11 @@ def held(m, tilt=32, turn=(12, -24), first=((0, 2.5, -2), .68), third=((0, 3, 1)
     M = mm(rot((turn[0], 0, 0)), mm(rot((0, turn[1], 0)), ((0, s, c), (0, c, -s), (-1, 0, 0))))
     pts = [mv(M, sub((x, y, z), (8, 8, 8))) for e in els for x in (e['from'][0], e['to'][0]) for y in (e['from'][1], e['to'][1]) for z in (e['from'][2], e['to'][2])]
     lo, hi = [[fn(p[i] for p in pts) for i in (0, 1)] for fn in (min, max)]; k = 15.2 / max(hi[0] - lo[0], hi[1] - lo[1])
+    F, kf = mm(rot((0, 180, 0)), M), k * 1.1; back = min(p[2] for p in pts)      # a frame is looked at from -z, and its wall is at z = 0
     show = lambda r, t, sc: {'rotation': r, 'translation': [round(q, 2) for q in t], 'scale': [round(sc, 3)] * 3}; (ft, fs), (tt, ts) = first, third
     write_json(f'models/item/{m.id}.json', {'gui_light': 'side', 'textures': {'particle': next(iter(texs.values())), **texs}, 'elements': els, 'display': {
         'gui': show(to_xyz(M), (-k * (lo[0] + hi[0]) / 2, -k * (lo[1] + hi[1]) / 2, 0), k), 'firstperson_righthand': show([0, 2, 0], ft, fs), 'firstperson_lefthand': show([0, 2, 0], ft, fs),
-        'thirdperson_righthand': show([72, 0, 0], tt, ts), 'thirdperson_lefthand': show([72, 0, 0], tt, ts), 'ground': show([0, 0, 0], (0, 2, 0), .5), 'fixed': show([0, 90, 0], (0, 0, 0), .6), 'head': show([0, 0, 0], (0, 12, 0), 1)}}, compact=True)
+        'thirdperson_righthand': show([72, 0, 0], tt, ts), 'thirdperson_lefthand': show([72, 0, 0], tt, ts), 'ground': show([0, 0, 0], (0, 2, 0), .5), 'fixed': show(to_xyz(F), (kf * (lo[0] + hi[0]) / 2, -kf * (lo[1] + hi[1]) / 2, kf * back), kf), 'head': show([0, 0, 0], (0, 12, 0), 1)}}, compact=True)
 
 
 def rifle(m, b, o=(0, 0, 0), short=False):
@@ -125,7 +126,7 @@ def weapons():
     for x in (5, 8): m.box(b, (x, 8, -4), (x + 3, 11, 8), 'iron', skip='ns')
     for x in (4, 8): m.box(b, (x, 7, -6), (x + 4, 12, -3), 'dark', faces={'north': 'bore'})                          # two flared mouths
     m.box(b, (5, 6, -1), (11, 8, 5), 'planks'); m.box(b, (5, 6, 8), (11, 12, 12), 'copper')
-    for x in (5, 9): m.box(b, (x, 12, 9), (x + 2, 14, 11), 'iron', skip='d')                                           # two hammers
+    for x in (6, 9): m.box(b, (x, 12, 8), (x + 1, 14, 10), 'dark', skip='d'); m.box(b, (x, 13, 10), (x + 1, 14, 12), 'iron', skip='n')      # two cocked hammers
     m.box(b, (7, 2, 9), (9, 6, 12), 'limb', skip='u'); m.box(b, (6, 5, 12), (10, 11, 15), 'limb'); m.box(b, (6, 3, 15), (10, 11, 18), 'limb'); held(m)
     m = Gear('blast_launcher'); b = m.bone('b')
     m.box(b, (3, 5, -6), (13, 15, -3), 'dark', marks={'north': [(2, 2, ['000000'] * 6)]}); m._paint(b, 'north', (5, 7, -6.02), (11, 13, -6), m_void(6, 6, 0))
@@ -178,21 +179,21 @@ def shell(m, b, x, y, z, h=12):
 def long_gun():
     """A mortar far too big for its stone ring."""
     m = Gear('long_gun', (3, 3, 3)); b = m.bone('base', baked=True)
-    m.box(b, (-16, 0, -16), (32, 3, 32), 'polished', skip='d'); m.box(b, (-14, 3, -14), (30, 11, 30), 'bricks', skip='d', faces={'up': 'dark'}); ring_boxes(m, b, -15, 31, 4, 11, 14, 'iron')
-    m.box(b, (3, 4, -15), (13, 11, -14), 'grille', skip='sd'); m.box(b, (2, 3, -16), (14, 4, -14), 'copper', skip='sd'); m.sign(b, (16, 3, -16), SHELL)
-    for x, z in ((20, 21), (24, 24), (19, 25)): shell(m, b, x, 11, z, 14)
-    yaw = m.bone('yaw', None, (8, 14, 8)); m.box(yaw, (-4, 12, -2), (20, 17, 18), 'dark', skip='d'); m.box(yaw, (0, 12, -5), (16, 16, 21), 'dark', skip='d')
-    for x in (-6, 16): m.box(yaw, (x, 15, -4), (x + 6, 23, 20), 'bricks', skip=''); m.box(yaw, (x, 23, 1), (x + 6, 32, 15), 'polished', skip='d')
+    m.box(b, (-16, 0, -16), (32, 3, 32), 'polished', skip='d'); ring_boxes(m, b, -15, 31, 4, 3, 11, 'bricks', 'ud'); ring_boxes(m, b, -15, 31, 5, 11, 14, 'iron')      # a wall round a pit: the breech swings down into it
+    m.box(b, (3, 4, -16), (13, 11, -15), 'grille', skip='sd'); m.box(b, (2, 3, -16), (14, 4, -15), 'copper', skip='sd'); m.sign(b, (16, 3, -16), SHELL)
+    for x, z in ((27, 27), (22, 27), (27, 22)): shell(m, b, x, 14, z, 12)
+    yaw = m.bone('yaw', None, (8, 14, 8)); m.box(yaw, (-5, 3, -5), (21, 5, 21), 'dark', skip='d')
+    for x in (-6, 16): m.box(yaw, (x, 5, -3), (x + 6, 23, 19), 'bricks', skip='d'); m.box(yaw, (x, 23, 1), (x + 6, 32, 15), 'polished', skip='d')
     for x, s in ((-8, 'e'), (22, 'w')): m.box(yaw, (x, 23, 5), (x + 2, 29, 11), 'copper', skip=s)
     lamp = m.bone('lamp', yaw, (21, 31, 0)); m.box(lamp, (18, 23, -1), (20, 25, 1), 'lamp', skip='ds'); m.box(yaw, (17, 23, 0), (21, 26, 1), 'dark', skip='s')
     pitch = m.bone('pitch', yaw, (8, 26, 8)); m.box(pitch, (0, 18, 1), (16, 34, 15), 'iron', faces={'north': 'dark', 'south': 'dark'})
-    barrel = m.bone('barrel', pitch, (8, 26, 8)); m.box(barrel, (1, 19, 12), (15, 33, 20), 'dark'); m.box(barrel, (2, 20, -12), (14, 32, 12), 'dark', skip='ns'); m.box(barrel, (3, 21, -24), (13, 31, -12), 'dark', skip='ns')
+    barrel = m.bone('barrel', pitch, (8, 26, 8)); m.box(barrel, (1, 19, 12), (15, 33, 16), 'dark'); m.box(barrel, (2, 20, -12), (14, 32, 12), 'dark', skip='ns'); m.box(barrel, (3, 21, -24), (13, 31, -12), 'dark', skip='ns')
     for z in (-12, -2): m.box(barrel, (1, 19, z), (15, 33, z + 3), 'copper')
     m.box(barrel, (1, 19, -30), (15, 33, -24), 'dark'); m._paint(barrel, 'north', (4, 22, -30.02), (12, 30, -30), m_void(8, 8, 0))
-    br = m.bone('breech', pitch, (2, 26, 20)); m.box(br, (2, 20, 20), (14, 32, 23), 'iron'); m.box(br, (6, 24, 23), (10, 28, 24), 'copper', skip='n'); m.box(br, (7, 21, 24), (9, 31, 25), 'copper', skip='n'); m.box(br, (3, 25, 24), (13, 27, 25.02), 'copper', skip='n')
+    br = m.bone('breech', pitch, (2, 26, 16)); m.box(br, (2, 20, 16), (14, 32, 19), 'iron'); m.box(br, (7, 21, 19), (9, 31, 20), 'copper', skip='n'); m.box(br, (3, 25, 19), (13, 27, 20.02), 'copper', skip='n')
     m.bone('mouth', barrel, (8, 26, -30))
     def fire(t):
-        z = track(t, (0, 0), (.08, 10, rise), (.2, 9.4), (.8, 0)); o = track(t, (0, 0), (.85, 0), (1.05, -100), (1.3, -100), (1.5, 2), (1.6, 0)); return {'barrel': {'pos': (0, 0, z)}, 'breech': {'rot': (0, o, 0), 'pos': (0, 0, z)}, 'pitch': {'rot': (ring_out(t, 0, 2.5, 5, 7), 0, 0)}}
+        z = track(t, (0, 0), (.08, 6, rise), (.2, 5.6), (.8, 0)); o = track(t, (0, 0), (.85, 0), (1.05, -100), (1.3, -100), (1.5, 2), (1.6, 0)); return {'barrel': {'pos': (0, 0, z)}, 'breech': {'rot': (0, o, 0), 'pos': (0, 0, z)}, 'pitch': {'rot': (ring_out(t, 0, 2.5, 5, 7), 0, 0)}}
     m.motion('fire', 1.6, fire, 64, loop=False); m.save(particle=b.planes[6][3]); facing(m.id); m.save_item()
 
 
@@ -227,13 +228,13 @@ def buggy():
     """A mine cart's tub on four big wheels, with a bench, a wheel to steer and a chest strapped on."""
     m = Gear('buggy', (2, 2, 3)); b = m.bone('body')
     m.box(b, (-2, 5, -13), (18, 7, 26), 'dark'); m.box(b, (-2, 7, -13), (18, 14, -11), 'iron', skip='d', marks={'north': [(6, 2, ['00000000', '55555555', '00000000', '55555555'])]})
-    for x in (-2, 16): m.box(b, (x, 7, -11), (x + 2, 12, 26), 'iron', skip='dns')
+    for x in (-2, 16): m.box(b, (x, 7, -11), (x + 2, 13, 26), 'iron', skip='dns')
     m.box(b, (0, 7, 24), (16, 13, 26), 'iron', skip='d'); m.box(b, (-3, 14, -14), (19, 16, -11), 'iron')
     for s in (-1, 1):       # mudguards
         x0, x1 = sorted((8 + s * 9, 8 + s * 16))
         for z in (-12, 14): m.box(b, (x0, 13, z), (x1, 15, z + 14), 'limb')
     m.box(b, (0, 7, 8), (16, 10, 14), 'planks', skip='d'); m.box(b, (0, 10, 13), (16, 19, 15), 'planks', skip='d')      # the bench
-    for x in (-2, 16): m.box(b, (x, 12, 15), (x + 2, 24, 17), 'iron', skip='du')
+    for x in (-2, 16): m.box(b, (x, 13, 15), (x + 2, 24, 17), 'iron', skip='du')
     m.box(b, (-2, 24, 15), (18, 26, 17), 'iron', skip='')
     m.box(b, (1, 7, 18), (15, 14, 29), 'planks', skip='d'); m.box(b, (1, 14, 18), (15, 18, 29), 'limb', skip='d'); m.box(b, (7, 12, 29), (9, 16, 30), 'iron', skip='n')
     for x in (3, 11): m.box(b, (x, 7, 17.5), (x + 2, 18.5, 29.5), 'leather', skip='d')

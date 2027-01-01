@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.logistics;
 
 import io.github.pirut.clamorworks.core.belt.BeltGraph;
+import io.github.pirut.clamorworks.world.Chunks;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
@@ -20,6 +21,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -65,6 +67,8 @@ public final class BeltWorld {
 
     /** Server: belts whose slope or curve has to be looked at again. */
     private LongOpenHashSet reshape = new LongOpenHashSet();
+    /** The same, but what lies next to them isn't loaded yet. */
+    private final LongOpenHashSet waiting = new LongOpenHashSet();
 
     // Client
     private boolean started, held;
@@ -148,6 +152,10 @@ public final class BeltWorld {
     }
 
     private void serverTick(ServerLevel level, boolean run) {
+        if (!waiting.isEmpty() && ticks % 20 == 0) {
+            reshape.addAll(waiting);
+            waiting.clear();
+        }
         if (!reshape.isEmpty()) reshape(level);
         // Before the belts move: what an arm does to one cell this tick moves others up with it, which clients can work out themselves
         send(level);
@@ -159,6 +167,8 @@ public final class BeltWorld {
 
     private void send(ServerLevel level) {
         BeltSync out = new BeltSync(level, ticks);
+        List<BeltBlockEntity> louder = new ArrayList<>();
+        // Nothing in here may load land or tell neighbours: belts that come or go would change the map under our feet
         for (Area area : areas.values()) {
             List<ServerPlayer> players = null;
             boolean active = false;
@@ -182,7 +192,7 @@ public final class BeltWorld {
                     send = true;
                     be.settled = !moving;
                 }
-                listen(level, be, now);
+                if (listen(level, be, now)) louder.add(be);
                 if (!send) {
                     be.waited = changed;
                     continue;
@@ -195,38 +205,40 @@ public final class BeltWorld {
                 BeltGraph.Cell<ItemStack> next = changed && be.waited ? cell.next() : null;
                 if (next != null) out.add(players, new BlockPos(next.x, next.y, next.z), next);
             }
-            if (active) level.blockEntityChanged(area.belts.get(0).getBlockPos());
+            LevelChunk chunk = active ? Chunks.now(level, area.belts.get(0).getBlockPos()) : null;
+            if (chunk != null) chunk.setUnsaved(true);
         }
         out.send();
+        for (BeltBlockEntity be : louder) if (!be.isRemoved()) level.updateNeighbourForOutputSignal(be.getBlockPos(), be.getBlockState().getBlock());
     }
 
-    /** Comparators are only told when there is one: nearly no belt has any, and contents change all the time. */
-    private static void listen(ServerLevel level, BeltBlockEntity be, int now) {
+    /** Comparators are only told when there is one: nearly no belt has any, and contents change all the time. True if there is news for one. */
+    private static boolean listen(ServerLevel level, BeltBlockEntity be, int now) {
         if (be.askListeners || (now + be.hashCode() & 0x7FFFFFFF) % 40 == 7) {
             be.askListeners = false;
             be.listened = false;
             for (Direction d : Direction.Plane.HORIZONTAL) {
                 BlockPos p = be.getBlockPos().relative(d);
-                if (!level.isLoaded(p)) continue;
-                BlockState s = level.getBlockState(p);
-                if (s.isRedstoneConductor(level, p)) {
-                    p = p.relative(d);
-                    if (!level.isLoaded(p)) continue;
-                    s = level.getBlockState(p);
-                }
-                be.listened |= s.is(Blocks.COMPARATOR);
+                BlockState s = Chunks.state(level, p);
+                if (s != null && s.isRedstoneConductor(level, p)) s = Chunks.state(level, p.relative(d));
+                be.listened |= s != null && s.is(Blocks.COMPARATOR);
             }
         }
-        if (!be.listened) return;
+        if (!be.listened) return false;
         int signal = be.fullness();
-        if (signal == be.signal) return;
+        if (signal == be.signal) return false;
         be.signal = signal;
-        level.updateNeighbourForOutputSignal(be.getBlockPos(), be.getBlockState().getBlock());
+        return true;
     }
 
     /** Building reaches clients a little sooner or later than it happened to the belts here: tells them what lay around it. */
     private static void resend(ServerLevel level, BlockPos pos) {
-        if (level.isLoaded(pos) && level.getBlockEntity(pos) instanceof BeltBlockEntity be) be.sentVersion = -1;
+        if (Chunks.entity(level, pos) instanceof BeltBlockEntity be) be.sentVersion = -1;
+    }
+
+    private static boolean surrounded(ServerLevel level, BlockPos pos) {
+        for (Direction d : Direction.Plane.HORIZONTAL) if (!Chunks.there(level, pos.relative(d))) return false;
+        return true;
     }
 
     private void reshape(ServerLevel level) {
@@ -234,14 +246,19 @@ public final class BeltWorld {
         reshape = new LongOpenHashSet();
         for (long key : todo) {
             BlockPos pos = BlockPos.of(key);
-            if (!level.isLoaded(pos)) continue;
-            BlockState state = level.getBlockState(pos);
+            BlockState state = Chunks.state(level, pos);
+            if (state == null) continue;
             if (state.getBlock() instanceof FlowBlock) resend(level, pos);
             if (state.getBlock() instanceof DiveBlock dive) {
                 Direction facing = state.getValue(FlowBlock.FACING);
                 for (int i = -dive.tier.reach - 1; i <= dive.tier.reach + 1; i++) resend(level, pos.relative(facing, i));
             }
             if (!(state.getBlock() instanceof BeltBlock)) continue;
+            if (!surrounded(level, pos)) {
+                // What it has to fit is still on its way
+                waiting.add(key);
+                continue;
+            }
             BeltShape now = state.getValue(BeltBlock.SHAPE), want = FlowBlock.slope(level, pos, state.getValue(FlowBlock.FACING), now);
             if (want == BeltShape.STRAIGHT) {
                 if (now.sloped()) {

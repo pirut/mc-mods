@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.core.rail.RailGraph;
 import io.github.pirut.clamorworks.core.rail.Stop;
 import io.github.pirut.clamorworks.core.rail.Train;
+import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.lib.Net;
 import java.util.Collection;
 import java.util.function.BiConsumer;
@@ -39,12 +40,12 @@ public final class RailMsg {
         Net.toClient(STATION, tag -> station.accept(tag));
         Net.toClient(LIST, tag -> list.accept(tag));
         Net.toServer(EDIT, (player, tag) -> {
-            if (player.containerMenu instanceof TrainMenu m && m.containerId == tag.getInt("menu") && !player.isSpectator() && m.stillValid(player)) m.edit(tag);
+            if (player.containerMenu instanceof TrainMenu m && m.containerId == tag.getInt("menu") && m.stillValid(player)) m.edit(tag, m.mayEdit(player));
         });
         Net.toServer(POST, (player, tag) -> {
             StationPostBlockEntity post = post(player, tag);
             if (post == null) return;
-            if (tag.contains("name") && player.mayBuild()) post.set(tag.getString("name"), tag.getInt("color"), tag.getInt("limit"), tag.getInt("pipes"));
+            if (tag.contains("name") && RailWorld.may(player, post.getBlockPos())) post.set(tag.getString("name"), tag.getInt("color"), tag.getInt("limit"), tag.getInt("pipes"));
             sendStation(player, post, false);
         });
         Net.toServer(ASK, (player, tag) -> {
@@ -56,7 +57,7 @@ public final class RailMsg {
                 TrainMenu.open(player, t);
                 return;
             }
-            if (t != null && tag.contains("go") && player.mayBuild()) {
+            if (t != null && tag.contains("go") && RailWorld.may(player, post.getBlockPos())) {
                 if (tag.getBoolean("go")) w.net.start(t);
                 else w.net.stop(t);
             }
@@ -72,7 +73,7 @@ public final class RailMsg {
     private static StationPostBlockEntity post(ServerPlayer player, CompoundTag tag) {
         ServerLevel level = player.serverLevel();
         BlockPos pos = BlockPos.of(tag.getLong("pos"));
-        if (player.isSpectator() || !player.canInteractWithBlock(pos, 4) || !level.isLoaded(pos)) return null;
+        if (player.isSpectator() || !player.canInteractWithBlock(pos, 4) || !Chunks.there(level, pos)) return null;
         return level.getBlockEntity(pos) instanceof StationPostBlockEntity post ? post : null;
     }
 

@@ -3,13 +3,17 @@ package io.github.pirut.clamorworks.client.screen;
 import com.mojang.blaze3d.platform.InputConstants;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.client.ClientTech;
+import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Recipes;
 import io.github.pirut.clamorworks.core.Research;
 import io.github.pirut.clamorworks.core.Tech;
 import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.core.Ways;
+import io.github.pirut.clamorworks.core.book.DroneBook;
 import io.github.pirut.clamorworks.machine.MachineMenu;
 import io.github.pirut.clamorworks.machine.MachineNet;
+import io.github.pirut.clamorworks.machine.Status;
 import io.github.pirut.clamorworks.machine.Txt;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -66,6 +70,7 @@ public final class LoomScreen extends Screen {
             new Area(Txt.of("system.heavy", "Heavy industry"), "minecraft:blast_furnace", 19, Integer.MAX_VALUE));
 
     private final Screen back;
+    /** The desk's; null if there is none near, and the board is only to be looked at. */
     private final MachineMenu menu;
     /** The panel's corner and size. */
     private int left, top, w, h;
@@ -94,11 +99,16 @@ public final class LoomScreen extends Screen {
     private int ticks;
 
     LoomScreen(Screen back, MachineMenu menu) {
+        this(back, menu, null);
+    }
+
+    /** Opens it at a tech, or with null at the one that is being worked on. */
+    LoomScreen(Screen back, MachineMenu menu, Tech at) {
         super(Txt.of("screen.loom", "Research"));
         this.back = back;
         this.menu = menu;
         Research r = ClientTech.research();
-        picked = r.current == null ? null : TechTree.byId(r.current);
+        picked = at != null ? at : r.current == null ? null : TechTree.byId(r.current);
         if (picked == null) picked = first(system);
         for (Area s : SYSTEMS) if (TechTree.all().stream().anyMatch(s::has)) tabs.add(s);
         show(system);
@@ -144,6 +154,14 @@ public final class LoomScreen extends Screen {
         else if (!found.contains(picked)) centre(found.get(0));
     }
 
+    /** From a page of the handbook that lies over it. Null: stays where it is. */
+    void turnTo(Tech t) {
+        if (t == null) return;
+        show(SYSTEMS.get(0));
+        picked = t;
+        centre(t);
+    }
+
     private void pick(Tech t) {
         picked = t;
         refresh();
@@ -177,14 +195,14 @@ public final class LoomScreen extends Screen {
 
     /** Whether the picked tech can be started now. */
     private boolean ready(Research r) {
-        return r.canStart(picked.id()) && !picked.id().equals(r.current);
+        return menu != null && r.canStart(picked.id()) && !picked.id().equals(r.current);
     }
 
     private void refresh() {
         Research r = ClientTech.research();
         start.active = ready(r);
         start.setMessage(picked.id().equals(r.current) ? Txt.of("loom.working", "Working") : start.active ? Txt.of("loom.start", "Start")
-                : r.has(picked.id()) ? Txt.of("loom.done", "Done") : Txt.of("loom.locked", "Locked"));
+                : r.canStart(picked.id()) ? Txt.of("loom.at_desk", "At a desk") : r.has(picked.id()) ? Txt.of("loom.done", "Done") : Txt.of("loom.locked", "Locked"));
     }
 
     private int fieldW() {
@@ -282,6 +300,9 @@ public final class LoomScreen extends Screen {
         Ui.text(g, title, 8, 7, Theme.LABEL);
         List<Component> note = footer(g, r, mx, my);
         for (int i = 0; i < tabs.size(); i++) if (tab(g, i, mx, my)) note = List.of(tabs.get(i).name);
+        Ui.tab(g, askX(), TAB_Y, 17, false);
+        Ui.tabSign(g, Ui.ASK, askX(), TAB_Y, 17);
+        if (Ui.in(mx, my, askX(), TAB_Y, 17, 15)) note = List.of(Txt.of("page.title", "How it's made"));
 
         g.enableScissor(left + FIELD_X, top + FIELD_Y, left + FIELD_X + fieldW(), top + FIELD_Y + fieldH());
         // Whole pixels at full size, or the writing in the plates would swim
@@ -307,19 +328,35 @@ public final class LoomScreen extends Screen {
 
         if (note != null) Ui.note(g, note, mouseX, mouseY);
         Tech hot = at(mouseX, mouseY);
-        if (hot != null && hot != picked && !dragging) Ui.note(g, List.of(Component.literal(hot.name())), mouseX, mouseY);
+        if (hot != null && !dragging) Ui.note(g, about(hot, r), mouseX, mouseY);
+    }
+
+    /** The plate that opens the handbook, left of the search. */
+    private int askX() {
+        return w - 8 - SEARCH_W - 20;
+    }
+
+    /** A tech in a few lines: how far it is, and what it brings. */
+    private static List<Component> about(Tech t, Research r) {
+        List<Component> out = new ArrayList<>();
+        out.add(Component.literal(t.name()));
+        List<Component> missing = missing(t, r);
+        if (t.id().equals(r.current)) out.add(Txt.of("loom.about_working", "Working on it: %s%%", Mth.floor(r.fraction() * 100)));
+        else if (r.canStart(t.id())) out.add(Txt.of("loom.about_ready", "Can be started"));
+        else if (missing.isEmpty()) out.add(Txt.of("loom.done", "Done"));
+        else out.addAll(missing);
+        List<Component> brings = unlocks(t);
+        int shown = brings.size() > 7 ? 6 : brings.size();
+        for (int i = 0; i < shown; i++) out.add(Component.literal("- ").append(brings.get(i)));
+        if (brings.size() > shown) out.add(Txt.of("loom.more", "and %s more", brings.size() - shown));
+        return out;
     }
 
     /** One of the small plates that choose a system. True if the pointer is on it. */
     private boolean tab(GuiGraphics g, int i, int mx, int my) {
         int x = TABS_X + 18 * i;
-        boolean on = tabs.get(i) == system;
-        Ui.raised(g, x, TAB_Y, 17, 15, on ? Theme.COPPER : Theme.PLATE, on ? Theme.COPPER_LIGHT : Theme.PLATE_LIGHT, on ? Theme.COPPER_DARK : Theme.PLATE_DARK);
-        g.pose().pushPose();
-        g.pose().translate(x + 2.5f, TAB_Y + 1.5f, 0);
-        g.pose().scale(0.75f, 0.75f, 0.75f);
-        Ui.item(g, ModItems.stack(tabs.get(i).icon, 1), 0, 0);
-        g.pose().popPose();
+        Ui.tab(g, x, TAB_Y, 17, tabs.get(i) == system);
+        Ui.tabIcon(g, ModItems.stack(tabs.get(i).icon, 1), x, TAB_Y, 17);
         return Ui.in(mx, my, x, TAB_Y, 17, 15);
     }
 
@@ -346,18 +383,67 @@ public final class LoomScreen extends Screen {
             if (Ui.in(mx, my, x, h - 24, 18, 18)) note = List.of(card.getHoverName());
             x += 18;
         }
-        Ui.text(g, "x " + r.units(picked), x + 4, h - 20, Theme.LABEL);
-        if (note == null && Ui.in(mx, my, 8, h - 62, w - 92, 36)) note = unlocks();
-        if (note == null && !r.has(picked.id()) && !ready(r) && Ui.in(mx, my, w - 75, h - 25, 67, 18)) note = missing(r);
+        String times = "x " + r.units(picked);
+        Ui.text(g, times, x + 4, h - 20, Theme.LABEL);
+        if (Ui.in(mx, my, x + 2, h - 24, font.width(times) + 4, 18)) note = rounds(r);
+        x += font.width(times) + 12;
+        // What comes of it: each leads to its page
+        brought = null;
+        List<String> brings = new ArrayList<>();
+        for (Recipe made : Recipes.unlockedBy(picked.id())) {
+            String id = made.icon() != null ? made.icon() : Ways.id(made.fluidOut().fluid());
+            if (!brings.contains(id)) brings.add(id);
+        }
+        int room = (w - 80 - x - 20) / 18;
+        if (!brings.isEmpty() && room > 0) {
+            Ui.arrow(g, x, h - 16, 14, 0);
+            x += 18;
+            for (int i = 0; i < Math.min(room, brings.size()); i++, x += 18) {
+                Ui.thing(g, brings.get(i), x, h - 24);
+                if (!Ui.in(mx, my, x - 1, h - 25, 18, 18)) continue;
+                brought = brings.get(i);
+                Fluid f = Ways.fluid(brought);
+                note = List.of(f != null ? Status.fluidTitle(f) : ModItems.stack(brought, 1).getHoverName(), Txt.of("page.click", "Click: how it's made"));
+            }
+            if (brings.size() > room && x + 8 < w - 78) Ui.text(g, "+" + (brings.size() - room), x + 1, h - 20, Theme.SOFT);
+        }
+        if (note == null && Ui.in(mx, my, 8, h - 62, w - 16, 36)) note = unlocks(picked);
+        if (note == null && Ui.in(mx, my, w - 75, h - 25, 67, 18)) {
+            if (menu == null && r.canStart(picked.id()) && !picked.id().equals(r.current)) note = List.of(Txt.of("loom.go_to_desk", "Open the board at a research desk to start it"));
+            else if (!r.has(picked.id()) && !ready(r)) note = missing(picked, r);
+        }
         return note == null || note.isEmpty() ? null : note;
     }
 
-    /** What the picked tech brings. */
-    private List<Component> unlocks() {
+    /** An item or fluid the pointer is on, of those the picked tech brings. */
+    private String brought;
+
+    /** What "x 40" means: so many rounds, each of them one set of cards and some seconds of a desk. */
+    private List<Component> rounds(Research r) {
+        int n = r.units(picked);
+        List<Component> out = new ArrayList<>();
+        out.add(Txt.of("loom.rounds", "%s rounds, %s each at one desk", n, Words.seconds(picked.ticks())));
+        for (Map.Entry<String, Integer> e : picked.cards().entrySet()) {
+            out.add(Txt.of("loom.cards", "%s %s in all", n * e.getValue(), ModItems.stack(e.getKey(), 1).getHoverName()));
+        }
+        return out;
+    }
+
+    /** What a tech brings. */
+    private static List<Component> unlocks(Tech picked) {
         List<Component> out = new ArrayList<>();
         for (Recipe r : Recipes.unlockedBy(picked.id())) out.add(Words.made(r));
         if (TechTree.endless(picked.id())) out.add(Txt.of("loom.endless", "Again and again, and dearer every time"));
         picked.bonus().forEach((key, by) -> {
+            // These two count pieces
+            if (key.equals(TechTree.ARM_LOAD)) {
+                out.add(Txt.of("bonus.arm_load", "Arms carry 1 more, bulk arms 6 more"));
+                return;
+            }
+            if (key.equals(DroneBook.DRONE_LOAD)) {
+                out.add(Txt.of("bonus.drone_load", "Drones carry %s more", Math.round(by)));
+                return;
+            }
             Component what = switch (key) {
                 case TechTree.ARM_SPEED -> Txt.of("bonus.arm_speed", "arm speed");
                 case TechTree.BORE_YIELD -> Txt.of("bonus.bore_yield", "drill yield");
@@ -376,7 +462,7 @@ public final class LoomScreen extends Screen {
         return out;
     }
 
-    private List<Component> missing(Research r) {
+    private static List<Component> missing(Tech picked, Research r) {
         List<Component> out = new ArrayList<>();
         for (String id : picked.needs()) {
             Tech t = TechTree.byId(id);
@@ -494,6 +580,17 @@ public final class LoomScreen extends Screen {
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         double mx = mouseX - left, my = mouseY - top;
+        if (button == 0 && (brought != null || Ui.in(mx, my, askX(), TAB_Y, 17, 15))) {
+            Ui.click();
+            // A page that led here is turned to, rather than one more laid on top
+            if (back instanceof HandbookScreen page) {
+                minecraft.setScreen(page);
+                page.go(brought);
+            } else {
+                Handbook.open(this, brought);
+            }
+            return true;
+        }
         if (button == 0 && Ui.in(mx, my, TABS_X, TAB_Y, 18 * tabs.size(), 15)) {
             show(tabs.get((int) (mx - TABS_X) / 18));
             search.setValue("");

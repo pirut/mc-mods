@@ -15,15 +15,21 @@ public final class Tiers {
         add("clamorworks:stone_belt", "clamorworks:iron_belt", "clamorworks:diamond_belt");
         add("clamorworks:stone_dive", "clamorworks:iron_dive", "clamorworks:diamond_dive");
         add("clamorworks:stone_divider", "clamorworks:iron_divider", "clamorworks:diamond_divider");
-        add("clamorworks:burner_arm", "clamorworks:swing_arm", "clamorworks:quick_arm");
+        add("clamorworks:burner_arm", "clamorworks:swing_arm", "clamorworks:quick_arm", "clamorworks:bulk_arm");
         add("clamorworks:stone_fabricator", "clamorworks:iron_fabricator", "clamorworks:diamond_fabricator");
         add("minecraft:furnace", "minecraft:blast_furnace");
+        add("minecraft:rail", "clamorworks:high_speed_rail");
     }
 
     /** One more line of blocks that do the same, the worst first. Blocks that don't exist in this game are skipped over. */
     public static void add(String... ids) {
         List<String> chain = List.of(ids);
         for (String id : chain) CHAIN.put(id, chain);
+    }
+
+    /** Whether two blocks are the same thing in two tiers. */
+    public static boolean alike(String a, String b) {
+        return !a.equals(b) && CHAIN.getOrDefault(a, List.of()).contains(b);
     }
 
     /**

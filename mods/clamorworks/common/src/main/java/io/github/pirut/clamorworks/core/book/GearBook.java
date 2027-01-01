@@ -7,7 +7,7 @@ public final class GearBook implements Book {
 
     @Override
     public String items() {
-        return "repeater_rifle scatter_gun blast_launcher flame_lance scatter_shell blast_shell long_shell fire_flask "
+        return "repeater_rifle scatter_gun blast_launcher flame_lance scatter_shell blast_shell ember_shell long_shell fire_flask "
                 + "blast_charge slow_charge swarm_charge repair_kit swivel_mount buggy crawler walker flame_turret long_gun listening_post "
                 + "plug_cell plug_big_cell plug_sun plug_shield plug_runner plug_spring plug_night plug_zapper plug_pulse plug_hush";
     }
@@ -23,6 +23,7 @@ public final class GearBook implements Book {
         r.craft("fire_flask", "burning_oil", 60, "3 tar, 2 glass, 1 string", "3 fire_flask");
         r.craft("blast_launcher", "throwing_weight", 280, "6 steel_ingot, 4 stick, 3 pipe, 2 motor, 1 resin", "1 blast_launcher");
         r.craft("blast_shell", "throwing_weight", 90, "3 gunpowder, 2 iron_ingot, 1 copper_ingot", "4 blast_shell");
+        r.craft("ember_shell", "last_word", 400, "1 bright_ember, 6 gunpowder, 3 steel_ingot, 2 copper_ingot", "2 ember_shell");
 
         // Thrown.
         r.craft("gunpowder", "black_powder", 60, "3 coal, 2 sulfur", "4 gunpowder");
@@ -90,6 +91,9 @@ public final class GearBook implements Book {
         t.tech("full_voice", "Full Voice", "Everything that fires, fires harder, faster and farther.",
                 "long_shell", "over_the_hills burning_glass star_press", "tar volt star", 180, 480,
                 "gun_damage 0.35, gun_speed 0.2, turret_damage 0.25, long_reach 0.5", 10, 15);
+
+        t.tech("last_word", "The Last Word", "Say it from as far away as you can.",
+                "ember_shell", "full_voice second_spark", "tar volt star", 200, 480, "gun_damage 0.15", 11, 17);
 
         // Without end, like those of heavy industry.
         t.tech("harder_knocks", "Harder Knocks", "Guns in your hands and on your vehicles hit harder. Again and again.",

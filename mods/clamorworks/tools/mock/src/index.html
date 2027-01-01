@@ -7,11 +7,12 @@
 <meta name="theme-color" content="#f1f2ef" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#18181b" media="(prefers-color-scheme: dark)">
 <title>Clamorworks mocks</title>
-<meta name="claude:search" content="Interactive 3D mocks for Clamorworks, an original Minecraft factory mod. Watch belts and a working factory, a night attack by over three hundred stone creatures on walls with flame turrets and long guns, ore trains with stations and signals, and drones that stock tagged chests and build a hut. Tap anything to see what it does, and turn every model with its animations: machines, logic, vehicles, heavy industry. Below are the mod's screens: fabricator, research with filters and search, ember reactor, train route, noise map and tuning fork. Blocky pixel look, phone friendly.">
+<meta name="claude:search" content="Interactive 3D mocks for Clamorworks, an original Minecraft factory mod. Watch belts and a working factory, a night attack by over three hundred stone creatures and shard-throwing spires, trains at 18 and 40 blocks a second with bulk arms and a ride-along camera, and drones that stock tagged chests, build a hut and show what they cost in power. Tap anything to see what it does, and turn every model: machines, logic, vehicles, heavy industry. Below are the mod's screens: fabricator, how it's made, research, train route, drone tower, request tag, ember reactor, noise map, copied settings and tuning fork. Blocky pixel look, phone friendly.">
+<link rel="modulepreload" href="__THREE_URL__" crossorigin>
 <style>/*CSS*/</style>
 </head>
 <body>
-<h1>Clamorworks</h1>
+<header><h1>Clamorworks</h1><p>A factory mod for Minecraft</p></header>
 <main>
   <section aria-label="Stage">
     <div class="stage" id="stage">
@@ -27,7 +28,9 @@
       </div>
     </div>
     <div class="scenes" role="tablist" aria-label="Scenes" id="stops"></div>
+    <div class="row rides" id="rides" role="group" aria-label="Look from"></div>
     <p class="caption" id="caption"></p>
+    <div class="facts" id="facts"></div>
   </section>
 
   <section class="viewer" id="viewer" hidden aria-label="Model viewer">
@@ -39,12 +42,16 @@
   </section>
 
   <section class="screens" aria-label="In-game screens">
-    <h2>Screens</h2>
+    <div class="head"><h2>Screens</h2><div class="row" id="to" role="group" aria-label="Go to a screen"></div></div>
     <figure class="s-fab"><canvas id="s-fab"></canvas><figcaption><h3>Fabricator</h3><p>Tap a recipe to make it.</p><button type="button" class="plain" id="fab-more">More recipes</button></figcaption></figure>
-    <figure class="s-loom"><canvas id="s-loom"></canvas><figcaption><h3>Research</h3><p>Holes are punched as a card is worked out. The small plates on top show one system at a time. Drag to look around, tap a card to read it.</p><div class="row"><input type="search" id="seek" placeholder="Search" aria-label="Search the research" autocomplete="off" spellcheck="false" enterkeyhint="search"><button type="button" id="loom-out" aria-label="Zoom out">&minus;</button><button type="button" id="loom-in" aria-label="Zoom in">+</button></div></figcaption></figure>
-    <figure class="s-react"><canvas id="s-react"></canvas><figcaption><h3>Ember Reactor</h3><p>Keep its heat in the green and it gets in tune: cells last longer. Tap a number to change the drive. At 5 it cracks.</p></figcaption></figure>
+    <figure class="s-book"><canvas id="s-book"></canvas><figcaption><h3>How it's made</h3><p>Press H on any item, in any screen, and its page opens. Every picture leads to its own page.</p><div class="row"><input type="search" id="look" class="seek" placeholder="Search" aria-label="Search the handbook" autocomplete="off" spellcheck="false" enterkeyhint="search"><button type="button" id="book-up" aria-label="Up">&uarr;</button><button type="button" id="book-down" aria-label="Down">&darr;</button></div></figcaption></figure>
+    <figure class="s-loom"><canvas id="s-loom"></canvas><figcaption><h3>Research</h3><p>Holes are punched as a card is worked out. The small plates on top show one system at a time. Drag to look around, tap a card to read it.</p><div class="row"><input type="search" id="seek" class="seek" placeholder="Search" aria-label="Search the research" autocomplete="off" spellcheck="false" enterkeyhint="search"><button type="button" id="loom-out" aria-label="Zoom out">&minus;</button><button type="button" id="loom-in" aria-label="Zoom in">+</button></div></figcaption></figure>
     <figure class="s-train"><canvas id="s-train"></canvas><figcaption><h3>Train route</h3><p>Where it goes, and when it leaves. Tap a station or a rule to change it.</p></figcaption></figure>
+    <figure class="s-tower"><canvas id="s-tower"></canvas><figcaption><h3>Drone Tower</h3><p>It says what the drones take now and what each item costs. Tap a line to hear why.</p></figcaption></figure>
+    <figure class="s-wish"><canvas id="s-wish"></canvas><figcaption><h3>Request Tag</h3><p>Tap an item to see what it costs to have one brought here.</p></figcaption></figure>
+    <figure class="s-react"><canvas id="s-react"></canvas><figcaption><h3>Ember Reactor</h3><p>Keep its heat in the green and it gets in tune: cells last longer. Tap a number to change the drive. At 5 it cracks.</p></figcaption></figure>
     <figure class="s-din"><canvas id="s-din"></canvas><figcaption><h3>Noise map</h3><p>One square is one chunk. Where it glows, a nest wakes.</p></figcaption></figure>
+    <figure class="s-stamp"><canvas id="s-stamp"></canvas><figcaption><h3>Copying settings</h3><p>Look at a block and press C, look at the next one and press X.</p><div class="row"><button type="button" id="stamp-c">C: copy</button><button type="button" id="stamp-x">X: paste</button></div></figcaption></figure>
     <figure class="s-hud"><div class="hud-back"><canvas id="s-hud"></canvas></div><figcaption><h3>Tuning fork</h3><p>On screen while you hold it.</p><label>Loudness <input type="range" id="din" min="0" max="48" value="17"></label></figcaption></figure>
   </section>
 </main>

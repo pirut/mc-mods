@@ -106,16 +106,7 @@ final class DinData extends SavedData {
     /** Every server tick. */
     void tick(ServerLevel level) {
         long now = level.getGameTime();
-        if (now % 20 == 0 && (!sources.isEmpty() || field.size() > 0)) {
-            field.step();
-            setDirty();
-            for (ObjectIterator<Long2ObjectMap.Entry<Source>> i = sources.long2ObjectEntrySet().fastIterator(); i.hasNext(); ) {
-                Source s = i.next().getValue();
-                s.loud *= 0.85;
-                s.best *= 0.85;
-                if (s.loud < 0.02) i.remove();
-            }
-        }
+        if (now % 20 == 0 && (!sources.isEmpty() || field.size() > 0)) second();
         if (due.isEmpty()) {
             if (now % 100 != 50) return;
             field.forEach((cx, cz, din) -> {
@@ -126,6 +117,30 @@ final class DinData extends SavedData {
         }
         // One chunk a tick: a loaded one is counted through in a fraction of a millisecond
         if (!due.isEmpty()) look(level, due.dequeueLong());
+    }
+
+    /** The noise spreads and fades. */
+    private void second() {
+        field.step();
+        setDirty();
+        for (ObjectIterator<Long2ObjectMap.Entry<Source>> i = sources.long2ObjectEntrySet().fastIterator(); i.hasNext(); ) {
+            Source s = i.next().getValue();
+            s.loud *= 0.85;
+            s.best *= 0.85;
+            if (s.loud < 0.02) i.remove();
+        }
+    }
+
+    /** A second in one go, in a store that is thrown away afterwards: see {@link SkarnWorld#forecast}. The land is looked at as soon as it is reached. */
+    void forward(ServerLevel level, BlockPos works, double noise) {
+        emit(works, noise);
+        second();
+        LongArrayList fresh = new LongArrayList();
+        field.forEach((cx, cz, din) -> {
+            long key = ChunkPos.asLong(cx, cz);
+            if (!looks.containsKey(key)) fresh.add(key);
+        });
+        for (int i = 0; i < fresh.size(); i++) look(level, fresh.getLong(i));
     }
 
     /** The last look at a chunk, or null if nobody has looked yet. */

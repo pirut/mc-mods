@@ -43,6 +43,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -70,8 +71,10 @@ public final class Look {
             case "swing_arm" -> Txt.of("look.swing_arm", "Moves items from behind it to in front of it");
             case "long_arm" -> Txt.of("look.long_arm", "Moves items from two blocks behind it to two blocks in front");
             case "quick_arm" -> Txt.of("look.quick_arm", "Moves items from behind it to in front of it, fast");
+            case "bulk_arm" -> Txt.of("look.bulk_arm", "Moves a whole armful from behind it to in front of it. Good for trains");
             case "line_post" -> Txt.of("look.line_post", "Brings power to the machines around it");
             case "pylon" -> Txt.of("look.pylon", "Carries power over long distances");
+            case "high_speed_rail" -> Txt.of("look.high_speed_rail", "Trains go more than twice as fast while all of the train is on it");
             case "station_post" -> Txt.of("look.station_post", "Trains stop here. Use it to name the station");
             case "rail_signal" -> Txt.of("look.rail_signal", "Lets one train at a time onto the track behind it");
             case "chain_signal" -> Txt.of("look.chain_signal", "Lets a train in only if it can get out again. Put it before crossings");
@@ -84,7 +87,7 @@ public final class Look {
             case "iron_fabricator" -> Txt.of("look.iron_fabricator", "Crafts the recipe you pick, at twice the pace of stone");
             case "diamond_fabricator" -> Txt.of("look.diamond_fabricator", "Crafts the recipe you pick, at four times the pace of stone");
             case "mixer" -> Txt.of("look.mixer", "Mixes items with fluids");
-            case "still" -> Txt.of("look.still", "Boils oil down into tar and vapor");
+            case "still" -> Txt.of("look.still", "Boils oil down into tar and heavy oil, light oil or vapor");
             case "intake_pump" -> Txt.of("look.intake_pump", "Pumps the water beside it into pipes");
             case "seep_jack" -> Txt.of("look.seep_jack", "Pumps oil up from the oil seep below it");
             case "boiler" -> Txt.of("look.boiler", "Boils water into steam. Burns fuel");
@@ -97,12 +100,13 @@ public final class Look {
             case "lens_turret" -> Txt.of("look.lens_turret", "Burns Skarn with light. Needs power");
             case "flame_turret" -> Txt.of("look.flame_turret", "Burns whole crowds of Skarn. Needs oil from a pipe");
             case "long_gun" -> Txt.of("look.long_gun", "Shells Skarn nests far away. Needs long shells and power");
+            case "blast_charge" -> Txt.of("look.blast_charge", "Goes off when a Skarn steps near. Use it with an empty hand to take it out");
             case "listening_post" -> Txt.of("look.listening_post", "Hears Skarn coming from far off and warns you. Needs power");
             case "tuning_mast" -> Txt.of("look.tuning_mast", "Shares its tuning plates with the machines around it");
             case "pump" -> Txt.of("look.pump", "Pushes fluid one way, from the pipe behind it to the one in front");
             case "pipe_dive" -> Txt.of("look.pipe_dive", "Takes a pipe underground and up again");
             case "heat_pipe" -> Txt.of("look.heat_pipe", "Carries heat from a reactor to heat exchangers");
-            case "ember_reactor" -> Txt.of("look.ember_reactor", "Burns ember cells to make heat. Needs steady cooling");
+            case "ember_reactor" -> Txt.of("look.ember_reactor", "Burns ember cells to make heat, for heat exchangers and turbines");
             case "heat_exchanger" -> Txt.of("look.heat_exchanger", "Turns water into dry steam with heat from a reactor");
             case "turbine" -> Txt.of("look.turbine", "Turns dry steam into a lot of power");
             case "lode_ember" -> Txt.of("look.lode_ember", "Ember. Put a powered drill on top and pipe acid to it");
@@ -135,6 +139,7 @@ public final class Look {
         // A tag says more about a chest than its name does
         MutableComponent tag = level instanceof Level l && state.hasBlockEntity() ? TagUse.what(l, pos) : null;
         if (tag != null) return tag;
+        if (state.is(Blocks.RAIL)) return Txt.of("look.rail", "Trains and minecarts run on it");
         return Furnaces.inWorks(level, pos, state) ? Furnaces.what(state) : what(state);
     }
 
@@ -181,12 +186,15 @@ public final class Look {
         if (be instanceof PipeBlockEntity) return FluidGrid.of(level).describe(pos);
         Component rail = RailWorld.describe(level, pos, state);
         if (rail != null) return rail;
-        if (be instanceof PostBlockEntity) return post(PowerGrid.statsAt(level, pos));
+        if (be instanceof PostBlockEntity post) return post.whyOff() != null ? post.whyOff() : post(PowerGrid.statsAt(level, pos));
         if (be instanceof BoltTurretBlockEntity turret && turret.shotsLeft() <= 0) return todo(Txt.of("look.now.no_bolts", "Empty. Put bolt clips in"));
         if (be instanceof TurretBlockEntity turret) return turret.status();
         if (be instanceof DefenceBlockEntity d) return d.status();
         if (be instanceof GeodeBlockEntity) {
-            return Txt.of("look.now.geode", "Noise here: %s. They wake at %s", Mth.floor(Din.at(level, pos)), Mth.ceil(SkarnWorld.WAKES_AT));
+            return Txt.of("look.now.geode", "Noise here: %s. They wake at %s", Mth.floor(Din.heard(level, pos)), Mth.ceil(SkarnWorld.WAKES_AT));
+        }
+        if (state.getBlock() instanceof DiveBlock dive && dive.alone(level, pos)) {
+            return todo(Txt.of("look.now.dive_alone", "Leads nowhere yet. Put the other end in line, with up to %s blocks between", dive.tier.reach));
         }
         return still(state);
     }
@@ -213,10 +221,8 @@ public final class Look {
             case NO_WIRE -> todo(Txt.of("look.now.no_wire", "Needs power. Put a power pole near it"));
             case NO_POWER -> todo(Txt.of("look.now.no_power", "Needs power. Its wire has none"));
             case NEEDS_ITEM -> todo(Txt.of("look.now.needs_item", "Waiting for %s", Item.byId(arg).getDescription()));
-            case NEEDS_FLUID -> todo(Txt.of("look.now.needs_fluid", "Needs %s from a pipe", Status.fluid(arg)));
             case NO_FUEL -> todo(Txt.of("look.now.no_fuel", "Needs fuel, such as coal"));
-            case FULL -> todo(Txt.of("look.now.full", "Full. Take %s out", m.output(0).getHoverName()));
-            case FLUID_FULL -> todo(Txt.of("look.now.fluid_full", "Full of %s. Lead it away with pipes", Status.fluid(arg)));
+            case FULL -> todo(Txt.of("look.now.full", "Full. Take %s out", arg == 0 ? m.output(0).getHoverName() : Item.byId(arg).getDescription()));
             case CHOOSE -> todo(Txt.of("look.now.choose", "Open it to choose a recipe"));
             case NO_TECH -> todo(Txt.of("look.now.no_tech", "Open it to choose what to research"));
             case BELL_TUNING -> Txt.of("look.now.tuning", "Tuning: %s%%", percent);
@@ -236,7 +242,6 @@ public final class Look {
             case PUMP -> Txt.of("look.now.pump", "Pumping water");
             case SEEP -> Txt.of("look.now.seep_jack", "Pumping oil");
             case BOIL -> Txt.of("look.now.boil", "Making steam");
-            case ENGINE -> Txt.of("look.now.power", "Making %s of %s power", Math.round(m.making()), Math.round(spec.powerMake()));
             case SUN -> Txt.of("look.now.power", "Making %s of %s power", Math.round(m.supply()), Math.round(spec.powerMake()));
             case FLYWHEEL -> Txt.of("look.now.stored", "Holds %s of %s power", Math.round(m.stored()), Math.round(m.capacity()));
             case RESEARCH -> {
@@ -269,9 +274,7 @@ public final class Look {
             if (!s.connected()) return todo(Txt.of("look.now.no_wire", "Needs power. Put a power pole near it"));
             if (s.satisfaction() < 0.1) return todo(Txt.of("look.now.no_power", "Needs power. Its wire has none"));
         }
-        if (!held.isEmpty()) return Txt.of("look.now.arm_moving", "Moving %s", held.getHoverName());
-        return arm.filter().isEmpty() ? Txt.of("look.now.arm_waiting", "Waiting for items behind it")
-                : Txt.of("look.now.arm_filter", "Waiting for %s", arm.filter().getHoverName());
+        return arm.doing(level);
     }
 
     private static Component post(PowerGrid.Stats s) {

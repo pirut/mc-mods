@@ -2,10 +2,12 @@ package io.github.pirut.clamorworks.client.screen;
 
 import io.github.pirut.clamorworks.client.drone.DroneView;
 import io.github.pirut.clamorworks.client.gear.GearHud;
+import io.github.pirut.clamorworks.client.logic.CableView;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.Look;
 import io.github.pirut.clamorworks.machine.MachineNet;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.rail.CarEntity;
 import io.github.pirut.clamorworks.world.Looked;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -16,6 +18,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.world.level.block.BaseRailBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -56,6 +59,11 @@ public final class LookHud {
         return true;
     }
 
+    /** Where the block of ours is that is looked at (the controller of a big one), or null. */
+    static BlockPos block() {
+        return at == ENTITY ? null : at;
+    }
+
     /** Every client tick in a level. */
     public static void tick() {
         if (entity()) return;
@@ -89,7 +97,10 @@ public final class LookHud {
         BlockPos pos = BigBlock.resolve(mc.level, block.getBlockPos()).immutable();
         BlockState state = mc.level.getBlockState(pos);
         Component line = Look.what(mc.level, pos, state);
-        if (line == null) return null;
+        // The game's own lamps, signs and note blocks have something to say while they hang on a signal cable
+        if (line == null && CableView.tied(pos)) line = Txt.of("look.tied", "On a signal cable. Sneak and click it with one to set what it does");
+        // Who rides on a train has rails before their eyes all the time
+        if (line == null || player.getVehicle() instanceof CarEntity && state.getBlock() instanceof BaseRailBlock) return null;
         name = state.getBlock().getName();
         what = line;
         return pos;

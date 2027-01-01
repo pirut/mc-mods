@@ -11,12 +11,12 @@
         ]
       }
     },
-    "has_redstone": {
+    "has_relay": {
       "trigger": "minecraft:inventory_changed",
       "conditions": {
         "items": [
           {
-            "items": "minecraft:redstone"
+            "items": "clamorworks:relay"
           }
         ]
       }
@@ -31,7 +31,7 @@
   "requirements": [
     [
       "has_iron_ingot",
-      "has_redstone",
+      "has_relay",
       "has_the_recipe"
     ]
   ],

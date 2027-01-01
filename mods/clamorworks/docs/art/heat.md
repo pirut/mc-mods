@@ -55,3 +55,17 @@ Ids and blockstates are as asked. What differs, and why:
 - `heat_exchanger`: sign on both sides and on the top edge in front; the front itself is all window.
 - `heat_pipe`: models `heat_pipe_{straight,core,arm_north}_{0,1,2}`, the last number is `glow`.
 - `pipe_dive`: the kerb is a thin rim round a wide hole, so that the hole shows from a distance; the down arrows are on three sides of the bend.
+
+## Added in part 3
+
+- `pipe` (made in `belts.py`) has a property `fluid`: 0 is empty, the others are core's `Fluid` in order, one up. The strip behind the glass is `flow_<fluid>.png` in that fluid's
+  colour, made from `flow.png`; the models `pipe_straight_<fluid>` and `pipe_arm_north_<fluid>` only change that texture. Only looks: plans and the grid pass over it.
+- A still makes tar and a fluid. It only stops when there is no room for either; what alone has no room is burnt off above its chimney (flame and smoke particles, twice as loud).
+
+## How it behaves
+
+- **Power**: turbines are loaded first, then solar panels, then steam engines, so engines beside a reactor never take its load away.
+- **Reactor**: up to drive 3 it holds itself back from 720 degrees on and makes nothing new at 880. With up to a quarter less load than its drive is for it stays in tune; with less it is safe but dull.
+  At 4 and 5 it can't hold back: with too little load it cracks.
+- **Pipes**: what there is goes to everybody in equal shares, every 4 ticks. Pipes that run dry stay pipes for their fluid as long as a machine on them uses it.
+- **Plates**: swift costs more power and noise for each thing made, thrifty time and noise, plenty time, power and noise, quiet time and power. The numbers are in `core/plate/Plate.java`; `HeatChecks.plates` holds them to it.

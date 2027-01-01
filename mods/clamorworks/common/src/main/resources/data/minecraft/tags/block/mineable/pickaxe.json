@@ -14,6 +14,7 @@
     "clamorworks:swing_arm",
     "clamorworks:long_arm",
     "clamorworks:quick_arm",
+    "clamorworks:bulk_arm",
     "clamorworks:line_post",
     "clamorworks:pylon",
     "clamorworks:pipe",
@@ -44,6 +45,7 @@
     "clamorworks:filler",
     "clamorworks:flame_turret",
     "clamorworks:long_gun",
+    "clamorworks:blast_charge",
     "clamorworks:listening_post",
     "clamorworks:tuning_mast",
     "clamorworks:pump",
@@ -53,6 +55,7 @@
     "clamorworks:heat_exchanger",
     "clamorworks:turbine",
     "clamorworks:lode_ember",
+    "clamorworks:high_speed_rail",
     "clamorworks:rail_signal",
     "clamorworks:chain_signal"
   ]

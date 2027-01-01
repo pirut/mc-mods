@@ -12,7 +12,7 @@ import net.minecraft.world.phys.Vec3;
 /** All the Skarn side by side: kinds from left to right, grades from front to back, a geode at the right of each row. They stand still. */
 public final class Zoo extends Part {
     /** Where the geodes stand, from the middle to the right. */
-    public static final int GEODES_X = 18;
+    public static final int GEODES_X = 26;
 
     private Zoo(Site site) {
         super(site);
@@ -37,7 +37,7 @@ public final class Zoo extends Part {
 
     @Override
     protected void build() {
-        floor(-18, 22, -2, 68, 9);
+        floor(-18, 30, -2, 68, 9);
         SkarnKind[] kinds = SkarnKind.values();
         for (int grade = 0; grade < 4; grade++) {
             for (int k = 0; k < kinds.length; k++) {

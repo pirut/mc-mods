@@ -22,6 +22,11 @@ public final class Din {
         return DinData.of(level).at(pos.getX() >> 4, pos.getZ() >> 4);
     }
 
+    /** How loud it is for a nest at {@code pos}: what reaches it over land, or through the ground from all the works there are, whichever is more. */
+    public static double heard(ServerLevel level, BlockPos pos) {
+        return Math.max(at(level, pos), DinData.of(level).field.rumble(pos.getX() >> 4, pos.getZ() >> 4));
+    }
+
     /** The closest known geode (its bottom middle block), or null if none has been found yet in this level. */
     @Nullable
     public static BlockPos nearestGeode(ServerLevel level, BlockPos pos) {

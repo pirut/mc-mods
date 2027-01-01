@@ -3,8 +3,11 @@ package io.github.pirut.clamorworks.demo;
 import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.Fluid;
+import io.github.pirut.clamorworks.core.FluidNet;
 import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.core.belt.BeltGraph;
+import io.github.pirut.clamorworks.core.drone.Role;
+import io.github.pirut.clamorworks.drone.DroneLevel;
 import io.github.pirut.clamorworks.logistics.BeltBlockEntity;
 import io.github.pirut.clamorworks.logistics.DiveBlock;
 import io.github.pirut.clamorworks.logistics.FluidGrid;
@@ -13,14 +16,18 @@ import io.github.pirut.clamorworks.machine.MachineBlockEntity;
 import io.github.pirut.clamorworks.skarn.LodeBlock;
 import io.github.pirut.clamorworks.skarn.SkarnEntity;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.damagesource.DamageSource;
@@ -31,8 +38,10 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BarrelBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -79,6 +88,11 @@ public abstract class Part {
     /** Once more, for who comes late: another group for the turrets to shoot at, for example. Not every part has something. */
     public void again() {}
 
+    /** Whether it can be told how it is doing by a new one of its kind in the same place, after the game was closed and opened again. */
+    protected boolean lasting() {
+        return false;
+    }
+
     /** Something died, anywhere. */
     protected void died(LivingEntity entity, DamageSource source) {}
 
@@ -111,8 +125,12 @@ public abstract class Part {
 
     /** Belts of a part that are there, and the items on them, in a level: the server's or a client's copy of it. */
     public static int[] beltItems(Level level, Part part) {
+        return beltItems(level, part.belts);
+    }
+
+    protected static int[] beltItems(Level level, List<BlockPos> belts) {
         int there = 0, items = 0;
-        for (BlockPos p : part.belts) {
+        for (BlockPos p : belts) {
             if (!(level.getBlockEntity(p) instanceof BeltBlockEntity be) || be.cell() == null) continue;
             there++;
             items += be.cell().count(BeltGraph.LEFT) + be.cell().count(BeltGraph.RIGHT);
@@ -225,6 +243,31 @@ public abstract class Part {
         return p;
     }
 
+    /** A chest or barrel with a tag on it. {@code wishes}: an item and how many, and so on. */
+    protected final BlockPos chest(int x, int z, Block block, Role role, Object... wishes) {
+        BlockPos p = put(x, 0, z, block == Blocks.CHEST ? block.defaultBlockState().setValue(ChestBlock.FACING, BACK)
+                : block.defaultBlockState().setValue(BarrelBlock.FACING, BACK));
+        CompoundTag tag = new CompoundTag();
+        ListTag list = new ListTag();
+        for (int i = 0; i + 1 < wishes.length; i += 2) {
+            CompoundTag wish = new CompoundTag();
+            wish.putByte("at", (byte) (i / 2));
+            wish.putInt("n", (Integer) wishes[i + 1]);
+            wish.put("item", new ItemStack((Item) wishes[i]).save(level.registryAccess()));
+            list.add(wish);
+        }
+        if (!list.isEmpty()) tag.put("items", list);
+        tag.putString("role", role.id);
+        // On the side that looks at the player
+        tag.putByte("face", (byte) site.turn(BACK).get3DDataValue());
+        DroneLevel drones = DroneLevel.of(level);
+        // One that hung here before this was built anew
+        drones.peel(p);
+        if (!drones.stick(p, tag, UnaryOperator.<Direction>identity())) throw new IllegalStateException("no tag on the chest at " + p);
+        boxes.add(p);
+        return p;
+    }
+
     /** Fills empty slots of a container with a kind of item. */
     protected final void stock(BlockPos p, Item item, int count) {
         if (!(level.getBlockEntity(p) instanceof Container box)) throw new IllegalStateException("nothing to fill at " + p);
@@ -330,6 +373,15 @@ public abstract class Part {
         for (BlockPos p : run("pipe", x0, z0, x1, z1)) load(p, held(fluid, 20));
     }
 
+    /** Fills pipes one after the other. */
+    protected final void pour(Fluid fluid, int amount, List<BlockPos> pipes) {
+        for (BlockPos p : pipes) {
+            int n = Math.min(amount, FluidNet.PIPE);
+            if (n > 0) load(p, held(fluid, n));
+            amount -= n;
+        }
+    }
+
     /** Blocks that join up with their neighbours, in a straight line. They do that when everything stands. */
     protected final List<BlockPos> run(String id, int x0, int z0, int x1, int z1) {
         int dx = Integer.signum(x1 - x0), dz = Integer.signum(z1 - z0);
@@ -360,6 +412,24 @@ public abstract class Part {
     protected final int amount(BlockPos p, Fluid fluid) {
         FluidGrid.Held h = FluidGrid.of(level).held(p);
         return h != null && h.fluid() == fluid ? h.amount() : 0;
+    }
+
+    /** In the tanks of a machine and in the pipes at it, of which one of each run is enough. */
+    protected final Map<Fluid, Integer> fluids(BlockPos machine, List<BlockPos> pipes) {
+        Map<Fluid, Integer> out = new EnumMap<>(Fluid.class);
+        for (BlockPos p : pipes) {
+            FluidGrid.Held h = FluidGrid.of(level).held(p);
+            if (h != null && h.fluid() != null && h.amount() > 0) out.merge(h.fluid(), h.amount(), Integer::sum);
+        }
+        if (!pipes.isEmpty() && level.getBlockEntity(machine) instanceof MachineBlockEntity m) {
+            ListTag tanks = m.saveWithoutMetadata(level.registryAccess()).getList("tanks", Tag.TAG_COMPOUND);
+            for (int i = 0; i < tanks.size(); i++) {
+                CompoundTag t = tanks.getCompound(i);
+                Fluid f = Fluid.byId(t.getString("fluid"));
+                if (f != null && t.getInt("amount") > 0) out.merge(f, t.getInt("amount"), Integer::sum);
+            }
+        }
+        return out;
     }
 
     /** The first pylon is the one the part's power is measured at. */
@@ -395,8 +465,13 @@ public abstract class Part {
         }
     }
 
-    /** Once the blocks have settled. What goes wrong then is this part's trouble alone. */
+    /** Once the blocks have settled, and somebody is near enough for anything to go on here. What goes wrong then is this part's trouble alone. */
     protected final void later(int ticks, Runnable run) {
-        Demos.later(level.getServer(), ticks, () -> safely(run));
+        Demos.later(level.getServer(), ticks, () -> {
+            // Another one may have been built in the meantime
+            if (Demos.standing(id()) != this) return;
+            if (level.isLoaded(site.origin())) safely(run);
+            else later(40, run);
+        });
     }
 }

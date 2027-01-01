@@ -10,7 +10,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 
-/** Something to throw: a blast, goo, or a handful of tin hoppers. */
+/** Something to throw: goo, or a handful of tin hoppers. The plain blast can also be set into the ground: {@link SetChargeItem}. */
 public final class ChargeItem extends TipItem {
     private final Shell.Kind kind;
 
@@ -21,6 +21,10 @@ public final class ChargeItem extends TipItem {
 
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
+        return hurl(kind, level, player, hand);
+    }
+
+    static InteractionResultHolder<ItemStack> hurl(Shell.Kind kind, Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
         level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.SNOWBALL_THROW, SoundSource.PLAYERS, 0.6f, 0.5f);
         if (level instanceof ServerLevel server) {
@@ -28,7 +32,7 @@ public final class ChargeItem extends TipItem {
             s.shootFromRotation(player, player.getXRot(), player.getYRot(), -6, 1.05f, 0.8f);
             level.addFreshEntity(s);
         }
-        player.getCooldowns().addCooldown(this, 12);
+        player.getCooldowns().addCooldown(stack.getItem(), 12);
         stack.consume(1, player);
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
     }

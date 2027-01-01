@@ -128,7 +128,7 @@ public final class TagUse {
         DroneLevel.Tagged t = drones.tagged(at);
         if (t == null) return;
         WishKind kind = WishKind.of(t.role);
-        p.openMenu(new SimpleMenuProvider((id, inventory, player) -> new WishMenu(kind, id, inventory, t.wishes, null,
+        p.openMenu(new SimpleMenuProvider((id, inventory, player) -> new WishMenu(kind, id, inventory, t.wishes, null, item -> drones.quote(t.spot, item),
                 q -> drones.tagged(t.pos) == t && q.distanceToSqr(t.pos.getX() + 0.5, t.pos.getY() + 0.5, t.pos.getZ() + 0.5) < 64), kind.title()));
     }
 

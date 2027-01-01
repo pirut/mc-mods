@@ -58,7 +58,6 @@ public final class DroneContent {
     public static void init() {
         DroneNet.init();
         PlanContent.init();
-        DroneDemo.init();
         BlockUse.listen(TagUse::use);
         ServerEvents.onTick(DroneLevel::tickAll);
         ServerEvents.onStopped(server -> DroneLevel.clear());

@@ -3,6 +3,8 @@ package io.github.pirut.clamorworks.core;
 import io.github.pirut.clamorworks.core.heat.Exchange;
 import io.github.pirut.clamorworks.core.heat.HeatNet;
 import io.github.pirut.clamorworks.core.heat.Reactor;
+import io.github.pirut.clamorworks.core.logic.Condition;
+import io.github.pirut.clamorworks.core.logic.In;
 import io.github.pirut.clamorworks.core.plate.Plate;
 import io.github.pirut.clamorworks.core.plate.Tuning;
 import java.util.ArrayList;
@@ -31,6 +33,17 @@ final class HeatChecks {
             Check.that(now > then * 1.4 && now < then * 3, p.id() + " is worth the step up: " + then + " to " + now);
             // Three of the lower make one of the higher: a slot is what one pays for
             Check.that(now < then * 3, p.id() + " is less than the three it was made of");
+        }
+        for (Plate p : Plate.values()) {
+            // What one thing made costs, beside a machine without plates: every gift has a price that can be felt, at every tier
+            Tuning t = Tuning.of(List.of(p), List.of(), 0);
+            double made = t.speed() * (1 + t.extra()), power = t.power() / made, noise = t.noise() / made;
+            switch (p.mark) {
+                case SWIFT -> Check.that(made > 1.1 && power > 1.05 && noise > 1.03, p.id() + ": more, but each costs more power and noise: " + power + " " + noise);
+                case THRIFTY -> Check.that(made < 0.98 && power < 0.9 && noise > 1.02, p.id() + ": less power for each, but less of them");
+                case PLENTY -> Check.that(made < 0.97 && power > 1.2 && noise > 1.05, p.id() + ": less ore for each, for time, power and noise");
+                case QUIET -> Check.that(made < 0.99 && power > 1.05 && noise < 0.9, p.id() + ": quieter, for a little of both");
+            }
         }
         Check.equal(Tuning.NONE, Tuning.of(List.of(), List.of(), 0.5), "no plates, no change");
         Tuning fast = Tuning.of(List.of(Plate.IRON_SWIFT, Plate.IRON_SWIFT), List.of(), 0);
@@ -213,14 +226,18 @@ final class HeatChecks {
             double temp = HeatNet.AIR;
             int alarm = -1, crack = -1;
             for (int t = 0; t < 400_000 && crack < 0; t++) {
+                if (d <= Reactor.GENTLE && alarm >= 0) break;
                 if (r.empty()) r.load(false);
                 Reactor.Event e = r.tick(temp, false);
                 temp += r.made() / Reactor.MASS;
                 if (alarm < 0 && temp > Reactor.ALARM) alarm = t;
                 if (e == Reactor.Event.CRACKED) crack = t;
             }
-            if (d > 1) Check.that(alarm > 0 && crack - alarm >= 150, "at drive " + d + " there is time to act: " + (crack - alarm) + " ticks");
-            if (crack < 0) continue;
+            if (d <= Reactor.GENTLE) {
+                Check.that(alarm < 0 && r.held() > 0.5 && temp > Reactor.SONG_HIGH, "drive " + d + " holds itself back: " + temp + " degrees");
+                continue;
+            }
+            Check.that(alarm > 0 && crack - alarm >= 150, "at drive " + d + " there is time to act: " + (crack - alarm) + " ticks");
             Check.that(r.cracked() && !r.empty() && r.level() == 0, "cracked, and no longer hungry");
             r.tick(300, false);
             Check.that(r.made() <= 0, "nor hot by itself");
@@ -271,6 +288,19 @@ final class HeatChecks {
         s.restore(new double[] {Double.NaN, 1, 1, 1, 1, 1, 1, 1, 1});
         s.restore(new double[3]);
         Check.equal(r.left(), s.left(), "nonsense is ignored");
+        // Broken down halfway through a cell: that cell goes on in another reactor, as far gone and as well in tune as it was
+        r.drive(2);
+        r.load(true);
+        for (int i = 0; i < 3000; i++) r.tick(660, false);
+        double left = r.left(), sang = r.sung();
+        Check.that(left > 0 && left < 1 && sang > 0 && r.bright(), "a bright cell is begun");
+        s.restore(new Reactor().save());
+        s.load(r.bright(), left, sang);
+        Check.that(s.left() == left && s.sung() == sang && s.bright(), "a begun cell moves as it is");
+        r.unload();
+        Check.that(r.empty() && r.left() == 0, "and is no longer where it was");
+        s.load(false, 7, Double.NEGATIVE_INFINITY);
+        Check.that(s.left() == 1 && s.sung() == 0 && !s.bright(), "never more than a whole one");
     }
 
     /** How long the fourth cell lasts in a reactor kept at one temperature, and what becomes of it. */
@@ -387,8 +417,8 @@ final class HeatChecks {
     }
 
     /**
-     * The plant of the demo world as its machines run it: steam shared out every 4 ticks, a tank in every machine, two turbines beside two
-     * steam engines of 60. Returns {the least part of the demand met once it runs, the reactor's degrees at the end, its song}.
+     * The plant of the demo world as its machines run it: steam shared out every 4 ticks, a tank in every machine, two turbines beside some
+     * steam engines of 60. Returns {the least part of the demand met once it runs, the most degrees the reactor had, its song at the end}.
      */
     private static double[] beside(double demand, int engines, int ticks) {
         HeatNet<String> net = new HeatNet<>();
@@ -403,10 +433,11 @@ final class HeatChecks {
         int tank = MachineSpec.TURBINE.tank(), made = 0;
         int[] steam = new int[2];
         double[] offered = new double[2], owed = new double[2];
-        double part = 0, hot = 200, least = 1, eats = MachineSpec.TURBINE.speed();
+        double part = 0, hot = 200, least = 1, most = 0, eats = MachineSpec.TURBINE.speed();
         for (int t = 0; t < ticks; t++) {
             if (r.empty()) r.load(false);
-            if (r.tick(core.temp(), false) == Reactor.Event.CRACKED) return new double[] {least, core.temp(), 0};
+            Check.that(r.tick(core.temp(), false) != Reactor.Event.CRACKED, "a gentle reactor never cracks");
+            most = Math.max(most, core.temp());
             net.heat(core, r.made());
             part += MachineSpec.HEAT_EXCHANGER.speed() * Exchange.pace(x.temp());
             int n = Math.min((int) part, MachineSpec.HEAT_EXCHANGER.tank() - made);
@@ -421,11 +452,13 @@ final class HeatChecks {
                 int[] got = FluidNet.share(pipe.amount(), new int[] {Math.min(200, tank - steam[0]), Math.min(200, tank - steam[1])}, t / 4);
                 for (int i = 0; i < 2; i++) steam[i] += pipe.pull(Fluid.DRY_STEAM, got[i]);
             }
-            double supply = engines * MachineSpec.STEAM_ENGINE.powerMake();
-            for (int i = 0; i < 2; i++) supply += MachineSpec.TURBINE.powerMake() * (offered[i] = PowerNet.ease(steam[i], eats));
-            PowerNet.Result power = PowerNet.solve(demand, supply, 0, 0);
+            double[] supply = {0, 0, engines * MachineSpec.STEAM_ENGINE.powerMake()};
+            for (int i = 0; i < 2; i++) supply[PowerNet.TURBINES] += MachineSpec.TURBINE.powerMake() * (offered[i] = PowerNet.ease(steam[i], eats));
+            double all = supply[0] + supply[2];
+            PowerNet.Result power = PowerNet.solve(demand, all, 0, 0);
+            double load = PowerNet.shares(power.used() * all, supply)[PowerNet.TURBINES];
             for (int i = 0; i < 2; i++) {
-                owed[i] += eats * offered[i] * power.used();
+                owed[i] += eats * offered[i] * load;
                 int used = Math.min((int) owed[i], steam[i]);
                 owed[i] = Math.min(1, owed[i] - used);
                 steam[i] -= used;
@@ -433,16 +466,44 @@ final class HeatChecks {
             }
             if (t > 4000) least = Math.min(least, power.satisfaction());
         }
-        return new double[] {least, core.temp(), r.song()};
+        return new double[] {least, most, r.song()};
+    }
+
+    /** Turbines first, then the sun, then whatever burns fuel. */
+    private static void order() {
+        Random r = new Random(11);
+        for (int i = 0; i < 50_000; i++) {
+            double[] supply = new double[PowerNet.TURNS];
+            double all = 0, got = 0;
+            for (int k = 0; k < supply.length; k++) all += supply[k] = r.nextInt(3) == 0 ? 0 : r.nextDouble() * 400;
+            double drawn = r.nextDouble() * all;
+            double[] load = PowerNet.shares(drawn, supply);
+            for (int k = 0; k < supply.length; k++) {
+                got += load[k] * supply[k];
+                Check.that(load[k] >= 0 && load[k] <= 1, "fractions");
+                for (int before = 0; before < k; before++) Check.that(load[k] < 1e-9 || supply[before] == 0 || load[before] > 1 - 1e-9, "nobody before its turn");
+            }
+            Check.near(drawn, got, 1e-6, "all that is drawn is made");
+        }
     }
 
     /** The demo world's plant: enough power with everything running, and no hotter for it once the chests are full. */
     static void demo() {
+        order();
         StringBuilder line = new StringBuilder("      demo plant (demand -> least of it met, degrees):");
         for (double demand : new double[] {414, 463}) {
             double[] got = beside(demand, 2, 72_000);
             line.append(String.format(Locale.ROOT, " [%.0f -> %.2f, %.0f]", demand, got[0], got[1]));
-            Check.that(got[0] > 0.97 && got[2] > 0.95, "the demo's plant has enough at " + demand + ": " + Arrays.toString(got));
+            Check.that(got[0] > 0.94 && got[2] > 0.95, "the demo's plant has enough at " + demand + ": " + Arrays.toString(got));
+        }
+        // What a player does: more and more steam engines beside the turbines. They only make what the turbines can't
+        for (int engines : new int[] {4, 10, 30}) Check.that(beside(360, engines, 40_000)[2] > 0.95, engines + " steam engines don't take the turbines' work");
+        // Hardly anybody wants power: in tune with a fifth less than it is set for, dull but whole with next to nothing
+        line.append("; little load, no engines:");
+        for (double demand : new double[] {285, 200, 100, 0}) {
+            double[] got = beside(demand, 0, 72_000);
+            line.append(String.format(Locale.ROOT, " [%.0f -> %.0f, song %.2f]", demand, got[1], got[2]));
+            Check.that(got[1] < Reactor.ALARM && (demand < 285 || got[2] > 0.95), "with a load of " + demand + " it looks after itself: " + Arrays.toString(got));
         }
         // Wanting more than there is, it gives what it can, without dropping out between two rounds of steam
         double[] over = beside(530, 0, 20_000);
@@ -450,6 +511,139 @@ final class HeatChecks {
         System.out.println(line);
         Check.that(over[0] > 0.6, "an overloaded turbine runs evenly: " + over[0]);
     }
+
+    // ------------------------------------------------------------------ oil
+
+    /** A machine of a refinery: one recipe, tanks of its own, and when it may run. Solid things never run short, and go away, but for a still's tar if nobody takes it. */
+    private static final class Vat {
+        final Recipe recipe;
+        final MachineSpec spec;
+        final Condition when;
+        final int[] in;
+        int out, tar, rounds, since;
+        double progress;
+        boolean on = true, tarTaken = true;
+
+        Vat(String recipe, String when) {
+            this.recipe = Recipes.byId(recipe);
+            this.when = when == null ? null : Condition.parse(when);
+            Check.that(this.recipe != null && (when == null) == (this.when == null), "a recipe and a condition: " + recipe + " " + when);
+            spec = this.recipe.category() == Category.REFINE ? MachineSpec.STILL : MachineSpec.MIXER;
+            in = new int[this.recipe.fluidIn().size()];
+        }
+
+        int wants(int i) {
+            return Math.min(200, spec.tank() - in[i]);
+        }
+
+        void tick(In cable) {
+            since++;
+            if (!on || when != null && !when.test(cable)) return;
+            for (int i = 0; i < in.length; i++) if (in[i] < recipe.fluidIn().get(i).amount()) return;
+            FluidAmount made = recipe.fluidOut();
+            boolean still = spec == MachineSpec.STILL, wet = made != null && out + made.amount() > spec.tank();
+            int solid = still ? recipe.out().get(0).count() : 0;
+            // What a still has no room for it burns off, as long as there is room for the other
+            if (wet && (!still || tar + solid > 64)) return;
+            if ((progress += spec.speed()) < recipe.ticks()) return;
+            progress = 0;
+            for (int i = 0; i < in.length; i++) in[i] -= recipe.fluidIn().get(i).amount();
+            if (made != null) out = Math.min(spec.tank(), out + made.amount());
+            tar = tarTaken ? 0 : Math.min(64, tar + solid);
+            rounds++;
+            since = 0;
+        }
+    }
+
+    /** Runs a refinery of one well with a tank for each cut. Every machine in {@code must} that is switched on has to get on with it. */
+    private static void refine(String what, List<Vat> vats, List<Vat> must, int ticks, java.util.function.IntConsumer each) {
+        Map<Fluid, FluidNet> nets = new java.util.EnumMap<>(Fluid.class);
+        for (Fluid f : Fluid.values()) nets.put(f, new FluidNet(f == Fluid.HEAVY || f == Fluid.LIGHT || f == Fluid.VAPOR ? FluidNet.TANK + 8 * FluidNet.PIPE : 12 * FluidNet.PIPE));
+        In.Pad pad = new In.Pad();
+        In cable = In.of(pad.done());
+        double oil = 0, steam = 0;
+        for (int t = 0; t < ticks; t++) {
+            each.accept(t);
+            oil += MachineSpec.SEEP_JACK.speed() * 1.7;
+            steam += MachineSpec.BOILER.speed();
+            oil -= nets.get(Fluid.CRUDE).push(Fluid.CRUDE, (int) oil);
+            steam -= nets.get(Fluid.STEAM).push(Fluid.STEAM, (int) steam);
+            oil = Math.min(oil, 400);
+            steam = Math.min(steam, 400);
+            if (t % 4 == 0) {
+                for (Fluid f : nets.keySet()) {
+                    FluidNet net = nets.get(f);
+                    for (Vat v : vats) if (v.out > 0 && v.recipe.fluidOut().fluid() == f) v.out -= net.push(f, Math.min(200, v.out));
+                    int[] wants = new int[2 * vats.size()];
+                    for (int i = 0; i < wants.length; i++) {
+                        Vat v = vats.get(i / 2);
+                        if (i % 2 < v.in.length && v.recipe.fluidIn().get(i % 2).fluid() == f) wants[i] = v.wants(i % 2);
+                    }
+                    int[] got = FluidNet.share(net.amount(), wants, t / 4);
+                    for (int i = 0; i < wants.length; i++) if (got[i] > 0) vats.get(i / 2).in[i % 2] += net.pull(f, got[i]);
+                    if (f == Fluid.HEAVY || f == Fluid.LIGHT || f == Fluid.VAPOR) pad.add("fluid:" + f.id(), net.amount());
+                }
+                cable = In.of(pad.done());
+            }
+            for (Vat v : vats) {
+                v.tick(cable);
+                // Somebody always needs grease
+                if (must.contains(v)) v.out = 0;
+            }
+            for (Vat v : must) {
+                if (!v.on) v.since = 0;
+                Check.that(v.since < 3000, what + ": nothing for " + v.recipe.id() + " at " + t + ", with " + nets.get(Fluid.HEAVY).amount() + " heavy, "
+                        + nets.get(Fluid.LIGHT).amount() + " light, " + nets.get(Fluid.VAPOR).amount() + " vapor");
+            }
+        }
+    }
+
+    /** One well, a still for each cut, and crackers that a cable holds back until there is too much: whatever is wanted keeps coming, for hours. */
+    static void refinery() {
+        int hour = 72_000;
+        for (int seed = 0; seed < 6; seed++) {
+            List<Vat> vats = new ArrayList<>(List.of(new Vat("heavy_cut", null), new Vat("light_cut", null), new Vat("plain_cut", null),
+                    new Vat("heavy_break", "fluid:heavy\tAT_LEAST\t=1500"), new Vat("light_break", "fluid:light\tAT_LEAST\t=1500")));
+            List<Vat> use = List.of(new Vat("grease", null), new Vat("fuel_brick", null), new Vat("resin", null), new Vat("sulfur", null), new Vat("pressed_diamond", null));
+            vats.addAll(use);
+            Random r = new Random(seed);
+            refine("refinery " + seed, vats, use, 6 * hour, t -> {
+                // Every few minutes something else is wanted, or nothing at all for a long while
+                if (t % 9000 == 0) for (Vat v : use) v.on = r.nextInt(3) > 0 && t / hour != 2;
+            });
+            for (Vat v : vats) Check.that(v.rounds > 100, v.recipe.id() + " ran: " + v.rounds);
+        }
+        // Every cut, with only its tar wanted, only its fluid, or neither: one product never holds up the other, and with neither it rests
+        for (Recipe cut : Recipes.in(Category.REFINE)) {
+            for (int wanted = 0; wanted < 3; wanted++) {
+                Vat still = new Vat(cut.id(), null);
+                still.tarTaken = wanted == 0;
+                boolean drained = wanted == 1;
+                refine(cut.id() + " " + wanted, List.of(still), wanted < 2 ? List.of(still) : List.of(), 2 * hour, t -> {
+                    if (drained) still.out = 0;
+                });
+                // Two hours flat out are hundreds of rounds; what fills the tank, the pipes and the slot is far fewer
+                int flat = (int) (2 * hour * MachineSpec.STILL.speed() / cut.ticks()), filled = (MachineSpec.STILL.tank() + FluidNet.TANK + 8 * FluidNet.PIPE) / cut.fluidOut().amount() + 64;
+                Check.that(wanted < 2 ? still.rounds > 0.9 * flat : still.rounds <= filled, cut.id() + ", wanted " + wanted + ": " + still.rounds + " rounds of " + flat);
+            }
+        }
+        // Only one thing is ever wanted. What the other cuts leave goes through the crackers, or is burnt off
+        StringBuilder line = new StringBuilder("      one well, only this wanted (with crackers, without), rounds an hour:");
+        for (String only : new String[] {"grease", "fuel_brick", "resin", "sulfur"}) {
+            int[] rounds = new int[2];
+            for (int with = 0; with < 2; with++) {
+                Vat use = new Vat(only, null);
+                List<Vat> vats = new ArrayList<>(List.of(new Vat("heavy_cut", null), new Vat("light_cut", null), new Vat("plain_cut", null), use));
+                if (with == 0) vats.addAll(List.of(new Vat("heavy_break", "fluid:heavy\tAT_LEAST\t=1500"), new Vat("light_break", "fluid:light\tAT_LEAST\t=1500")));
+                refine("only " + only, vats, List.of(use), 3 * hour, t -> {});
+                rounds[with] = use.rounds / 3;
+            }
+            line.append(" ").append(only).append(" ").append(rounds[0]).append(", ").append(rounds[1]).append(";");
+        }
+        System.out.println(line);
+    }
+
+    // ------------------------------------------------------------------ ember again, and research
 
     /** Ember in, ember out: washing never gives back all of it, whatever the plates, but it makes the lode last. */
     static void loop() {

@@ -34,24 +34,25 @@ function holdItem(world, M, [x, y, z], lay, lying = 0) {
   const size = FLAT + (HELD_FLAT - FLAT) * k, pitch = k * Math.PI / 2, half = size / 32 * Math.sin(pitch); world.item(x - d[0] / l * half, y, z - d[2] / l * half, size, yaw, pitch, lay, 1);
 }
 // ---- arms: fetch from behind, turn, put down in front. `from` and `to` are ports: {take(want) -> item, give(item) -> bool, at: [x,y,z]}
-const ARM_TICKS = { burner_arm: 40, swing_arm: 24, long_arm: 24, quick_arm: 12 };
+const ARM_TICKS = { burner_arm: 40, swing_arm: 24, long_arm: 24, quick_arm: 12, bulk_arm: 16 };
 class Arm {
   constructor(world, x, z, turns, id, from, to, o = {}) {
     const m = model(id); this.T = ARM_TICKS[id]; this.from = from; this.to = to; this.want = o.want; this.inst = world.place(id, x, o.y ?? 0, z, turns, { anim: null });
-    this.p = this.q = 0; this.state = 'wait'; this.held = null; this.inst.arm = this; this.hold = m.index.get('hold') ?? m.index.get('hand') ?? m.bones.length - 1; this.dir = turns;
+    this.p = this.q = 0; this.state = 'wait'; this.held = null; this.inst.arm = this; this.hold = m.index.get('hold') ?? m.index.get('hand') ?? m.bones.length - 1; this.dir = turns; this.grip = o.grip ?? 1;
+    this.holds = [this.hold, m.index.get('hold_2'), m.index.get('hold_3')].filter(i => i !== undefined); // a bulk arm carries a heap in its scoop
   }
   tick() {
     this.q = this.p;
-    if (this.state === 'wait') { const it = this.from.take(this.want); if (it) { this.held = it; this.state = 'out'; this.grab = it.cur ? [...it.cur] : null; this.grabT = 1; } }
+    if (this.state === 'wait') { const it = this.grip > 1 ? this.from.takeMany(this.grip) : this.from.take(this.want); if (it) { this.held = it; this.state = 'out'; this.grab = it.cur ? [...it.cur] : null; this.grabT = 1; } }
     else if (this.state === 'out') { this.p = Math.min(.5, this.p + 1 / this.T); if (this.p >= .5 && this.to.give(this.held, this.tip)) { this.held = null; this.state = 'back'; } }
     else { this.p += 1 / this.T; if (this.p >= 1) { this.p = 0; this.q -= 1; this.state = 'wait'; } }
   }
   frame(world, f, dt) {
     const ph = this.q + (this.p - this.q) * f, i = this.inst, L = i.m.anims.swing?.length ?? 1;
-    i.pose.reset(); i.pose.apply('swing', ((ph % 1) + 1) % 1 * L * .99999); const M = i.pose.compute(i.base)[this.hold], pv = i.m.bones[this.hold].pivot; this.tip = mulPoint(M, ...pv);
+    i.pose.reset(); i.pose.apply('swing', ((ph % 1) + 1) % 1 * L * .99999); const mats = i.pose.compute(i.base), M = mats[this.hold]; this.tip = mulPoint(M, ...i.m.bones[this.hold].pivot);
     i.anim = 'swing'; i.time = ((ph % 1) + 1) % 1 * L * .99999; i.rate = 0;
     if (this.held) { let [x, y, z] = this.tip; if (this.grabT > 0 && this.grab) { const k = this.grabT = Math.max(0, this.grabT - dt * 10); x += (this.grab[0] - x) * k; y += (this.grab[1] - y) * k; z += (this.grab[2] - z) * k; }
-      holdItem(world, M, [x, y, z], this.held.lay, this.grabT); }
+      holdItem(world, M, [x, y, z], this.held.lay, this.grabT); if (this.held.n) this.holds.slice(1).forEach((h, k) => { if (this.held.n > 4 * (k + 1)) holdItem(world, mats[h], mulPoint(mats[h], ...i.m.bones[h].pivot), this.held.lay); }); }
   }
 }
 const beltPort = (belts, c) => ({
@@ -80,7 +81,7 @@ function island(w, x0, z0, x1, z1, rim, floorAt, o = {}) {
     for (const [dx, dz, n, c] of [[0, -1, [0, 0, -1], [1, 0, 0, 0]], [0, 1, [0, 0, 1], [0, 1, 1, 1]], [-1, 0, [-1, 0, 0], [0, 0, 0, 1]], [1, 0, [1, 0, 0], [1, 1, 1, 0]]]) {
       const nd = deep.get(K(x + dx, z + dz)) ?? 0; for (let y = nd; y < d; y++) { const t = y === 0 ? (top ? 'mock_stone' : 'mock_grass_side') : y < 2 ? 'mock_dirt' : 'mock_stone'; w.quad(t, [[x + c[0], -y - 1, z + c[1], 0, 16], [x + c[2], -y - 1, z + c[3], 16, 16], [x + c[2], -y, z + c[3], 16, 0], [x + c[0], -y, z + c[1], 0, 0]], n); }
     }
-    if (!top && !holes && !o.bare?.(x, z)) { const r = pickOf(x * 3 + 1, z * 5 + 2, 100); if (r < 34) plant(w, x, z, r < 27 ? 'mock_blades' : r < 31 ? 'mock_flower_a' : 'mock_flower_b'); }
+    if (!top && !holes && !o.bare?.(x, z)) { const r = pickOf(x * 3 + 1, z * 5 + 2, 100); const p = o.plants ?? 34; if (r < p) plant(w, x, z, r < p * .79 ? 'mock_blades' : r < p * .91 ? 'mock_flower_a' : 'mock_flower_b'); }
   }
 }
 function plant(w, x, z, t) { for (const [a, b, c, d] of [[.15, .15, .85, .85], [.85, .15, .15, .85]]) w.quad(t, [[x + a, 0, z + b, 0, 16], [x + c, 0, z + d, 16, 16], [x + c, 1, z + d, 16, 0], [x + a, 1, z + b, 0, 0]], [0, 1, 0]); }
@@ -151,7 +152,7 @@ function beltsScene() {
 class Works {
   constructor(need, out, ticks, o = {}) { this.need = need; this.out = out; this.ticks = ticks; this.have = {}; for (const k in need) this.have[k] = need[k] * (o.start ?? 0); this.done = 0; this.t = 0; this.cap = o.cap ?? 4; this.n = o.n ?? 1; this.run = 0; }
   tick() {
-    const ok = this.done < this.cap && Object.entries(this.need).every(([k, n]) => this.have[k] >= n);
+    const ok = !this.cut && this.done < this.cap && Object.entries(this.need).every(([k, n]) => this.have[k] >= n);
     if (ok) { if (++this.t >= this.ticks) { this.t = 0; for (const k in this.need) this.have[k] -= this.need[k]; if (this.out) this.done += this.n; } }
     this.run = easeTo(this.run, ok ? 1 : 0, .15); if (this.inst) { this.inst.rate = this.run * (this.speed ?? 1); this.inst.on = this.run; World.show(this.inst, this.run > .3); }
   }
@@ -160,10 +161,13 @@ class Works {
   give(it) { if (!this.wants(it.id)) return false; this.have[it.id]++; return true; }
 }
 /** Poles and their wires, from the numbers in PostKind.java: one wire from each insulator to its partner, left to left. Cross-arms turn across the line. */
-function poles(w, list, pairs) {
-  const P = list.map(([x, z, id], i) => { const near = pairs.find(p => p.includes(i)), o = near && list[near[0] === i ? near[1] : near[0]], turn = o && Math.abs(o[0] - x) > Math.abs(o[1] - z) ? 1 : 0; w.place(id, x, 0, z, turn); return { x, z, arm: turn ? [0, 1] : [1, 0], pins: DATA.posts[id] ?? [[0, model(id).hi[1] - 1]] }; });
+function poles(w, list, pairs, cut = -1) {
+  const taut = cut < 0 ? 0 : w.nBones++, slack = cut < 0 ? 0 : w.nBones++; let sw = null;
+  const P = list.map(([x, z, id], i) => { const near = pairs.find(p => p.includes(i)), o = near && list[near[0] === i ? near[1] : near[0]], turn = o && Math.abs(o[0] - x) > Math.abs(o[1] - z) ? 1 : 0; const inst = w.place(id, x, 0, z, turn, i === cut ? { free: true } : {}); if (i === cut) sw = inst; return { x, z, arm: turn ? [0, 1] : [1, 0], pins: DATA.posts[id] ?? [[0, model(id).hi[1] - 1]] }; });
   for (const [i, j] of pairs) { const a = P[i], c = P[j], dx = c.x - a.x, dz = c.z - a.z, s = p => p.arm[0] * -dz + p.arm[1] * dx >= 0 ? 1 : -1;
-    for (const k of [-1, 1]) { const end = p => { const o = p.pins[0][0] / 16 * s(p) * k; return [p.x + .5 + p.arm[0] * o, p.pins[0][1] / 16, p.z + .5 + p.arm[1] * o]; }, A = end(a), B = end(c); w.wire(A, B, .05 + Math.hypot(B[0] - A[0], B[1] - A[1], B[2] - A[2]) * .055); } }
+    for (const k of [-1, 1]) { const end = p => { const o = p.pins[0][0] / 16 * s(p) * k; return [p.x + .5 + p.arm[0] * o, p.pins[0][1] / 16, p.z + .5 + p.arm[1] * o]; }, A = end(a), B = end(c); const sag = .05 + Math.hypot(B[0] - A[0], B[1] - A[1], B[2] - A[2]) * .055, on = i === cut || j === cut; w.wire(A, B, sag, 'mock_wire', on ? taut : 0); if (on) w.wire(A, B, sag * 2.1, 'mock_wire_off', slack); } }
+  // a pole that is switched off: its lever down, its glass dark, its wires slack and black
+  const none = new Float64Array(12); return off => { w.setBone(taut, off ? none : IDENT); w.setBone(slack, off ? IDENT : none); sw.anim = off ? 'off' : null; sw.time = 0; sw.lit = { [sw.m.index.get('glass')]: off ? 0 : 1 }; };
 }
 /** Fills and empties a store over 24 seconds; it turns faster the fuller it is. */
 function setCharge(i, t) { const f = .5 - .46 * Math.cos(t * Math.PI / 12); World.charge(i, f); i.rate = .3 + 1.9 * f; }
@@ -207,10 +211,10 @@ function worksScene() {
   w.place('intake_pump', 3, 0, 17, 1, { anim: 'work' });
   pipes(w, [[4, 17], [5, 17], [6, 17], [7, 17]], [[3, 17], [7, 16]]); pipes(w, [[9, 15], [10, 15], [11, 15], [12, 15], [13, 15], [14, 15]], [[8, 15], [15, 15]]);
   const posts = [[6, 6, 'line_post'], [11, 6, 'line_post'], [13, 13, 'line_post'], [18, 16, 'line_post'], [19, 9, 'line_post'], [19, 3, 'line_post'], [6, 12, 'pylon']];
-  poles(w, posts, [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 1], [0, 6], [6, 2]]);
-  w.finish();
-  const all = () => { for (const j of jobs) j(); B.tick(); for (const a of arms) a.tick(); for (const m of mach) m.tick(); w.ticks++; };
-  for (let i = 0; i < 900; i++) all();
+  const power = poles(w, posts, [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [0, 6], [6, 2]], 5);
+  w.finish(); let off = null; const lever = () => { const now = w.ticks % 420 > 300; if (now !== off) { power(off = now); rk.cut = now; } }; // somebody saves power at the research desk now and then
+  const all = () => { for (const j of jobs) j(); B.tick(); for (const a of arms) a.tick(); for (const m of mach) m.tick(); w.ticks++; lever(); };
+  for (let i = 0; i < 460; i++) all();
   const puffs = boil.m.bones.some(b => b.name.startsWith('puff'));
   const step = makeTicker(() => { all(); if (!puffs && w.ticks % 8 === 0) fx.puff(top[0], top[1] + .1, top[2], { c: [.95, .95, .95], a: .85, s: .22 });
     setCharge(wheel, w.ticks / 20); });

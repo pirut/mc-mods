@@ -101,7 +101,7 @@ public abstract class SkarnEntity extends Monster {
     private float walked, walkedO, stir, stirO;
     private int glide;
     private double glideX, glideY, glideZ;
-    private float glideYaw;
+    private float glideYaw, glidePitch;
 
     protected SkarnEntity(EntityType<? extends SkarnEntity> type, Level level) {
         super(type, level);
@@ -242,7 +242,7 @@ public abstract class SkarnEntity extends Monster {
     protected void tickDeath() {
         deathTime++;
         if (deathTime >= kind().deathTicks && !level().isClientSide() && !isRemoved()) {
-            if (kind() != SkarnKind.CHIPPER) chips(kind() == SkarnKind.MONOLITH ? 40 : 8);
+            if (kind() != SkarnKind.CHIPPER) chips(kind() == SkarnKind.MONOLITH || kind() == SkarnKind.SPIRE ? 40 : 8);
             remove(Entity.RemovalReason.KILLED);
         }
     }
@@ -264,10 +264,13 @@ public abstract class SkarnEntity extends Monster {
         return false;
     }
 
-    /** Those of a nest or an attack are remembered by {@link SkarnWorld}, as numbers, not one by one in the chunks. */
+    /**
+     * Those of a nest or an attack are remembered by {@link SkarnWorld}, as numbers, not one by one in the chunks. And those that are about to lie
+     * down are not remembered at all: loaded again, they would have forgotten that and stay for good.
+     */
     @Override
     public boolean shouldBeSaved() {
-        return attack == null && nest == null && super.shouldBeSaved();
+        return attack == null && nest == null && crumbleIn < 0 && super.shouldBeSaved();
     }
 
     // ------------------------------------------------------------------ striking
@@ -356,6 +359,7 @@ public abstract class SkarnEntity extends Monster {
         if (!e.isAlive() || e instanceof SkarnEntity || e instanceof ArmorStand) return false;
         float damage = (float) (getAttributeValue(Attributes.ATTACK_DAMAGE) * strength);
         if (!e.hurt(damageSources().mobAttack(this), damage)) return false;
+        if (attack != null) attack.stir = level().getGameTime();
         if (shove > 0) e.knockback(shove, getX() - e.getX(), getZ() - e.getZ());
         if (lift > 0) e.setDeltaMovement(e.getDeltaMovement().add(0, lift * (1 - e.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE)), 0));
         e.hurtMarked = true;
@@ -415,7 +419,7 @@ public abstract class SkarnEntity extends Monster {
         boolean first = !dead;
         super.die(source);
         if (!first || !dead || !(level() instanceof ServerLevel level)) return;
-        chips(kind() == SkarnKind.MONOLITH ? 50 : kind() == SkarnKind.CHIPPER ? 5 : 12);
+        chips(kind() == SkarnKind.MONOLITH || kind() == SkarnKind.SPIRE ? 50 : kind() == SkarnKind.CHIPPER ? 5 : 12);
         if (!level.getGameRules().getBoolean(GameRules.RULE_DOMOBLOOT)) return;
         // Hundreds die in an attack: most chippers leave nothing
         int most = kind().shards + grade(), n = kind() == SkarnKind.CHIPPER ? random.nextInt(7) == 0 ? 1 : 0 : most / 2 + random.nextInt(most / 2 + 2);
@@ -459,7 +463,7 @@ public abstract class SkarnEntity extends Monster {
     // ------------------------------------------------------------------ sound
 
     private float loudness() {
-        return kind() == SkarnKind.MONOLITH ? 2.2f : kind() == SkarnKind.CHIPPER ? 0.5f : 1;
+        return kind() == SkarnKind.MONOLITH || kind() == SkarnKind.SPIRE ? 2.2f : kind() == SkarnKind.CHIPPER ? 0.5f : 1;
     }
 
     @Override
@@ -468,7 +472,7 @@ public abstract class SkarnEntity extends Monster {
             case CHIPPER -> 0.95f;
             case RAM -> 0.6f;
             case LOBBER -> 0.72f;
-            case MONOLITH -> 0.5f;
+            case MONOLITH, SPIRE -> 0.5f;
         };
         return base + (random.nextFloat() - 0.5f) * 0.12f;
     }
@@ -505,16 +509,19 @@ public abstract class SkarnEntity extends Monster {
         glideY = y;
         glideZ = z;
         glideYaw = yaw;
+        glidePitch = pitch;
         glide = GLIDE;
     }
 
     /** Glides to where the server said, and keeps the walk in step with the ground. */
     private void clientTick() {
         yBodyRotO = yBodyRot;
+        xRotO = getXRot();
         if (glide > 0) {
             double k = 1.0 / glide--;
             setPos(Mth.lerp(k, getX(), glideX), Mth.lerp(k, getY(), glideY), Mth.lerp(k, getZ(), glideZ));
             setYRot(Mth.rotLerp((float) k, getYRot(), glideYaw));
+            setXRot(Mth.lerp((float) k, getXRot(), glidePitch));
         }
         yBodyRot = getYRot();
         walkedO = walked;

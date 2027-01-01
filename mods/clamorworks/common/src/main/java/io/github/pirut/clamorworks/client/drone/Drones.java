@@ -44,6 +44,7 @@ final class Drones {
     private static final double SLIDE = 7;
     /** Without news a drone is forgotten after this many ticks past the end of its leg. */
     private static final int STALE = 1600;
+    private static final float SMALL = 0.45f;
     private static final ResourceLocation WOOD = ResourceLocation.withDefaultNamespace("block/spruce_planks");
     private static final Set<String> STILL = Set.of("rotor_0", "rotor_1", "rotor_2", "rotor_3", "claw_l", "claw_r");
 
@@ -197,6 +198,8 @@ final class Drones {
         d.yawAt = now;
         if (!sits) ps.translate(0, 0.03 * Mth.sin(time * 5 + d.id), 0);
         ps.mulPose(Axis.YP.rotationDegrees(-d.yaw));
+        // Those that live in somebody's armour
+        if (d.id < 0) ps.scale(SMALL, SMALL, SMALL);
         ps.translate(0, 0.3, 0);
         ps.mulPose(Axis.XP.rotationDegrees((float) -pitch));
         ps.mulPose(Axis.ZP.rotationDegrees(-d.roll));

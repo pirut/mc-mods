@@ -1,5 +1,7 @@
 package io.github.pirut.clamorworks.world;
 
+import io.github.pirut.clamorworks.core.PowerNet;
+
 /** A block entity that makes, uses or stores power. All numbers are per tick at full output. Fed by PowerGrid. */
 public interface PowerNode {
     /** Power wanted this tick. */
@@ -7,6 +9,9 @@ public interface PowerNode {
 
     /** Power this could make this tick. */
     default double supply() { return 0; }
+
+    /** When it is asked to make power: one of {@link io.github.pirut.clamorworks.core.PowerNet}'s turns. */
+    default int powerTurn() { return PowerNet.ENGINES; }
 
     default double stored() { return 0; }
 

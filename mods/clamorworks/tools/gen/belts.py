@@ -1,9 +1,9 @@
 """Belts, dives, dividers, loader arms, posts, pipes, the tank and the two wall blocks."""
-import math
+import json, math, os, re
 from PIL import Image
 from artkit import *
 from artkit import _face, LETTER
-from cwlib import write_json, save_tex
+from cwlib import ASSETS, HERE, rgb, write_json, save_tex
 
 # ======================================================================================================= the belt family
 # One frame for every shape. Height 4 is the cloth, 5 the top of the rails; rails are 2 px wide and run on from block to block
@@ -218,14 +218,15 @@ class Belt(Mk):
             self.tilt((x0 + hair, h(3), z0), (x0 + 2 - hair, h(5), z1), {'u': (rail, (x0, 0, x0 + 2, 16)), out: (side, uv(out, 11, 13)), inn: (side, uv(inn, 10, 12)), 'd': (f'{t}_under', (0, 0, 2, 16))}, deg)
         self.tilt((INSET + .06, h(0), z0), (15.94 - INSET, h(3), z1), {'w': (side, (0, 13, 16, 16)), 'e': (side, (16, 13, 0, 16)), 'd': (f'{t}_under', (INSET, 0, 16 - INSET, 16))}, deg)
         self.tilt((2, h(3), z0), (14, h(LOW), z1), {'u': (f'{t}_surface_anim', (2, 0, 14, 16))}, deg)
-        # the foot: where the slope leaves the flat; and two legs under its high end
+        # the foot: where the slope leaves the flat; and two wooden legs under its high end
         foot, high = (14, 16) if up else (0, 2), (1, 3) if up else (13, 15)
         for x0, x1, o, i in ((0, 2, 'w', 'e'), (14, 16, 'e', 'w')):
             for f in (o, i):
                 p = x0 if f == 'w' else x1
                 self.wall(f, p, *foot, 3 if f == o else 4, 5, None if f == o else 10)
-            self.put('d', (x0, 3, foot[0]), (x1, 3, foot[1]), f'{t}_under', (x0, foot[0], x1, foot[1]))
+            self.put('d', (x0, 3, foot[0]), (x1, 3, foot[1]), f'{t}_under', (x0, foot[0], x1, foot[1])); self.put('u', (x0, 4.95, foot[0]), (x1, 4.95, foot[1]), rail, (x0, foot[0], x1, foot[1]))
         for f, p in (('w', INSET), ('e', 16 - INSET)): self.wall(f, p, *((13, 16) if up else (0, 3)), 0, 3, 13, 6)
+        self.put('u', (2, LOW, foot[0]), (14, LOW, foot[1]), f'{t}_surface_anim', (2, foot[0], 14, foot[1]))      # or one sees the ground through the joint
         self.mouth('s' if up else 'n')
         for x in (2, 12):
             self.box(self.b, (x, 0, high[0]), (x + 2, 13.4, high[1]), LEG[t], 'u', edge='lrd')
@@ -246,7 +247,7 @@ def belts():
 
 
 # ------------------------------------------------------------------------------------------------- dives and dividers
-LEG = {t: 'deep' for t in TIERS}
+LEG = {t: 'beam' for t in TIERS}
 
 
 def dive(t, out, shown=False):
@@ -395,6 +396,7 @@ class Arm(Mk):
         self.upper = self.bone('upper', 'lower', (8, sy + l1, 8), (b, 0, 0))
         self.hand = self.bone('hand', 'upper', (8, sy + l1 + l2, 8), (c, 0, 0))
         self.hold = self.bone('hold', 'hand', (8, sy + l1 + l2 - drop, 8), (0, 90, 0))
+        self.gape = 24
 
     def pose(self, t):
         """(yaw, lower, upper, hand) in degrees at swing time t."""
@@ -411,16 +413,16 @@ class Arm(Mk):
         ts = sorted({round(k / 20, 3) for k in range(21)} | {.05, .45, .55, .95})
         keys = [(t, self.pose(t)) for t in ts]
         q = lambda i, ax: [(t, *[round(p[i] - self.rest[i], 2) if k == ax else 0 for k in range(3)]) for t, p in keys]
-        grip = lambda s: [(0, s * -24, 0, 0), (.04, 0, 0, 0), (.48, 0, 0, 0), (.54, s * -24, 0, 0), (1, s * -24, 0, 0)]
+        grip = lambda s, g=self.gape: [(0, s * -g, 0, 0), (.04, 0, 0, 0), (.48, 0, 0, 0), (.54, s * -g, 0, 0), (1, s * -g, 0, 0)]
         self.anim('swing', 1.0, [(f, 'rot', grip(s), 'smooth') for f, s in getattr(self, 'fingers', ())] + [(self.turn, 'rot', q(0, 1), 'linear'), (self.lower, 'rot', q(1, 0), 'linear'),
                                  (self.upper, 'rot', q(2, 0), 'linear'), (self.hand, 'rot', q(3, 0), 'linear')])
         self.save(**kw)
         facing_state(self.id)
 
 
-def crane(id, sy, l1, l2, drop, thick=4, **kw):
-    """The moving half of a crane arm, the same for all four: an iron mast, twin lower bars, a jib, copper pins at shoulder,
-    elbow and wrist, and a hand with two bent fingers that close on the item at `hold`."""
+def boom(id, sy, l1, l2, drop, thick=4, **kw):
+    """The moving half of a crane arm but for its hand, the same for all: an iron mast, twin lower bars, a jib, copper pins at
+    shoulder, elbow and wrist."""
     m = Arm(id, sy, l1, l2, drop, **kw)
     e, w, t = sy + l1, sy + l1 + l2, thick / 2
     ty = kw['turn_y']
@@ -430,6 +432,13 @@ def crane(id, sy, l1, l2, drop, thick=4, **kw):
         m.box(m.lower, (a, sy - 2, 8 - t), (b, e + 2, 8 + t), 'iron')
         for y in (sy, e): m.box(m.lower, (b, y - 1.5, 6.5), (b + s, y + 1.5, 9.5), 'sheet')
     m.box(m.upper, (8 - t, e - 2, 8 - t), (8 + t, w + 1, 8 + t), 'iron')
+    return m
+
+
+def crane(id, sy, l1, l2, drop, thick=4, **kw):
+    """A boom with the small hand: two bent fingers that close on the item at `hold`."""
+    m = boom(id, sy, l1, l2, drop, thick, **kw)
+    w, t = sy + l1 + l2, thick / 2
     h, y = m.hand, w - drop
     for s in (-1, 1): m.box(h, (8 + s * t, w - 2, 6.5), (8 + s * (t + 1), w + 1, 9.5), 'sheet')
     m.box(h, (7, y + 7, 7), (9, w - 1, 9), 'sheet', 'ud', edge='lr'); m.box(h, (6, y + 5, 2), (10, y + 7, 14), 'iron')
@@ -485,8 +494,50 @@ def quick_arm():
     m.finish(particle='deep')
 
 
+def bulk_arm():
+    """The bulk arm: a thick boom with a counterweight and a wide iron scoop with diamond lips. The scoop opens underneath like two
+    cupped hands; what it carries lies in it in a heap, at `hold`, `hold_2` and `hold_3`."""
+    m = boom('bulk_arm', 21, 12, 13, 15, thick=6, grab=8.5, lift=5, tuck=3, turn_y=13)
+    sy, l1, l2, drop = m.geo[:4]
+    e, w = sy + l1, sy + l1 + l2
+    y = w - drop
+    foot(m, 'deep'); m.box(m.base, (1.5, 11, 1.5), (14.5, 13, 14.5), 'diamond')
+    m.box(m.upper, (4, e - 8, 4.5), (12, e - 2, 11.5), 'deep')
+    m.box(m.upper, (4.5, w - 7, 4.5), (11.5, w - 4, 11.5), 'diamond')
+    h = m.hand
+    m.box(h, (4, w - 2, 6), (12, w + 2, 10), 'sheet'); m.box(h, (1, y + 11, 6.5), (15, y + 13, 9.5), 'sheet')
+    m.fingers, m.gape = [], 13
+    for i, s in enumerate((-1, 1)):
+        k = lambda p: 8 + s * p
+        f = m.bone(f'finger{i}', 'hand', (8, y + 12, 8)); m.fingers.append((f, s)); inner = 's' if s < 0 else 'n'
+        m.box(f, (2, y - 3, k(0)), (14, y - 2, k(6)), 'iron', inner); m.box(f, (2, y - 2, k(5)), (14, y + .5, k(6)), 'iron', 'ud')
+        for x in (2, 13): m.box(f, (x, y - 2, k(0)), (x + 1, y + .5, k(5)), 'iron', 'ud' + inner)
+        m.box(f, (1.5, y, k(4.75)), (14.5, y + 2, k(6.5)), 'diamond'); m.box(f, (1.75, y - 3.5, k(.05)), (14.25, y - 2.5, k(1.5)), 'diamond')
+        for x0, x1 in ((1.5, 3.25), (12.75, 14.5)): m.box(f, (x0, y, k(0)), (x1, y + 2, k(4.75)), 'diamond', inner + {-1: 'n', 1: 's'}[s])
+        for x in (1.25, 13.75): m.box(f, (x, y + 1.5, k(.5)), (x + 1, y + 11.5, k(2.5)), 'iron')
+    for n, x, z, turn in (('hold_2', 5.8, 5, 60), ('hold_3', 10.2, 11, 120)): m.bone(n, 'hand', (x, y + 3, z), (0, turn, 0))
+    m.hold.pivot = (8, y + 4.5, 8)
+    m.finish(particle='deep')
+
+
 # ------------------------------------------------------------------------------------------------------- posts and pipes
 WIRES = {'line_post': ((5.5, 44),), 'pylon': ((12.5, 53.5),)}  # pairs of hang points: px to either side of the middle, height
+
+
+def lever(m, x, y, z, h):
+    """The switch on a pole's right flank. Up is on; the pose `off` throws it out and down. Code darkens the bone `glass` with it."""
+    m.box(m.bone('bracket', 'root'), (x, y - 1.5, z - 1.5), (x + 1, y + 1.5, z + 1.5), 'sheet', 'w')
+    q = m.bone('lever', 'root', (x + 1.5, y, z))
+    m.box(q, (x + 1, y - 1, z - 1), (x + 2, y + h, z + 1), 'iron'); m.box(q, (x + .5, y + h - 1, z - 1.5), (x + 3.5, y + h + 2, z + 1.5), 'switch_red')
+    m.anim('off', 1.0, [(q, 'rot', [(0, 0, 0, -125), (1, 0, 0, -125)], 'linear')], loop=False)
+
+
+@mat(.9)
+def switch_red(w, h, ox, oy, r):
+    c = Tones(w, h, 'spark', 2)
+    for y in range(h):
+        for x in range(w): c.put(x, y, 2 + r.choice((0, 0, .5)))
+    return c
 
 
 def line_post():
@@ -496,7 +547,9 @@ def line_post():
     m.box(b, (4, 0, 4), (12, 3, 12), 'cobble'); m.box(b, (6, 3, 6), (10, 32, 10), 'beam', 'ud', edge='lr'); m.box(u, (6, 32, 6), (10, 48, 10), 'beam', 'd', edge='ulr')
     m.box(b, (4, 17, 5), (12, 25, 6), {'n': 'sign_bolt', 'all': 'iron'})
     m.box(u, (0, 36, 6.5), (16, 40, 9.5), 'beam')
-    for x in (2.5, 13.5): m.box(u, (x - 1, 40, 7), (x + 1, 41, 9), 'iron', 'ud'); m.box(u, (x - 2, 41, 6), (x + 2, 43, 10), 'knob'); m.box(u, (x - 1, 43, 7), (x + 1, 45, 9), 'knob', 'd')
+    g = m.bone('glass', 'root')
+    for x in (2.5, 13.5): m.box(u, (x - 1, 40, 7), (x + 1, 41, 9), 'iron', 'ud'); m.box(g, (x - 2, 41, 6), (x + 2, 43, 10), 'knob'); m.box(g, (x - 1, 43, 7), (x + 1, 45, 9), 'knob', 'd')
+    lever(m, 10, 12, 8, 6)
     m.save(particle='beam'); facing_state('line_post')
 
 
@@ -512,7 +565,9 @@ def pylon():
     m.box(b, (2.5, 28, 2.5), (13.5, 30, 13.5), 'iron'); m.box(u, (2.5, 40, 2.5), (13.5, 42, 13.5), 'iron'); m.box(u, (6, 42, 6), (10, 64, 10), 'iron', 'd')
     m.box(b, (4, 10, .5), (12, 18, 1.5), {'n': 'sign_bolt', 'all': 'iron'}, 'ud')
     m.box(u, (-8, 58, 5.5), (24, 62, 10.5), 'iron')
-    for x in (-4.5, 20.5): m.box(u, (x - .5, 56, 7.5), (x + .5, 58, 8.5), 'deep', 'ud'); m.box(u, (x - 2, 54.5, 6), (x + 2, 56.5, 10), 'knob'); m.box(u, (x - 1.5, 52.5, 6.5), (x + 1.5, 54.5, 9.5), 'knob', 'u')
+    g = m.bone('glass', 'root')
+    for x in (-4.5, 20.5): m.box(u, (x - .5, 56, 7.5), (x + .5, 58, 8.5), 'deep', 'ud'); m.box(g, (x - 2, 54.5, 6), (x + 2, 56.5, 10), 'knob'); m.box(g, (x - 1.5, 52.5, 6.5), (x + 1.5, 54.5, 9.5), 'knob', 'u')
+    lever(m, 15.5, 9, 8, 7)
     m.save(particle='iron'); facing_state('pylon')
 
 
@@ -524,6 +579,28 @@ def flow(w, h, ox, oy, r):
         x0 = q.randrange(16)
         for x in range(16): c.put(x, 6 + j, (1.4, 2.4, 2.8, 3.6)[j] + (1.5 if (x - x0) % 16 < 5 and 0 < j < 3 else 0), 'water')
     return c
+
+
+def flow_textures():
+    """The strip of water behind the glass again for every other fluid, in its own colour (core/Fluid.java), and empty; with models that only
+    change that texture. Returns the names by number."""
+    source = open(os.path.join(HERE, '../../common/src/main/java/io/github/pirut/clamorworks/core/Fluid.java'), encoding='utf-8').read()
+    fluids = [('empty', '3a3d46')] + [(n.lower(), c.lower()) for n, c in re.findall(r'\b([A-Z_]+)\(0xFF([0-9A-F]{6})\)', source)]
+    water = Image.open(os.path.join(ASSETS, 'textures/block/flow.png')).convert('RGBA')
+    shades = sorted({water.getpixel((x, y)) for y in range(6, 10) for x in range(16)}, key=sum)
+    for name, colour in fluids:
+        if name == 'water': continue
+        base, img = rgb(colour)[:3], water.copy()
+        step = (-.34, -.14, .04, .3) if name != 'empty' else (-.42, -.34, -.26, -.12)
+        for y in range(6, 10):
+            for x in range(16):
+                k = step[round(shades.index(water.getpixel((x, y))) * 3 / max(1, len(shades) - 1))]
+                img.putpixel((x, y), tuple(round(v + ((255 if k > 0 else 0) - v) * abs(k)) for v in base) + (255,))
+        save_tex(f'flow_{name}', img)
+        for id in ('pipe_straight', 'pipe_arm_north'):
+            used = json.load(open(os.path.join(ASSETS, f'models/block/{id}.json')))['textures']
+            write_json(f'models/block/{id}_{name}.json', {'parent': f'clamorworks:block/{id}', 'textures': {k: f'clamorworks:block/flow_{name}' for k, v in used.items() if v.endswith('/flow')}})
+    return [n for n, _ in fluids]
 
 
 def pipes():
@@ -557,7 +634,14 @@ def pipes():
     parts.append({'when': {'OR': [{x: 'false' for x in sides}] + [{d: 'true', facing[d]: 'false'} for d in sides] + [on('north', 'east'), on('north', 'up'), on('east', 'up')]}, 'apply': variant('pipe_core')})
     for d, y, x_ in (('north', 0, 0), ('east', 90, 0), ('south', 180, 0), ('west', 270, 0), ('up', 0, 270), ('down', 0, 90)):
         parts.append({'when': {'OR': [{d: 'true', facing[d]: 'false'}] + [on(d, o) for o in sides if o not in (d, facing[d])]}, 'apply': variant('pipe_arm_north', y, x_)})
-    write_json('blockstates/pipe.json', {'multipart': parts})
+    # one set of models for every fluid: number 0 is an empty pipe, the others are core.Fluid's in order, one up
+    every = []
+    for n, name in enumerate(flow_textures()):
+        for p in parts:
+            if p['apply']['model'].endswith('pipe_core'): every += [p] if n == 0 else []; continue
+            when = {'OR': [{**w, 'fluid': str(n)} for w in p['when']['OR']]} if 'OR' in p['when'] else {**p['when'], 'fluid': str(n)}
+            every.append({'when': when, 'apply': {**p['apply'], 'model': p['apply']['model'] + (f'_{name}' if name != 'water' else '')}})
+    write_json('blockstates/pipe.json', {'multipart': every})
 
 
 def tank():
@@ -566,8 +650,11 @@ def tank():
     m = Mk('tank', (3, 3, 3))
     b, u, f = m.bone('root', baked=True), m.bone('upper', 'root'), m.bone('fluid', 'root', (8, 5, 8))
     m.round(b, (8, 2, 8), 'y', 24, 4, {'all': 'planks'}, 4); m.round(b, (8, 4.5, 8), 'y', 21, 1, {'all': 'deep'}, 3, skip='f')
-    m.round(u, (8, 24, 8), 'y', 21, 38, {'all': 'glass'}, 3, skip='fb')
+    m.round(u, (8, 24, 8), 'y', 21, 38, {'all': 'glass_round'}, 3, skip='fb')
     for y, bone in ((6, b), (24, b), (41.5, u)): m.round(bone, (8, y, 8), 'y', 21, 3, 'iron', 3, hole=18, grow=1.5)
+    for p in (-9, 9):                                                          # eight staves, where the four flat sides end
+        for q in (-21, 21):
+            for x, z in ((8 + p, 8 + q), (8 + q, 8 + p)): m.box(u, (x - 1, 5, z - 1), (x + 1, 43, z + 1), 'plate', 'ud', edge='lr')
     m.round(u, (8, 45, 8), 'y', 24, 4, 'planks', 4); m.box(u, (2, 47, 2), (14, 48, 14), {'u': 'sign_drop', 'all': 'iron'}, 'd')
     m.round(f, (8, 5.5, 8), 'y', 21, 1, 'fluid', 3, skip='f', grow=-.6)
     f.elements.clear()  # the item shows an empty tank
@@ -584,6 +671,6 @@ def build():
     surfaces(); frame_tiles()
     belts()
     dives_and_dividers()
-    burner_arm(); swing_arm(); long_arm(); quick_arm()
+    burner_arm(); swing_arm(); long_arm(); quick_arm(); bulk_arm()
     line_post(); pylon(); pipes(); tank()
     blocks()

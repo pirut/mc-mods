@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "clamorworksshots",
+  "version": "0.0.0",
+  "name": "Clamorworks CI screenshots",
+  "description": "Runs the Clamorworks demo on a GitHub Actions runner, checks it and takes screenshots. Does nothing elsewhere, and is never released.",
+  "license": "LGPL-3.0-only",
+  "environment": "client",
+  "entrypoints": {"client": ["io.github.pirut.clamorworksshots.ShotsFabric"]},
+  "mixins": [{"config": "clamorworksshots.mixins.json", "environment": "client"}],
+  "depends": {"clamorworks": "*"}
+}

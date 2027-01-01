@@ -10,10 +10,10 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.SingleRecipeInput;
-import net.minecraft.world.item.crafting.SmeltingRecipe;
 import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 
@@ -37,10 +37,10 @@ final class SmeltWork extends Work {
     /** One of what is in the fire and one of what it will be, on both sides. */
     private ItemStack inFire = ItemStack.EMPTY, becomes = ItemStack.EMPTY;
 
-    // The last furnace recipe asked for; looking one up means going through all of them
+    // Client: the last furnace recipe asked for; looking one up means going through all of them
     private Item asked;
     private long askedAt;
-    private SmeltingRecipe found;
+    private AbstractCookingRecipe found;
 
     SmeltWork(MachineBlockEntity m) {
         super(m);
@@ -130,7 +130,7 @@ final class SmeltWork extends Work {
             take = own.in().get(0).count();
             return true;
         }
-        SmeltingRecipe f = furnace(level, in);
+        AbstractCookingRecipe f = furnace(level, in);
         if (f == null) return false;
         result = f.assemble(new SingleRecipeInput(in), level.registryAccess());
         ticks = Math.max(1, (int) (f.getCookingTime() * FURNACE));
@@ -148,7 +148,9 @@ final class SmeltWork extends Work {
     }
 
     @Nullable
-    private SmeltingRecipe furnace(Level level, ItemStack stack) {
+    private AbstractCookingRecipe furnace(Level level, ItemStack stack) {
+        // Arms beside a belt ask for one thing after the other, every tick
+        if (!level.isClientSide) return Furnaces.recipe(level, RecipeType.SMELTING, stack).orElse(null);
         long now = level.getGameTime();
         if (stack.getItem() != asked || now - askedAt > 200 || now < askedAt) {
             asked = stack.getItem();

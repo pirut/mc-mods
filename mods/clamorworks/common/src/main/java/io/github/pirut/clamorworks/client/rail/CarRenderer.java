@@ -6,6 +6,7 @@ import io.github.pirut.clamorworks.client.PartModel;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.rail.CarKind;
 import io.github.pirut.clamorworks.rail.CarEntity;
+import io.github.pirut.clamorworks.rail.GunCarEntity;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -37,11 +38,15 @@ public final class CarRenderer<E extends CarEntity> extends EntityRenderer<E> {
 
     private final MinecartModel<E> cart;
     private final BlockRenderDispatcher blocks;
-    private final PartModel engine = PartModel.get("engine"), cargo = PartModel.get("cargo_car"), tank = PartModel.get("tank_car");
+    private final PartModel engine = PartModel.get("engine"), cargo = PartModel.get("cargo_car"), tank = PartModel.get("tank_car"), gun = PartModel.get("gun_car");
     private final PartModel.Options options = new PartModel.Options();
     private final Set<String> hidden = new HashSet<>();
     private final Map<String, Integer> tint = new HashMap<>();
-    private final float[] level = {1, 1, 1};
+    private final float[] level = {1, 1, 1}, yaw = new float[3], pitch = new float[3];
+    private final Map<String, float[]> turn = Map.of("yaw", yaw, "pitch", pitch);
+    /** The gun is never held lower: the barrel would go through the car in front. */
+    private static final float LOWEST = 30;
+    private static final int UNLIT = 0x4A3A30;
 
     public CarRenderer(EntityRendererProvider.Context context) {
         super(context);
@@ -63,6 +68,7 @@ public final class CarRenderer<E extends CarEntity> extends EntityRenderer<E> {
             case ENGINE -> engine;
             case CARGO -> cargo;
             case TANK -> tank;
+            case GUN -> gun;
             default -> null;
         };
         ps.pushPose();
@@ -83,11 +89,25 @@ public final class CarRenderer<E extends CarEntity> extends EntityRenderer<E> {
                 else tint.put(FLUID, f.color() & 0xFFFFFF);
                 level[1] = Math.max(0.3f, e.load() * FULL);
             }
+            String anim = "roll";
+            float time = Mth.positiveModulo(e.rolled(partial) / TURN, 1f);
+            options.extraRot = null;
+            if (e instanceof GunCarEntity g) {
+                options.extraRot = turn;
+                this.yaw[1] = g.gun.yaw(partial) - (180 - yaw);
+                this.pitch[0] = Math.max(LOWEST, g.gun.pitch(partial));
+                if (!g.gun.ready()) tint.put("lamp", UNLIT);
+                float fired = g.gun.firedSeconds(partial);
+                if (fired >= 0 && fired < model.length("fire")) {
+                    anim = "fire";
+                    time = fired;
+                }
+            }
             // The model looks north; a yaw of 0 looks south
             ps.mulPose(Axis.YP.rotationDegrees(180 - yaw));
             ps.mulPose(Axis.XP.rotationDegrees(-pitch));
             ps.translate(-0.5, 0, -0.5);
-            model.render(ps, buf, light, overlay, "roll", Mth.positiveModulo(e.rolled(partial) / TURN, 1f), options);
+            model.render(ps, buf, light, overlay, anim, time, options);
         }
         ps.popPose();
         super.render(e, entityYaw, partial, ps, buf, light);
@@ -102,6 +122,7 @@ public final class CarRenderer<E extends CarEntity> extends EntityRenderer<E> {
             case ENGINE -> Blocks.FURNACE.defaultBlockState();
             case CARGO -> Blocks.BARREL.defaultBlockState();
             case TANK -> Blocks.GLASS.defaultBlockState();
+            case GUN -> Blocks.DISPENSER.defaultBlockState();
             case CHEST_CART -> Blocks.CHEST.defaultBlockState();
             case HOPPER_CART -> Blocks.HOPPER.defaultBlockState();
             case CART -> null;

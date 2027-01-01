@@ -34,7 +34,7 @@ public final class TrainView {
     private int relaid;
     private int[] cars = {};
     /** Shown, and where the server's train should be by now. */
-    private double nose, want, speed, moved;
+    private double nose, want, speed, gain, moved;
     private long moves, heard;
     /** What it is doing, in words. */
     @Nullable
@@ -42,7 +42,7 @@ public final class TrainView {
     String name = "";
 
     @Nullable
-    static TrainView of(int id) {
+    public static TrainView of(int id) {
         return ALL.get(id);
     }
 
@@ -66,6 +66,7 @@ public final class TrainView {
         tag.putInt("k", t.relaid());
         tag.putLong("n", t.nose());
         tag.putFloat("v", (float) t.speed());
+        tag.putFloat("a", t.speed() > 0 ? (float) t.gain() : 0);
         if (from < to) {
             long[] cells = new long[(int) (to - from)];
             byte[] ways = new byte[cells.length];
@@ -108,7 +109,7 @@ public final class TrainView {
         if (!tag.contains("n")) return;
         long at = tag.getLong("n");
         if (all) {
-            boolean jump = v.relaid != tag.getInt("k") || v.cells.isEmpty() || Math.abs(v.nose - at) > 4 * B;
+            boolean jump = v.relaid != tag.getInt("k") || v.cells.isEmpty() || Math.abs(v.nose - at) > (4 + 5 * tag.getFloat("v")) * B;
             v.cells.clear();
             v.ways.clear();
             v.starts.clear();
@@ -133,8 +134,16 @@ public final class TrainView {
             int in = ways[i] & 3, out = ways[i] >> 2 & 3;
             v.end += (in ^ out) != 2 ? RailGraph.CURVE : ways[i] >> 4 != 0 ? RailGraph.SLOPE : RailGraph.BLOCK;
         }
-        v.want = at;
         v.speed = tag.getFloat("v");
+        // Messages come early and late by a tick or two, which is some blocks at high speed: only a part of the difference is believed at once
+        double off = at - v.want;
+        v.want = all || v.speed == 0 || Math.abs(off) > (6 + 6 * v.speed) * B ? at : v.want + off * 0.15;
+        v.gain = tag.getFloat("a");
+    }
+
+    /** Blocks a second. */
+    public double perSecond() {
+        return speed * 20;
     }
 
     // ------------------------------------------------------------------ rolling
@@ -142,12 +151,14 @@ public final class TrainView {
     private void roll() {
         if (moves == clock) return;
         moves = clock;
+        // It goes on getting faster or slower until the next message says otherwise: a stop or a start is smooth, not in steps
+        if (clock - heard <= 8) speed = Math.max(0, speed + gain);
         double was = nose, step = speed * B;
         want += step;
         nose += step;
+        // What it is behind or ahead is made good bit by bit, so that nobody on board feels it
         double off = want - nose;
-        // Half a block behind or ahead is made good in half a second
-        nose = Math.abs(off) < 2000 ? want : Math.abs(off) > 6 * B ? want : nose + Mth.clamp(off * 0.18, -0.12 * B, 0.12 * B);
+        nose = Math.abs(off) < 2000 || Math.abs(off) > (6 + 6 * speed) * B ? want : nose + Mth.clamp(off * 0.06, -0.1 * B, 0.1 * B);
         nose = Math.min(nose, end);
         moved = (nose - was) / B;
         long tail = (long) nose - length() - (long) (2 * B);

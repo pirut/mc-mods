@@ -4,14 +4,19 @@ import io.github.pirut.clamorworks.client.ClientContent;
 import io.github.pirut.clamorworks.client.ClientSink;
 import io.github.pirut.clamorworks.client.WorldDraw;
 import io.github.pirut.clamorworks.client.screen.ForkHud;
+import io.github.pirut.clamorworks.rail.RailContent;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.blockrenderlayer.v1.BlockRenderLayerMap;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
 import net.minecraft.client.gui.screens.MenuScreens;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.MenuAccess;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderers;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
@@ -28,9 +33,14 @@ public final class ClamorworksFabricClient implements ClientModInitializer, Clie
     public void onInitializeClient() {
         ClientContent.init();
         ClientContent.register(this);
+        // NeoForge reads this from the model
+        BlockRenderLayerMap.INSTANCE.putBlock(RailContent.HIGH_SPEED_RAIL.get(), RenderType.cutout());
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (mc.level != null && !mc.isPaused()) ClientContent.tick();
         });
+        // A screen's own events last until it is laid out again
+        ScreenEvents.AFTER_INIT.register((mc, screen, width, height) ->
+                ScreenKeyboardEvents.allowKeyPress(screen).register((s, key, scan, modifiers) -> !ClientContent.key(s, key, scan)));
         WorldRenderEvents.AFTER_ENTITIES.register(c ->
                 WorldDraw.draw(true, c.positionMatrix(), c.camera(), c.tickCounter().getGameTimeDeltaPartialTick(false)));
         WorldRenderEvents.AFTER_TRANSLUCENT.register(c ->

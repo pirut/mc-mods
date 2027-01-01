@@ -2,7 +2,9 @@ package io.github.pirut.clamorworks.heat;
 
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.Fluid;
+import io.github.pirut.clamorworks.core.Ways;
 import io.github.pirut.clamorworks.logistics.FluidGrid;
+import io.github.pirut.clamorworks.machine.Status;
 import io.github.pirut.clamorworks.machine.Txt;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -22,7 +24,7 @@ import org.jetbrains.annotations.Nullable;
 public final class Drums {
     /** What a drum can hold; steam and hot water would be cold before they got anywhere. */
     static final List<String> FLUIDS = List.of("water", "crude", "heavy", "light", "vapor", "acid", "grease");
-    public static final int HOLDS = 200;
+    public static final int HOLDS = Ways.DRUM;
     /** Arms stack up this many changed drums in a tank before it takes no more. */
     private static final int WAITING = 8;
 
@@ -53,13 +55,26 @@ public final class Drums {
         boolean bucket = stack.is(Items.BUCKET) || stack.is(Items.WATER_BUCKET);
         if (full != null) {
             if (!grid.takes(tank, full, HOLDS)) return ItemStack.EMPTY;
-            if (!simulate) grid.push(tank, full, HOLDS);
+            if (!simulate) {
+                // The pipes have the last word: they may still be meant for something else
+                int in = grid.push(tank, full, HOLDS);
+                if (in < HOLDS) {
+                    grid.pull(tank, full, in);
+                    return ItemStack.EMPTY;
+                }
+            }
             return bucket ? new ItemStack(Items.BUCKET) : ModItems.stack("drum", 1);
         }
         if (!empty(stack)) return ItemStack.EMPTY;
         Fluid have = grid.gives(tank, HOLDS);
         if (have == null || (bucket ? have != Fluid.WATER : !FLUIDS.contains(have.id()))) return ItemStack.EMPTY;
-        if (!simulate) grid.pull(tank, have, HOLDS);
+        if (!simulate) {
+            int out = grid.pull(tank, have, HOLDS);
+            if (out < HOLDS) {
+                grid.push(tank, have, out);
+                return ItemStack.EMPTY;
+            }
+        }
         return bucket ? new ItemStack(Items.WATER_BUCKET) : ModItems.stack("drum_" + have.id(), 1);
     }
 
@@ -69,7 +84,8 @@ public final class Drums {
         if (!is(stack)) return false;
         ItemStack got = change(level, tank, stack, false);
         if (got.isEmpty()) {
-            player.displayClientMessage(in(stack) != null ? Txt.of("drum.no_room", "No room for that in here") : Txt.of("drum.too_little", "Not enough in here to fill it"), true);
+            Fluid full = in(stack), other = full == null ? null : FluidGrid.of(level).instead(tank, full);
+            player.displayClientMessage(other != null ? Txt.of("drum.other", "This tank is for %s", Status.fluid(other)) : full != null ? Txt.of("drum.no_room", "No room for that in here") : Txt.of("drum.too_little", "Not enough in here to fill it"), true);
             return true;
         }
         boolean filled = in(got) != null;
@@ -86,8 +102,7 @@ public final class Drums {
         ItemStack got = change(level, tank, stack, true);
         if (got.isEmpty() || !done.isEmpty() && (!ItemStack.isSameItemSameComponents(done, got) || done.getCount() >= done.getMaxStackSize())) return null;
         if (simulate) return got;
-        change(level, tank, stack, false);
-        return got.copyWithCount(done.getCount() + 1);
+        return change(level, tank, stack, false).isEmpty() ? null : got.copyWithCount(done.getCount() + 1);
     }
 
     private Drums() {}

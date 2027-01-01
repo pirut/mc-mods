@@ -86,7 +86,7 @@ final class GearPart extends Part {
         for (int i = 0; i < slots.length; i++) stand.setItemSlot(slots[i], suit.get(i));
         level.addFreshEntity(stand);
         BlockPos ammo = box(-12, 3);
-        for (String id : new String[] {"bolt_clip", "hard_clip", "scatter_shell", "blast_shell", "fire_flask", "repair_kit"}) {
+        for (String id : new String[] {"bolt_clip", "hard_clip", "diamond_clip", "scatter_shell", "blast_shell", "fire_flask", "repair_kit"}) {
             stock(ammo, item(id), id.equals("repair_kit") ? 1 : item(id).getDefaultMaxStackSize());
         }
     }
@@ -158,7 +158,8 @@ final class GearPart extends Part {
 
     @Override
     protected void watch() {
-        if (level.getGameTime() % 4 == 0 && level.getBlockEntity(turrets.get("flame_turret")) instanceof FlameTurretBlockEntity t
+        // Asking about a chunk that is away would fetch it, again and again
+        if (level.getGameTime() % 4 == 0 && level.isLoaded(turrets.get("flame_turret")) && level.getBlockEntity(turrets.get("flame_turret")) instanceof FlameTurretBlockEntity t
                 && t.getUpdateTag(level.registryAccess()).getBoolean("firing")) burned += 4;
     }
 

@@ -10,7 +10,6 @@ import io.github.pirut.clamorworks.machine.TipItem;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.world.BlockUse;
 import io.github.pirut.clamorworks.world.EntityPorts;
-import io.github.pirut.clamorworks.world.PersonalDrones;
 import io.github.pirut.clamorworks.world.Works;
 import io.github.pirut.lib.ServerEvents;
 import java.util.ArrayList;
@@ -64,17 +63,17 @@ public final class GearContent {
 
     public static final Reg<Item> SCATTER_SHELL = plain("scatter_shell");
     public static final Reg<Item> BLAST_SHELL = plain("blast_shell");
+    public static final Reg<Item> EMBER_SHELL = item("ember_shell", () -> new TipItem(new Item.Properties().stacksTo(16).rarity(Rarity.UNCOMMON)));
     public static final Reg<Item> FIRE_FLASK = item("fire_flask", () -> new TipItem(new Item.Properties().stacksTo(16)));
-    public static final Reg<Item> BLAST_CHARGE = charge(Shell.Kind.BLAST);
+    public static final Reg<ChargeBlock> CHARGE_BLOCK = Reg.of(Registries.BLOCK, Shell.Kind.BLAST.item, () -> new ChargeBlock(BlockBehaviour.Properties.of().mapColor(MapColor.METAL)
+            .instabreak().noCollission().sound(SoundType.STONE).pushReaction(PushReaction.DESTROY)));
+    public static final Reg<Item> BLAST_CHARGE = item(Shell.Kind.BLAST.item, () -> new SetChargeItem(CHARGE_BLOCK.get(), Shell.Kind.BLAST, new Item.Properties().stacksTo(16)));
     public static final Reg<Item> SLOW_CHARGE = charge(Shell.Kind.SLOW);
     public static final Reg<Item> SWARM_CHARGE = charge(Shell.Kind.SWARM);
     public static final Reg<Item> REPAIR_KIT = item("repair_kit", () -> new RepairKitItem(new Item.Properties().durability(64)));
 
     static {
-        for (Plug p : Plug.values()) {
-            // The dock is only there if there are drones to live in it
-            if (p != Plug.DOCK || PersonalDrones.core != null) PLUGS.put(p, item(p.id, () -> new PlugItem(p, new Item.Properties())));
-        }
+        for (Plug p : Plug.values()) PLUGS.put(p, item(p.id, () -> new PlugItem(p, new Item.Properties())));
         VEHICLES.put(Rig.BUGGY, item("buggy", () -> new VehicleItem(Rig.BUGGY, BUGGY, new Item.Properties().stacksTo(1))));
     }
 
@@ -114,7 +113,12 @@ public final class GearContent {
         });
         // Fully swallowed blows are no hits at all: no red flash, no shove
         ServerEvents.onIgnoreDamage((target, source, amount) -> target instanceof ServerPlayer p && soft(p, source, amount) <= 0);
-        ServerEvents.onDamage((target, source, amount) -> target instanceof ServerPlayer p ? soft(p, source, amount) : amount);
+        ServerEvents.onDamage((target, source, amount) -> {
+            if (!(target instanceof ServerPlayer p)) return amount;
+            float left = soft(p, source, amount);
+            if (left > 0) Plugs.brace(p, left);
+            return left;
+        });
         // With a gun in hand, or at a vehicle's gun, the use key fires, whatever block is in view. Crouched, a hand gun lets go: see GunItem.useOn
         BlockUse.swallow((player, hand, hit) -> GunItem.of(player.getMainHandItem()) != null ? !player.isSecondaryUseActive()
                 : player.getVehicle() instanceof Vehicle v && v.armed() && v.gunner() == player);
@@ -128,6 +132,7 @@ public final class GearContent {
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             Kits.Kit kit = Kits.of(p);
             SuitPlay.tick(p, kit);
+            Plugs.watch(p);
             GunPlay.tick(p, kit);
             if (p.tickCount % 4 == 0) GearNet.hud(p, kit, p.tickCount % 100 == 0);
         }

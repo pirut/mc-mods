@@ -1,0 +1,27 @@
+{
+  "parent": "clamorworks:works/turret",
+  "display": {
+    "icon": {
+      "id": "clamorworks:tuning_fork"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.fork.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.fork.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "has": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "clamorworks:tuning_fork"
+          }
+        ]
+      }
+    }
+  }
+}

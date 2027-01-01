@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.client.screen;
 
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.client.ClientTech;
+import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.FluidAmount;
 import io.github.pirut.clamorworks.core.Ing;
 import io.github.pirut.clamorworks.core.MachineSpec;
@@ -53,6 +54,16 @@ public final class Words {
 
     public static Component fluid(FluidAmount f) {
         return Component.literal(f.amount() + " ").append(Status.fluid(f.fluid()));
+    }
+
+    /** What to do with more of an oil than anybody needs; null if there is nothing to say. */
+    public static Component spare(Fluid f) {
+        return switch (f) {
+            case HEAVY -> Txt.of("spare.heavy", "Too much? A mixer makes light oil of it, with steam");
+            case LIGHT -> Txt.of("spare.light", "Too much? A mixer makes vapor of it, with steam");
+            case VAPOR -> Txt.of("spare.vapor", "Too much? Use another cut");
+            default -> null;
+        };
     }
 
     /** "3.5 s" for a recipe in a machine at full pace. */

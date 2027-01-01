@@ -51,9 +51,16 @@ final class ExchangePanel extends HeatPanel {
     }
 
     @Override
+    List<Component> help(Status s) {
+        return s == Status.FLUID_FULL ? List.of(Txt.of("exchange.unused_why", "Its turbines have all they need"), Txt.of("exchange.unused_do", "Use more power, add turbines, or turn the reactor down"))
+                : s == Status.TOO_COLD ? List.of(Txt.of("exchange.cold_do", "Put it close to the reactor, or turn that up")) : List.of();
+    }
+
+    @Override
     Component status(Status s) {
         int t = menu.count();
         return s == Status.WORKING ? Txt.of("exchange.status", "%s°, at %s of full pace", t, percent((float) Exchange.pace(t)))
+                : s == Status.FLUID_FULL ? Txt.of("exchange.unused", "Nobody uses its steam")
                 : s == Status.TOO_COLD ? Txt.of("exchange.too_cold", "%s°. Steam from %s°", t, (int) Exchange.LOW) : super.status(s);
     }
 }

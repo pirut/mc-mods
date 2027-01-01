@@ -8,19 +8,23 @@ const errors = window.__errors = [];
   // as large as there is room for: whole device pixels where that wastes little, else drawn finer and brought down smoothly
   const fit = (cv, max) => { const g = cv.gui, room = Math.min(cv.closest('figure').clientWidth - (cv.id === 's-hud' ? 28 : 0), max * g.w), d = devicePixelRatio || 1, k = room * d / g.w, whole = Math.max(1, Math.floor(k)), odd = k / whole > (d > 1 ? 1.12 : 1.3), css = (odd ? k : whole) / d; g.size(g.w, g.h, odd ? Math.ceil(k) + 1 : whole); cv.style.imageRendering = odd ? 'auto' : 'pixelated'; cv.style.width = g.w * css + 'px'; cv.style.height = g.h * css + 'px'; };
   const input = $('seek'), ui = { zoom: f => { $('loom-in').onclick = () => f(1); $('loom-out').onclick = () => f(-1); }, search: f => input.addEventListener('input', () => f(input.value)), clear: () => { input.value = ''; }, type: () => input.focus() };
-  const list = [[$('s-fab'), fabricatorScreen($('s-fab')), 2.4], [$('s-loom'), loomScreen($('s-loom'), () => { const w = $('s-loom').closest('figure').clientWidth; return w > 1030 ? 480 : w > 700 ? 340 : w > 600 ? 300 : 176; }, ui), 2.4], [$('s-react'), reactorScreen($('s-react')), 2.4], [$('s-train'), trainScreen($('s-train')), 2.4], [$('s-din'), dinScreen($('s-din')), 2.4], [$('s-hud'), hudScreen($('s-hud'), $('din')), 3]];
-  const seen = new Set(), io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting ? seen.add(e.target) : seen.delete(e.target))); list.forEach(([c]) => io.observe(c));
-  let last = 0; const draw = t => { requestAnimationFrame(draw); if (document.hidden || t - last < 48) return; const dt = Math.min(.1, (t - last) / 1000); last = t; for (const [c, f] of list) if (seen.has(c)) f(calm ? 0 : dt); };
-  const fitAll = () => { for (const [c, f, m] of list) { f(0); fit(c, m); f(0); } }; fitAll(); addEventListener('resize', fitAll); requestAnimationFrame(draw);
+  const look = $('look'), book = { search: f => look.addEventListener('input', () => f(look.value)), clear: (s = '') => { look.value = s; }, type: () => look.focus(), scroll: f => { $('book-up').onclick = () => f(-1); $('book-down').onclick = () => f(1); }, board: t => { ui.board(t); $('s-loom').scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' }); } };
+  const wideOf = id => $(id).closest('figure').clientWidth, list = [[$('s-fab'), fabricatorScreen($('s-fab'))], [$('s-book'), handbookScreen($('s-book'), () => { const w = wideOf('s-book'); return w > 700 ? 340 : w > 560 ? 260 : 196; }, book)], [$('s-loom'), loomScreen($('s-loom'), () => { const w = wideOf('s-loom'); return w > 1030 ? 480 : w > 700 ? 340 : w > 600 ? 300 : 176; }, ui)], [$('s-train'), trainScreen($('s-train'))],
+    [$('s-tower'), towerScreen($('s-tower'))], [$('s-wish'), requestScreen($('s-wish'))], [$('s-react'), reactorScreen($('s-react'))], [$('s-din'), dinScreen($('s-din'))], [$('s-stamp'), stampScreen($('s-stamp'), $('stamp-c'), $('stamp-x'))], [$('s-hud'), hudScreen($('s-hud'), $('din')), 3]];
+  // drawn when they come near, so that the 3D above is ready sooner
+  const seen = new Set(), ready = new Set(), io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting ? seen.add(e.target) : seen.delete(e.target)), { rootMargin: '500px' });
+  let last = 0; const draw = t => { requestAnimationFrame(draw); if (document.hidden || t - last < 48) return; const dt = Math.min(.1, (t - last) / 1000); last = t; for (const [c, f, k = 2.4] of list) if (seen.has(c)) { if (!ready.has(c)) { ready.add(c); f(0); fit(c, k); } f(calm ? 0 : dt); } };
+  const fitAll = () => { for (const [c, , k = 2.4] of list) fit(c, k); ready.clear(); }; fitAll(); list.forEach(([c]) => io.observe(c)); addEventListener('resize', fitAll); requestAnimationFrame(draw);
+  $('to').append(...[...document.querySelectorAll('.screens figure')].map(f => make('button', { type: 'button', textContent: f.querySelector('h3').textContent, onclick: () => f.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' }) })));
 }
 
 // ---- stage
 const SCENES = [
-  { id: 'works', name: 'Works', make: worksScene, text: 'Drills, kilns, fabricators, and a research desk that eats the punch cards. A lit window means it is working.' },
+  { id: 'works', name: 'Works', make: worksScene, text: 'Drills, kilns, fabricators, and a research desk that eats the punch cards. A lit window means it is working. Now and then somebody switches a pole off, and the desk stops.' },
   { id: 'belts', name: 'Belts', make: beltsScene, text: 'Stone, iron and diamond belts, each twice as fast as the last. Two lanes, a side feed, a divider, a tunnel, a hump and four arms.' },
-  { id: 'attack', name: 'Attack', make: attackScene, text: 'The works were too loud. Over three hundred Skarn come at once, out of nests of two kinds of stone. Flame turrets hold the wall, long guns shell the field.' },
-  { id: 'trains', name: 'Trains', make: trainsScene, text: 'Ore goes round by rail. Each train waits until it is full, then until it is empty. Signals keep the two apart: red means another train is on the track ahead.' },
-  { id: 'drones', name: 'Drones', make: dronesScene, text: 'Tags on chests say what each is for. Carriers keep them stocked, builders put up the hut from its plan, and take it down again when it is marked.' },
+  { id: 'attack', name: 'Attack', make: attackScene, text: 'The works were too loud, and over three hundred Skarn come at once. Spires throw shards from the nests, flame turrets hold the wall, long guns shell the field.' },
+  { id: 'trains', name: 'Trains', make: trainsScene, text: 'The inner ring is plain rail: 18 blocks a second. The outer one is High-Speed Rail: 40. Bulk arms move twelve things at a swing, so stops are short. Ride along to feel it.' },
+  { id: 'drones', name: 'Drones', make: dronesScene, text: 'Tags on chests say what each is for. Carriers keep them stocked, builders put up a hut from its plan and take it down again. It is handy and it is not free: every block flown costs power.' },
   { id: 'models', name: 'Models', make: () => viewerScene(pick), text: 'Every model in the mod. Pick one below.' },
 ];
 const pick = { id: DATA.models.skarn_chipper ? 'bore' : Object.keys(DATA.models)[0], grade: 0, anim: null }; if (!DATA.models[pick.id]) pick.id = Object.keys(DATA.models)[0];
@@ -32,10 +36,13 @@ function setView(v, keep) {
   const t = { yaw: o.yaw, pitch: o.pitch, zoom: 1, tx: f.T[0], ty: f.T[1], tz: f.T[2] }; if (keep) { t.yaw = cam.want.yaw; t.pitch = cam.want.pitch; } cam.want = t; Object.assign(cam, t); wake();
 }
 function show(id, keep = false) {
-  const def = SCENES.find(s => s.id === id); if (scene) scene.world.dispose(); scene = def.make(); sceneId = id; setView(scene.view, keep); $('caption').textContent = def.text; $('viewer').hidden = id !== 'models'; tellAbout(null); counted = -60; slowed = 0; tries = 0; hintText(); $('labels').replaceChildren(); makeTags();
+  const def = SCENES.find(s => s.id === id); if (scene) scene.world.dispose(); scene = def.make(); sceneId = id; setView(scene.view, keep); $('caption').textContent = def.text; $('viewer').hidden = id !== 'models'; tellAbout(null); counted = -60; slowed = 0; tries = 0; hintText(); $('labels').replaceChildren(); makeTags(); ride = null; drawRides();
   for (const b of $('stops').children) { const on = b.dataset.id === id; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }
-  if (id === 'models') drawViewer(); window.__scene = scene;
+  if (id === 'models') drawViewer(); $('facts').replaceChildren(...(scene.facts?.() ?? []).map(([n, s]) => make('p', {}, make('b', { textContent: n }), s))); window.__scene = scene;
 }
+/** Places to look from, and trains to go along with. Dragging turns the view as ever; moving it aside gets off. */
+let ride = null;
+function drawRides() { $('rides').replaceChildren(...(scene.rides ?? []).map((r, k) => { const b = make('button', { type: 'button', textContent: r.name, onclick: () => { if (r.at) { ride = r; const w = cam.want, d = gl.clientWidth < gl.clientHeight * 1.15 ? 42 : 36; w.yaw = r.yaw; w.pitch = r.pitch; w.zoom = scene.view.d / d; } else { ride = null; setView(scene.view); } drawRides(); wake(); } }); b.setAttribute('aria-pressed', r.at ? ride === r : !ride); return b; })); }
 const clampCam = () => { const w = cam.want, v = scene.view; w.pitch = Math.min(86, Math.max(sceneId === 'models' ? -12 : 12, w.pitch)); w.zoom = Math.min(7, Math.max(v.out ?? .6, w.zoom)); const b = scene.box; for (const [k, i] of [['tx', 0], ['ty', 1], ['tz', 2]]) w[k] = Math.min(b[i + 3], Math.max(b[i], w[k])); };
 const FOV = 26;
 /** Target and distance that put a whole box on the stage, seen from yaw and pitch. */
@@ -53,20 +60,20 @@ function aim(c, v, s, aspect) {
   const fov = FOV, d = v.d / s.zoom, y = s.yaw * D2R, p = s.pitch * D2R; c.fov = fov; c.aspect = aspect; c.near = Math.max(.1, d - v.r * 4); c.far = d + v.r * 6;
   c.position.set(s.tx + Math.sin(y) * Math.cos(p) * d, s.ty + Math.sin(p) * d, s.tz + Math.cos(y) * Math.cos(p) * d); c.lookAt(s.tx, s.ty, s.tz); c.updateProjectionMatrix(); return d;
 }
-function pan(dx, dy) { const k = (scene.view.r * 2.3 / cam.zoom) / gl.clientHeight, y = cam.yaw * D2R, w = cam.want; w.tx -= (Math.cos(y) * dx + Math.sin(y) * dy) * k; w.tz -= (-Math.sin(y) * dx + Math.cos(y) * dy) * k; clampCam(); }
+function pan(dx, dy) { const k = (scene.view.r * 2.3 / cam.zoom) / gl.clientHeight, y = cam.yaw * D2R, w = cam.want; if (ride) { ride = null; drawRides(); } w.tx -= (Math.cos(y) * dx + Math.sin(y) * dy) * k; w.tz -= (-Math.sin(y) * dx + Math.cos(y) * dy) * k; clampCam(); }
 
 // ---- names over the machines
 let named = true, tags = [], tagKey = '';
-function makeTags() { tags = (scene.labels ?? []).map(l => { const e = make('span', { textContent: l.text }); $('labels').append(e); return { ...l, e }; }); tagKey = ''; $('names').hidden = !tags.length; $('labels').hidden = !named; for (const t of tags) { t.w = t.e.offsetWidth; t.h = t.e.offsetHeight; } }
+function makeTags() { tags = [...(scene.labels ?? [])].sort((a, b) => !a.live - !b.live).map(l => { const e = make('span', { textContent: l.text, className: l.cls ?? '' }); $('labels').append(e); return { ...l, e }; }); tagKey = ''; $('names').hidden = !tags.length; for (const t of tags) { t.w = t.e.offsetWidth; t.h = t.e.offsetHeight; } }
 function placeTags() { // where two would touch, the one further down the list steps aside
-  if (!named || !tags.length) return; const W = gl.clientWidth, H = gl.clientHeight, key = [W, H, cam.yaw, cam.pitch, cam.zoom, cam.tx, cam.ty, cam.tz].map(v => v.toFixed(3)).join(); if (key === tagKey && !tags.some(t => t.follow)) return; tagKey = key;
-  const tools = document.querySelector('.tools'), taken = [[tools.offsetLeft - 4, 0, W, tools.offsetTop + tools.offsetHeight + 4]], v = new THREE.Vector3();
-  for (const t of tags) { let ok = false;
-    for (const at of t.follow ? [t.follow()] : t.at) { v.set(...(at ?? [0, 0, 0])).project(camera); const x = Math.round((v.x / 2 + .5) * W - t.w / 2), y = Math.round((.5 - v.y / 2) * H - t.h), r = [x - 3, y - 2, x + t.w + 3, y + t.h + 2];
-      ok = at && v.z < 1 && x > 2 && y > 2 && x + t.w < W - 2 && y + t.h < H - 2 && !taken.some(q => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1]); if (ok) { taken.push(r); t.e.style.transform = `translate(${x}px,${y}px)`; break; } }
-    t.e.classList.toggle('on', ok); }
+  if (!tags.length) return; const W = gl.clientWidth, H = gl.clientHeight, key = [W, H, cam.yaw, cam.pitch, cam.zoom, cam.tx, cam.ty, cam.tz].map(v => v.toFixed(3)).join(); if (key === tagKey && !tags.some(t => t.follow)) return; tagKey = key;
+  const tools = document.querySelector('.tools'), box = e => [e.offsetLeft - 4, e.offsetTop - 4, e.offsetLeft + e.offsetWidth + 4, e.offsetTop + e.offsetHeight + 4], taken = [[tools.offsetLeft - 4, 0, W, tools.offsetTop + tools.offsetHeight + 4], box(told ? $('about') : $('hint'))], v = new THREE.Vector3(), shown = new Map(), most = W < 600 ? 1 : 2;
+  for (const t of tags) { let ok = false, up = 0; if (t.live) { const s = t.live(); if (s !== t.said) t.e.textContent = t.said = s; }
+    const p = t.follow?.(); if ((named && (shown.get(t.text) ?? 0) < most) || t.live) for (const at of p ? t.live ? [p, p, p] : [p] : t.follow ? [] : t.at) { v.set(...at).project(camera); const x = Math.round((v.x / 2 + .5) * W - t.w / 2), y = Math.round((.5 - v.y / 2) * H - t.h) - up, r = [x - 5, y - 4, x + t.w + 5, y + t.h + 4];
+      ok = v.z < 1 && x > 2 && y > 2 && x + t.w < W - 2 && y + t.h < H - 2 && !taken.some(q => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1]); if (ok) { taken.push(r); t.e.style.transform = `translate(${x}px,${y}px)`; break; } up += t.h + 4; if (!t.live) up = 0; }
+    if (ok) shown.set(t.text, (shown.get(t.text) ?? 0) + 1); t.e.classList.toggle('on', ok); }
 }
-$('names').addEventListener('click', () => { named = !named; $('names').setAttribute('aria-pressed', named); $('labels').hidden = !named; if (named) { $('labels').replaceChildren(); makeTags(); } wake(); });
+$('names').addEventListener('click', () => { named = !named; $('names').setAttribute('aria-pressed', named); $('labels').replaceChildren(); makeTags(); wake(); });
 
 // ---- tap a thing to hear what it is
 let told = null;
@@ -85,7 +92,8 @@ function hitQuads(i, { o, d }) { // the faces as they stand right now, so a tap 
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 function thingAt(x, y) {
   const ray = rayAt(x, y); let best = null, bd = 1e9, near = null, nd = 1e9;
-  for (const i of [...scene.world.insts, ...(scene.others ?? [])]) { if (i.hidden || i.id === 'skarn_shot') continue; const t = hitBox(i, ray, 1); if (t === null) continue; const h = /_(belt|dive|divider)/.test(i.id) || !i.pose ? t : hitQuads(i, ray); if (h !== null && h < bd) { bd = h; best = i; } if (t < nd) { nd = t; near = i; } }
+  for (const i of [...scene.world.insts, ...(scene.others ?? [])]) { if (i.hidden || /^(skarn_shot|spire_shard)$/.test(i.id)) continue; const t = hitBox(i, ray, 1); if (t === null) continue; const h = /_(belt|dive|divider)/.test(i.id) || !i.pose ? t : hitQuads(i, ray); if (h !== null && h < bd) { bd = h; best = i; } if (t < nd) { nd = t; near = i; } }
+  if (!best && !near && scene.cellAt && ray.d[1] < 0) { const k = (.06 - ray.o[1]) / ray.d[1]; return scene.cellAt(ray.o[0] + ray.d[0] * k, ray.o[2] + ray.d[2] * k); } // a flat thing on the ground
   return best ?? near;
 }
 function tell(e) {
@@ -123,7 +131,7 @@ const ORDER = LISTED.sort((a, b) => { const R = ['stone', 'iron', 'diamond'], r 
 function choose(id) { pick.id = id; group = groupOf(id); pick.anim = null; if (!hasGrades(id)) pick.grade = 0; show('models'); }
 const hasGrades = id => model(id).tex.some(t => t.endsWith('_g0'));
 function drawViewer() {
-  const m = model(pick.id), S = m.size; $('m-name').textContent = nameOf(pick.id); $('m-what').textContent = lineOf(pick.id); const far = (k) => Math.round((scene.reach[1][k] - scene.reach[0][k]) / 16), D = group === 'Gear and vehicles' ? [far(0), far(1), far(2)] : S; $('m-info').textContent = /rifle|gun$|launcher|lance/.test(pick.id) && pick.id !== 'long_gun' ? '' : `${D[0]} × ${D[2]} blocks, ${D[1]} high`;
+  const m = model(pick.id), S = m.size; $('m-name').textContent = nameOf(pick.id); $('m-what').textContent = lineOf(pick.id); const far = (k) => Math.round((scene.reach[1][k] - scene.reach[0][k]) / 16), D = group === 'Gear and vehicles' ? [far(0), far(1), far(2)] : S; $('m-info').textContent = (/rifle|gun$|launcher|lance|_clip$|_shell$/.test(pick.id) && pick.id !== 'long_gun') || pick.id === 'high_speed_rail' ? '' : `${D[0]} × ${D[2]} blocks, ${D[1]} high`;
   $('m-anims').replaceChildren(...scene.names.map(n => { const b = make('button', { type: 'button', textContent: n[0].toUpperCase() + n.slice(1), onclick: () => { scene.play(n); pick.anim = n; for (const c of $('m-anims').children) c.setAttribute('aria-pressed', c === b); setPaused(false); } }); b.setAttribute('aria-pressed', scene.anim === n); return b; }));
   $('m-grades').replaceChildren(...(hasGrades(pick.id) ? GRADE.map(([c, s, n], g) => { const chip = make('span', { className: 'chip' }); chip.style.background = c; chip.style.borderColor = s; const b = make('button', { type: 'button', onclick: () => { pick.grade = g; pick.anim = scene.anim; show('models', true); } }, chip, n); b.setAttribute('aria-pressed', pick.grade === g); return b; }) : []));
   if (!$('m-groups').children.length) $('m-groups').append(...GROUPS.map(n => make('button', { type: 'button', textContent: n, onclick: () => { group = n; drawGrid(); } })));
@@ -148,7 +156,7 @@ function ease(dt) {
   if (!tries) before = mean; if (++tries > 3 && mean > before * .9) { tries = -1; sharp = 2; scene.slower?.(true); return; }
   if (scene.slower && scene.crowd > 170) scene.slower(); else if (sharp > 1) sharp = Math.max(1, sharp - .35); else scene.slower?.(); counted = -20;
 }
-let prev = 0; const perf = window.__perf = { frames: 0, cpu: 0 };
+let prev = 0, told8 = -1; const perf = window.__perf = { frames: 0, cpu: 0 };
 function frame(t) {
   requestAnimationFrame(frame); const dt = Math.min(.1, (t - prev) / 1000); prev = t; if (!scene || document.hidden) return;
   if (queue.length) { thumb(queue.shift()); wake(); } // the list fills even while the stage is scrolled away
@@ -156,11 +164,12 @@ function frame(t) {
   const w = cam.want; let move = false; for (const k of ['yaw', 'pitch', 'zoom', 'tx', 'ty', 'tz']) { const d = w[k] - cam[k]; if (Math.abs(d) > .0005) { cam[k] += d * Math.min(1, dt * 14); move = true; } else cam[k] = w[k]; }
   if (paused && !move && !dirty) return; if (dirty) dirty--; const c0 = performance.now();
   ease(dt); const W = gl.clientWidth, H = gl.clientHeight, d = Math.min(sharp, devicePixelRatio || 1); if (gl.width !== Math.round(W * d) || gl.height !== Math.round(H * d)) { renderer.setPixelRatio(d); renderer.setSize(W, H, false); scene.view.d = fitBox(scene.view.now, cam.yaw, cam.pitch, W / H).d; }
-  const rate = paused ? 0 : dt, f = scene.step(rate); scene.world.begin(); scene.world.ticksF = f; if (told?.hidden) tellAbout(null); scene.frame(f, rate); scene.world.pose(rate); if (told) frameRound(told, scene.world); aim(camera, scene.view, cam, W / H); scene.world.draw(camera, scene.box, null, f); placeTags(); perf.frames++; perf.cpu += performance.now() - c0;
+  const rate = paused ? 0 : dt, f = scene.step(rate); scene.world.begin(); scene.world.ticksF = f; if (told?.hidden) tellAbout(null); scene.frame(f, rate); scene.world.pose(rate); if (ride) { const p = ride.at(); cam.tx = w.tx = p[0]; cam.ty = w.ty = 1; cam.tz = w.tz = p[1]; } if (scene.world.opts.near) scene.world.focus = [cam.tx, cam.tz, [22, 34, 64].find(s => s > 26 / cam.zoom) ?? 64]; if (told) frameRound(told, scene.world); aim(camera, scene.view, cam, W / H); scene.world.draw(camera, scene.box, null, f); placeTags(); if (scene.facts && (paused || scene.world.ticks >> 3 !== told8)) { told8 = scene.world.ticks >> 3; scene.facts().forEach(([n], k) => { const b = $('facts').children[k].firstChild; if (b.textContent !== String(n)) b.textContent = n; }); } perf.frames++; perf.cpu += performance.now() - c0;
 }
 for (const s of SCENES) { const b = make('button', { type: 'button', className: 'stop', textContent: s.name, onclick: () => show(s.id) }); b.dataset.id = s.id; b.setAttribute('role', 'tab'); $('stops').append(b); }
 $('stops').addEventListener('keydown', e => { const i = SCENES.findIndex(s => s.id === sceneId), j = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : -9; if (SCENES[j]) { show(SCENES[j].id); $('stops').children[j].focus(); } });
 new IntersectionObserver(es => { onScreen = es[0].isIntersecting; wake(); }).observe(stage);
 try {
-  await startEngine(gl); camera = new THREE.PerspectiveCamera(); if (calm) setPaused(true); const want = location.hash.slice(1); show(SCENES.some(s => s.id === want) ? want : 'works'); $('status').classList.add('off'); requestAnimationFrame(frame); window.__ready = true; window.__cam = cam; window.__pick = pick; window.__project = w => { const v = new THREE.Vector3(...w).project(camera); return [v.x / 2 + .5, .5 - v.y / 2]; }; window.__tell = { thingAt, tellAbout, title, lineOf, ids: ORDER };
+  // names are measured, so their letters have to be there first
+  await Promise.all([startEngine(gl), document.fonts.load('17px Jersey').catch(() => 0)]); camera = new THREE.PerspectiveCamera(); if (calm) setPaused(true); const want = location.hash.slice(1); show(SCENES.some(s => s.id === want) ? want : 'works'); $('status').classList.add('off'); requestAnimationFrame(frame); window.__ready = true; window.__cam = cam; window.__pick = pick; window.__project = w => { const v = new THREE.Vector3(...w).project(camera); return [v.x / 2 + .5, .5 - v.y / 2]; }; window.__tell = { thingAt, tellAbout, title, lineOf, ids: ORDER };
 } catch (e) { errors.push(String(e?.stack ?? e)); console.error(e); $('status').textContent = THREE ? 'This browser could not start the 3D view. The screens below still work.' : 'The 3D view needs a connection to cdn.jsdelivr.net. Reload once you are online.'; }

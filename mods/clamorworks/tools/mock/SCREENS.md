@@ -78,14 +78,17 @@ One row: cells have items at y = 34, the arrow is at y = 42, blocks start at y =
 | lens_turret | block (8, w 161) "Power" |
 | turbine | blocks (8, w 52) "Dry steam", (66, w 50) "Hot water", (124, w 45) "Power" |
 
+**What plates come to**, at a machine's side: under the plates the bar for the next thing for nothing (only if something is given for nothing), then a line each, 9 px apart, for Speed, Power or Fuel, Noise and Extra,
+as far as they aren't 100%: name in SOFT at x 183, number right-aligned at 240, green 2f6b4a when better than without plates, ALERT when worse. The condition follows below. Pointed at, it also says what each thing made costs.
+
 **Heavy industry** has its insides in `client/heat/` (`HeatPanel` and one class a machine); panel, title, slots, power and the side panel are the machine screen's. In tune = GREEN 6fb093, alarm = RED c23a2c.
 
 | machine | place |
 | --- | --- |
 | ember_reactor, 176 x 200 | heat: standing glass `sunken(8, 20, 14, 76)`, 0 to 1150 degrees from the bottom up, filled in FIRE, GREEN in the band, RED from 900. Band 560 to 760 tinted 2f5446 inside and bracketed in GREEN at x 23; red line at 900. Degrees at (28, height of the fill, at most y 76). Alarm: a red frame round the glass, blinking, and a bell under the degrees. Cracked: a black crack down the glass, and a blinking copper frame round the frame's slot |
 | | cells (74,28); `arrow(94, 36, 24, burnt)`; ash, big, (127,28); frame (152,28). Blocks (74, 54, w 44) "In tune" "84%", (125, 54, w 44) "Makes" "656" |
-| | drive, y 84, 14 high: "Drive" right-aligned at 71; button "-" (74, w 16); five raised plates 11 wide at 92+12i with their number, COPPER up to the drive, DIM while redstone holds it or it is cracked; button "+" (153, w 16). A click on a plate sets that drive. Status (8, 101) |
-| tuning_mast, 176 x 166 | "Shared at 40%" (8,20); plates (8,34) (26,34) (44,34), in the panel and not at its side; "Reach 6 blocks" (8,54); map `sunken(88, 17, 47, 47)`: 15 x 15 blocks, 3 px each, north up, the mast in the middle, machines that take plates as raised footprints, COPPER while it runs, else DIM; block (138) "Power" |
+| | drive, y 84, 14 high: "Drive" right-aligned at 71; button "-" (74, w 16); five raised plates 11 wide at 92+12i with their number, COPPER up to the drive (4 and 5, at which it can crack, in RED), DIM while redstone holds it or it is cracked; button "+" (153, w 16). A click on a plate sets that drive. Status (8, 101) |
+| tuning_mast, 176 x 166 | "Gives 40% of" (8,20); plates (8,34) (26,34) (44,34), in the panel and not at its side; "within 6 blocks" (8,54); map `sunken(88, 17, 47, 47)`: 15 x 15 blocks, 3 px each, north up, the mast in the middle, machines that take plates as raised footprints, COPPER while it runs, else DIM; block (138) "Power" |
 | pump, 176 x 166 | button (126, 4, 43, 14) "On" / "Off", dead while redstone holds it; block (8, w 44) the side of the world it takes from, "64%"; "480/s" centred over `arrow(56, 46, 28)` with drops running along it, a gate across it when shut; block (88, w 44) the side it pushes to; block (138) "Power" |
 | heat_exchanger, 176 x 166 | rows "Water" (8,28) and "Hot water" (8,42) with `gauge(60, y, 32, 8)`; standing glass `sunken(99, 20, 12, 42)`, 0 to 900 degrees, marks at 260 and 700; block (118, w 51) "Dry steam" |
 
@@ -162,3 +165,38 @@ The fork eases towards its value by 0.15 of the gap per tick.
 | fuel | "Fuel" (182, 150), flame (222, 147), three slots (182+18i, 162) |
 | load | SOFT at x 182: "Cars: 3" (y 184), "Cargo: 61%", "Tanks: 40%", 11 px apart |
 | inventory | items (8, 151), hotbar (8, 209) |
+
+## 9. How it's made (`HandbookScreen`): W x H grows with the window
+
+`W = clamp(width - 16, 176, 380)`, `H = clamp(height - 16, 200, 320)`. What is on a page comes from `core/Ways`; the mock reads the same through `DumpCore.java`.
+
+| part | place |
+| --- | --- |
+| top left | three plates 17 x 15 at (8+18i, 3): arrow back, the list (book, COPPER while it shows), research board |
+| title, search | (66, 7); text box (W-94, 3, 86, 14) |
+| page | from y 21 to H-8, W-22 wide, clipped; a bar 4 wide at W-11 when it is longer |
+| head | `sunken(8, y, 36, 36)` with the item at twice its size, name at (50, y+2), what it is at (50, y+14), SOFT |
+| facts | name SOFT, value LABEL, two to a line: power, noise, speed, size, what it holds |
+| heading | 18 high: words at y+6, a groove at y+15 |
+| a way | 22 high: makers on raised plates, 6 px, what goes in, arrow 14 wide, what comes out, the time at the right; under it a line each for a note and for the research (ALERT while it is missing) |
+| list | groups with a heading each; entries 20 high, a slot and the name, as many columns of 130 as fit |
+
+On the page a phone is narrower than any game window: a way then shows only the best of its makers, and facts stand one to a line.
+
+## 10. Drone Tower: 176 x 206
+
+| part | place |
+| --- | --- |
+| drones | 12 slots, six across, items at (8+18i, 20) and (8+18i, 38) |
+| power, pads | block (126, 7, w 42); four lamps `sunken(126+11i, 40, 9, 9, WELL)`, FIRE_CORE while that pad charges |
+| counts | item at (8, 60) and (62, 60), "3 / 8" (at rest / all) 20 px right of it; a groove at y 79 |
+| lines | (8, 85) what is wrong or to do, ALERT; (8, 98) "They take 138 power now" LABEL; (8, 109) "Each item brought: about 214" SOFT |
+| inventory | items (8, 124), hotbar (8, 182) |
+
+## 11. Request tag: 176 x 174
+
+| part | place |
+| --- | --- |
+| wishes | 18 slots, nine across, items at (8+18i, 20) and (8+18i, 38), amounts as counts; the chosen one on a copper plate |
+| chosen | name (8, 63), amount box (118, 60, 50, 14), "Each costs about 96 power" (8, 78) SOFT, or "No supply chest has any" |
+| inventory | items (8, 92), hotbar (8, 150) |

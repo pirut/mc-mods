@@ -92,6 +92,16 @@ final class MoveWork extends Work {
     }
 
     @Override
+    void copySettings(CompoundTag out) {
+        if (shut) out.putBoolean("shut", true);
+    }
+
+    @Override
+    void pasteSettings(CompoundTag in) {
+        turn(in.getBoolean("shut") ? 0 : 1);
+    }
+
+    @Override
     void save(CompoundTag tag) {
         tag.putBoolean("shut", shut);
     }

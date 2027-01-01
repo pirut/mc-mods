@@ -1,5 +1,8 @@
 package io.github.pirut.clamorworks.client;
 
+import io.github.pirut.clamorworks.client.screen.Handbook;
+import net.minecraft.client.gui.screens.Screen;
+
 /** All client-side content. The loaders call these at the right moments. */
 public final class ClientContent {
     /** At client setup, before the network bridge opens: message handlers, key mappings. */
@@ -24,6 +27,11 @@ public final class ClientContent {
         LogicClient.register(sink);
         GearClient.register(sink);
         HeatClient.register(sink);
+    }
+
+    /** A key pressed on any screen, before the screen hears of it. True if it was for us, and the screen shouldn't. */
+    public static boolean key(Screen screen, int key, int scan) {
+        return Handbook.key(screen, key, scan);
     }
 
     /** End of every client tick while a level is loaded and the game is not paused. */

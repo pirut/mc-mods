@@ -49,6 +49,7 @@ public final class AlertView {
             case NO_FUEL -> Txt.of("alert.no_fuel", "Out of fuel");
             case TRAIN_STUCK -> Txt.of("alert.train_stuck", "Train stuck");
             case ALARM -> Txt.of("alert.alarm", "Alarm");
+            case DRONES_SHORT -> Txt.of("alert.drones_short", "Drones can't find");
         };
     }
 
@@ -69,6 +70,7 @@ public final class AlertView {
             case NO_FUEL -> Items.COAL;
             case TRAIN_STUCK -> Items.MINECART;
             case ALARM -> Items.NOTE_BLOCK;
+            case DRONES_SHORT -> Items.CHEST;
         };
     }
 
@@ -117,10 +119,20 @@ public final class AlertView {
     private record Note(Works.Alert kind, BlockPos at, Component what) implements Toast {
         private static final ResourceLocation BACKGROUND = ResourceLocation.withDefaultNamespace("toast/advancement");
         private static final long SHOWN_FOR = 6000;
+        private static final int USUAL = 160, WIDEST = 236, HIGH = 32;
+
+        /** As wide as the words need: which train it is and what it waits for should both be there to read. */
+        @Override
+        public int width() {
+            return Math.max(USUAL, Math.min(WIDEST, 64 + Math.max(Ui.font().width(name(kind)), Ui.font().width(what))));
+        }
 
         @Override
         public Visibility render(GuiGraphics g, ToastComponent toasts, long shown) {
-            g.blitSprite(BACKGROUND, 0, 0, width(), height());
+            // The game's own plate, its plain middle drawn twice if it has to be wider
+            int half = USUAL / 2, rest = width() - half;
+            g.blitSprite(BACKGROUND, USUAL, HIGH, 0, 0, 0, 0, half, HIGH);
+            g.blitSprite(BACKGROUND, USUAL, HIGH, USUAL - rest, 0, half, 0, rest, HIGH);
             Ui.item(g, new ItemStack(icon(kind)), 8, 8);
             Ui.clipped(g, name(kind), 30, 7, width() - 62, color(kind));
             Ui.clipped(g, what, 30, 18, width() - 62, Theme.WHITE);

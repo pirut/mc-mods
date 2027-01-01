@@ -1,6 +1,9 @@
 package io.github.pirut.clamorworks.drone;
 
+import io.github.pirut.clamorworks.machine.Txt;
 import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
@@ -28,17 +31,34 @@ public final class WishMenu extends AbstractContainerMenu {
     private final Wishes wishes;
     private final Predicate<Player> valid;
 
+    /** Numbers in the data: an amount for each place, {@link #ON}, and a price for each place. */
+    private static final int NUMBERS = ON + 1 + Wishes.SIZE;
+    /** In place of a price: nobody has any, and no tower reaches this. Prices begin after that. */
+    private static final int NOWHERE = 1, TOO_FAR = 2, PRICES = 3;
+
     /** Client. */
     public WishMenu(WishKind kind, int id, Inventory inventory) {
-        this(kind, id, inventory, new SimpleContainer(Wishes.SIZE), null, new SimpleContainer(Radios.BIN), new SimpleContainerData(ON + 1), p -> true);
+        this(kind, id, inventory, new SimpleContainer(Wishes.SIZE), null, new SimpleContainer(Radios.BIN), new SimpleContainerData(NUMBERS), p -> true);
     }
 
-    /** Server. */
-    WishMenu(WishKind kind, int id, Inventory inventory, Wishes wishes, @Nullable Container bin, Predicate<Player> valid) {
+    /** Server. {@code price}: about what one of an item costs to have it brought here, as from {@link DroneLevel#quote}. */
+    WishMenu(WishKind kind, int id, Inventory inventory, Wishes wishes, @Nullable Container bin, ToIntFunction<ItemStack> price, Predicate<Player> valid) {
         this(kind, id, inventory, wishes, wishes, bin, new ContainerData() {
+            private final int[] prices = new int[Wishes.SIZE];
+            private long asked = Long.MIN_VALUE;
+
             @Override
             public int get(int i) {
-                return i == ON ? wishes.on() ? 1 : 0 : wishes.amount(i);
+                if (i <= ON) return i == ON ? wishes.on() ? 1 : 0 : wishes.amount(i);
+                long now = inventory.player.level().getGameTime();
+                if (kind.amounts && (asked == Long.MIN_VALUE || Math.abs(now - asked) >= 10)) {
+                    asked = now;
+                    for (int k = 0; k < prices.length; k++) {
+                        int p = wishes.getItem(k).isEmpty() ? 0 : price.applyAsInt(wishes.getItem(k));
+                        prices[k] = wishes.getItem(k).isEmpty() ? 0 : p == -1 ? NOWHERE : p < 0 ? TOO_FAR : Math.min(32_000, PRICES + p);
+                    }
+                }
+                return prices[i - ON - 1];
             }
 
             @Override
@@ -46,7 +66,7 @@ public final class WishMenu extends AbstractContainerMenu {
 
             @Override
             public int getCount() {
-                return ON + 1;
+                return NUMBERS;
             }
         }, valid);
     }
@@ -76,6 +96,19 @@ public final class WishMenu extends AbstractContainerMenu {
 
     public int amount(int i) {
         return data.get(i) & 0xFFFF;
+    }
+
+    /** The same as a number; 0 while it isn't known, or can't be had. */
+    public int costs(int i) {
+        return Math.max(0, data.get(ON + 1 + i) - PRICES);
+    }
+
+    /** What one piece of what is wanted in a place costs by drone, in words; null while that isn't known. */
+    @Nullable
+    public Component price(int i) {
+        int p = data.get(ON + 1 + i);
+        return p == 0 ? null : p == NOWHERE ? Txt.of("wish.nowhere", "No supply chest has any") : p == TOO_FAR ? Txt.of("wish.too_far", "No Drone Tower reaches this")
+                : Txt.of("wish.price", "Each costs about %s power", p - PRICES);
     }
 
     public boolean on() {

@@ -33,7 +33,7 @@ final class SignalIcon {
             tile(g, x, y, 0xFFE0CFA0, n.substring(0, Math.min(2, n.length())), INK);
         } else {
             Fluid f = Names.fluid(signal);
-            if (f != null) Ui.drop(g, x, y, f.color());
+            if (f != null) Ui.fluid(g, f, x, y);
             else Ui.item(g, stack(signal), x, y);
         }
     }

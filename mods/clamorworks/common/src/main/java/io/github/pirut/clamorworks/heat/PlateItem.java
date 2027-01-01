@@ -25,6 +25,9 @@ public final class PlateItem extends TipItem {
         line(lines, plate.speed, true, Txt.of("plate.speed", "speed"));
         line(lines, plate.power, false, Txt.of("plate.power", "power or fuel"));
         line(lines, plate.noise, false, Txt.of("plate.noise", "noise"));
+        // The same as a price: a faster machine also makes more with it
+        double made = (1 + plate.speed) * (1 + plate.extra);
+        lines.add(Txt.of("plate.each", "Each thing made: %s%% power, %s%% noise", Math.round(100 * (1 + plate.power) / made), Math.round(100 * (1 + plate.noise) / made)).withStyle(ChatFormatting.GRAY));
     }
 
     /** "+35% speed", in blue when that is welcome and red when it is the price, as the game does for potions. */

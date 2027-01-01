@@ -8,6 +8,7 @@ import io.github.pirut.clamorworks.core.gear.Gun;
 import io.github.pirut.clamorworks.core.gear.Rig;
 import io.github.pirut.clamorworks.gear.GunItem;
 import io.github.pirut.clamorworks.gear.Vehicle;
+import io.github.pirut.clamorworks.machine.Txt;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -33,6 +34,7 @@ public final class GearHud {
         left = t.getInt("left");
         bag = t.getInt("bag");
         ammo = t.getString("ammo");
+        if (t.contains("wait")) Feel.change(t.getByte("wait"));
     }
 
     static int left(Gun g) {
@@ -74,13 +76,14 @@ public final class GearHud {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player;
         if (p == null || mc.level == null || mc.options.hideGui || p.isSpectator()) return;
+        Muzzle.draw(g, partial);
         int mid = g.guiWidth() / 2, bottom = g.guiHeight();
         if (holds > 0 || full > 0) suit(g, mid - 91 - 36 - BAR, bottom - 20);
         // The noise gauge comes up in that corner when a wave wakes
         int x = mid + 91 + 28, y = bottom - (SkarnClient.waveSeconds() < 10 ? 38 : 18);
         Gun held = GunItem.of(p.getMainHandItem());
         if (held != null) {
-            shots(g, mc.font, x, y, held.id.equals(gun) && !ammo.isEmpty() ? ammo : held.loads.get(0).item(), p.hasInfiniteMaterials() ? -1 : left(held), held.id.equals(gun) ? bag : 0);
+            hand(g, mc.font, x, y, p, held, partial);
             y -= 20;
         }
         if (p.getVehicle() instanceof Vehicle v) vehicle(g, mc.font, x, y, v, held == null && v.armed() && v.gunner() == p);
@@ -115,6 +118,18 @@ public final class GearHud {
         Ui.fill(g, x + 1, y + 4, in, 1, Theme.shade(color, -0.3f));
     }
 
+    /** The gun in hand. */
+    private static void hand(GuiGraphics g, Font font, int x, int y, LocalPlayer p, Gun held, float partial) {
+        Gun.Load next = Feel.next(p, held);
+        boolean known = held.id.equals(gun);
+        int open = left(held);
+        // What is open is fired first; single shells are never open for long, so the next one counts
+        String item = open > 0 && known && !ammo.isEmpty() ? ammo : (next == null ? held.loads.get(0) : next).item();
+        float done = Feel.changed(partial);
+        shots(g, font, x, y, item, p.hasInfiniteMaterials() ? -1 : open, known ? bag : 0);
+        if (done < 1) bar(g, x, y + 14, done, Theme.FIRE);
+    }
+
     /** What is loaded, how much of it, and what is left in the bag. {@code now} -1: no end of it. */
     private static void shots(GuiGraphics g, Font font, int x, int y, String item, int now, int more) {
         ItemStack s = ModItems.stack("clamorworks:" + item, 1);
@@ -123,15 +138,16 @@ public final class GearHud {
             g.drawString(font, "\u221E", x + 19, y + 4, Theme.WHITE, true);
             return;
         }
-        boolean none = now + more <= 0;
-        String n = String.valueOf(now > 0 ? now : 0);
-        g.drawString(font, n, x + 19, y + 4, none ? 0xFFFF6A4A : Theme.WHITE, true);
-        g.drawString(font, "+" + more, x + 19 + font.width(n) + 4, y + 4, 0xFFAAAAAA, true);
+        int all = now + more;
+        // Nothing open: one number is enough
+        String n = String.valueOf(now > 0 ? now : all);
+        g.drawString(font, n, x + 19, y + 4, all <= 0 ? 0xFFFF6A4A : Theme.WHITE, true);
+        if (now > 0 && more > 0) g.drawString(font, "+" + more, x + 19 + font.width(n) + 4, y + 4, 0xFFAAAAAA, true);
     }
 
     private static void vehicle(GuiGraphics g, Font font, int x, int y, Vehicle v, boolean guns) {
         if (guns) {
-            shots(g, font, x, y, v.gun().loads.get(0).item(), v.shots(false), 0);
+            shots(g, font, x, y, v.loaded(), v.shots(false), 0);
             y -= 18;
             if (v.rig == Rig.CRAWLER) {
                 shots(g, font, x, y, Gun.LANCE.loads.get(0).item(), v.shots(true), 0);
@@ -141,8 +157,11 @@ public final class GearHud {
         float h = v.health();
         bar(g, x, y + 9, h, h < 0.25f ? LOW : GOOD);
         int fuel = v.fuelSeconds();
-        bar(g, x, y + 1, Math.min(1, fuel / 80f), fuel < 10 ? LOW : Theme.FIRE);
+        // Full is ten minutes and more; the last half minute is red
+        bar(g, x, y + 1, Math.min(1, fuel / 600f), fuel < 30 ? LOW : Theme.FIRE);
         if (v.ordered()) g.drawString(font, "\u2691", x + BAR + 4, y + 4, Theme.WHITE, true);
+        else if (!v.running() && System.currentTimeMillis() / 400 % 2 == 0) g.drawString(font, "!", x + BAR + 5, y + 4, 0xFFFF6A4A, true);
+        else if (v.running()) g.drawString(font, Txt.of("vehicle.speed", "%s blocks/s", Math.round(Feel.speed())), x, y - 10, Theme.WHITE, true);
     }
 
     /** Four short strokes round the crosshair; red when something fell. */

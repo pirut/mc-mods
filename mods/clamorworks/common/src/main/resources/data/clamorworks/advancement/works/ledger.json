@@ -1,0 +1,28 @@
+{
+  "parent": "clamorworks:works/fabricator",
+  "display": {
+    "icon": {
+      "id": "clamorworks:ledger_board"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.ledger.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.ledger.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "placed": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:block_state_property",
+            "block": "clamorworks:ledger_board"
+          }
+        ]
+      }
+    }
+  }
+}

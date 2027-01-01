@@ -7,13 +7,16 @@ import io.github.pirut.clamorworks.core.drone.DroneGrid.Kind;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Load;
 import io.github.pirut.lib.Net;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
 /** Tells players near them about drones: each leg once, when it begins, in {@link #INTS} whole numbers. */
@@ -29,6 +32,7 @@ final class DroneFeed {
     private final DroneGrid<ItemKey> grid;
     private final Map<Integer, Drone<ItemKey>> legs = new LinkedHashMap<>();
     private final IntArrayList landed = new IntArrayList();
+    private final List<Small> small = new ArrayList<>();
     /** Where each player was when they last got everything. */
     private final Map<ServerPlayer, Vec3> full = new WeakHashMap<>();
 
@@ -38,6 +42,37 @@ final class DroneFeed {
 
     void leg(Drone<ItemKey> d) {
         legs.put(d.id, d);
+    }
+
+    /** A flight of a small drone, which no grid knows of: {@code id} is below 0. */
+    void small(int id, Vec3 from, Vec3 to, int start, int fly, int hold, DroneGrid.Act act, ItemStack cargo) {
+        small.add(new Small(id, from, to, start, fly, hold, act, cargo));
+    }
+
+    void gone(int id) {
+        landed.add(id);
+    }
+
+    boolean busy() {
+        return !small.isEmpty() || !landed.isEmpty();
+    }
+
+    private record Small(int id, Vec3 from, Vec3 to, int start, int fly, int hold, DroneGrid.Act act, ItemStack cargo) {
+        void write(IntArrayList out) {
+            out.add(id);
+            out.add(1 | act.ordinal() << 1 | (act == DroneGrid.Act.WORK ? DroneGrid.Task.PLACE.ordinal() + 1 : 0) << 5);
+            out.add(eighths(from.x));
+            out.add(eighths(from.y));
+            out.add(eighths(from.z));
+            out.add(eighths(to.x));
+            out.add(eighths(to.y));
+            out.add(eighths(to.z));
+            out.add(start);
+            out.add(fly);
+            out.add(hold);
+            out.add(cargo.isEmpty() ? 0 : Item.getId(cargo.getItem()));
+            out.add(cargo.getCount());
+        }
     }
 
     void landed(Drone<ItemKey> d) {
@@ -58,6 +93,7 @@ final class DroneFeed {
             send(level, p, at, all ? grid.drones() : legs.values(), all);
         }
         legs.clear();
+        small.clear();
         landed.clear();
     }
 
@@ -72,6 +108,7 @@ final class DroneFeed {
             first = false;
             out.clear();
         }
+        for (Small s : small) if (s.from.distanceToSqr(eye) < VIEW * VIEW) s.write(out);
         int[] gone = all || landed.isEmpty() ? null : landed.toIntArray();
         if (!out.isEmpty() || gone != null || first && all) send(level, p, out, first && all, gone);
     }

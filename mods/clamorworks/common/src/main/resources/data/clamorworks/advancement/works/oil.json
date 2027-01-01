@@ -1,0 +1,28 @@
+{
+  "parent": "clamorworks:works/motor",
+  "display": {
+    "icon": {
+      "id": "clamorworks:seep_jack"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.oil.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.oil.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "placed": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:block_state_property",
+            "block": "clamorworks:seep_jack"
+          }
+        ]
+      }
+    }
+  }
+}

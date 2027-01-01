@@ -5,6 +5,8 @@ import io.github.pirut.clamorworks.logistics.PostBlock;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.world.BlockUse;
+import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Step;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -95,7 +97,7 @@ public final class Cables {
             player.displayClientMessage(Txt.of("cable.too_far", "Too far: a cable reaches %s blocks", LONGEST), true);
             return;
         }
-        SignalWorld.Knot a = level.isLoaded(from.pos) ? world.make(from.pos) : null, b = world.make(pos);
+        SignalWorld.Knot a = Chunks.there(level, from.pos) ? world.make(from.pos) : null, b = world.make(pos);
         if (a == null || b == null) {
             if (a != null) world.tidy(a);
             if (b != null) world.tidy(b);
@@ -112,6 +114,7 @@ public final class Cables {
             player.displayClientMessage(Txt.of("cable.off", "Cable taken off"), true);
         } else {
             stack.consume(1, player);
+            Step.CABLE.to(player);
             player.displayClientMessage(b.kind == KnotKind.TIE || a.kind == KnotKind.TIE
                     ? Txt.of("cable.tied_set", "Tied. Sneak and click with the cable to set what it does") : Txt.of("cable.tied", "Tied"), true);
         }
@@ -164,7 +167,8 @@ public final class Cables {
 
     /** Whether both are power poles that are near enough for a wire. */
     static boolean posts(Level level, BlockPos a, BlockPos b) {
-        return level.getBlockState(a).getBlock() instanceof PostBlock x && level.getBlockState(b).getBlock() instanceof PostBlock y
+        BlockState sa = Chunks.state(level, a), sb = Chunks.state(level, b);
+        return sa != null && sb != null && sa.getBlock() instanceof PostBlock x && sb.getBlock() instanceof PostBlock y
                 && a.closerThan(b, Math.min(x.kind.reach, y.kind.reach) + 0.5);
     }
 

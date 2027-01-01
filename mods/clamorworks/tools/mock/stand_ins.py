@@ -301,6 +301,20 @@ def steel_plate():
     return im
 
 
+def ore(name, a, b, c, base=0):
+    im = grain('ore ' + name, ['4a1c1c', '5c2424', '6e2e2c', '803a36', '8f4742'], [2, 5, 8, 5, 2], stretch=(2, 1), rough=.35) if base else stone(); r = _rng('ore' + name)
+    for x, y in ((3, 2), (10, 1), (6, 6), (12, 7), (2, 10), (8, 12), (13, 13)):
+        for dx, dy, k in ((0, 0, a), (1, 0, b), (0, 1, b), (1, 1, c), (2, 0, c) if r.random() < .6 else (-1, 1, c)): im.putpixel(((x + dx) % 16, (y + dy) % 16), rgb(k))
+    return im
+
+
+def smooth():
+    im = grain('smooth', ['8f9090', '999a98', 'a3a4a2'], [3, 8, 4], stretch=(4, 2), rough=.15)
+    for i in range(16):
+        for k, c in ((0, 'b4b5b2'), (15, '7b7c7c')): im.putpixel((i, k), rgb(c)); im.putpixel((k, i), rgb(c))
+    return im
+
+
 def iso(top, left, right):
     """A block as it looks in a slot: corner on, from above. Each texel is drawn as a little slanted tile, then the whole is brought down to 16x16."""
     from PIL import ImageDraw
@@ -401,6 +415,11 @@ def more_items():
         'minecart': _paint(['ab........ba', 'abcccccccc' + 'ba', 'abddddddddba', 'abdeeeeeedba', 'abddddddddba', 'aabbbbbbbbaa', '.aaaaaaaaaa.', '..ff....ff..'], dict(a='3a3d40', b='b4b8b8', c='1c1b1d', d='868b8d', e='9da2a3', f='26282b')),
         'oak_sign': _paint(['aaaaaaaaaaaa', 'abbbbbbbbbba', 'abccccccbbba', 'abbbbbbbbbba', 'abcccccccbba', 'aaaaaaaaaaaa', '.....dd.....', '.....dd.....', '.....dd.....', '.....dd.....'], dict(a='553b22', b='b98b56', c='4a3022', d='6f4f2f')),
         'rail': rails(), 'redstone_torch': torch('8f2018', 'ff7a5c'), 'torch': torch('f09a32', 'fff2c0'),
+        **{f'{k}_ore': iso(*[ore(k, *c, base=b)] * 3) for k, (c, b) in {'iron': (('e3c6ac', 'c9a486', '9b7a62'), 0), 'copper': (('e59a72', 'c26e49', '5d8f7c'), 0), 'coal': (('55565c', '36373c', '232428'), 0), 'gold': (('fbe58a', 'eac24a', 'bd8f2c'), 0), 'diamond': (('d9fffb', '8cf0e6', '2c9a98'), 0),
+           'redstone': (('ff7a5c', 'c23a2c', '8f2018'), 0), 'lapis': (('7c9ae6', '3f62c2', '2a4592'), 0), 'emerald': (('a8f0b8', '3fbf6a', '1f7a40'), 0), 'nether_gold': (('fbe58a', 'eac24a', 'bd8f2c'), 1), 'nether_quartz': (('ffffff', 'e6ddd2', 'b9a99c'), 1)}.items()},
+        'smooth_stone': iso(*[smooth()] * 3), 'gold_nugget': _paint(['.aaaa.', 'abbcca', 'abccda', 'accdda', '.aaaa.'], dict(a='6e4a12', b='fbe58a', c='eac24a', d='bd8f2c')),
+        'emerald': _paint(['...aaaa...', '..abccba..', '.abccccda.', 'abbccccdda', 'abccccccda', 'abccccccda', 'aeccccccea', 'aeeccccdea', '.aeccccea.', '..aeddea..', '...aaaa...'], dict(a='14532c', b='c8ffd6', c='3fbf6a', d='2a9a52', e='1f7a40')),
+        'quartz': _paint(['......aaa.', '.....abba.', '....abbca.', '..aaabbca.', '.abbacbca.', '.abbcacca.', '..abbccda.', '..abccdda.', '...acdda..', '....aaa...'], dict(a='8f8178', b='ffffff', c='ece4da', d='c9bcb0')),
         'feather': _paint(['.........aa.', '.......abba.', '.....abbcba.', '....abbcba..', '...abbcbba..', '..abbcbba...', '..abcbba....', '..acbaa.....', '.acaa.......', '.c..........', 'c...........'], dict(a='b9b7ac', b='f4f2ea', c='8b8a80')),
     }
 
@@ -410,4 +429,4 @@ def blocks():
             'mock_chest_front': chest('front'), 'mock_chest_side': chest('side'), 'mock_chest_top': chest('top'), 'mock_glass': glass(), 'mock_roof': roof(), 'mock_iron': steel_plate(),
             'mock_grass_a': grass_top('a'), 'mock_grass_b': grass_top('b'), 'mock_grass_side': grass_side(), 'mock_dirt': dirt(), 'mock_stone': stone(), 'mock_tile_a': tile('a'), 'mock_tile_b': tile('b'), 'mock_tile_c': tile('c'),
             'mock_gravel': gravel(), 'mock_log': log(), 'mock_log_top': log_top(), 'mock_leaves': leaves(), 'mock_blades': blades(), 'mock_flower_a': flower(['.aaa.', 'aabaa', 'abbba', 'aabaa', '.ccc.'], dict(a='ffffff', b='f0c040', c='d8dad6')), 'mock_flower_b': flower(['a.a.a', 'abaaa', 'abaac', 'aaaac', '.acc.'], dict(a='d0563c', b='ee8a6c', c='a33a2e')),
-            'mock_water': water(), 'mock_cloud': cloud(), 'mock_planks': planks(), 'mock_crate': crate(), 'mock_crate_top': crate(True), 'mock_lantern': lantern(), 'mock_deep_tiles': deep_tiles(), 'mock_wire': flat('5a4238', '4e3830')}
+            'mock_water': water(), 'mock_cloud': cloud(), 'mock_planks': planks(), 'mock_crate': crate(), 'mock_crate_top': crate(True), 'mock_lantern': lantern(), 'mock_deep_tiles': deep_tiles(), 'mock_wire': flat('5a4238', '4e3830'), 'mock_wire_off': flat('1c1b1d', '26262b')}

@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.logic;
 
+import io.github.pirut.clamorworks.world.Chunks;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2IntMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
@@ -11,6 +12,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.state.BlockState;
 
 /** Tells players where the cables around them hang, a chunk at a time, whenever that changed. */
 final class CableSync {
@@ -53,8 +55,9 @@ final class CableSync {
             ends.add(a.pos.asLong());
             ends.add(b.pos.asLong());
             data.add(color);
-            data.add(level.isLoaded(a.pos) ? Cables.end(level.getBlockState(a.pos), a, sideA, color) : a.knobs[color]);
-            data.add(level.isLoaded(b.pos) ? Cables.end(level.getBlockState(b.pos), b, sideB, color) : b.knobs[color]);
+            BlockState sa = Chunks.state(level, a.pos), sb = Chunks.state(level, b.pos);
+            data.add(sa != null ? Cables.end(sa, a, sideA, color) : a.knobs[color]);
+            data.add(sb != null ? Cables.end(sb, b, sideB, color) : b.knobs[color]);
         });
         CompoundTag tag = new CompoundTag();
         tag.putLong("chunk", chunk);

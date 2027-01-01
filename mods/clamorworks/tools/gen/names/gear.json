@@ -8,6 +8,10 @@
    "Long Gun",
    "Crouch and use it to choose what it fires at. Or look through a spyglass and click: it shells that place."
   ],
+  "blast_charge": [
+   "Blast Charge",
+   "Throw it. Or crouch and set it on the ground: it goes off when a Skarn steps near. Never hurts blocks or you."
+  ],
   "listening_post": [
    "Listening Post",
    "Hears 192 blocks around. Shows nests and Skarn on the Works Map. A comparator reads how many."
@@ -24,7 +28,7 @@
   ],
   "blast_launcher": [
    "Blast Launcher",
-   "Throws shells that burst. They hurt Skarn and nests, never blocks or you."
+   "Throws shells that burst and never break blocks. Fires what is in your other hand first."
   ],
   "flame_lance": [
    "Flame Lance",
@@ -38,6 +42,10 @@
    "Blast Shell",
    "For the blast launcher and the crawler's cannon."
   ],
+  "ember_shell": [
+   "Ember Shell",
+   "For the blast launcher and the crawler's cannon. One truly big bang: stand well back. Never breaks blocks."
+  ],
   "long_shell": [
    "Long Shell",
    "For the long gun. Put them in by hand or by arm."
@@ -45,10 +53,6 @@
   "fire_flask": [
    "Fire Flask",
    "Oil for the flame lance and the crawler's sprayer. Lasts five seconds."
-  ],
-  "blast_charge": [
-   "Blast Charge",
-   "Throw it. Hurts Skarn and nests, never blocks or you."
   ],
   "slow_charge": [
    "Goo Charge",

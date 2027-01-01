@@ -14,6 +14,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 
 /**
  * What every system tells the Works Ledger, the alerts and the Works Map. Call these from wherever the thing happens, on the server
@@ -56,6 +57,16 @@ public final class Works {
         if (level instanceof ServerLevel s && amount > 0) hooks.noise(s, amount);
     }
 
+    /**
+     * How a machine is doing, told once a second by each of them, for the ledger and the map.
+     *
+     * @param status a {@code machine.Status} by its number, with {@code arg} as it goes with that
+     * @param rate   0..1 of its full pace
+     */
+    public static void runs(Level level, BlockPos at, Block block, int status, int arg, double rate) {
+        if (level instanceof ServerLevel s) hooks.runs(s, at, block, status, arg, rate);
+    }
+
     // ------------------------------------------------------------------ alerts
 
     public enum Alert {
@@ -65,7 +76,9 @@ public final class Works {
         /** A train that has not been able to go on for a while, or can't find its way. */
         TRAIN_STUCK,
         /** A player's own: a note block on a signal cable. */
-        ALARM
+        ALARM,
+        /** Drones are asked for something that nobody has. */
+        DRONES_SHORT
     }
 
     /**
@@ -136,6 +149,8 @@ public final class Works {
         void noise(ServerLevel level, double amount);
 
         void alert(ServerLevel level, BlockPos at, Alert kind, Component what);
+
+        void runs(ServerLevel level, BlockPos at, Block block, int status, int arg, double rate);
     }
 
     private static Hooks hooks = new Hooks() {
@@ -147,6 +162,9 @@ public final class Works {
 
         @Override
         public void alert(ServerLevel level, BlockPos at, Alert kind, Component what) {}
+
+        @Override
+        public void runs(ServerLevel level, BlockPos at, Block block, int status, int arg, double rate) {}
     };
 
     public static void hooks(Hooks by) {

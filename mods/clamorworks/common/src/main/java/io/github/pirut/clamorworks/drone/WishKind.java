@@ -46,9 +46,14 @@ public enum WishKind {
         return items ? GRID_Y + 40 : 22;
     }
 
+    /** The line that says what the chosen item costs. */
+    public int costY() {
+        return rowY() + 18;
+    }
+
     /** The bin of a player's radio. */
     public int binY() {
-        return rowY() + 32;
+        return costY() + 26;
     }
 
     public int inventoryY() {

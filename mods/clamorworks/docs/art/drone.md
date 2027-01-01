@@ -67,5 +67,6 @@ Ids, bones and anims are as asked. What differs, and why:
 
 - `drone_tower`: `hatch` opens at **+50** about x, not -50: that is the way out of the doorway. The parcel sign hangs on the trunk above the door, because the foot
   has only 4 px over a 12 px doorway. The pads are 1 px thick, so their tops are at y = 49, where the `pad_*` pivots are.
+- Tags are 1.5 px thick (z -1.5..0): at 1 px a chest's latch came out through the sign.
 - Tags: the whole 8x8 front is the coloured field with a lit edge, iron only round the sides. With an iron rim the field was so thin that the pale sign read as the field.
 - `builder_drone`: the `arm` pivot is [8,2,4] and the hammer head 4x3.5x2, slung under the crate. Any bigger and it hid the eyes and the belt.

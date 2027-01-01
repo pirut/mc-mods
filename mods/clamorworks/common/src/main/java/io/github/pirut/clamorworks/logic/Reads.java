@@ -11,9 +11,9 @@ import io.github.pirut.clamorworks.logistics.FluidGrid;
 import io.github.pirut.clamorworks.logistics.PipeBlockEntity;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
 import io.github.pirut.clamorworks.machine.BigBlock;
-import io.github.pirut.clamorworks.skarn.BoltTurretBlockEntity;
 import io.github.pirut.clamorworks.skarn.Din;
 import io.github.pirut.clamorworks.skarn.GeodeBlock;
+import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.SignalPort;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -37,12 +37,13 @@ final class Reads {
     /** Ticks between two looks at most things, at belts, and at belts whose items are counted one by one. */
     private static final int EVERY = 5, BELT = 2, PASSING = 1;
 
-    /** Fills the pad with what the sensor has to say. Returns the ticks until the next look. */
+    /** Fills the pad with what the sensor has to say. Returns the ticks until the next look, or -1 if the land it would have to look at isn't there. */
     static int sense(ServerLevel level, BlockPos at, Direction face, SignalWorld.Knot k, In.Pad pad) {
         pad.clear();
-        if (!level.isLoaded(at)) return 20;
+        if (!Chunks.there(level, at)) return -1;
         at = BigBlock.resolve(level, at);
-        if (!level.isLoaded(at)) return 20;
+        // The other half of a double chest, and what gives redstone through a block, may lie beyond a chunk's edge
+        if (!Chunks.there(level, at, SignalWorld.NEAR)) return -1;
         BlockState state = level.getBlockState(at);
         BlockEntity be = state.hasBlockEntity() ? level.getBlockEntity(at) : null;
         int wait = switch (k.sense.mode()) {
@@ -80,10 +81,6 @@ final class Reads {
         if (be instanceof PipeBlockEntity) {
             FluidGrid.Held h = FluidGrid.of(level).held(at);
             if (h != null && h.fluid() != null) pad.add(Sig.fluid(h.fluid().name()), h.amount());
-            return EVERY;
-        }
-        if (be instanceof BoltTurretBlockEntity turret) {
-            pad.add(Sig.SHOTS, turret.shotsLeft());
             return EVERY;
         }
         if (state.getBlock() instanceof GeodeBlock) {
@@ -167,11 +164,13 @@ final class Reads {
         BeltGraph.Cell<ItemStack> cell = belt.cell();
         int a = cell.count(0), n = a + cell.count(1);
         Object[] now = new Object[n], before = k.passed;
+        // What lies there at the first look didn't come by
+        boolean first = before == null;
         for (int i = 0; i < n; i++) {
             ItemStack s = i < a ? cell.item(0, i) : cell.item(1, i - a);
             now[i] = s;
-            boolean known = false;
-            for (Object o : before) known |= o == s;
+            boolean known = first;
+            if (!first) for (Object o : before) known |= o == s;
             if (!known) pad.add(ModItems.id(s), s.getCount());
         }
         k.passed = now;

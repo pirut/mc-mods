@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.world;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
@@ -31,9 +32,22 @@ public final class BlockUse {
         SWALLOWED.add(l);
     }
 
+    private static boolean quiet;
+
+    /** Runs something that looks like a click to others, such as a question to a mod that guards land, without our own listeners taking it for one. Server thread only. */
+    public static <T> T quietly(Supplier<T> ask) {
+        boolean before = quiet;
+        quiet = true;
+        try {
+            return ask.get();
+        } finally {
+            quiet = before;
+        }
+    }
+
     /** For the loaders. PASS: go on as usual. Anything else ends the click with that result; only a success swings the arm. */
     public static InteractionResult click(Player player, InteractionHand hand, BlockHitResult hit) {
-        if (player.isSpectator()) return InteractionResult.PASS;
+        if (player.isSpectator() || quiet && !player.level().isClientSide) return InteractionResult.PASS;
         for (Listener l : SWALLOWED) if (l.use(player, hand, hit)) return InteractionResult.FAIL;
         for (Listener l : ALL) if (l.use(player, hand, hit)) return InteractionResult.sidedSuccess(player.level().isClientSide);
         return InteractionResult.PASS;

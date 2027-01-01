@@ -1,12 +1,16 @@
 package io.github.pirut.clamorworks;
 
+import com.mojang.authlib.GameProfile;
 import java.util.Collection;
 import java.util.function.BiFunction;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -19,6 +23,18 @@ public interface Platform {
     <T extends AbstractContainerMenu> MenuType<T> menuType(BiFunction<Integer, Inventory, T> factory);
 
     CreativeModeTab.Builder creativeTab();
+
+    /** Ticks an item burns in a furnace, 0 if it doesn't. Ask {@link io.github.pirut.clamorworks.machine.Fuel} instead. */
+    int burnTicks(ItemStack stack);
+
+    /** Asks the mods that guard land whether a player may put something at a place, before it is there. */
+    boolean mayPlace(ServerLevel level, BlockPos pos, ServerPlayer player);
+
+    /** The same for breaking, or changing, what stands there. */
+    boolean mayBreak(ServerLevel level, BlockPos pos, ServerPlayer player);
+
+    /** Somebody to ask those mods about in place of a player who isn't here: the same id, and no one behind it. */
+    ServerPlayer standIn(ServerLevel level, GameProfile player);
 
     static Platform get() {
         return Holder.instance;

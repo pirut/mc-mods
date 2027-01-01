@@ -11,6 +11,7 @@ import io.github.pirut.clamorworks.core.logic.SignalGraph;
 import io.github.pirut.clamorworks.core.logic.Signals;
 import io.github.pirut.clamorworks.core.logic.Term;
 import io.github.pirut.clamorworks.core.logic.Tie;
+import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.SignalPort;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -18,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -32,6 +34,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.saveddata.SavedData;
@@ -45,6 +48,10 @@ public final class SignalWorld extends SavedData {
     private static final String NAME = "clamorworks_signals";
     /** Ticks between two tries at a block whose chunk isn't there. */
     private static final int AWAY = 20;
+    /** How far what happens to a block here may reach: redstone goes through one block and asks the wire behind it where it leads. */
+    static final int NEAR = 3;
+    /** For a block that only shows something else: its neighbours' shapes don't depend on that, so they aren't asked. */
+    static final int SHOW = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
 
     private static final Object NOBODY = new Object();
 
@@ -69,8 +76,9 @@ public final class SignalWorld extends SavedData {
         boolean toldMet = true, listed;
         /** Comparers: the redstone its neighbours were last told of. */
         int strength;
-        /** Sensors: what lay on the belt at the last look. */
-        Object[] passed = {};
+        /** Sensors: what lay on the belt at the last look; null before the first one. */
+        @Nullable
+        Object[] passed;
 
         private Knot(BlockPos pos, KnotKind kind, SignalGraph.Node node, @Nullable Tie tie) {
             this.pos = pos;
@@ -96,6 +104,8 @@ public final class SignalWorld extends SavedData {
     private final List<Knot> lookers = new ArrayList<>();
     /** Those that heard something in this tick. */
     private final List<Knot> stirred = new ArrayList<>();
+    /** Comparers that changed while their land was away: they show it, and give their redstone, when it is back. */
+    private final Set<Knot> late = new LinkedHashSet<>();
     /** Goes up with every change to the cables of a chunk; see {@link CableSync}. */
     final Long2IntOpenHashMap versions = new Long2IntOpenHashMap();
     final CableSync sync = new CableSync();
@@ -129,6 +139,14 @@ public final class SignalWorld extends SavedData {
         SignalWorld w = level instanceof ServerLevel ? WORLDS.get(level) : null;
         Knot k = w == null ? null : w.knots.get(pos.asLong());
         return k == null || met(k);
+    }
+
+    /** {@link SignalPort#rule}. */
+    static SignalPort.Rule rule(Level level, BlockPos pos) {
+        SignalWorld w = level instanceof ServerLevel ? WORLDS.get(level) : null;
+        Knot k = w == null ? null : w.knots.get(pos.asLong());
+        if (k == null || k.tie == null || k.tie.set().when() == null || k.node.cables() == 0 || !k.tie.sure()) return SignalPort.Rule.NONE;
+        return k.tie.met() ? SignalPort.Rule.MET : SignalPort.Rule.UNMET;
     }
 
     /** A condition only counts while there is a cable to hear. */
@@ -202,12 +220,20 @@ public final class SignalWorld extends SavedData {
             }
             case SENSOR -> {
                 k.sense = Sense.parse(set);
-                k.passed = new Object[0];
+                k.passed = null;
                 k.look = 0;
             }
             default -> graph.put(k.node.id, brain(k.kind, set, k.node.brain() instanceof Comparer c && c.on()));
         }
         setDirty();
+        return true;
+    }
+
+    /** As {@link #set}, for what a player does: a board shows at once whether it is switched on. */
+    boolean change(Knot k, String set) {
+        if (!set(k, set)) return false;
+        BlockState s = level.getBlockState(k.pos);
+        if (k.kind == KnotKind.CONSTANT && s.getBlock() instanceof LogicBlock) level.setBlock(k.pos, s.setValue(LogicBlock.ON, set.startsWith("1")), SHOW);
         return true;
     }
 
@@ -245,7 +271,8 @@ public final class SignalWorld extends SavedData {
         if (knots.remove(k.node.id) == null) return n;
         graph.remove(k.node.id);
         lookers.remove(k);
-        if (k.kind == KnotKind.TIE && !k.toldMet && level.isLoaded(k.pos)) {
+        late.remove(k);
+        if (k.kind == KnotKind.TIE && !k.toldMet && Chunks.there(level, k.pos, NEAR)) {
             SignalPort port = Ties.port(level, k.pos);
             if (port != null) port.conditionChanged(true);
         }
@@ -311,11 +338,19 @@ public final class SignalWorld extends SavedData {
             for (int i = 0; i < stirred.size(); i++) {
                 Knot k = stirred.get(i);
                 k.listed = false;
-                if (knots.get(k.node.id) != k || !level.isLoaded(k.pos)) continue;
-                if (k.kind == KnotKind.COMPARER) LogicBlock.show(level, k.pos, (Comparer) k.node.brain());
-                else tell(k);
+                if (knots.get(k.node.id) != k) continue;
+                if (k.kind != KnotKind.COMPARER) tell(k);
+                else if (Chunks.there(level, k.pos, NEAR)) LogicBlock.show(level, k.pos, (Comparer) k.node.brain());
+                else late.add(k);
             }
             stirred.clear();
+        }
+        if (!late.isEmpty() && time % AWAY == 0) {
+            for (Knot k : List.copyOf(late)) {
+                if (!Chunks.there(level, k.pos, NEAR)) continue;
+                late.remove(k);
+                LogicBlock.show(level, k.pos, (Comparer) k.node.brain());
+            }
         }
         if (graph.thoughts() > 0) setDirty();
         if (sync.hurry || time % 10 == 0) sync.send(level, this);
@@ -323,28 +358,44 @@ public final class SignalWorld extends SavedData {
 
     private final In.Pad pad = new In.Pad();
 
+    /** Its land, or that of the block it looks at, isn't there. What it said last stays on the cable, but for things that only went by. */
+    private void away(Knot k) {
+        k.told = NOBODY;
+        pad.clear();
+        if (k.kind == KnotKind.SENSOR && k.sense.mode() == Sense.Mode.PASSING) {
+            k.passed = null;
+            say(k, AWAY);
+        }
+        k.look = time + AWAY;
+    }
+
     /** Reads what a block has to say, and sees whether it is still there. */
     private void look(Knot k) {
-        if (!level.isLoaded(k.pos)) {
-            k.look = time + AWAY;
-            k.told = NOBODY;
+        if (!Chunks.there(level, k.pos, NEAR)) {
+            away(k);
             return;
         }
         BlockState state = level.getBlockState(k.pos);
         if (k.kind == KnotKind.SENSOR) {
             if (!(state.getBlock() instanceof SensorBlock)) {
-                remove(k);
+                Cables.pop(level, k.pos, remove(k));
                 return;
             }
+            // Waiting for a chunk would stop the whole game: it looks again when that has come
             int wait = Reads.sense(level, k.pos.relative(state.getValue(SensorBlock.FACING)), state.getValue(SensorBlock.FACING).getOpposite(), k, pad);
+            if (wait < 0) {
+                away(k);
+                return;
+            }
             say(k, wait);
             boolean on = !k.node.next().isEmpty();
-            if (state.getValue(SensorBlock.ON) != on) level.setBlock(k.pos, state.setValue(SensorBlock.ON, on), 2);
+            if (state.getValue(SensorBlock.ON) != on) level.setBlock(k.pos, state.setValue(SensorBlock.ON, on), SHOW);
             return;
         }
         SignalPort port = Ties.port(level, k.pos);
         if (port == null) {
-            remove(k);
+            // Broken, or something else stands there now: whoever strung the cables gets them back
+            Cables.pop(level, k.pos, remove(k));
             return;
         }
         k.tie.curious = port.hearsAll();
@@ -367,7 +418,8 @@ public final class SignalWorld extends SavedData {
 
     /** Lets a block know whether its condition is met, if that is news. */
     private void tell(Knot k) {
-        if (!level.isLoaded(k.pos)) return;
+        // Away: the next look finds that it hasn't been told
+        if (!Chunks.there(level, k.pos, NEAR)) return;
         SignalPort port = Ties.port(level, k.pos);
         if (port == null) return;
         Object now = level.getBlockEntity(k.pos);
@@ -419,7 +471,7 @@ public final class SignalWorld extends SavedData {
             int[] to = cables.getCompound(i).getIntArray("to");
             if (to.length != 6 || (to[3] | to[4] | to[5]) >>> 1 != 0) continue;
             BlockPos step = turn.apply(new BlockPos(to[0], to[1], to[2])), other = pos.offset(step);
-            if (!level.isLoaded(other) || !other.closerThan(pos, Cables.LONGEST + 0.5) && !Cables.posts(level, pos, other)) continue;
+            if (!Chunks.there(level, other) || !other.closerThan(pos, Cables.LONGEST + 0.5) && !Cables.posts(level, pos, other)) continue;
             Knot o = step.equals(BlockPos.ZERO) ? k : w.make(other);
             if (o == null || w.graph.linked(to[3], k.node.id, to[4], o.node.id, to[5]) || o == k && to[4] == to[5]) continue;
             w.toggle(to[3], k, to[4], o, to[5]);

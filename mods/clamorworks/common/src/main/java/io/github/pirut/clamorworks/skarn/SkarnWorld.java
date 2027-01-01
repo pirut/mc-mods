@@ -1,14 +1,19 @@
 package io.github.pirut.clamorworks.skarn;
 
+import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.DinField;
+import io.github.pirut.clamorworks.core.HomeLodes;
 import io.github.pirut.clamorworks.core.Waking;
 import io.github.pirut.clamorworks.core.swarm.Columns;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.SplittableRandom;
+import java.util.function.BiConsumer;
 import java.util.function.ObjDoubleConsumer;
+import java.util.function.ObjIntConsumer;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
@@ -24,11 +29,17 @@ import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.FlatLevelSource;
 import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * The Skarn of one level: how awake they are, the fields of nests that are known, and when they attack. Din that reaches a field fills it;
@@ -55,6 +66,8 @@ public final class SkarnWorld extends SavedData {
     private static final int AREA = 420, AREA_CAP = 4;
     /** Geodes this close to each other are one field. */
     private static final int ONE_FIELD = 26;
+    /** A field of so many geodes has a hoard; and after it is broken nothing spreads to within so many blocks of it, for ten days. */
+    private static final int WORTH_IT = 4, RUIN = 160, PEACE = 240_000;
 
     /** Works that were attacked, and until when they are left alone. */
     private record Truce(BlockPos at, long until) {}
@@ -63,6 +76,12 @@ public final class SkarnWorld extends SavedData {
     private final List<NestField> nests = new ArrayList<>();
     private final Map<BlockPos, NestField> byGeode = new HashMap<>();
     private final List<Truce> truces = new ArrayList<>();
+    /** Squares of {@link NestFields} whose field is known, or was: each is planned once. */
+    private final LongOpenHashSet surveyed = new LongOpenHashSet();
+    /** Fields that were broken, and until when nothing spreads there. */
+    private final List<Truce> ruins = new ArrayList<>();
+    /** What has been said once in this world: that they were heard, and what an attack is. */
+    private boolean saidHeard, saidFirst;
     private long hushUntil;
     /** Both set the first time somebody asks for this; the saved file knows nothing of levels. */
     private ServerLevel level;
@@ -79,6 +98,8 @@ public final class SkarnWorld extends SavedData {
     private void wake(ServerLevel level) {
         this.level = level;
         swarm = new Swarm(level, this);
+        // Switched off since: then nobody is on the way either
+        if (!SkarnConfig.skarn()) saved.clear();
         for (CompoundTag t : saved) {
             int[] n = t.getIntArray("who");
             if (n.length != 4) continue;
@@ -135,6 +156,30 @@ public final class SkarnWorld extends SavedData {
         }
     }
 
+    /** Every spire that stands at a known nest, and its grade. Its height is only right while somebody is near. */
+    public void forEachSpire(ObjIntConsumer<BlockPos> out) {
+        for (NestField n : nests) n.forEachSpire(p -> out.accept(p, waking.grade()));
+    }
+
+    /**
+     * A shell from far away falls on a place. Spires there that nobody is near to see take their share; those with bodies are hurt by the blast
+     * itself. Returns whether there was any.
+     */
+    public boolean shelled(Vec3 at, double radius, double damage) {
+        boolean hit = false;
+        for (NestField n : nests) {
+            if (n.distance(BlockPos.containing(at)) > NestFields.WIDE + 40) continue;
+            hit |= n.shelled(at.x, at.z, radius, damage, waking.level, level.getGameTime());
+        }
+        if (hit) setDirty();
+        return hit;
+    }
+
+    /** The lodes that every world has near its start, and the middle of each. Whether they are still there is another matter. */
+    public static void forEachHomeLode(ServerLevel level, BiConsumer<Block, BlockPos> out) {
+        for (HomeLodes.Spot s : Home.of(level).spots()) out.accept(Home.block(s.kind()), new BlockPos(s.x(), 64, s.z()));
+    }
+
     /** How many fields of nests are known. */
     public int fields() {
         return nests.size();
@@ -142,11 +187,15 @@ public final class SkarnWorld extends SavedData {
 
     @Nullable
     BlockPos loudest(BlockPos near, int blocks) {
-        return DinData.of(level).loudest(near, blocks);
+        return din().loudest(near, blocks);
+    }
+
+    private DinData din() {
+        return trial != null ? trial : DinData.of(level);
     }
 
     /** Whether the Skarn may do anything at all here. */
-    private boolean asleep() {
+    public boolean asleep() {
         return !SkarnConfig.skarn() || level.getDifficulty() == Difficulty.PEACEFUL || level.getGameTime() < hushUntil;
     }
 
@@ -173,8 +222,9 @@ public final class SkarnWorld extends SavedData {
         }
         if (field == null) {
             // The field as the world planned it, so that all of its geodes find each other whichever is seen first
-            NestFields.Plan plan = NestFields.round(level.getSeed(), at.getX(), at.getZ(), level.getLevelData().getSpawnPos());
+            NestFields.Plan plan = NestFields.round(level.getSeed(), at.getX(), at.getZ(), Home.start(level));
             BlockPos centre = plan == null ? at : new BlockPos(plan.x(), at.getY(), plan.z());
+            if (plan != null) surveyed.add(NestFields.square(plan.x(), plan.z()));
             for (NestField n : nests) if (plan != null && n.distance(centre) < 2) field = n;
             if (field == null) nests.add(field = new NestField(centre));
         }
@@ -187,7 +237,21 @@ public final class SkarnWorld extends SavedData {
         NestField n = byGeode.remove(pos);
         if (n != null) n.remove(pos);
         waking.geodeBroken();
+        if (n != null && n.geodes.isEmpty() && n.most >= WORTH_IT) beaten(level, n, pos);
         setDirty();
+    }
+
+    /** The last geode of a real field: it spills what the Skarn had dug up, and the land has peace from them for some days. */
+    private void beaten(ServerLevel level, NestField n, BlockPos pos) {
+        ruins.add(new Truce(n.centre, level.getGameTime() + PEACE));
+        int g = waking.grade();
+        Vec3 at = Vec3.atBottomCenterOf(pos).add(0, 1, 0);
+        ItemStack[] hoard = {new ItemStack(ModItems.SKARN_SHARD.get(), 16 + 12 * g), new ItemStack(Items.RAW_IRON, 24 + 8 * g), new ItemStack(Items.RAW_GOLD, 8 + 8 * g),
+                new ItemStack(Items.DIAMOND, 1 + 2 * g + n.most / 6), new ItemStack(Items.EMERALD, 2 + 2 * g)};
+        for (ItemStack s : hoard) Block.popResource(level, pos.above(), s);
+        ExperienceOrb.award(level, at, 80 + 90 * g + 8 * n.most);
+        level.playSound(null, pos, SoundEvents.BELL_BLOCK, SoundSource.BLOCKS, 3, 0.5f);
+        Warnings.beaten(level, pos, n.most);
     }
 
     /**
@@ -215,28 +279,40 @@ public final class SkarnWorld extends SavedData {
         wave = wave.capped(SkarnConfig.cap() - swarm.marching());
         if (wave.size() == 0 || from.isEmpty()) return 0;
         int n = from.size();
+        if (foreseen != null) return Math.min(wave.size(), from.stream().mapToInt(f -> f.size() * EACH).sum());
         double[] x = new double[n], z = new double[n];
         int[] free = new int[n];
         for (int i = 0; i < n; i++) {
             NestField f = from.get(i);
             x[i] = f.centre.getX() + 0.5;
             z[i] = f.centre.getZ() + 0.5;
-            free[i] = f.geodes.size() * EACH;
+            free[i] = f.size() * EACH;
         }
-        int sent = 0;
+        int sent = 0, soonest = Integer.MAX_VALUE;
+        List<BlockPos> starts = new ArrayList<>();
         for (Columns.Start s : Columns.plan(target.getX() + 0.5, target.getZ() + 0.5, x, z, free, wave, Swarm.PACE, level.random.nextLong())) {
             swarm.send(target, s.x(), s.z(), s.wave(), s.delay());
-            DinMap.announce(level, BlockPos.containing(s.x(), target.getY(), s.z()), target, wave.grade());
+            BlockPos start = BlockPos.containing(s.x(), target.getY(), s.z());
+            DinMap.announce(level, start, target, wave.grade());
             sent += s.wave().size();
+            starts.add(start);
+            soonest = Math.min(soonest, s.delay() + (int) (Math.sqrt(start.distSqr(target)) / Swarm.PACE));
+        }
+        if (sent > 0) {
+            swarm.attackOn(target).told = true;
+            Warnings.coming(level, target, starts, sent, soonest, !saidFirst);
+            saidFirst = true;
         }
         setDirty();
         return sent;
     }
 
     /**
-     * Sends a group of the caller's choice from a nest, as an attack of its own. The nest may be gone by now. Returns how many set out.
+     * Sends a group of the caller's choice from a nest, as an attack of its own. The nest may be gone by now. Returns how many set out: 0 while
+     * the land rests, or where the Skarn are switched off.
      */
     public int begin(ServerLevel level, BlockPos nest, BlockPos target, Waking.Wave wave) {
+        if (asleep()) return 0;
         NestField n = byGeode.get(nest);
         if (n != null) return attack(target, List.of(n), wave);
         wave = wave.capped(SkarnConfig.cap() - swarm.marching());
@@ -301,38 +377,152 @@ public final class SkarnWorld extends SavedData {
     }
 
     private void tick() {
+        // With nobody there the game stops turrets, machines and mobs. Then the swarm stands still as well
+        if (level.players().isEmpty() && level.getForcedChunks().isEmpty()) return;
         long now = level.getGameTime();
         swarm.tick();
+        if (now % 20 == 0 && level.getDifficulty() == Difficulty.PEACEFUL && swarm.marching() > 0) swarm.hush();
         if (now % 100 == 0) {
             BlockWounds.fade(level);
             if (swarm.marching() > 0) setDirty();
+        }
+        if (now % 200 == 70) {
+            for (ServerPlayer p : level.players()) {
+                BlockPos works = loudest(p.blockPosition(), 200);
+                if (works != null) survey(works);
+            }
         }
         if (nests.isEmpty()) return;
         // Each field has its turn once a second
         for (int i = (int) (now % 20); i < nests.size(); i += 20) {
             NestField n = nests.get(i);
             if (level.getDifficulty() != Difficulty.PEACEFUL && SkarnConfig.skarn()) n.tick(level, swarm, waking.level, now);
-            if (!n.geodes.isEmpty()) continue;
+            if (n.size() > 0) continue;
             // Broken to the last geode: whoever is left has no home
             nests.remove(i);
             n.disband(swarm);
             setDirty();
             break;
         }
-        if (now % 20 == 10) listen(now);
+        if (now % 20 == 10 && !level.players().isEmpty()) listen(now);
         if (now % 1200 == 610) spread();
+    }
+
+    /**
+     * Takes note of the fields the world has planned within reach of loud works, whether anybody has been there or not. Otherwise who never leaves
+     * home would never be found.
+     */
+    private void survey(BlockPos works) {
+        if (asleep() || level.dimension() != Level.OVERWORLD || level.getChunkSource().getGenerator() instanceof FlatLevelSource) return;
+        for (NestFields.Plan plan : NestFields.around(level.getSeed(), works.getX(), works.getZ(), REACH, Home.start(level))) {
+            if (!surveyed.add(NestFields.square(plan.x(), plan.z()))) continue;
+            NestField n = new NestField(new BlockPos(plan.x(), 64, plan.z()));
+            boolean known = false;
+            for (NestField o : nests) known |= o.distance(n.centre) < NestFields.WIDE;
+            if (known) continue;
+            n.planned = plan.size();
+            nests.add(n);
+            setDirty();
+        }
+    }
+
+    // ------------------------------------------------------------------ looking ahead
+
+    /** An attack that would come: when, in hours from now, how many, and of what grade (0..3). */
+    public record Foreseen(double hours, int size, int grade) {}
+
+    /** While {@link #forecast} runs: the noise it makes up, and what it has seen. */
+    @Nullable
+    private DinData trial;
+    @Nullable
+    private List<Foreseen> foreseen;
+
+    /**
+     * What would come if works at a place were this loud from now on, hour by hour. Runs the very code that decides it, on noise of its own, in a
+     * second or two; nobody is sent, and everything is as before when it is done. For tests and for trying out numbers.
+     *
+     * @param noise a second, for each hour
+     */
+    public List<Foreseen> forecast(BlockPos works, double[] noise) {
+        if (asleep()) return List.of();
+        double level0 = waking.level;
+        boolean heard = saidHeard, first = saidFirst;
+        List<Truce> rests = new ArrayList<>(truces);
+        survey(works);
+        double[] fills = new double[nests.size()];
+        long[] until = new long[nests.size() * 2];
+        for (int i = 0; i < fills.length; i++) {
+            fills[i] = nests.get(i).fill;
+            until[i * 2] = nests.get(i).restUntil;
+            until[i * 2 + 1] = nests.get(i).angryUntil;
+        }
+        List<Foreseen> out = foreseen = new ArrayList<>();
+        trial = new DinData();
+        saidHeard = saidFirst = true;
+        began = level.getGameTime();
+        try {
+            for (int s = 0; s < noise.length * 3600; s++) {
+                // The noise settles in a few minutes. After that it is enough to keep it up now and then
+                if (s % 3600 < 300 || s % 10 == 0) trial.forward(level, works, noise[s / 3600]);
+                listen(began + s * 20L);
+            }
+        } finally {
+            foreseen = null;
+            trial = null;
+            waking.level = level0;
+            saidHeard = heard;
+            saidFirst = first;
+            truces.clear();
+            truces.addAll(rests);
+            for (int i = 0; i < fills.length; i++) {
+                nests.get(i).fill = fills[i];
+                nests.get(i).restUntil = until[i * 2];
+                nests.get(i).angryUntil = until[i * 2 + 1];
+            }
+        }
+        return out;
+    }
+
+    private long began;
+
+    /** How loud a works that grows steadily is in each hour of a game, as the plain-Java game in PaceChecks has it. */
+    public static final double[] A_GAME = {40, 115, 234, 90, 895, 587, 249, 1074, 739, 1303, 1804, 226, 226, 482, 2106, 1500, 1500};
+
+    /**
+     * The nests near works at a place have heard enough this moment, and send what they would. Returns how many set out. For tests: this is the same
+     * call that noise leads to in the end.
+     */
+    public int hurry(BlockPos works) {
+        if (asleep()) return 0;
+        survey(works);
+        for (int i = 0; i < 20; i++) din().emit(works, 50);
+        NestField first = null;
+        for (NestField n : nests) {
+            if (n.distance(works) > REACH) continue;
+            n.fill = waking.fill();
+            if (first == null || n.distance(works) < first.distance(works)) first = n;
+        }
+        truces.clear();
+        int before = swarm.marching();
+        if (first != null) call(first, level.getGameTime());
+        return swarm.marching() - before;
     }
 
     /** Once a second: nests take in the Din that reaches them, and those that are full send an attack. */
     private void listen(long now) {
-        if (asleep() || level.players().isEmpty()) return;
-        DinField field = DinData.of(level).field;
+        if (asleep()) return;
+        DinField field = din().field;
         waking.timePassed(20);
         truces.removeIf(t -> t.until <= now);
         double full = waking.fill();
         NestField ready = null;
         for (NestField n : nests) {
-            double loud = 0;
+            // Through the ground a nest hears large works from far off, all of them together
+            double loud = 0, rumble = field.rumble(n.centre.getX() >> 4, n.centre.getZ() >> 4);
+            if (rumble >= WAKES_AT) {
+                waking.heard(rumble * HEARS);
+                n.fill = Math.min(full * 4, n.fill + rumble * HEARS * FILLS);
+            }
             for (int i = 0; i < n.ears.length; i += 2) {
                 double here = field.at(n.ears[i], n.ears[i + 1]);
                 loud = Math.max(loud, here);
@@ -341,9 +531,16 @@ public final class SkarnWorld extends SavedData {
                 waking.heard(took);
                 n.fill = Math.min(full * 4, n.fill + took * FILLS);
             }
-            if (loud < WAKES_AT && n.fill > 0) n.fill = Math.max(0, n.fill - 0.05);
+            if (!saidHeard && n.fill > full * 0.4) {
+                BlockPos works = loudest(n.centre, REACH);
+                if (works != null) {
+                    saidHeard = true;
+                    Warnings.heard(level, works, n.centre);
+                }
+            }
+            if (loud < WAKES_AT && rumble < WAKES_AT && n.fill > 0) n.fill = Math.max(0, n.fill - 0.05);
             // Works right beside a nest: the guards don't wait for the others
-            if (loud >= ROUSES && now >= n.angryUntil) {
+            if (loud >= ROUSES && now >= n.angryUntil && foreseen == null) {
                 BlockPos target = loudest(n.centre, 160);
                 if (target != null && n.rouse(swarm, target) > 0) n.angryUntil = now + ANGER;
             }
@@ -370,9 +567,10 @@ public final class SkarnWorld extends SavedData {
             from.add(n);
             gathered += n.fill;
             n.fill = 0;
-            colour(n);
+            if (foreseen == null) colour(n);
         }
         int sent = attack(target, from, waking.wave(gathered, level.random.nextLong()).times(SkarnConfig.swarm()));
+        if (sent > 0 && foreseen != null) foreseen.add(new Foreseen((now - began) / 72_000.0, sent, waking.grade()));
         if (sent > 0) truces.add(new Truce(target, now + (long) (waking.pause(level.random.nextLong()) * OFTEN)));
     }
 
@@ -399,7 +597,7 @@ public final class SkarnWorld extends SavedData {
         for (ServerPlayer p : level.players()) {
             if (random.nextDouble() > 0.06 + 0.12 * waking.level) continue;
             List<NestField> near = new ArrayList<>();
-            for (NestField n : nests) if (n.distance(p.blockPosition()) < AREA) near.add(n);
+            for (NestField n : nests) if (!n.geodes.isEmpty() && n.distance(p.blockPosition()) < AREA) near.add(n);
             if (near.isEmpty()) continue;
             NestField from = near.get(random.nextInt(near.size()));
             boolean grow = from.geodes.size() < 20 && (near.size() >= AREA_CAP + waking.grade() || random.nextBoolean());
@@ -407,6 +605,7 @@ public final class SkarnWorld extends SavedData {
             double a = random.nextDouble() * Math.PI * 2, r = 110 + random.nextDouble() * 90;
             int x = grow ? from.centre.getX() : from.centre.getX() + (int) (Math.cos(a) * r);
             int z = grow ? from.centre.getZ() : from.centre.getZ() + (int) (Math.sin(a) * r);
+            if (!grow && ruined(x, z)) continue;
             int want = grow ? 1 + random.nextInt(3) : 6 + random.nextInt(5);
             int[] at = NestFields.scatter(x, z, want, grow ? 34 : 24, new SplittableRandom(random.nextLong()));
             int made = 0;
@@ -423,6 +622,12 @@ public final class SkarnWorld extends SavedData {
         }
     }
 
+    private boolean ruined(int x, int z) {
+        ruins.removeIf(r -> r.until <= level.getGameTime());
+        for (Truce r : ruins) if (Math.hypot(r.at.getX() - x, r.at.getZ() - z) < RUIN) return true;
+        return false;
+    }
+
     private boolean crowded(BlockPos at) {
         for (BlockPos g : byGeode.keySet()) if (Math.hypot(g.getX() - at.getX(), g.getZ() - at.getZ()) < 7) return true;
         for (ServerPlayer p : level.players()) if (Math.hypot(p.getX() - at.getX(), p.getZ() - at.getZ()) < 48) return true;
@@ -437,7 +642,9 @@ public final class SkarnWorld extends SavedData {
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         tag.putDouble("waking", waking.level);
         tag.putLong("hushUntil", hushUntil);
-        ListTag fields = new ListTag(), columns = new ListTag(), rests = new ListTag();
+        tag.putBoolean("saidHeard", saidHeard);
+        tag.putBoolean("saidFirst", saidFirst);
+        ListTag fields = new ListTag(), columns = new ListTag();
         for (NestField n : nests) fields.add(n.save());
         tag.put("fields", fields);
         if (swarm != null) {
@@ -455,29 +662,46 @@ public final class SkarnWorld extends SavedData {
             columns.addAll(saved);
         }
         tag.put("columns", columns);
-        for (Truce r : truces) {
+        tag.putLongArray("surveyed", surveyed.toLongArray());
+        tag.put("truces", write(truces));
+        tag.put("ruins", write(ruins));
+        return tag;
+    }
+
+    private static ListTag write(List<Truce> list) {
+        ListTag out = new ListTag();
+        for (Truce r : list) {
             CompoundTag t = new CompoundTag();
             t.putLong("at", r.at.asLong());
             t.putLong("until", r.until);
-            rests.add(t);
+            out.add(t);
         }
-        tag.put("truces", rests);
-        return tag;
+        return out;
+    }
+
+    private static void read(ListTag list, List<Truce> out) {
+        for (int i = 0; i < list.size(); i++) out.add(new Truce(BlockPos.of(list.getCompound(i).getLong("at")), list.getCompound(i).getLong("until")));
     }
 
     private static SkarnWorld load(CompoundTag tag, HolderLookup.Provider registries) {
         SkarnWorld w = new SkarnWorld();
         w.waking.level = Mth.clamp(tag.getDouble("waking"), 0, 1);
         w.hushUntil = tag.getLong("hushUntil");
-        ListTag fields = tag.getList("fields", Tag.TAG_COMPOUND), columns = tag.getList("columns", Tag.TAG_COMPOUND), rests = tag.getList("truces", Tag.TAG_COMPOUND);
+        ListTag fields = tag.getList("fields", Tag.TAG_COMPOUND), columns = tag.getList("columns", Tag.TAG_COMPOUND);
         for (int i = 0; i < fields.size(); i++) {
             NestField n = NestField.load(fields.getCompound(i));
-            if (n.geodes.isEmpty()) continue;
+            if (n.size() == 0) continue;
             w.nests.add(n);
+            w.surveyed.add(NestFields.square(n.centre.getX(), n.centre.getZ()));
             for (BlockPos g : n.geodes) w.byGeode.put(g, n);
         }
         for (int i = 0; i < columns.size(); i++) w.saved.add(columns.getCompound(i));
-        for (int i = 0; i < rests.size(); i++) w.truces.add(new Truce(BlockPos.of(rests.getCompound(i).getLong("at")), rests.getCompound(i).getLong("until")));
+        for (long s : tag.getLongArray("surveyed")) w.surveyed.add(s);
+        read(tag.getList("truces", Tag.TAG_COMPOUND), w.truces);
+        read(tag.getList("ruins", Tag.TAG_COMPOUND), w.ruins);
+        // A world that has seen attacks before this was said needs no lesson
+        w.saidHeard = tag.getBoolean("saidHeard") || !tag.contains("saidHeard") && w.waking.level > 0.1;
+        w.saidFirst = tag.getBoolean("saidFirst") || !tag.contains("saidFirst") && w.waking.level > 0.1;
         return w;
     }
 }

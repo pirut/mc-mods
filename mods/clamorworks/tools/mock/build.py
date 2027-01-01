@@ -100,6 +100,7 @@ def main():
     used = {q['t'] for m in models.values() for b in m['bones'] for q in b['quads']}
     used |= {t[:-3] + g for t in used if t.endswith('_g0') for g in ('_g1', '_g2', '_g3')}
     used |= {f'{t}_surface' for t in ('stone', 'iron', 'diamond')}
+    used |= {t for t in ('high_speed_rail', 'high_speed_rail_corner', 'muzzle_flash_0', 'muzzle_flash_1') if os.path.exists(os.path.join(ASSETS, 'textures', 'block', t + '.png'))}
     blocks, items = {}, {}
     for t in sorted(used):
         p = os.path.join(ASSETS, 'textures', 'block', t + '.png')
@@ -117,20 +118,26 @@ def main():
         if name in items or re.search(r'_(left|right|up|down|exit|out|far|red|amber|[1-3])$', i): continue
         pic = icons.icon(m, block_img, flat=i in GUNS)
         if pic: items[name] = tile(pic)
+    big = io.BytesIO(); icons.icon(models['iron_fabricator'], block_img, size=64, over=4).save(big, 'PNG')    # one larger picture, for the settings screen
     known = core()
     craft = [{'out': (r['out'] or [[r['id'], 1]])[0][0], 'n': (r['out'] or [['', 1]])[0][1], 'need': dict(r['in']), 'ticks': r['ticks'], 'tech': r['tech']} for r in known['recipes'] if r['cat'] == 'CRAFT']
-    lang, names, look, titles = os.path.join(ASSETS, 'lang', 'en_us.json'), {}, {}, {}
+    with open(os.path.join(ASSETS, '../../../java/io/github/pirut/clamorworks/logistics/ArmKind.java')) as f:   # cycle, reach, power, noise, load
+        arms = {m[1]: [float(v) for v in m[2].split(',')[:5]] for m in re.finditer(r'\("(\w+_arm)", ([\d., ]+)\)', f.read())}
+    lang, names, look, titles, tips = os.path.join(ASSETS, 'lang', 'en_us.json'), {}, {}, {}, {}
     if os.path.exists(lang):
         with open(lang) as f: words = json.load(f)
         look = {k[len('clamorworks.look.'):]: v for k, v in words.items() if re.match(r'clamorworks\.look\.[a-z_]+$', k)}   # what the game says when you look at a block
         titles = {k: words[f'clamorworks.screen.{k}'] for k in ('loom', 'din', 'search') if f'clamorworks.screen.{k}' in words} | {k[len('clamorworks.'):]: v for k, v in words.items() if k.startswith('clamorworks.system.')}
+        if 'clamorworks.page.title' in words: titles['page'] = words['clamorworks.page.title']
+        tips = {k.split('.')[-2]: v for k, v in words.items() if re.match(r'(item|block)\.clamorworks\.[a-z_]+\.tip$', k)}
+        names |= {'fluid:' + k.split('.')[2]: v for k, v in words.items() if re.match(r'clamorworks\.fluid\.[a-z_]+\.title$', k)}
         said = lambda k: words.get(f'item.clamorworks.{k}.tip') or words.get(f'block.clamorworks.{k}.tip')
         for i in [*models, 'supply_tag', 'request_tag', 'store_tag', 'buffer_tag']:    # things you don't look at as a block say it in their tooltip
             if i not in look and said(i): look[i] = said(i).rstrip('.')
         names = {k.split('.')[-1]: v for k, v in words.items() if re.match(r'(item|block|entity)\.clamorworks\.[a-z_]+$', k)}
     with open(os.path.join(ASSETS, '../../../java/io/github/pirut/clamorworks/logistics/PostKind.java')) as f:   # where wires hang: {px either side, height}
         posts = {m[1]: [[float(a), float(b)] for a, b in re.findall(r'\{([\d.]+)f?, ([\d.]+)f?\}', m[2])] for m in re.finditer(r'\("(\w+)".*?new float\[\]\[\] \{(.*?)\}\)', f.read())}
-    missing = {i for r in craft for i in [r['out'], *r['need']]} | {i for t in known['techs'] for i in [t['icon'], *t['cards']]}
+    missing = {i for r in craft for i in [r['out'], *r['need']]} | {i for i in known.get('things', {}) if not i.startswith('fluid:')} | {i for t in known['techs'] for i in [t['icon'], *t['cards']]}
     missing = sorted(i for i in missing if i not in items)
     if missing: warn.append('no picture yet for: ' + ', '.join(missing))
     for m in models.values():      # smaller: textures by number, quads as flat rows
@@ -138,13 +145,16 @@ def main():
         m['tex'] = used_here
         for b in m['bones']:
             b['quads'] = [[used_here.index(q['t']), q['g'], *q['n'], *q['v']] for q in b['quads']]
-    data = json.dumps({'models': models, 'atlas': atlas([*blocks.values(), *items.values()]), 'block': list(blocks), 'item': list(items), 'recipes': craft, 'techs': known['techs'], 'names': names, 'look': look, 'titles': titles, 'posts': posts}, separators=(',', ':')).encode()
+    data = json.dumps({'models': models, 'atlas': atlas([*blocks.values(), *items.values()]), 'block': list(blocks), 'item': list(items), 'recipes': craft, 'techs': known['techs'], 'names': names, 'look': look, 'titles': titles, 'posts': posts, 'tips': tips, 'big': b64(big.getvalue()), 'arms': arms, **{k: known.get(k, {}) for k in ('ways', 'things', 'fluids', 'specs')}}, separators=(',', ':')).encode()
     packed = b64(gzip.compress(data, 9, mtime=0))
 
     js = '\n'.join(f'// ---- {p}\n{read(p)}' for p in PARTS).replace('__THREE_URL__', THREE)
     assert '</script' not in js
+    if shutil.which('node'):    # a slip in a script would leave the page empty
+        r = subprocess.run(['node', '--check', '--input-type=module', '-'], input=js, capture_output=True, text=True)
+        if r.returncode: sys.exit('the page\'s script does not parse:\n' + '\n'.join(r.stderr.splitlines()[:4])[:600])
     css = re.sub(r'url\(fonts/([\w.-]+)\)', lambda m: f"url(data:font/woff2;base64,{b64(read('fonts/' + m[1], 'rb'))})", read('style.css'))
-    html = read('index.html')
+    html = read('index.html').replace('__THREE_URL__', THREE)
     for k, v in (('/*CSS*/', css), ('/*DATA*/', packed), ('/*JS*/', js)): html = html.replace(k, v, 1)
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT + '.part', 'w') as f: f.write(html)

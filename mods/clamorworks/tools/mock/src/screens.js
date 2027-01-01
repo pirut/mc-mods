@@ -7,6 +7,7 @@ const shade = (c, by) => '#' + [1, 3, 5].map(i => { const v = parseInt(c.slice(i
 const plateOf = k => [C[k], C[k + '_LIGHT'], C[k + '_DARK']];
 
 const FLAME = ['......aa......','......aaa.....','.....aabaa....','.a...abba..a..','.aa.aabba.aa..','.abaabcbaaba..','aabbabccbabba.','abbbbccccbbbaa','abbcbccccbcbba','abbcccddcccbba','aabccddddccbaa','.abbcddddcbba.','.aabbcddcbbaa.','...aabbbbaa...'];
+const DROP = [[2, 7, 2], [3, 7, 2], [4, 6, 4], [5, 6, 4], [6, 5, 6], [7, 4, 8], [8, 3, 10], [9, 3, 10], [10, 3, 10], [11, 3, 10], [12, 4, 8], [13, 5, 6]];
 class Gui {
   constructor(canvas, w, h, label) { this.cv = canvas; this.g = canvas.getContext('2d'); this.res = 1; canvas.gui = this; this.size(w, h); canvas.setAttribute('aria-label', label); canvas.setAttribute('role', 'img'); }
   /** One canvas pixel in `res` is one GUI pixel, so that what is drawn smaller than life stays sharp. */
@@ -33,7 +34,9 @@ class Gui {
   /** A line to type in. */
   field(x, y, w, h, s, hint, c = '#e0e0e0') { this.fill(x, y, w, h, '#a0a0a0'); this.fill(x + 1, y + 1, w - 2, h - 2, C.EDGE); this.text(s || hint, x + 4, y + (h - 8) / 2, s ? c : '#707070'); }
   /** The dark box of words beside the pointer. */
-  note(lines, x, y) { const w = Math.max(...lines.map(textWidth)) + 8, h = lines.length * 10 + 6; x = clamp(x, 2, this.w - w - 2); y = clamp(y, 2, this.h - h - 2); this.fill(x, y, w, h, '#141418f4'); this.outline(x + 1, y + 1, w - 2, h - 2, C.DIM); lines.forEach((l, i) => this.text(l, x + 4, y + 4 + 10 * i, i ? '#a8a8a8' : C.WHITE)); }
+  note(all, x, y) { const lines = all.flatMap(l => { const out = ['']; for (const word of l.split(' ')) { const t = out.at(-1) ? out.at(-1) + ' ' + word : word; if (textWidth(t) > this.w - 20 && out.at(-1)) out.push(word); else out[out.length - 1] = t; } return out.map(t => [t, l === all[0]]); }); const w = Math.max(...lines.map(l => textWidth(l[0]))) + 8, h = lines.length * 10 + 6; x = clamp(x, 2, this.w - w - 2); y = clamp(y, 2, this.h - h - 2); this.fill(x, y, w, h, '#141418f4'); this.outline(x + 1, y + 1, w - 2, h - 2, C.DIM); lines.forEach(([l, main], i) => this.text(l, x + 4, y + 4 + 10 * i, main ? C.WHITE : '#a8a8a8')); }
+  /** An item, or a fluid as a drop of it. */
+  thing(id, x, y) { if (!id.startsWith('fluid:')) { this.icon(id, x, y); return; } const c = '#' + DATA.fluids[id.slice(6)].toString(16).padStart(6, '0'), rim = shade(c, -.55); for (const [r, X, w] of DROP) { this.fill(x + X, y + r, w, 1, rim); if (r > 3 && r < 13) this.fill(x + X + 1, y + r, w - 2, 1, c); } this.fill(x + 5, y + 8, 2, 3, shade(c, .4)); }
   clipped(s, x, y, w, c) { while (s && textWidth(s) > w) s = s.slice(0, -1); this.text(s, x, y, c); }
   /** Stands in for the game's own button, which the real screens use. */
   button(x, y, w, h, s, on) { this.fill(x, y, w, h, C.EDGE); const [a, b, c] = on ? ['#6f6e72', '#a5a4a8', '#4a494d'] : ['#2f2f31', '#3a3a3c', '#262628']; this.fill(x + 1, y + 1, w - 2, h - 2, a); this.fill(x + 1, y + 1, w - 2, 1, b); this.fill(x + 1, y + h - 3, w - 2, 2, c); const X = x + Math.floor((w - textWidth(s)) / 2), Y = y + Math.floor((h - 8) / 2); this.text(s, X + 1, Y + 1, on ? '#3e3e3e' : '#28282a'); this.text(s, X, Y, on ? C.WHITE : '#a0a0a0'); }
@@ -83,6 +86,7 @@ function loomScreen(cv, width, ui) {
   const X = t => 12 + 60 * t.x, Y = t => 12 + 40 * rows.get(t.y), ground = document.createElement('canvas'); ground.width = ground.height = 16; ground.getContext('2d').putImageData(new ImageData(LAYERS[layer('mock_deep_tiles')].slice(), 16, 16), 0, 0);
   const held = (c, a, b, v) => b - a <= v ? (a + b - v) / 2 : clamp(c, a, b - v), hold = () => { const [, , w, h] = field(), xs = shown.map(X), ys = shown.map(Y); cam[0] = held(cam[0], Math.min(...xs) - 12, Math.max(...xs) + 56, w / zoom); cam[1] = held(cam[1], Math.min(...ys) - 12, Math.max(...ys) + 40, h / zoom); };
   const centre = t => { const [, , w, h] = field(); goal = [X(t) + 22 - w / zoom / 2, Y(t) + 14 - h / zoom / 2]; }, turnTo = s => { show(s); if (!s.has(sel)) sel = first(s); centre(sel); };
+  ui.board = t => { if (t) { const s = SYSTEMS.slice(1).find(s => s.has(t)) ?? SYSTEMS[0]; show(s); sel = t; centre(t); } };
   ui.zoom(by => { const [, , w, h] = field(), to = ZOOMS[clamp(ZOOMS.indexOf(zoom) + by, 0, 4)]; cam[0] += w / 2 / zoom - w / 2 / to; cam[1] += h / 2 / zoom - h / 2 / to; zoom = to; goal = null; hold(); });
   ui.search(words => { sought = words; const want = words.trim().toLowerCase(); found = new Set(); if (!want) return; if (system !== SYSTEMS[0]) show(SYSTEMS[0]); for (const t of TECHS) if (t.name.toLowerCase().includes(want) || PICKS.some(r => r.tech === t.id && itemName(r.out).toLowerCase().includes(want))) found.add(t); if (found.size && !found.has(sel)) { sel = [...found][0]; centre(sel); } });
   const say = (s, x, y) => { note = { s, x, y, t: 1.6 }; };
@@ -167,6 +171,78 @@ function trainScreen(cv) {
   };
 }
 
+// ---- how it's made (client/screen/HandbookScreen.java, filled from core/Ways.java)
+const FOUND = { GROUND: 'Lies in patches at the surface. Put a drill on it: it can\'t be made or carried.', FAR_GROUND: 'Lies at the surface far from where the world begins. Only an ore drill with acid gets anything out of it.', WELL: 'Wells up at the surface here and there. It never runs dry.', NEST: 'Skarn grow it, away from where the world begins. Break it for shards.', SKARN: 'Skarn leave it behind when they fall, and broken nests give a lot.', BELL: 'Ringing the Great Bell also gives some.', CREATIVE: 'For creative mode only.' };
+const ROLE = { AMMO: 'Ammunition for', RESEARCH: 'Research: eaten by', CASTING: '60 of them go into', PLATE: 'Fits into', PLUG: 'Fits into armour (the plug-in key opens it)', MENDS: 'Mends', HOME: 'Lives in', FEEDS: 'Used up by' };
+const WAY_NOTE = { ON_TOP: 'Put it on top', AT_WATER: 'On or beside water', BURNS_FUEL: 'Burns fuel, such as coal', NEEDS_HEAT: 'With heat pipes from a reactor', IN_TUNE: 'If the reactor was in tune most of the time', OUT_OF_TUNE: 'If the reactor was not in tune' };
+const SHELF = [['Belts, arms, pipes and power poles', /_belt$|_dive$|_divider$|_arm$|^pipe|^line_post$|^pylon$|^tin_hopper$/], ['Trains', /^(engine|cargo_car|tank_car|gun_car|station_post|rail_signal|chain_signal|high_speed_rail)$/], ['Drones and plans', /drone|_tag$|^plan|_marker$/], ['Signals and numbers', /_cable$|^(sensor|comparer|calculator|constant_board|ledger_board)/],
+  ['Weapons, armour plug-ins and vehicles', /^plug_|rifle|_gun$|launcher|lance|_shell$|_flask$|_charge$|repair_kit|swivel|^(buggy|crawler|walker|flame_turret|listening_post)$/], ['Heavy industry', /plate$|^drum|_cell$|ember|fuel_brick|^(heat_|turbine|tuning_mast|pump$)/], ['The land, Skarn and turrets', /^lode_|^seep$|^geode|skarn|spire|turret$/], ['Machines', null], ['Tools, parts and punch cards', /./], ['Fluids', /^fluid:/]];
+const shelfOf = id => id.startsWith('fluid:') ? 9 : DATA.specs[id] && !/heat_|turbine|tuning_mast|^pump$|ember/.test(id) || id === 'tank' ? 7 : SHELF.findIndex(s => s[1]?.test(id));
+const seconds = t => t / 20 >= 9.95 ? Math.round(t / 20) + ' s' : (t / 20).toFixed(1) + ' s', plainly = n => n === Math.round(n) ? String(n) : n < .1 ? n.toFixed(2) : (Math.round(n * 10 + 1e-6) / 10).toFixed(1);
+const noiseOf = d => d <= 0 ? 'silent' : `${plainly(d)}, ${d < .2 ? 'quiet' : d < .6 ? 'can be heard' : d < 1.2 ? 'loud' : 'very loud'}`;
+const BACK_SIGN = [0b000010000, 0b000110000, 0b001110000, 0b011111111, 0b111111111, 0b011111111, 0b001110000, 0b000110000, 0b000010000];
+function handbookScreen(cv, width, ui) {
+  const g = new Gui(cv, 196, 300, 'How it\'s made: a page for every item, with how to get it and what it is for'), past = []; let id = 'relay', scroll = 0, rows = [], length = 0, sought = '', links = [], wide = 0, hover = null, note = null, drag = null;
+  const FY = 21, fw = () => g.w - 22, fh = () => g.h - FY - 8, most = () => Math.max(0, length - fh()), known = t => !t || (TECHS.find(q => q.id === t)?.x ?? 9) < 4;
+  const row = (h, draw) => { rows.push([h, draw]); length += h; }, heading = s => row(18, y => { g.clipped(s, 8, y + 6, fw(), C.LABEL); g.fill(8, y + 15, fw(), 1, C.SLOT); g.fill(8, y + 16, fw(), 1, C.STONE_LIGHT); });
+  const split = (s, w) => { const out = ['']; for (const word of (s ?? '').split(' ')) { const t = out.at(-1) ? out.at(-1) + ' ' + word : word; if (textWidth(t) > w && out.at(-1)) out.push(word); else out[out.length - 1] = t; } return out; }, words = (s, c = C.SOFT) => split(s, fw()).forEach(l => row(10, y => g.text(l, 8, y + 1, c)));
+  const picture = (id, n, x, y, says = itemName(id)) => { g.thing(id, x, y); if (n > 1) { const s = String(n), X = x + 16 - textWidth(s); g.text(s, X + 1, y + 10, '#3e3e3e'); g.text(s, X, y + 9, C.WHITE); } links.push([x - 1, y - 1, 18, 18, id, says]); }, slot = (id, n, x, y, says) => { g.sunken(x, y, 18, 18, C.SLOT); picture(id, n, x + 1, y + 1, says); };
+  const way = w => { const tech = TECHS.find(t => t.id === w.tech), more = WAY_NOTE[w.note]; row(22 + 10 * (!!tech + !!more), y => {
+    let x = 8; const room = Math.max(1, Math.floor((fw() - 25 - 18 * (w.in.length + w.fin.length + w.out.length + w.fout.length)) / 18)); for (const [m, t] of w.by.slice(-room)) { /* in a narrow book only the best of the machines */ g.raised(x, y + 1, 18, 18, plateOf('PLATE')); picture(m, 0, x + 1, y + 2, t > 0 ? `${itemName(m)}: ${seconds(t)}` : itemName(m)); x += 18; } x += 6; for (const [i, n] of [...w.in, ...w.fin]) { slot(i, n, x, y + 1, n ? `${n} ${itemName(i)}` : itemName(i)); x += 18; }
+    const ax = x + 2, ay = y + 10; for (let i = 0; i < 6; i++) g.fill(ax + i, ay - 2, 1, 5, C.SLOT); for (let i = 0; i < 4; i++) g.fill(ax + 6 + 2 * i, ay - 7 + 2 * i, 2, 14 - 4 * i, C.SLOT); x += 19; for (const [i, n] of [...w.out, ...w.fout]) { slot(i, n, x, y + 1, `${n} ${itemName(i)}`); x += 18; }
+    const time = w.by.find(m => m[1] > 0)?.[1], s = time ? seconds(time) : '', tx = 8 + fw() - textWidth(s); if (s && tx > x) g.text(s, tx, y + 6, C.SOFT); let l = y + 21; if (more) { g.clipped(more, 10, l, fw() - 2, C.SOFT); l += 10; }
+    if (tech) { const d = known(tech.id), s = d ? `Research: ${tech.name}, done` : `Needs research: ${tech.name}`; g.clipped(s, 10, l, fw() - 2, d ? C.SOFT : C.ALERT); links.push([10, l - 1, textWidth(s), 10, { tech }, 'To the research board']); } }); };
+  const users = (s, by) => { words(s); const n = Math.floor(fw() / 18); for (let i = 0; i < by.length; i += n) row(20, y => by.slice(i, i + n).forEach((b, k) => slot(b, 0, 8 + 18 * k, y))); };
+  const facts = l => { const n = fw() > 220 ? 2 : 1, col = fw() / n; for (let i = 0; i < l.length; i += n) row(10, y => l.slice(i, i + n).forEach(([a, b], k) => { const x = 8 + k * col; g.text(a, x, y + 1, C.SOFT); g.clipped(b, x + textWidth(a) + 5, y + 1, col - textWidth(a) - 9, C.LABEL); })); };
+  const factsOf = id => { const s = DATA.specs[id], a = DATA.arms[id]; if (a) return [['Power', a[2] ? `uses ${plainly(a[2])}` : 'none, burns fuel'], ['Noise', noiseOf(a[3] / a[0])], ['Speed', `swings in ${seconds(a[0])}`], ['Takes', `${a[4]} at a swing`], ['Reaches', a[1] > 1 ? `${a[1]} blocks` : '1 block']]; if (!s) return null;
+    const pace = { DRILL: () => `one in ${seconds(70 / s.speed)}`, CRAFT: () => Math.round(s.speed * 100) + '%', PUMP: () => `${plainly(s.speed * 20)}/s`, ENGINE: () => `${plainly(s.speed * 20)} steam/s` }, p = pace[{ CHEM: 'CRAFT', REFINE: 'CRAFT', SMELT: 'CRAFT', SEEP: 'PUMP', BOIL: 'PUMP', MOVE: 'PUMP', EXCHANGE: 'PUMP', TURBINE: 'ENGINE' }[s.cat] ?? s.cat];
+    return [['Power', s.use ? `uses ${plainly(s.use)}` : s.make ? `makes ${plainly(s.make)}` : s.store ? `stores ${plainly(s.store)}` : s.fuel ? 'none, burns fuel' : 'needs none'], ['Noise', s.cat === 'REACTOR' ? 'by its drive' : noiseOf(s.din)], ...(p ? [['Speed', p()]] : []), ['Size', `${s.wide} x ${s.wide}, ${s.high} high`], ...(s.tank ? [['Holds', `${s.tank} each`]] : [])]; };
+  const page = () => {
+    const tip = split(DATA.tips[id] ?? (DATA.things[id]?.ours ? DATA.look[id] : ''), fw() - 44); row(Math.max(40, 14 + 10 * tip.length), y => { g.sunken(8, y, 36, 36, C.SLOT); g.g.save(); g.g.translate(10, y + 2); g.g.scale(2, 2); g.thing(id, 0, 0); g.g.restore(); g.clipped(itemName(id), 50, y + 2, fw() - 44, C.LABEL); tip.forEach((l, i) => g.text(l, 50, y + 14 + 10 * i, C.SOFT)); });
+    const f = factsOf(id); if (f) facts(f); heading('How to get it'); let n = rows.length; const T = DATA.things[id] ?? { uses: [] }; if (T.from) words(FOUND[T.from]); DATA.ways.filter(w => [...w.out, ...w.fout].some(o => o[0] === id)).forEach(way); if (n === rows.length) words(T.ours ? 'Nothing in the factory makes it.' : 'Minecraft\'s own. Found in the world, or made by its own recipes.');
+    heading('What it is for'); n = rows.length; T.uses.forEach(([r, by]) => users(ROLE[r], by)); DATA.ways.filter(w => [...w.in, ...w.fin].some(o => o[0] === id)).sort((a, b) => known(b.tech) - known(a.tech)).forEach(way); if (n === rows.length) words(DATA.specs[id] || DATA.arms[id] || model(id)?.missing === undefined ? 'To be placed and used. No recipe asks for it.' : 'No recipe asks for it.'); };
+  const list = () => { const want = sought.trim().toLowerCase(), all = Object.keys(DATA.things).filter(i => want ? itemName(i).toLowerCase().includes(want) || (DATA.tips[i] ?? '').toLowerCase().includes(want) : DATA.things[i].ours || i.startsWith('fluid:')), cols = Math.max(1, Math.floor(fw() / 130)), cw = fw() / cols;
+    const put = (name, l) => { if (!l.length) return; heading(name); for (let i = 0; i < l.length; i += cols) row(20, y => l.slice(i, i + cols).forEach((q, k) => { const x = 8 + k * cw; slot(q, 0, x, y + 1); g.clipped(itemName(q), x + 22, y + 6, cw - 24, C.LABEL); links.push([x + 18, y, cw - 18, 20, q, itemName(q)]); })); };
+    SHELF.forEach(([name], k) => put(name, all.filter(i => (DATA.things[i].ours || i.startsWith('fluid:')) && shelfOf(i) === k).sort((a, b) => itemName(a).localeCompare(itemName(b))))); put('Minecraft\'s own', all.filter(i => !DATA.things[i].ours && !i.startsWith('fluid:'))); if (!rows.length) words('Nothing is called that.'); };
+  const fill = () => { rows = []; length = 0; if (id) page(); else list(); row(4, () => {}); scroll = clamp(scroll, 0, most()); wide = g.w; }, go = to => { if (to === id) return; past.push([id, scroll, sought]); id = to; scroll = 0; sought = ''; ui.clear(); fill(); };
+  ui.search(words => { if (id) { past.push([id, scroll, '']); id = null; } sought = words; scroll = 0; fill(); }); ui.scroll(by => { scroll = clamp(scroll + by * (fh() - 30), 0, most()); });
+  const press = p => { if (p[1] < 19 && p[0] < 64) { const k = Math.floor((p[0] - 7) / 18); if (k === 0 && past.length) { [id, scroll, sought] = past.pop(); ui.clear(sought); const s = scroll; fill(); scroll = clamp(s, 0, most()); } else if (k === 1) go(null); else if (k === 2) ui.board(null); return; } if (within(p, g.w - 96, 0, 92, 19)) { ui.type(); return; } if (p[1] < FY || p[1] > FY + fh()) return; const l = links.findLast(l => within(p, ...l.slice(0, 4))); if (l) l[4].tech ? ui.board(l[4].tech) : go(l[4]); };
+  cv.addEventListener('click', e => press(guiPoint(cv, e))); cv.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') hover = guiPoint(cv, e); }); cv.addEventListener('pointerleave', () => { hover = null; });
+  return () => {
+    g.size(clamp(width(), 176, 380), g.h); if (wide !== g.w) fill(); links = []; g.panel(''); if (g.w > 220) g.clipped(DATA.titles.page ?? 'How it\'s made', 66, 7, g.w - 166, C.LABEL);
+    [0, 1, 2].forEach(k => { const x = 8 + 18 * k; g.raised(x, 3, 17, 15, plateOf(k === 1 && !id ? 'COPPER' : 'PLATE')); if (k) g.g.drawImage(ITEM_PIC.get(k === 1 ? 'book' : 'reckoner'), x + 2.5, 4.5, 12, 12); else BACK_SIGN.forEach((b, r) => { for (let i = 0; i < 9; i++) if (b >> 8 - i & 1) g.fill(x + 4 + i, 6 + r, 1, 1, C.LABEL); }); }); g.field(g.w - 94, 3, 86, 14, sought, DATA.titles.search ?? 'Search');
+    g.g.save(); g.g.beginPath(); g.g.rect(8, FY, g.w - 16, fh()); g.g.clip(); let y = FY - Math.floor(scroll); for (const [h, draw] of rows) { if (y + h > FY && y < FY + fh()) draw(y); y += h; } g.g.restore();
+    if (most()) { const bar = Math.max(12, fh() * fh() / length); g.fill(g.w - 11, FY, 4, fh(), C.STONE_DARK); g.raised(g.w - 11, FY + Math.floor((fh() - bar) * scroll / most()), 4, Math.floor(bar), [C.PLATE, C.STONE_LIGHT, C.PLATE_DARK]); }
+    if (hover) { const l = links.findLast(l => within(hover, ...l.slice(0, 4)) && hover[1] > FY); if (l) g.note([l[5]], hover[0] + 8, hover[1] - 6); }
+  };
+}
+
+// ---- drones (client/drone/TowerScreen.java and WishScreen.java): what they cost is said where one chooses them
+function towerScreen(cv) {
+  const g = new Gui(cv, 176, 206, 'Drone Tower screen: its drones, power and pads, what the drones take now and what each item costs'); let t = 0, note = null; const pads = [.2, .55, .8, 1.5];
+  const habit = ['Cobblestone: 480 a minute by drone, 96 power.', 'A belt would do it for nothing.'];
+  cv.addEventListener('click', e => { const p = guiPoint(cv, e); note = within(p, 4, 81, 168, 14) ? [habit, 8, 96, 4] : within(p, 4, 95, 168, 24) ? [['Every block flown costs power', 'More with a load, nothing at rest but a sip', 'Belts carry for nothing, trains for a little coal'], 8, 118, 4] : within(p, 120, 36, 50, 18) ? [[`${pads.filter(v => v < 1).length} drones charging`, '0 waiting for a pad'], 90, 52, 3] : within(p, 126, 4, 42, 30) ? [['Pads draw 45 power each', 'An empty battery is full again in 9 seconds'], 20, 40, 3] : null; });
+  return dt => {
+    t += dt; for (let i = 0; i < 4; i++) { pads[i] += dt / 9; if (pads[i] > 1.35 + i * .2) pads[i] = .25; } const busy = pads.filter(v => v < 1).length, rest = [3 - Math.min(2, busy), 2], fly = [5 + Math.min(2, busy), 4];
+    g.panel(itemName('drone_tower')); for (let i = 0; i < 12; i++) g.slot(8 + 18 * (i % 6), 20 + 18 * Math.floor(i / 6), i < rest[0] ? 'carrier_drone' : i >= 6 && i < 6 + rest[1] ? 'builder_drone' : null);
+    g.block(126, 7, 42, 'Power', '92%', .92); pads.forEach((v, i) => { g.sunken(126 + i * 11, 40, 9, 9, C.WELL); if (v < 1) g.fill(127 + i * 11, 41, 7, 7, C.FIRE_CORE); });
+    ['carrier_drone', 'builder_drone'].forEach((id, i) => { g.icon(id, 8 + 54 * i, 60); g.text(`${rest[i]} / ${rest[i] + fly[i]}`, 28 + 54 * i, 64, C.LABEL); }); g.fill(8, 79, 160, 1, C.SLOT); g.fill(8, 80, 160, 1, C.STONE_LIGHT);
+    g.clipped('Better on a belt: Cobblestone', 8, 85, 160, C.ALERT); g.clipped(`They take ${3 + busy * 45} power now`, 8, 98, 160, C.LABEL); g.clipped('Each item brought: about 214', 8, 109, 160, C.SOFT);
+    g.inventory(206, { '0,0': ['carrier_drone', 2], '0,1': ['builder_drone', 1], '1,3': ['cobblestone', 64], 'h,0': ['spanner', 1], 'h,2': ['supply_tag', 6], 'h,3': ['request_tag', 4], 'h,6': ['stone_belt', 48] });
+    if (note) { note[3] -= dt; if (note[3] > 0 || calm) g.note(note[0], note[1], note[2]); else note = null; }
+  };
+}
+function requestScreen(cv) {
+  const g = new Gui(cv, 176, 174, 'Request tag screen: items asked for with their amounts, and about what each costs to have brought'), want = [['iron_ingot', 128, 84], ['cog', 64, 96], ['wire_coil', 64, 131], ['relay', 16, 252], ['cobblestone', 96, 214], ['logic_core', 8, -1]]; let on = 1;
+  const at = p => { const c = Math.floor((p[0] - 7) / 18), r = Math.floor((p[1] - 19) / 18), i = r * 9 + c; return c >= 0 && c < 9 && r >= 0 && r < 2 && want[i] ? i : -1; };
+  cv.addEventListener('click', e => { const p = guiPoint(cv, e), i = at(p); if (i >= 0) on = i; else if (within(p, 112, 54, 60, 24)) want[on][1] = want[on][1] % 256 + (want[on][1] < 16 ? 8 : 16); });
+  return () => {
+    g.panel('Request'); for (let i = 0; i < 18; i++) { const x = 8 + 18 * (i % 9), y = 20 + 18 * Math.floor(i / 9), w = want[i]; if (i === on) { g.raised(x - 1, y - 1, 18, 18, plateOf('COPPER')); g.fill(x + 1, y + 1, 14, 14, C.PLATE); if (w) g.stack(x, y, w[0], w[1]); } else g.slot(x, y, w?.[0], w?.[1]); }
+    const [id, n, price] = want[on]; g.clipped(itemName(id), 8, 63, 106, C.LABEL); g.field(118, 60, 50, 14, String(n), ''); g.clipped(price < 0 ? 'No supply chest has any' : `Each costs about ${price} power`, 8, 78, 160, C.SOFT);
+    g.inventory(174, { '0,0': ['iron_ingot', 22], '0,4': ['cog', 9], '2,1': ['coal', 31], 'h,0': ['spanner', 1], 'h,1': ['request_tag', 3] });
+  };
+}
+
 // ---- Din map. Grades: body colour and seam colour, also used by the scenes and the viewer.
 const GRADE = [['#66748a', '#ffb347', 'Slate'], ['#8a5040', '#fff4e2', 'Clay'], ['#d9d4c6', '#d0203a', 'Chalk'], ['#26232c', '#4dff9a', 'Obsidian']];
 function dinScreen(cv) {
@@ -183,6 +259,18 @@ function dinScreen(cv) {
     for (let z = 0; z < 17; z++) for (let x = 0; x < 17; x++) { const k = key(x, z), X = 8 + 8 * x, Y = 26 + 8 * z; land(X, Y, water.has(k) ? WATER : soak.has(k) ? SOFT : LAND, x + 40, z - 12); mark(X, Y, din.get(k)); }
     for (const [x, z, k] of nests) nest(12 + 8 * x, 30 + 8 * z, k); const X = 73, Y = 91; g.fill(X - 1, Y - 1, 8, 8, C.EDGE); g.fill(X + 5, Y + 1, 4, 4, C.EDGE); g.raised(X, Y, 6, 6, [C.WHITE, C.WHITE, C.PLATE]); g.fill(X + 6, Y + 2, 2, 2, C.WHITE);
     [0, 1, 5, 15, 40].forEach((v, i) => { g.sunken(148, 25 + 16 * i, 10, 10, LAND[0]); mark(149, 26 + 16 * i, v); g.text(String(v), 160, 27 + 16 * i, C.LABEL); }); const here = din.get(key(8, 8)); g.text(String(Math.floor(here)), 8, 172, here >= 40 ? C.ALERT : C.LABEL, 2); g.right('Slate nest 7 NE', 168, 172, C.LABEL); g.right('wakes at 40', 168, 182, C.SOFT);
+  };
+}
+
+// ---- copying a block's settings (logic/Stamp.java says it above the hotbar)
+function stampScreen(cv, copy, paste) {
+  const g = new Gui(cv, 176, 104, 'Two fabricators seen in the game: the settings of one are copied and put on the other'); let step = 0, t = 0, own = false;
+  const pic = new Image(); pic.src = 'data:image/png;base64,' + DATA.big; const say = (k, mine) => { step = k; t = 0; own ||= mine; }; copy.onclick = () => say(1, true); paste.onclick = () => say(step ? 2 : 3, true);
+  return dt => {
+    t += dt; if (!own && t > [1.6, 3, 3.6, 3][step]) say((step + 1) % 3); const aim = step === 2 || (step === 1 && t > 1.2) ? 1 : 0, big = (id, x, y, k) => { const p = ITEM_PIC.get(id); if (p) g.g.drawImage(p, x, y, 16 * k, 16 * k); };
+    g.fill(0, 0, 176, 62, '#8fbcf2'); g.fill(0, 62, 176, 42, '#72994c'); for (let i = 0; i < 44; i++) g.fill((i * 37) % 176, 64 + (i * 23) % 38, 3, 1, i % 2 ? '#81a957' : '#658a43'); for (const k of [0, 1]) { const x = 16 + 84 * k;  if (pic.complete) g.g.drawImage(pic, x - 2, 12, 64, 64); g.raised(x + 22, 4, 16, 16, plateOf('PLATE')); if (k === 0 || step === 2) big('relay', x + 24, 6, .75); }
+    const cx = 46 + 84 * aim, cy = 46; g.fill(cx - 4, cy, 9, 1, C.WHITE); g.fill(cx, cy - 4, 1, 9, C.WHITE);
+    const s = [null, 'Copied: Relay. X puts it on another block', 'Iron Fabricator: Relay', 'Nothing copied yet. Look at a block and press C'][step]; if (s) { const l = []; for (const w of s.split(' ')) { const q = l.length ? l.at(-1) + ' ' + w : w; if (!l.length || textWidth(q) > 168) l.push(w); else l[l.length - 1] = q; } l.forEach((q, i) => { const x = 88 - textWidth(q) / 2, y = 94 - 10 * (l.length - i - 1); g.text(q, x + 1, y + 1, '#3f3f3f'); g.text(q, x, y, C.WHITE); }); }
   };
 }
 

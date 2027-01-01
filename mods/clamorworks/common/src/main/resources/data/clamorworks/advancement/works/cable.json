@@ -1,0 +1,20 @@
+{
+  "parent": "clamorworks:works/ledger",
+  "display": {
+    "icon": {
+      "id": "clamorworks:blue_cable"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.cable.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.cable.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "code": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

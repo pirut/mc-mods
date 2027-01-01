@@ -301,7 +301,7 @@ public final class MachineMenu extends AbstractContainerMenu {
 
         @Override
         public boolean mayPlace(ItemStack stack) {
-            return MachineBlockEntity.fuelTicks(stack) > 0;
+            return Fuel.ticks(stack) > 0;
         }
     }
 

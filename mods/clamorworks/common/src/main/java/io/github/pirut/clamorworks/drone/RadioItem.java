@@ -20,6 +20,7 @@ public final class RadioItem extends TipItem {
         if (player instanceof ServerPlayer p) {
             Radios.Radio radio = Radios.of(p);
             p.openMenu(new SimpleMenuProvider((id, inventory, q) -> new WishMenu(WishKind.PLAYER, id, inventory, radio.wishes, radio.bin,
+                    item -> DroneLevel.of(p.serverLevel()).quote(DroneLevel.of(p.serverLevel()).spot(p), item),
                     who -> who instanceof ServerPlayer s && Radios.carries(s)), WishKind.PLAYER.title()));
         }
         return InteractionResultHolder.sidedSuccess(player.getItemInHand(hand), level.isClientSide);

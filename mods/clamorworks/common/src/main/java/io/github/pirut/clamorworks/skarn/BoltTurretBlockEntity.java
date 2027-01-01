@@ -1,6 +1,6 @@
 package io.github.pirut.clamorworks.skarn;
 
-import io.github.pirut.clamorworks.ModItems;
+import io.github.pirut.clamorworks.core.logic.Sig;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.world.ItemPort;
 import io.github.pirut.clamorworks.world.Works;
@@ -18,7 +18,10 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 
-/** Five bores that fire one after another: each volley is five bolts. Eats clips, from a hand or an arm. */
+/**
+ * Five bores that fire one after another: each volley is five bolts. Eats clips, from a hand or an arm, in the order they came. A better clip hits
+ * harder and reaches farther: see {@link Clip}.
+ */
 public class BoltTurretBlockEntity extends TurretBlockEntity implements ItemPort {
     public static final int SLOTS = 2, PER_SLOT = 10;
     /** Bolts in a clip, and in a volley. */
@@ -26,11 +29,11 @@ public class BoltTurretBlockEntity extends TurretBlockEntity implements ItemPort
     /** The tick of a volley on which each bolt leaves: the art's 0, 0.07, 0.14, 0.21 and 0.28 seconds. */
     public static final int[] SHOTS = {0, 1, 3, 4, 6};
     private static final int EVERY = 12, FIRE = 1;
-    private static final double BOLT = 3, HARD = 6;
 
     private final ItemStack[] clips = {ItemStack.EMPTY, ItemStack.EMPTY};
     private int bolts;
-    private boolean hard;
+    /** What the loaded bolts came in. */
+    private Clip loaded = Clip.STONE;
     private int volley = -1, wait;
 
     // Client
@@ -42,12 +45,12 @@ public class BoltTurretBlockEntity extends TurretBlockEntity implements ItemPort
     }
 
     public static boolean isClip(ItemStack stack) {
-        return stack.is(ModItems.BOLT_CLIP.get()) || stack.is(ModItems.HARD_CLIP.get());
+        return Clip.of(stack) != null;
     }
 
     @Override
     public double range() {
-        return 26;
+        return next().range;
     }
 
     @Override
@@ -60,9 +63,22 @@ public class BoltTurretBlockEntity extends TurretBlockEntity implements ItemPort
         return bolts > 0 || !clips[0].isEmpty() || !clips[1].isEmpty();
     }
 
+    /** What it fires now, or will with the next volley. */
+    private Clip next() {
+        if (bolts >= VOLLEY) return loaded;
+        Clip c = Clip.of(clips[0].isEmpty() ? clips[1] : clips[0]);
+        return c == null ? loaded : c;
+    }
+
     /** Bolts it can still fire, loaded and in clips. */
     public int shotsLeft() {
         return bolts + (clips[0].getCount() + clips[1].getCount()) * CLIP;
+    }
+
+    @Override
+    public void writeSignals(Out out) {
+        for (ItemStack s : clips) out.item(s);
+        out.add(Sig.SHOTS, shotsLeft());
     }
 
     public ItemStack clip(int slot) {
@@ -72,9 +88,8 @@ public class BoltTurretBlockEntity extends TurretBlockEntity implements ItemPort
     @Override
     public Component status() {
         if (!able()) return Txt.of("turret.empty", "Out of clips");
-        ItemStack next = !clips[0].isEmpty() ? clips[0] : clips[1];
-        Component kind = bolts > 0 ? (hard ? ModItems.HARD_CLIP : ModItems.BOLT_CLIP).get().getDescription() : next.getHoverName();
-        return Txt.of("turret.bolts", "%s, %s bolts left", kind, shotsLeft());
+        Clip next = next();
+        return Txt.of("turret.bolts_range", "%s, %s bolts left. Reaches %s blocks", next.item().getDescription(), shotsLeft(), (int) next.range);
     }
 
     // ------------------------------------------------------------------ firing
@@ -94,12 +109,15 @@ public class BoltTurretBlockEntity extends TurretBlockEntity implements ItemPort
         if (!able() && (now + worldPosition.hashCode()) % 100 == 0 && SkarnWorld.of(level).swarm().marching() > 0) {
             Works.alert(level, worldPosition, Works.Alert.NO_AMMO, getBlockState().getBlock().getName());
         }
-        if (!onTarget || wait > 0 || bolts < VOLLEY && !reload()) return;
+        if (!onTarget || wait > 0) return;
+        // The last few make a short volley
+        if (bolts < VOLLEY) reload();
+        if (bolts <= 0) return;
         volley = 0;
         wait = EVERY;
-        if (creature() != null) creature().promise(now, VOLLEY * raised(level, hard ? HARD : BOLT), SHOTS[VOLLEY - 1] + 2);
+        if (creature() != null) creature().promise(now, Math.min(VOLLEY, bolts) * raised(level, loaded.damage), SHOTS[VOLLEY - 1] + 2);
         level.blockEvent(worldPosition, getBlockState().getBlock(), FIRE, (int) Math.min(255, distance() * 4));
-        level.playSound(null, worldPosition, SoundEvents.CROSSBOW_SHOOT, SoundSource.BLOCKS, 0.8f, hard ? 0.7f : 0.9f);
+        level.playSound(null, worldPosition, SoundEvents.CROSSBOW_SHOOT, SoundSource.BLOCKS, 0.8f, loaded.pitch);
         Din.emit(level, worldPosition, 1);
     }
 
@@ -114,23 +132,35 @@ public class BoltTurretBlockEntity extends TurretBlockEntity implements ItemPort
         if (bolts <= 0) return;
         bolts--;
         if (e != null) {
-            float dealt = raised(level, hard ? HARD : BOLT);
+            float dealt = raised(level, loaded.damage);
             e.kept(dealt);
             shoot(level, e, dealt);
         } else {
-            damage(level, hard ? HARD : BOLT);
+            damage(level, loaded.damage);
         }
     }
 
-    /** Opens the next clip, hard ones first. */
+    /** Opens the next clip, in the order they were put in. */
     private boolean reload() {
-        int slot = !clips[1].isEmpty() && (clips[0].isEmpty() || clips[1].is(ModItems.HARD_CLIP.get())) ? 1 : 0;
-        if (clips[slot].isEmpty()) return false;
-        hard = clips[slot].is(ModItems.HARD_CLIP.get());
-        if (level != null) Works.used(level, clips[slot].copyWithCount(1));
-        clips[slot].shrink(1);
+        Clip c = Clip.of(clips[0]);
+        if (c == null) {
+            queue();
+            c = Clip.of(clips[0]);
+        }
+        if (c == null) return false;
+        loaded = c;
+        if (level != null) Works.used(level, clips[0].copyWithCount(1));
+        clips[0].shrink(1);
+        queue();
         bolts += CLIP;
         return true;
+    }
+
+    /** Those that wait move up, so that what comes later stands behind them. */
+    private void queue() {
+        if (!clips[0].isEmpty()) return;
+        clips[0] = clips[1];
+        clips[1] = ItemStack.EMPTY;
     }
 
     // ------------------------------------------------------------------ clips in and out
@@ -214,7 +244,7 @@ public class BoltTurretBlockEntity extends TurretBlockEntity implements ItemPort
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
         tag.putInt("bolts", bolts);
-        tag.putBoolean("hard", hard);
+        tag.putString("loaded", loaded.name());
         for (int i = 0; i < SLOTS; i++) if (!clips[i].isEmpty()) tag.put("clip" + i, clips[i].save(registries));
     }
 
@@ -223,7 +253,8 @@ public class BoltTurretBlockEntity extends TurretBlockEntity implements ItemPort
         super.loadAdditional(tag, registries);
         if (!tag.contains("bolts")) return;
         bolts = tag.getInt("bolts");
-        hard = tag.getBoolean("hard");
+        loaded = tag.getBoolean("hard") ? Clip.IRON : Clip.STONE;
+        for (Clip c : Clip.values()) if (c.name().equals(tag.getString("loaded"))) loaded = c;
         for (int i = 0; i < SLOTS; i++) clips[i] = tag.contains("clip" + i) ? ItemStack.parseOptional(registries, tag.getCompound("clip" + i)) : ItemStack.EMPTY;
     }
 }

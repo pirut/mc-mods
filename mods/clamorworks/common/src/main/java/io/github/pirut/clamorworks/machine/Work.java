@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.machine;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.core.Recipe;
+import java.util.List;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Player;
@@ -69,6 +70,9 @@ abstract class Work {
         return spec.store();
     }
 
+    /** With {@link Status#WORKING}, of an engine or a turbine: it would make more if it had more steam. */
+    static final int SHORT = 1;
+
     /** Noise per tick at full pace. */
     double din() {
         return spec.din();
@@ -86,6 +90,12 @@ abstract class Work {
 
     /** The screen turned something: the reactor's drive. */
     void turn(int to) {}
+
+    /** What a player has set on it, but for the recipe: see {@link io.github.pirut.clamorworks.world.Builder}. Leave out what is at its default. */
+    void copySettings(CompoundTag out) {}
+
+    /** Any tag may come in. Called for every machine of that kind, also with nothing in it. */
+    void pasteSettings(CompoundTag in) {}
 
     /** The machine is being taken out of the world, broken or unloaded. May be back. */
     void removed() {}
@@ -134,6 +144,20 @@ abstract class Work {
     int signal() {
         return -1;
     }
+
+    /**
+     * What is in it besides its slots and can be had as things again; it is gone from here afterwards. Castings always come out.
+     * {@code broken}: it wasn't the spanner, so what {@link #keep} would have kept comes out too, if it can.
+     */
+    List<ItemStack> spill(boolean broken) {
+        return List.of();
+    }
+
+    /**
+     * What stays in it when it becomes an item, written as {@link #save} does: its wear always, what is in it only if the spanner picked it
+     * up ({@code whole}). Leave out what is at its default, or new machines and used ones don't stack. Tanks are seen to already.
+     */
+    void keep(CompoundTag out, boolean whole) {}
 
     void save(CompoundTag tag) {}
 

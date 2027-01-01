@@ -66,6 +66,7 @@ public abstract class HeatPanel {
         Status s = menu.status();
         boolean fine = s.moving() || s == Status.IDLE || s == Status.SHUT || s == Status.SWITCHED_OFF || s == Status.MENDING;
         Ui.clipped(g, status(s), 8, layout.statusY, 160, s == Status.TOO_HOT ? RED : fine ? Theme.LABEL : Theme.ALERT);
+        if (note.isEmpty() && in(8, layout.statusY - 1, 160, 10)) note = help(s);
         return note;
     }
 
@@ -74,6 +75,11 @@ public abstract class HeatPanel {
     /** The line under it all. */
     Component status(Status s) {
         return s.text(menu.statusArg());
+    }
+
+    /** What the line under it all means, and what to do about it; empty if it says enough. */
+    List<Component> help(Status s) {
+        return List.of();
     }
 
     /** A left click with nothing on the pointer. True if it was for us. */

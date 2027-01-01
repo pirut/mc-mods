@@ -60,9 +60,9 @@ public final class DefenceRenderer implements BlockEntityRenderer<DefenceBlockEn
             flame.render(ps, buf, light, overlay, flare > 0.5f ? "fire" : "idle", f.seconds(partial), options);
         } else if (be instanceof LongGunBlockEntity l) {
             tint.clear();
-            if (!l.ready()) tint.put("lamp", UNLIT);
+            if (!l.gun.ready()) tint.put("lamp", UNLIT);
             options.boneTint = tint;
-            float fired = l.firedSeconds(partial);
+            float fired = l.gun.firedSeconds(partial);
             boolean firing = fired >= 0 && fired < gun.length("fire");
             gun.render(ps, buf, light, overlay, firing ? "fire" : "idle", firing ? fired : l.seconds(partial), options);
         } else if (be instanceof ListeningPostBlockEntity p) {

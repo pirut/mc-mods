@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.core;
 
+import io.github.pirut.clamorworks.core.drone.Cost;
 import io.github.pirut.clamorworks.core.drone.DroneGrid;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Act;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Done;
@@ -13,6 +14,7 @@ import io.github.pirut.clamorworks.core.drone.DroneGrid.Task;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Tower;
 import io.github.pirut.clamorworks.core.drone.Flight;
 import io.github.pirut.clamorworks.core.drone.Role;
+import io.github.pirut.clamorworks.core.gear.Plug;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -68,6 +70,8 @@ final class DroneChecks {
         final List<Site<String>> built = new ArrayList<>();
         final Map<String, Integer> ground = new TreeMap<>(), placed = new TreeMap<>();
         int bed = 1000, scrapped, legs;
+        /** Blocks, as they are paid for. */
+        double flown;
         long log = 7, time, nextBox = 1, nextTower = 1_000_000;
         boolean notHere;
         /** Looks as if it could be built, and then can't; and what can be told from afar. */
@@ -189,6 +193,10 @@ final class DroneChecks {
         @Override
         public void leg(Drone<String> d) {
             legs++;
+            if (d.act() != Act.CHARGE) {
+                double dx = d.x1 - d.x0, dy = d.y1 - d.y0, dz = d.z1 - d.z0;
+                flown += Cost.blocks(Math.sqrt(dx * dx + dy * dy + dz * dz));
+            }
             log = log * 31 + d.id;
             log = log * 31 + d.start;
             log = log * 31 + Double.hashCode(d.x1 * 7 + d.z1);
@@ -344,10 +352,10 @@ final class DroneChecks {
         Check.equal(3000, request.count("iron"), "all brought");
         Check.equal(30, w.beds.get(t)[0], "all rested");
         w.grid.power(t, 0);
-        w.grid.wants(request.spot, map("iron", 3000, "stone", 300));
-        supply.add("stone", 300);
+        w.grid.wants(request.spot, map("iron", 3000, "stone", 160));
+        supply.add("stone", 160);
         w.run(6000);
-        Check.equal(300, request.count("stone"), "those at rest were charged and still go");
+        Check.equal(160, request.count("stone"), "those at rest were charged and still go");
         Check.that(t.charging() == DroneGrid.PADS && w.beds.get(t)[0] < 30, "but come back to dead pads");
         w.grid.power(t, 0.5);
         w.run(9000);
@@ -355,6 +363,209 @@ final class DroneChecks {
     }
 
     /** Chests to be emptied, filters, full chests, and things nobody has room for. */
+    /** How it went with one item brought all the time over a distance. */
+    private record Haul(double perTick, double perPiece, double rate, double din, World world, Box to, Tower<String> tower) {}
+
+    /**
+     * Ten pieces a second from one chest to another, with a tower half way: what the tower really draws for it, over five minutes.
+     *
+     * @param ask pieces a second
+     */
+    private static Haul haul(double way, double ask, int crate, double speed, int carriers) {
+        World w = new World();
+        w.grid.load = crate;
+        w.grid.speed = speed;
+        Tower<String> t = w.tower(0.5, 0.5, 32, carriers, 0);
+        Box from = w.box(Role.SUPPLY, 0.5 - way / 2, 0.5, 27), to = w.box(Role.REQUEST, 0.5 + way / 2, 0.5, 27);
+        w.grid.wants(to.spot, map("stone", 640));
+        from.add("stone", 1000);
+        double drawn = 0, due = 0, ate = 0, blocks = 0;
+        for (int i = 0; i < 9000; i++) {
+            from.add("stone", 1000 - from.count("stone"));
+            due += ask / 20;
+            int eat = Math.min((int) due, to.count("stone"));
+            due = Math.min(due - eat, 20);
+            if (eat > 0) to.add("stone", -eat);
+            boolean count = i >= 3000;
+            if (count) {
+                drawn += w.grid.demand(t);
+                ate += eat;
+            } else {
+                w.flown = 0;
+            }
+            w.run(1);
+        }
+        return new Haul(drawn / 6000, drawn / ate, ate / 300, w.flown / 6000 * Cost.DIN, w, to, t);
+    }
+
+    /** What a drone costs: enough that belts and trains have a point, little enough that odds and ends and building don't hurt. */
+    static void cost() {
+        double engine = MachineSpec.STEAM_ENGINE.powerMake(), drill = MachineSpec.BORE.din();
+        // The yardstick: ten pieces a second over thirty blocks. Crates and speed without research, with all that ends, and far beyond
+        Haul none = haul(30, 10, 8, 0.42, 60), all = haul(30, 10, 16, 0.67, 60), endless = haul(30, 10, 64, 3, 60);
+        for (Haul h : List.of(none, all, endless)) {
+            Check.near(10, h.rate, 0.05, "ten a second come");
+            Check.near(h.world.grid.quote(h.to.spot, "stone"), h.perPiece, h.perPiece * 0.15, "about what the tag says");
+            Check.near(h.world.grid.nets().get(0).perPiece(), h.perPiece, h.perPiece * 0.15, "and the tower");
+            Check.near(h.perTick, h.tower.draw(), h.perTick * 0.5, "the tower knows what it draws");
+        }
+        Check.that(none.perTick > 110 && none.perTick < 140, "two steam engines: " + none.perTick);
+        Check.that(none.perTick > 1.8 * engine, "no less");
+        Check.that(all.perTick < none.perTick && endless.perTick < all.perTick, "research helps");
+        Check.that(endless.perTick > 60 && endless.perTick > none.perTick * 2 / 3, "but never makes it cheap: " + endless.perTick);
+        for (int crate = 8; crate <= 64; crate++) {
+            double piece = (Cost.flight(20, 0, crate) + Cost.flight(20, crate, crate)) / crate, first = (Cost.flight(20, 0, 8) + Cost.flight(20, 8, 8)) / 8;
+            Check.that(piece > first * 2 / 3 && piece <= first + 1e-9, "a piece with crates of " + crate + ": " + piece);
+            Check.near(9 * 20, Cost.battery(crate) / Cost.pad(crate), 1e-6, "nine seconds to fill up");
+        }
+        Check.near(18, Cost.flight(1e6, 0, 8) / 1e6, 0.01, "a block, empty");
+        Check.near(30, Cost.flight(1e6, 8, 8) / 1e6, 0.01, "a block, full");
+        Check.near(45, Cost.pad(8), 1e-9, "a pad");
+
+        // The small ones of an armour dock, out of its cells: five blocks there and back
+        double block = Cost.small(5, 1), cell = Plug.BIG_CELL_HOLDS / block;
+        Check.that(cell > 20 && cell < 40, "blocks from a big cell: " + cell);
+        Check.that(block < Plug.CELL_HOLDS / 3, "and a few from a small one: " + block);
+        Check.near((Cost.flight(5, 1, 8) + Cost.flight(5, 0, 8)) * Cost.SMALL, block, 1e-9, "by the same rule");
+
+        // One tower has its limit, and there it is as loud as an ore drill
+        Haul most = haul(30, 40, 8, 0.42, 60);
+        Check.that(most.perTick > 180 && most.perTick < 195, "four pads, never empty: " + most.perTick);
+        Check.that(most.rate > 13 && most.rate < 18, "pieces a second from one tower: " + most.rate);
+        Check.near(drill, most.din, drill * 0.2, "as loud as an ore drill");
+        Check.that(none.din < most.din, "less to do, less noise");
+
+        // The same way all the time: somebody should say so. Not for a chest that only wants something now and then
+        DroneGrid.Habit<String> habit = none.world.grid.nets().get(0).habit();
+        Check.that(habit != null && habit.to() == none.to.spot && habit.item().equals("stone"), "noticed");
+        Check.near(600, habit.perMinute(), 30, "pieces a minute");
+        Check.near(none.perTick, habit.power(), 15, "power");
+        Check.near(30, habit.way(), 1e-6, "how far");
+        Haul rare = haul(30, 0.3, 8, 0.42, 10);
+        Check.that(rare.world.grid.nets().get(0).habit() == null, "nothing to say");
+        Check.that(rare.perTick < 10, "a little costs little: " + rare.perTick);
+        none.world.grid.removeSpot(none.to.spot.id);
+        none.world.boxes.remove(none.to.spot.id);
+        none.world.run(40);
+        Check.that(none.world.grid.nets().get(0).habit() == null, "the chest is gone");
+
+        // Somebody gets a chest of odds and ends
+        World w = new World();
+        Tower<String> t = w.tower(0.5, 0.5, 32, 4, 3);
+        Box supply = w.box(Role.SUPPLY, 20.5, 5.5, 27), player = w.box(Role.REQUEST, -5.5, 12.5, 27);
+        for (String k : ITEMS) supply.add(k, 60);
+        w.grid.wants(player.spot, map("iron", 16, "stone", 30, "cog", 8, "tool_pick", 1, "belt", 24));
+        double odds = paid(w, t, 1500);
+        Check.equal(79, player.in.values().stream().mapToInt(i -> i).sum(), "all there");
+        Check.that(odds < engine * 1200 * 0.25, "a quarter of an engine's minute at most: " + odds);
+
+        // The demo's hut: 73 blocks of six kinds, by builders
+        w = new World();
+        t = w.tower(0.5, 16.5, 32, 0, 6);
+        supply = w.box(Role.SUPPLY, -8.5, 3.5, 27);
+        for (String k : new String[] {"planks", "glass", "logs", "stairs", "lantern", "door"}) supply.add(k, 64);
+        String[][] hut = {{"lpppl", "p...p", "p...p", "p...p", "lpdpl"}, {"lpgpl", "p...p", "g...g", "p...p", "lp.pl"}, {"lpppl", "p...p", "p.o.p", "p...p", "lpppl"},
+                {"sssss", "ppppp", "ppppp", "ppppp", "sssss"}};
+        for (int y = 0; y < 4; y++) for (int z = 0; z < 5; z++) for (int x = 0; x < 5; x++) {
+            String k = switch (hut[y][z].charAt(x)) {
+                case 'l' -> "logs";
+                case 'p' -> "planks";
+                case 'g' -> "glass";
+                case 's' -> "stairs";
+                case 'o' -> "lantern";
+                case 'd' -> "door";
+                default -> null;
+            };
+            if (k != null) w.grid.addSite(new Site<>(Task.PLACE, x - 8.5, y + 65.1, z + 9.5, k, 1, null));
+        }
+        double built = paid(w, t, 2500);
+        Check.equal(0, w.grid.siteCount(), "the hut stands");
+        Check.that(built < engine * 1200 * 0.15, "a small part of an engine's minute: " + built);
+        System.out.printf("      drones: 10 a second over 30 blocks take %.0f power a tick (%.0f with all research, %.0f at the very end); a piece over 10/30/60 blocks: %s, then %s, then %s; "
+                + "a tower at its limit: %.1f a second, noise %.2f; 79 odds and ends %.0f, the hut %.0f%n", none.perTick, all.perTick, endless.perTick, pieces(8), pieces(16), pieces(64),
+                most.rate, most.din, odds, built);
+    }
+
+    /** What a tower's pads take until everybody is home and full again. */
+    private static double paid(World w, Tower<String> t, int ticks) {
+        w.look();
+        double out = 0;
+        for (int i = 0; i < ticks; i++) {
+            out += w.grid.demand(t) - Cost.TOWER - Cost.SIP * (t.idle(Kind.CARRIER) + t.idle(Kind.BUILDER));
+            w.run(1);
+        }
+        Check.equal(0, w.grid.drones().size(), "all home");
+        return out;
+    }
+
+    /** Power a piece over 10, 30 and 60 blocks, with the tower half way. */
+    private static String pieces(int crate) {
+        StringBuilder out = new StringBuilder();
+        for (int way : new int[] {10, 30, 60}) {
+            Haul h = haul(way, 1, crate, 0.42, 1);
+            out.append(out.isEmpty() ? "" : "/").append(Math.round(h.world.grid.quote(h.to.spot, "stone")));
+        }
+        return out.toString();
+    }
+
+    /** Too little power makes drones wait. It loses nothing, and nobody flies for free. */
+    static void littlePower() {
+        World w = new World();
+        Tower<String> t = w.tower(0.5, 0.5, 40, 12, 2);
+        Box from = w.box(Role.SUPPLY, 30.5, 0.5, 54), to = w.box(Role.REQUEST, -30.5, 0.5, 54);
+        from.add("iron", 3000);
+        w.grid.wants(to.spot, map("iron", 3000));
+        w.grid.power(t, 0);
+        w.look();
+        double paid = 0;
+        for (int i = 0; i < 6000; i++) w.run(1);
+        int queued = t.charging() + t.queued(), there = to.count("iron");
+        Check.equal(12, queued, "all carriers wait for power");
+        Check.that(there > 90 && there < 400, "what they were charged for was brought: " + there);
+        Check.equal(3000, from.count("iron") + there, "nothing lost");
+        Check.equal(14, w.allDrones(), "nobody lost");
+        for (Drone<String> d : w.grid.drones()) Check.that(d.charge() < Cost.battery(8) * 0.9, "no charge out of nothing");
+
+        // A trickle: slow, but it goes on. What is drawn is what is flown
+        w.grid.power(t, 0.1);
+        double owed = 0;
+        for (Drone<String> d : w.grid.drones()) owed += Cost.battery(8) - d.charge();
+        for (int i = 0; i < 4000; i++) {
+            paid += (w.grid.demand(t) - Cost.TOWER - Cost.SIP * t.idle(Kind.CARRIER) - Cost.SIP * t.idle(Kind.BUILDER)) * 0.1;
+            w.run(1);
+        }
+        double left = 0;
+        for (Drone<String> d : w.grid.drones()) left += Cost.battery(8) - d.charge();
+        int more = to.count("iron") - there;
+        Check.that(more > 0, "a little more came: " + more);
+        Check.that(paid <= 4000 * 4 * 4.5 + 1e-6 && paid > 4000 * 4 * 4, "a tenth of four pads: " + paid);
+        Check.that(w.flown > 0 && Math.abs(owed - paid - left) < more * 400 + 1, "no more flown than paid for");
+
+        // Power is back: the queue empties, and all of it is brought
+        w.grid.power(t, 1);
+        w.run(1500);
+        Check.that(t.queued() < 12, "the queue drains");
+        w.run(70_000);
+        Check.equal(3000, to.count("iron"), "all brought");
+        Check.equal(0, t.queued() + t.charging(), "nobody waits");
+        Check.equal(12, w.beds.get(t)[0], "all rested");
+    }
+
+    /** Worlds from when a charge was counted in blocks, 320 of them. */
+    static void oldCharges() {
+        Check.near(Cost.battery(8), Cost.fromBlocks(320), 1e-6, "full");
+        Check.near(Cost.battery(8) / 2, Cost.fromBlocks(160), 1e-6, "half");
+        Check.near(0, Cost.fromBlocks(0), 1e-9, "empty");
+        Check.near(0, Cost.fromBlocks(-3), 1e-9, "nonsense");
+        World w = new World();
+        Tower<String> t = w.tower(0.5, 0.5, 30, 0, 0);
+        double[] old = {320, 100, 0};
+        for (int i = 0; i < old.length; i++) w.grid.restore(Kind.CARRIER, 10 + i, 70, 5, Cost.fromBlocks(old[i]), List.of(new Load<>("iron", 5)));
+        w.run(1200);
+        Check.equal(3, w.beds.get(t)[0], "home and charged");
+        Check.equal(15, w.ground.get("iron"), "what they carried is there");
+    }
+
     static void leftovers() {
         World w = new World();
         w.tower(0.5, 0.5, 30, 4, 0);
@@ -550,6 +761,45 @@ final class DroneChecks {
         Check.equal(64, w.all().get("iron"), "nothing lost");
         Check.equal(2, w.beds.values().iterator().next()[0], "drones gave up and went home");
         w.books("after leaving");
+
+        // At every moment of a delivery: gone far away, to where there is nothing or to where other towers are, or running too fast for anybody
+        int brought = 0;
+        for (int when = 1; when < 260; when += 7) {
+            for (int how = 0; how < 3; how++) {
+                w = new World();
+                w.tower(0.5, 0.5, 32, 3, 0);
+                if (how == 1) w.tower(5000, 0, 32, 0, 0);
+                supply = w.box(Role.SUPPLY, 10.5, 0.5, 27);
+                supply.add("iron", 100);
+                me = w.box(Role.PLAYER, -20, 0, 36);
+                Box bin = w.box(Role.SUPPLY, -20, 0, 9), store = w.box(Role.STORE, 0, 20, 27);
+                bin.add("stone", 20);
+                w.grid.walks(bin.spot, true);
+                w.grid.clear(bin.spot, true);
+                w.grid.wants(me.spot, map("iron", 24));
+                w.look();
+                w.run(when);
+                int had = me.count("iron"), left = bin.count("stone");
+                for (int i = 0; i < 2500; i++) {
+                    // The third runs in circles at two blocks a tick
+                    double x = how < 2 ? 5000 : 28 * Math.sin(i * 0.07), z = how < 2 ? 0 : 28 * Math.cos(i * 0.07);
+                    w.grid.move(me.spot, x, 64, z);
+                    w.grid.move(bin.spot, x, 64, z);
+                    w.run(1);
+                    for (Drone<String> d : w.grid.drones()) Check.that(Math.abs(d.x1) < 40, "nobody flies to the end of the world: " + d.x1);
+                    if (how < 2) {
+                        Check.equal(had, me.count("iron"), "nothing handed over from afar");
+                        Check.equal(left, bin.count("stone"), "nothing taken from afar");
+                    }
+                }
+                Check.equal(100, w.all().get("iron"), "no iron lost");
+                Check.equal(20, w.all().get("stone"), "no stone lost");
+                if (how < 2) Check.equal(3, w.beds.values().iterator().next()[0], "all home");
+                w.books("gone at " + when);
+                brought += me.count("iron");
+            }
+        }
+        Check.that(brought > 0, "some were in time");
     }
 
     /** A level is saved with drones in the air, and loaded: only kind, place, charge and cargo are kept. */

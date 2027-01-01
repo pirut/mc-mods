@@ -22,8 +22,12 @@ import net.minecraft.world.entity.LivingEntity;
 public final class Demos {
     public static final String FACTORY = "factory";
 
-    /** How to make a part, and where it stands beside the factory when all are built. */
-    private record Kind(Function<Site, Part> make, int x, int z) {}
+    /** How to make a part, and where it stands beside the factory when all are built. {@code all}: whether it is one of those. */
+    private record Kind(Function<Site, Part> make, int x, int z, boolean all) {
+        Kind(Function<Site, Part> make, int x, int z) {
+            this(make, x, z, true);
+        }
+    }
 
     private static final Map<String, Kind> KINDS = new LinkedHashMap<>();
 
@@ -34,6 +38,10 @@ public final class Demos {
         KINDS.put("trains", new Kind(TrainPart::new, 0, 92));
         KINDS.put("drones", new Kind(DronePart::new, -76, 80));
         KINDS.put("gear", new Kind(GearPart::new, 0, 148));
+        KINDS.put("express", new Kind(ExpressPart::new, -69, 147));
+        KINDS.put("recipes", new Kind(RecipePart::new, 0, 0, false));
+        KINDS.put("vault", new Kind(VaultPart::new, 0, 0, false));
+        KINDS.put("crack", new Kind(CrackPart::new, 0, 0, false));
     }
 
     /** What came of building: null for a part that stands, else why it doesn't. */
@@ -68,10 +76,10 @@ public final class Demos {
         return build(id, new Site(level, at.relative(ahead, 4).immutable(), ahead));
     }
 
-    /** Builds every part, the factory in front of the spot and the others to its left and behind it. */
+    /** Builds every part but those that are only tests, the factory in front of the spot and the others to its left and behind it. */
     public static List<Built> buildAll(ServerLevel level, BlockPos at, Direction ahead) {
         List<Built> out = new ArrayList<>();
-        for (String id : KINDS.keySet()) out.add(buildBeside(id, level, at, ahead));
+        for (String id : KINDS.keySet()) if (KINDS.get(id).all) out.add(buildBeside(id, level, at, ahead));
         return out;
     }
 
@@ -95,6 +103,14 @@ public final class Demos {
             Clamorworks.LOG.error("The {} part of the demo could not be built", id, e);
             return new Built(id, null, String.valueOf(e.getMessage()));
         }
+    }
+
+    /** Finds a part again that was built from the same spot before the game was closed. Null if that kind can't be. */
+    @Nullable
+    public static Part find(String id, ServerLevel level, BlockPos at, Direction ahead) {
+        Kind kind = KINDS.get(id);
+        Part part = kind == null ? null : kind.make.apply(new Site(level, at.relative(ahead, 4).immutable(), ahead));
+        return part != null && part.lasting() ? part : null;
     }
 
     /** How a part is doing. Trouble while looking is a failed condition, not a crash. */

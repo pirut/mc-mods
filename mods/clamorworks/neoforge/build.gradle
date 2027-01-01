@@ -5,10 +5,11 @@ plugins {
 // ---------------------------------------------------------------------------------------------------------------
 // CI-only screenshots and checks (.github/workflows/clamorworks-screenshots.yml). The driver is its own mod
 // (clamorworksshots) in its own source set: never in the release jar (`jar` packages sourceSets.main only), loaded only
-// by the shotsClient run, and idle unless CLAMORWORKS_SHOTS_OUT is set.
+// by the shotsClient run, and idle unless CLAMORWORKS_SHOTS_OUT is set. Most of it is in ../shots, shared with Fabric.
 // ---------------------------------------------------------------------------------------------------------------
 sourceSets {
     shots {
+        java.srcDir '../shots/java'
         compileClasspath += sourceSets.main.output
         runtimeClasspath += sourceSets.main.output
     }

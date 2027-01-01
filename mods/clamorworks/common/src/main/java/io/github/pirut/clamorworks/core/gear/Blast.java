@@ -5,6 +5,9 @@ public final class Blast {
     /** Gravity and drag of everything that flies an arc here, a tick at a time: move by v, then v *= DRAG, then v.y -= GRAVITY. */
     public static final double GRAVITY = 0.05, DRAG = 0.99;
 
+    /** What an ember shell does to whoever fired it and stands too near: damage in the middle, and how far off is far enough. */
+    public static final double SELF = 30, SELF_REACH = 7.5;
+
     /** 1 in the middle, 0.3 at the rim, 0 outside. */
     public static double falloff(double distance, double radius) {
         if (!(distance < radius)) return 0;

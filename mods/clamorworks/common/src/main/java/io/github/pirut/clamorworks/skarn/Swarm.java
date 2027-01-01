@@ -5,8 +5,10 @@ import io.github.pirut.clamorworks.core.swarm.Crowd;
 import io.github.pirut.clamorworks.core.swarm.FlowField;
 import io.github.pirut.clamorworks.core.swarm.Front;
 import io.github.pirut.clamorworks.machine.BigBlock;
+import io.github.pirut.clamorworks.world.Step;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
@@ -24,6 +26,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -53,18 +56,42 @@ public final class Swarm {
     private static final double SEES = 11, GUARDS = 20;
     /** Bites on one creature are put together and dealt this often: vanilla lets only one hit through in that time. */
     private static final int BITE_EVERY = 10;
+    /** Ticks after which attackers that got nowhere give up. */
+    private static final int PATIENCE = 6000;
+    /** Chunks of each field that are looked at in a tick, for land that was loaded since. */
+    private static final int GLANCES = 32;
 
     /** The shared way to one place. */
     private static final class Route {
         final FlowField field;
         final int x, z;
         long used, read;
+        /** Which chunks of the field were loaded when last looked at, row by row from ({@code cx}, {@code cz}), and which is next. */
+        private final BitSet loaded = new BitSet();
+        private final int cx, cz;
+        private int next;
 
         Route(Land land, int x, int z) {
             field = new FlowField(land, FIELD, CELL, FlowField.Rules.WALKER);
             this.x = x;
             this.z = z;
+            cx = x - FIELD / 2 >> 4;
+            cz = z - FIELD / 2 >> 4;
+            for (int i = 0; i < ACROSS * ACROSS; i++) loaded.set(i, land.loaded(cx + i % ACROSS, cz + i / ACROSS));
         }
+
+        /** Land that was asleep when the field was read is read again once it is there: after a restart that is all of it. */
+        void glance(Land land) {
+            for (int k = 0; k < GLANCES; k++) {
+                int i = next, x = cx + i % ACROSS, z = cz + i / ACROSS;
+                next = (next + 1) % (ACROSS * ACROSS);
+                boolean now = land.loaded(x, z);
+                if (now && !loaded.get(i)) field.changed(x << 4, z << 4, (x << 4) + 15, (z << 4) + 15);
+                loaded.set(i, now);
+            }
+        }
+
+        private static final int ACROSS = FIELD / 16 + 1;
     }
 
     /** All who go for the same works together. */
@@ -79,6 +106,14 @@ public final class Swarm {
         long looked = Long.MIN_VALUE / 2;
         /** Nothing is left here, and nothing loud is near: they lie down. */
         boolean over;
+        /** When they last got anywhere: broke something, hurt somebody, or more of them came. */
+        long stir;
+        /** It came by itself: then it is said how it went. And how many blocks of the works it broke. */
+        boolean told;
+        int broke;
+        Warnings.End end = Warnings.End.HELD;
+        /** How many of it were killed. */
+        int fell;
 
         Attack(BlockPos target) {
             this.target = target.immutable();
@@ -130,6 +165,8 @@ public final class Swarm {
     /** How many of {@link #units}, from the front, the crowd knows from its last solve. */
     private int solved;
     private final List<SkarnEntity> sleepers = new ArrayList<>();
+    /** They stand in the crowd like rocks and are part of no attack. */
+    private final List<SkarnSpire> spires = new ArrayList<>();
     private int nextSleeper;
     private final List<Attack> attacks = new ArrayList<>();
     private final List<Route> routes = new ArrayList<>();
@@ -154,8 +191,10 @@ public final class Swarm {
 
     /** Marching or fighting right now, in the whole level, seen or not. Guards of nests don't count. */
     public int marching() {
+        // Counted, not added up as they come and go: a slip in that would keep attacks from being sent for good
         int n = 0;
-        for (Attack a : attacks) n += a.alive + a.far;
+        for (int i = 0; i < count; i++) if (units[i].attack != null) n++;
+        for (Far f : far) if (!f.attack.over) n += f.size();
         return n;
     }
 
@@ -185,7 +224,7 @@ public final class Swarm {
      */
     public int near(double x, double z, double radius, SkarnEntity[] out) {
         int[] at = scratch(out.length);
-        int n = crowd.near(x, z, radius, at), found = 0;
+        int n = crowd.near(x, z, radius, at, out.length), found = 0;
         for (int i = 0; i < n; i++) {
             // Players stand in the crowd too, after the Skarn; and since the last solve some have gone
             SkarnEntity e = at[i] < solved ? seen[at[i]] : null;
@@ -209,6 +248,10 @@ public final class Swarm {
     void enlist(SkarnEntity e) {
         if (e.listed || e.isNoAi()) return;
         e.listed = true;
+        if (e instanceof SkarnSpire s) {
+            spires.add(s);
+            return;
+        }
         e.markX = e.getX();
         e.markZ = e.getZ();
         if (e.isAsleep() && e.nest != null) {
@@ -237,6 +280,7 @@ public final class Swarm {
         Attack a = e.attack;
         if (a != null) {
             a.alive--;
+            if (e.isDeadOrDying() && !a.over) a.fell++;
             if (e.getRemovalReason() == Entity.RemovalReason.UNLOADED_TO_CHUNK && !a.over) retreat(e, a);
         }
         if (e.nest != null) e.nest.lost(e);
@@ -291,6 +335,7 @@ public final class Swarm {
 
     void join(SkarnEntity e, Attack a) {
         enlist(e);
+        if (e instanceof SkarnSpire) return;
         if (e.attack == a) return;
         if (e.attack != null) e.attack.alive--;
         if (e.nest != null) {
@@ -302,6 +347,7 @@ public final class Swarm {
         e.prey = null;
         e.crumbleIn = -1;
         a.alive++;
+        a.stir = level.getGameTime();
         line(e, a, e.getX(), e.getZ(), a.alive);
     }
 
@@ -372,15 +418,27 @@ public final class Swarm {
             gone(e);
             drop(i--);
         }
-        if (count > 0) {
+        for (Iterator<SkarnSpire> i = spires.iterator(); i.hasNext(); ) {
+            SkarnSpire s = i.next();
+            if (!s.isRemoved() && !s.isDeadOrDying()) continue;
+            i.remove();
+            gone(s);
+        }
+        int all = count + spires.size();
+        if (all > 0) {
             crowd.clear();
-            if (seen.length < units.length) seen = new SkarnEntity[units.length];
+            if (seen.length < Math.max(all, units.length)) seen = new SkarnEntity[Math.max(all, units.length)];
             for (int i = 0; i < count; i++) {
                 SkarnEntity e = seen[i] = units[i];
                 crowd.add(e.getX(), e.getY(), e.getZ(), e.kind().width * 0.46f, e.kind().weight());
             }
-            Arrays.fill(seen, count, Math.max(count, solved), null);
-            solved = count;
+            for (int i = 0; i < spires.size(); i++) {
+                SkarnSpire s = spires.get(i);
+                seen[count + i] = s;
+                crowd.add(s.getX(), s.getY(), s.getZ(), s.kind().width * 0.5f, 0);
+            }
+            if (solved > all) Arrays.fill(seen, all, solved, null);
+            solved = all;
             for (ServerPlayer p : players) crowd.add(p.getX(), p.getY(), p.getZ(), 0.35f, 0);
             crowd.solve();
             // Bodies may leave or join while this runs: those wait for the next tick
@@ -395,6 +453,7 @@ public final class Swarm {
                 e.strikeStep(level);
                 move(e, i, now);
             }
+            for (int i = 0; i < spires.size(); i++) spires.get(i).stand(level, this, now);
         } else if (solved > 0) {
             Arrays.fill(seen, 0, solved, null);
             solved = 0;
@@ -416,7 +475,11 @@ public final class Swarm {
         for (Iterator<Attack> i = attacks.iterator(); i.hasNext(); ) {
             Attack a = i.next();
             a.route.used = now;
-            if (a.alive <= 0 && a.far <= 0) i.remove();
+            if (a.alive <= 0 && a.far <= 0) {
+                i.remove();
+                if (!a.over && a.fell >= 8) Step.WAVE.near(level, a.target);
+                if (a.told && (a.fell > 0 || a.broke > 0)) Warnings.over(level, a.target, a.fell, a.broke, a.end);
+            }
             else if (!a.over && a.alive > 0) look(a, now);
         }
         if (now % 20 == 0) {
@@ -429,8 +492,12 @@ public final class Swarm {
         int busy = 0;
         for (Iterator<Route> i = routes.iterator(); i.hasNext(); ) {
             Route r = i.next();
-            if (now - r.used > 2400) i.remove();
-            else if (r.field.busy()) busy++;
+            if (now - r.used > 2400) {
+                i.remove();
+                continue;
+            }
+            r.glance(land);
+            if (r.field.busy()) busy++;
         }
         if (busy == 0) return;
         for (Route r : routes) if (r.field.busy()) r.field.work(FIELD_WORK / busy);
@@ -440,6 +507,22 @@ public final class Swarm {
     private void look(Attack a, long now) {
         if (now - a.looked < (a.works.isEmpty() ? 40 : 100)) return;
         a.looked = now;
+        if (now - a.stir > PATIENCE) {
+            // Out of reach, or too hard for them: they give up
+            a.over = true;
+            a.end = Warnings.End.GAVE_UP;
+            for (int i = 0; i < count; i++) if (units[i].attack == a && units[i].crumbleIn < 0) units[i].crumbleIn = 40 + level.random.nextInt(600);
+            return;
+        }
+        if (!BlockWounds.allowed(level)) {
+            // They may not break anything here. Then it is the people they want
+            a.works = List.of();
+            ServerPlayer best = null;
+            for (ServerPlayer p : players) if (flat(p, a.target) < 128 && (best == null || flat(p, a.target) < flat(best, a.target))) best = p;
+            if (best != null) head(a, best.blockPosition());
+            else if (arrived(a)) a.over = true;
+            return;
+        }
         List<BlockPos> found = new ArrayList<>();
         int cx = a.target.getX() >> 4, cz = a.target.getZ() >> 4, r = WORKS / 16;
         for (int x = cx - r; x <= cx + r; x++) {
@@ -456,13 +539,20 @@ public final class Swarm {
         // Done here. On to the next noise, or that was it
         BlockPos next = world.loudest(a.target, 160);
         if (next != null && !next.closerThan(a.target, 24)) {
-            a.target = next;
-            a.route = route(next);
             a.looked = now - 40;
-            for (int i = 0; i < count; i++) if (units[i].attack == a) line(units[i], a, units[i].getX(), units[i].getZ(), a.alive);
+            head(a, next);
         } else {
             a.over = true;
+            if (a.broke > 0) a.end = Warnings.End.WON;
         }
+    }
+
+    /** All of an attack turn to another place. */
+    private void head(Attack a, BlockPos to) {
+        if (a.target.closerThan(to, 6)) return;
+        a.target = to.immutable();
+        a.route = route(to);
+        for (int i = 0; i < count; i++) if (units[i].attack == a) line(units[i], a, units[i].getX(), units[i].getZ(), a.alive);
     }
 
     private boolean arrived(Attack a) {
@@ -498,7 +588,7 @@ public final class Swarm {
         if (e.foe != null && !worth(e, e.foe)) e.foe = null;
         if (e.foe == null) e.foe = seek(e, e.nest != null ? GUARDS : SEES);
         if (e.foe != null) {
-            if (e.attack != null) e.crumbleIn = -1;
+            if (e.attack != null && !e.attack.over) e.crumbleIn = -1;
             hunt(e);
         }
         else if (e.attack != null) advance(e, e.attack);
@@ -558,9 +648,11 @@ public final class Swarm {
         double tx = a.target.getX() + 0.5 - e.getX(), tz = a.target.getZ() + 0.5 - e.getZ(), d2 = tx * tx + tz * tz;
         // Nothing left to break: the last of them still come, look round and lie down
         if (a.over && (d2 < 100 || e.idle > 4)) {
-            if (e.crumbleIn < 0) e.crumbleIn = 40 + level.random.nextInt(400);
+            if (e.crumbleIn < 0 || e.crumbleIn > 440) e.crumbleIn = 40 + level.random.nextInt(400);
             return;
         }
+        // And those that never get there don't walk about for ever
+        if (a.over && e.crumbleIn < 0) e.crumbleIn = 1200 + level.random.nextInt(600);
         if (d2 < (PICK + 14) * (PICK + 14) && !a.works.isEmpty() || e.prey != null) {
             if (e.prey == null || !BlockWounds.isWorks(level, e.prey, level.getBlockState(e.prey))) e.prey = pick(e, a);
             if (e.prey != null) {
@@ -575,7 +667,7 @@ public final class Swarm {
             e.wantZ = way[1];
         } else if (d2 > 9) {
             towards(e, tx, tz);
-        } else if (e.getY() > a.target.getY() + 2.5 && e.readyToStrike()) {
+        } else if (e.getY() > a.target.getY() + 2.5 && e.readyToStrike() && BlockWounds.allowed(level)) {
             // It lies below: dig
             e.beginStrike(BlockPos.containing(e.getX(), e.getY() - 0.5, e.getZ()));
             return;
@@ -811,6 +903,7 @@ public final class Swarm {
 
     /** A chipper's bite. They add up; see {@link #BITE_EVERY}. */
     void bite(LivingEntity who, float damage, SkarnEntity by) {
+        if (by.attack != null) by.attack.stir = level.getGameTime();
         Bite b = bites.computeIfAbsent(who, w -> new Bite());
         b.sum += damage;
         b.by = by;
@@ -825,6 +918,16 @@ public final class Swarm {
         bites.clear();
     }
 
+    /** The land rests: nobody lifts a stone. */
+    boolean hushed() {
+        return world.asleep();
+    }
+
+    /** Those who can be fought: alive, and neither in creative nor watching. As of this tick. */
+    List<ServerPlayer> players() {
+        return players;
+    }
+
     /** Who a heavy blow in a box can hit: players, and the one it was meant for. */
     List<LivingEntity> victims(AABB box, @Nullable LivingEntity meant) {
         List<LivingEntity> out = new ArrayList<>();
@@ -835,7 +938,13 @@ public final class Swarm {
 
     /** A blow at a block. When it breaks, the ways through there are worked out again. */
     boolean dig(BlockPos pos, float damage, @Nullable Entity by) {
+        boolean works = damage > 0 && BlockWounds.isWorks(level, pos, level.getBlockState(pos));
         if (!BlockWounds.hit(level, pos, damage, by)) return false;
+        Entity who = by instanceof Projectile shot ? shot.getOwner() : by;
+        if (who instanceof SkarnEntity s && s.attack != null) {
+            s.attack.stir = level.getGameTime();
+            if (works) s.attack.broke++;
+        }
         for (Route r : routes) r.field.changed(pos.getX() - 1, pos.getZ() - 1, pos.getX() + 1, pos.getZ() + 1);
         return true;
     }
@@ -887,6 +996,8 @@ public final class Swarm {
         for (Iterator<Far> i = far.iterator(); i.hasNext(); ) {
             Far f = i.next();
             if (f.attack.over || f.size() == 0) {
+                // Whoever isn't coming any more must not count as marching
+                f.attack.far -= f.size();
                 i.remove();
                 continue;
             }

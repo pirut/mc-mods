@@ -22,12 +22,12 @@ public final class GearNet {
     public static final ResourceLocation TRIGGER = Clamorworks.id("gear_trigger"), PLUG = Clamorworks.id("gear_plug"), MARK = Clamorworks.id("gear_mark"),
             TAKE_OVER = Clamorworks.id("gear_take_over"), MAP_ORDER = Clamorworks.id("gear_map_order");
     private static final ResourceLocation HUD = Clamorworks.id("gear_hud"), SHOT = Clamorworks.id("gear_shot"), HIT = Clamorworks.id("gear_hit"),
-            ARCS = Clamorworks.id("gear_arcs"), LONG = Clamorworks.id("gear_long");
+            ARCS = Clamorworks.id("gear_arcs"), LONG = Clamorworks.id("gear_long"), BOOM = Clamorworks.id("gear_boom");
     /** How far off others see a shot. */
     private static final double SEEN = 96, LONG_SEEN = 220;
 
     // Set by the client, so nothing here names a client class
-    public static Consumer<CompoundTag> onHud = t -> {}, onShot = t -> {}, onHit = t -> {}, onArcs = t -> {}, onLong = t -> {};
+    public static Consumer<CompoundTag> onHud = t -> {}, onShot = t -> {}, onHit = t -> {}, onArcs = t -> {}, onLong = t -> {}, onBoom = t -> {};
     public static Runnable openPlugs = () -> {};
 
     static void init() {
@@ -50,6 +50,7 @@ public final class GearNet {
         Net.toClient(HIT, t -> onHit.accept(t));
         Net.toClient(ARCS, t -> onArcs.accept(t));
         Net.toClient(LONG, t -> onLong.accept(t));
+        Net.toClient(BOOM, t -> onBoom.accept(t));
     }
 
     /** From the client: carries out one of {@link Works#mapOrders} at a place on the map. */
@@ -81,7 +82,9 @@ public final class GearNet {
             t.putInt("left", left);
             t.putInt("bag", bag);
             t.putString("ammo", left > 0 ? c.item : "");
+            if (kit.opening > 0) t.putByte("wait", (byte) kit.opening);
         }
+        kit.opening = 0;
         Net.send(player, HUD, t);
     }
 
@@ -143,6 +146,16 @@ public final class GearNet {
         t.putDouble("tz", to.z);
         t.putInt("ticks", ticks);
         for (ServerPlayer p : level.players()) if (Math.min(p.distanceToSqr(from), p.distanceToSqr(to)) < LONG_SEEN * LONG_SEEN) Net.send(p, LONG, t);
+    }
+
+    /** An ember shell going off: too much light, smoke and shaking for the game's own messages. */
+    static void boom(ServerLevel level, Vec3 at, double radius) {
+        CompoundTag t = new CompoundTag();
+        t.putDouble("x", at.x);
+        t.putDouble("y", at.y);
+        t.putDouble("z", at.z);
+        t.putFloat("r", (float) radius);
+        for (ServerPlayer p : level.players()) if (p.distanceToSqr(at) < LONG_SEEN * LONG_SEEN) Net.send(p, BOOM, t);
     }
 
     private GearNet() {}

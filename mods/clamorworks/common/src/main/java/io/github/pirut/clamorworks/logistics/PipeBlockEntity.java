@@ -6,6 +6,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -60,12 +62,23 @@ public class PipeBlockEntity extends BlockEntity {
         fluid = node.fluid();
     }
 
-    /** A side opened or closed. */
+    /** Its share of what the network holds, on the item it becomes. That share leaves the network when the block goes. */
+    void packInto(ItemStack item) {
+        if (node != null) keep();
+        if (fluid == null || share <= 0) return;
+        CompoundTag tag = new CompoundTag();
+        tag.putString("fluid", fluid.id());
+        tag.putInt("amount", share);
+        BlockItem.setBlockEntityData(item, getType(), tag);
+    }
+
+    /** A side opened or closed, or other looks behind the glass, which is nothing to the grid. */
     @SuppressWarnings("deprecation")
     @Override
     public void setBlockState(BlockState state) {
+        BlockState old = getBlockState();
         super.setBlockState(state);
-        if (node != null && level instanceof ServerLevel server) FluidGrid.of(server).touch(worldPosition);
+        if (node != null && !PipeBlock.sameSides(old, state) && level instanceof ServerLevel server) FluidGrid.of(server).touch(worldPosition);
     }
 
     @Override

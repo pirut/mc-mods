@@ -1,0 +1,27 @@
+{
+  "parent": "clamorworks:works/fabricator",
+  "display": {
+    "icon": {
+      "id": "clamorworks:plan"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.plan.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.plan.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "has": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "clamorworks:plan"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -9,6 +9,8 @@ public enum Status {
     WORKING, IDLE, NO_WIRE, NO_POWER, NEEDS_ITEM, NEEDS_FLUID, NO_FUEL, FULL, FLUID_FULL, CHOOSE, LOCKED, NO_LODE, NO_WATER, NO_SEEP,
     NO_TECH, DARK, BELL_CASTS, BELL_TUNING, BELL_READY, BELL_RINGING,
     NO_PLATES, SWITCHED_OFF, SHUT, VALVE, NO_PIPE_BEHIND, NO_PIPE_AHEAD, SINGING, TOO_HOT, TOO_COLD, CRACKED_HOT, CRACKED, MENDING,
+    /** A reactor too little of whose heat is used; a still with no room for its tar (0) or for its fluid (its number and one). */
+    HOLDING_BACK, FLARING,
     /** By its condition on a signal cable. */
     HELD;
 
@@ -20,7 +22,7 @@ public enum Status {
 
     /** True for states in which the machine moves. */
     public boolean moving() {
-        return this == WORKING || this == BELL_TUNING || this == BELL_RINGING || this == VALVE || this == SINGING;
+        return this == WORKING || this == BELL_TUNING || this == BELL_RINGING || this == VALVE || this == SINGING || this == HOLDING_BACK || this == FLARING;
     }
 
     public Component text(int arg) {
@@ -32,7 +34,7 @@ public enum Status {
             case NEEDS_ITEM -> Txt.of("status.needs_item", "Needs %s", Item.byId(arg).getDescription());
             case NEEDS_FLUID -> Txt.of("status.needs_fluid", "Needs %s", fluid(arg));
             case NO_FUEL -> Txt.of("status.no_fuel", "No fuel");
-            case FULL -> Txt.of("status.full", "Result is full");
+            case FULL -> arg == 0 ? Txt.of("status.full", "Result is full") : Txt.of("status.full_of", "No room for %s", Item.byId(arg).getDescription());
             case FLUID_FULL -> Txt.of("status.fluid_full", "No room for %s", fluid(arg));
             case CHOOSE -> Txt.of("status.choose", "Choose a recipe");
             case LOCKED -> Txt.of("status.locked", "Not researched");
@@ -51,6 +53,8 @@ public enum Status {
             case VALVE -> Txt.of("status.valve", "Runs by itself");
             case NO_PIPE_BEHIND -> Txt.of("status.no_pipe_behind", "No pipe behind it");
             case NO_PIPE_AHEAD -> Txt.of("status.no_pipe_ahead", "No pipe in front");
+            case HOLDING_BACK -> Txt.of("status.holding_back", "Holds back: heat isn't used");
+            case FLARING -> arg == 0 ? Txt.of("status.flaring", "Burns off tar: no room") : Txt.of("status.flaring_fluid", "Burns off %s: no room", fluid(arg - 1));
             case SINGING -> Txt.of("status.singing", "In tune");
             case TOO_HOT -> Txt.of("status.too_hot", "Too hot! Cool it or cut it off");
             case TOO_COLD -> Txt.of("status.too_cold", "Too cold");

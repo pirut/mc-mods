@@ -2,6 +2,7 @@
   "type": "neoforge:add_features",
   "biomes": "#minecraft:is_overworld",
   "features": [
+    "clamorworks:home_lodes",
     "clamorworks:lode_iron",
     "clamorworks:lode_copper",
     "clamorworks:lode_coal",

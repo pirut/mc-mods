@@ -3,13 +3,21 @@ package io.github.pirut.clamorworks.client.screen;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.client.SkarnClient;
 import io.github.pirut.clamorworks.client.gear.GearHud;
+import io.github.pirut.clamorworks.client.rail.SpeedHud;
 import io.github.pirut.clamorworks.skarn.DinMap;
+import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
-/** The loudness strip in the corner of the view, while a tuning fork is in hand or a wave has just woken. */
+/**
+ * The loudness strip in the corner of the view, while a tuning fork is in hand or a wave has just woken. Over it, for who holds a fork: which way the
+ * nearest lodes and oil lie, and how far.
+ */
 public final class ForkHud {
     private static final int W = 82, H = 15, HOT_END = 0xFF5A2A1C, IRON = 0xFFE6E6E6;
     private static float din, lastDin;
@@ -37,6 +45,7 @@ public final class ForkHud {
     public static void render(GuiGraphics g, float partial) {
         LookHud.render(g);
         GearHud.render(g, partial);
+        SpeedHud.render(g);
         Minecraft mc = Minecraft.getInstance();
         if (!shown || mc.options.hideGui || mc.level == null) return;
         float v = Mth.lerp(partial, lastDin, din);
@@ -56,6 +65,53 @@ public final class ForkHud {
         fork(g, fx, apart, 1, Theme.EDGE);
         fork(g, fx, apart, 0, IRON);
         g.pose().popPose();
+        if (mc.player != null && mc.player.isHolding(ModItems.TUNING_FORK.get())) finds(g, mc.player, partial);
+    }
+
+    private static final int ROW = 11, WIDE = 46;
+    private static ItemStack[] icons;
+    /** An arrow up, and one up and to the right; the others are these turned. */
+    private static final String[][] ARROWS = {{"..#..", ".###.", "#.#.#", "..#..", "..#.."}, {".####", "...##", "..#.#", ".#..#", "#...."}};
+
+    private static void finds(GuiGraphics g, LocalPlayer p, float partial) {
+        List<DinMap.Found> all = DinMap.found();
+        if (all.isEmpty()) return;
+        if (icons == null) {
+            icons = new ItemStack[] {new ItemStack(Items.RAW_IRON), new ItemStack(Items.RAW_COPPER), new ItemStack(Items.COAL), new ItemStack(Items.COBBLESTONE),
+                    ModItems.stack("raw_ember", 1), ModItems.stack("seep", 1)};
+        }
+        int x = g.guiWidth() - WIDE - 4, y = g.guiHeight() - H - 8 - ROW * all.size();
+        Ui.fill(g, x - 2, y - 2, WIDE + 4, ROW * all.size() + 2, 0x90000000);
+        for (DinMap.Found f : all) {
+            double dx = f.x() + 0.5 - p.getX(), dz = f.z() + 0.5 - p.getZ();
+            int away = (int) Math.round(Math.hypot(dx, dz));
+            g.pose().pushPose();
+            g.pose().translate(x, y, 0);
+            g.pose().scale(0.5f, 0.5f, 1);
+            if (f.kind() < icons.length) g.renderItem(icons[f.kind()], 0, 0);
+            g.pose().popPose();
+            Ui.right(g, Component.literal(String.valueOf(away)), x + WIDE - 9, y, IRON);
+            if (away > 3) arrow(g, x + WIDE - 6, y + 1, Math.round((float) (Math.toDegrees(Math.atan2(-dx, dz)) - p.getViewYRot(partial)) / 45));
+            y += ROW;
+        }
+    }
+
+    /** {@code turn}: eighths of a circle to the right of straight ahead. */
+    private static void arrow(GuiGraphics g, int x, int y, int turn) {
+        turn = Math.floorMod(turn, 8);
+        String[] a = ARROWS[turn & 1];
+        for (int v = 0; v < 5; v++) {
+            for (int u = 0; u < 5; u++) {
+                if (a[v].charAt(u) != '#') continue;
+                int ax = u, ay = v;
+                for (int k = 0; k < turn / 2; k++) {
+                    int t = ax;
+                    ax = 4 - ay;
+                    ay = t;
+                }
+                Ui.fill(g, x + ax, y + ay, 1, 1, IRON);
+            }
+        }
     }
 
     private static void fork(GuiGraphics g, int x, int apart, int grow, int color) {

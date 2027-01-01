@@ -70,7 +70,7 @@ final class ReactorPanel extends HeatPanel {
                     Txt.of("reactor.song_ends", "Changing the drive sets it back"));
         }
         int makes = menu.dial(2);
-        Ui.block(g, Txt.of("screen.makes", "Makes"), Component.literal(String.valueOf(makes)), MAKES_X, GAUGES_Y, GAUGE_W, makes / (float) Reactor.heatAt(Reactor.DRIVES), Theme.FIRE);
+        Ui.block(g, Txt.of("reactor.heat", "Heat"), Component.literal(String.valueOf(makes)), MAKES_X, GAUGES_Y, GAUGE_W, makes / (float) Reactor.heatAt(Reactor.DRIVES), Theme.FIRE);
         if (in(MAKES_X, GAUGES_Y, GAUGE_W, 28)) note = List.of(Txt.of("reactor.makes", "%s heat a tick", makes), Txt.of("reactor.makes_what", "Turbines can make about as much power of it"));
         drive(g);
         if (menu.status() != Status.CRACKED) return;
@@ -120,14 +120,18 @@ final class ReactorPanel extends HeatPanel {
         for (int i = 0; i < Reactor.DRIVES; i++) {
             int x = STEP_X + STEP_GAP * i;
             boolean on = i < drive, lit = on && !held;
-            Ui.raised(g, x, DRIVE_Y, STEP_W, DRIVE_H, lit ? Theme.COPPER : on ? Theme.DIM : Theme.PLATE, lit ? Theme.COPPER_LIGHT : on ? Theme.DIM_LIGHT : Theme.PLATE_LIGHT,
-                    lit ? Theme.COPPER_DARK : on ? Theme.DIM_DARK : Theme.PLATE_DARK);
+            // From here on it can crack
+            boolean wild = i >= Reactor.GENTLE;
+            Ui.raised(g, x, DRIVE_Y, STEP_W, DRIVE_H, lit ? wild ? RED : Theme.COPPER : on ? Theme.DIM : Theme.PLATE,
+                    lit ? wild ? Theme.shade(RED, 0.35f) : Theme.COPPER_LIGHT : on ? Theme.DIM_LIGHT : Theme.PLATE_LIGHT,
+                    lit ? wild ? Theme.shade(RED, -0.45f) : Theme.COPPER_DARK : on ? Theme.DIM_DARK : Theme.PLATE_DARK);
             centred(g, Component.literal(String.valueOf(i + 1)), x + STEP_W / 2 + 1, DRIVE_Y + 3, on ? Theme.WHITE : Theme.LABEL);
         }
         int at = stepAt(mx, my);
         if (at > 0) {
             Ui.outline(g, STEP_X + STEP_GAP * (at - 1), DRIVE_Y, STEP_W, DRIVE_H, Theme.WHITE);
-            note = List.of(Txt.of("reactor.drive", "Drive %s: %s heat a tick", at, (int) Reactor.heatAt(at)), Txt.of("reactor.drive_cost", "More is louder and gets less out of a cell"));
+            note = List.of(Txt.of("reactor.drive", "Drive %s: %s heat a tick", at, (int) Reactor.heatAt(at)), Txt.of("reactor.drive_cost", "More is louder and gets less out of a cell"),
+                    at <= Reactor.GENTLE ? Txt.of("reactor.gentle", "If too little of its heat is used, it holds back") : Txt.of("reactor.wild", "It can't hold back. If too little of its heat is used, it cracks"));
         }
         if (cut() && in(LESS_X, DRIVE_Y, MORE_X + 16 - LESS_X, DRIVE_H)) note = List.of(Txt.of("reactor.cut", "Held off by redstone"));
     }
@@ -143,7 +147,18 @@ final class ReactorPanel extends HeatPanel {
         int arg = menu.statusArg();
         return s == Status.WORKING && arg < Reactor.SONG_LOW ? Txt.of("reactor.warming", "Too cool to be in tune")
                 : s == Status.WORKING && arg > Reactor.SONG_HIGH ? Txt.of("reactor.overheating", "Too hot to be in tune")
-                : s == Status.WORKING ? Txt.of("reactor.settling", "Getting in tune") : s.text(arg);
+                : s == Status.WORKING ? Txt.of("reactor.settling", "Getting in tune")
+                : s == Status.SINGING ? Txt.of("reactor.singing", "Cells come out glowing") : s.text(arg);
+    }
+
+    @Override
+    List<Component> help(Status s) {
+        int t = menu.statusArg();
+        Component more = Txt.of("reactor.do_use", "Use more power, or add exchangers and turbines"), less = Txt.of("reactor.do_less", "Or turn the drive down");
+        return s == Status.HOLDING_BACK ? List.of(Txt.of("reactor.held_why", "Too little of its heat is used, so it makes less"), Txt.of("reactor.held_safe", "That is safe, but it is out of tune"), more, less)
+                : s == Status.TOO_HOT ? List.of(Txt.of("reactor.cracks_at", "It cracks at %s degrees", (int) Reactor.CRACK), more, less, Txt.of("reactor.do_cut", "Redstone cuts it off at once"))
+                : s == Status.WORKING && t > Reactor.SONG_HIGH ? List.of(more, less)
+                : s == Status.WORKING && t < Reactor.SONG_LOW ? List.of(Txt.of("reactor.cool_why", "In tune from %s degrees", (int) Reactor.SONG_LOW), Txt.of("reactor.cool_do", "It warms up slowly. If it stays cool, turn the drive up")) : List.of();
     }
 
     @Override

@@ -59,6 +59,11 @@ final class FlywheelWork extends Work {
     }
 
     @Override
+    void keep(CompoundTag out, boolean whole) {
+        if (whole && stored >= 1) save(out);
+    }
+
+    @Override
     void save(CompoundTag tag) {
         tag.putDouble("stored", stored);
         tag.putDouble("more", more);

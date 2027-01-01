@@ -37,7 +37,7 @@ public record Term(Kind kind, String signal, int number) {
     }
 
     /** What it comes to. EACH and ALL have no value of their own: 0. */
-    int value(In in) {
+    public int value(In in) {
         return switch (kind) {
             case NUMBER -> number;
             case SIGNAL -> in.get(Sig.key(signal));

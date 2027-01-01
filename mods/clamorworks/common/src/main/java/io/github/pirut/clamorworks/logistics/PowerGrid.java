@@ -1,7 +1,9 @@
 package io.github.pirut.clamorworks.logistics;
 
+import io.github.pirut.clamorworks.core.PoleGraph;
 import io.github.pirut.clamorworks.core.PowerNet;
 import io.github.pirut.clamorworks.machine.BigBlock;
+import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.PowerNode;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
@@ -16,6 +18,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 /**
@@ -45,8 +48,8 @@ public final class PowerGrid {
     /** All networks of all levels together, as of the last tick. */
     public record Totals(double supply, double demand, double used, double stored, double capacity, int posts) {}
 
-    /** Wires strung from one new post, and the most any post takes. */
-    private static final int NEW_WIRES = 5, MOST_WIRES = 10;
+    /** After this many ticks without players a dimension's block entities stand still. */
+    private static final int ALONE = 299;
     /** Ticks between two looks around by a post. */
     private static final int SCAN_EVERY = 20;
     /** Widest footprint radius there is (BigBlock). */
@@ -58,11 +61,15 @@ public final class PowerGrid {
     private final Long2ObjectLinkedOpenHashMap<PostBlockEntity> posts = new Long2ObjectLinkedOpenHashMap<>();
     private final List<Net> nets = new ArrayList<>();
     private Reference2ObjectOpenHashMap<BlockEntity, Net> owners = new Reference2ObjectOpenHashMap<>();
+    /** The machines of the network being solved that run. */
+    private final List<PowerNode> awake = new ArrayList<>();
     /** Posts or wires changed. */
     private boolean rewire;
     /** What the posts reach changed. */
     private boolean regroup;
     private long ticks;
+    /** Ticks without a player in this dimension. */
+    private int alone;
 
     private PowerGrid(ServerLevel level) {
         this.level = level;
@@ -134,10 +141,11 @@ public final class PowerGrid {
     }
 
     private Net netAt(BlockPos pos) {
+        if (!Chunks.there(level, pos)) return null;
         BlockPos at = BigBlock.resolve(level, pos);
         PostBlockEntity post = posts.get(at.asLong());
         if (post != null) return post.net;
-        BlockEntity be = level.getBlockEntity(at);
+        BlockEntity be = Chunks.entity(level, at);
         Net owner = be == null ? null : owners.get(be);
         if (owner != null) return owner;
         for (PostBlockEntity p : posts.values()) if (covers(p, pos, 0, 1)) return p.net;
@@ -158,6 +166,8 @@ public final class PowerGrid {
             PostBlockEntity other = posts.get(post.wire(i).asLong());
             if (other != null) other.removeWire(post.getBlockPos());
         }
+        // Another one in its place starts afresh. If this one comes back, it brings along what it remembers
+        for (PostBlockEntity p : posts.values()) if (p != post && (p.cutFrom(post) || p.tiedTo(post))) p.forget(post.getBlockPos());
         rewire = true;
     }
 
@@ -175,6 +185,10 @@ public final class PowerGrid {
     private void tick() {
         ticks++;
         if (posts.isEmpty() && nets.isEmpty()) return;
+        // The game stops all machines of a dimension some time after the last player has left it: engines that stand still must not fill batteries
+        alone = level.players().isEmpty() && level.getForcedChunks().isEmpty() ? alone + 1 : 0;
+        if (alone > ALONE) return;
+        for (PostBlockEntity p : posts.values()) if (p.checkSignal) p.feel();
         if (rewire) {
             rewire = false;
             for (PostBlockEntity p : new ArrayList<>(posts.values())) if (p.fresh) string(p);
@@ -184,6 +198,7 @@ public final class PowerGrid {
         for (PostBlockEntity p : posts.values()) {
             if (!p.rescan && (ticks + p.getBlockPos().hashCode()) % SCAN_EVERY != 0) continue;
             p.rescan = false;
+            p.feel();
             List<BlockEntity> found = look(p);
             if (!found.equals(p.supplied)) {
                 p.supplied = found;
@@ -197,65 +212,89 @@ public final class PowerGrid {
         for (Net n : nets) solve(n);
     }
 
-    /** Strings a new post's wires to the nearest posts, leaving out those it reaches by way of a nearer one. */
+    /** Strings a new post's wires: see {@link PoleGraph#string}. */
     private void string(PostBlockEntity post) {
         post.fresh = false;
-        BlockPos at = post.getBlockPos();
-        int reach = post.kind().reach;
-        List<PostBlockEntity> near = new ArrayList<>();
+        for (PostBlockEntity p : PoleGraph.string(post, posts.values())) wire(post, p);
+        // What only one of two remembers, because it came out of a plan, the other learns now
         for (PostBlockEntity p : posts.values()) {
-            double r = Math.min(reach, p.kind().reach);
-            if (p != post && p.wireCount() < MOST_WIRES && p.getBlockPos().distSqr(at) <= r * r) near.add(p);
-        }
-        near.sort((a, b) -> Double.compare(a.getBlockPos().distSqr(at), b.getBlockPos().distSqr(at)));
-        int strung = 0;
-        for (int i = 0; i < near.size() && strung < NEW_WIRES; i++) {
-            PostBlockEntity p = near.get(i);
-            if (post.wiredTo(p.getBlockPos())) continue;
-            boolean joined = false;
-            for (int j = 0; j < i && !joined; j++) joined = between(post, near.get(j), p);
-            if (joined) continue;
-            post.addWire(p.getBlockPos());
-            p.addWire(at);
-            strung++;
+            if (p == post || !PoleGraph.inReach(post, p)) continue;
+            boolean cut = PoleGraph.cut(post, p);
+            if (!cut && !post.tiedTo(p) && !p.tiedTo(post)) continue;
+            post.remember(p.getBlockPos(), !cut);
+            p.remember(post.getBlockPos(), !cut);
         }
         post.setChanged();
     }
 
-    /** Whether b stands between a and c, nearer to both than they are to each other, and is or will be joined to c. */
-    private static boolean between(PostBlockEntity a, PostBlockEntity b, PostBlockEntity c) {
-        double direct = a.getBlockPos().distSqr(c.getBlockPos()), last = b.getBlockPos().distSqr(c.getBlockPos());
-        int reach = Math.min(b.kind().reach, c.kind().reach);
-        return last < direct && last <= reach * reach && (b.net == null || c.net == null || b.net == c.net);
+    private static void wire(PostBlockEntity a, PostBlockEntity b) {
+        a.addWire(b.getBlockPos());
+        b.addWire(a.getBlockPos());
     }
 
     private void rebuild() {
         nets.clear();
-        for (PostBlockEntity p : posts.values()) p.net = null;
-        List<PostBlockEntity> queue = new ArrayList<>();
-        for (PostBlockEntity start : posts.values()) {
-            if (start.net != null) continue;
+        for (List<PostBlockEntity> group : PoleGraph.nets(posts.values(), this::wired)) {
             Net net = new Net();
+            net.posts.addAll(group);
+            for (PostBlockEntity p : group) p.net = net;
             nets.add(net);
-            start.net = net;
-            queue.add(start);
-            while (!queue.isEmpty()) {
-                PostBlockEntity p = queue.remove(queue.size() - 1);
-                net.posts.add(p);
-                // Switched off: still feeds what is around it, if anything there makes power, but nothing goes along its wires
-                if (!p.conducts()) continue;
-                for (int i = p.wireCount() - 1; i >= 0; i--) {
-                    BlockPos far = p.wire(i);
-                    PostBlockEntity other = posts.get(far.asLong());
-                    if (other == null) {
-                        // Its other end went while this chunk was away
-                        if (level.isLoaded(far) && !(level.getBlockState(far).getBlock() instanceof PostBlock)) p.removeWire(far);
-                    } else if (other.net == null && other.conducts()) {
-                        other.net = net;
-                        queue.add(other);
-                    }
-                }
-            }
+        }
+    }
+
+    /** The posts at the other ends of its wires, as far as they are loaded. */
+    private List<PostBlockEntity> wired(PostBlockEntity p) {
+        List<PostBlockEntity> out = new ArrayList<>(p.wireCount());
+        for (int i = p.wireCount() - 1; i >= 0; i--) {
+            BlockPos far = p.wire(i);
+            PostBlockEntity other = posts.get(far.asLong());
+            BlockState there = other != null ? null : Chunks.state(level, far);
+            if (other != null) out.add(other);
+            // Its other end went while this chunk was away
+            else if (there != null && !(there.getBlock() instanceof PostBlock)) p.removeWire(far);
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------------ wires by hand
+
+    /** What came of a player's wish to have a wire between two posts changed. */
+    enum Wired { CUT, JOINED, TOO_FAR, FULL }
+
+    /** Takes the wire between two posts down if there is one, and puts one up if not. Both remember what was wanted. */
+    Wired toggle(PostBlockEntity a, PostBlockEntity b) {
+        if (a.wiredTo(b)) {
+            part(a, b);
+            return Wired.CUT;
+        }
+        if (!PoleGraph.inReach(a, b)) return Wired.TOO_FAR;
+        if (a.wireCount() >= PoleGraph.MOST_WIRES || b.wireCount() >= PoleGraph.MOST_WIRES) return Wired.FULL;
+        tie(a, b);
+        return Wired.JOINED;
+    }
+
+    private void part(PostBlockEntity a, PostBlockEntity b) {
+        a.remember(b.getBlockPos(), false);
+        b.remember(a.getBlockPos(), false);
+        a.removeWire(b.getBlockPos());
+        b.removeWire(a.getBlockPos());
+        rewire = true;
+    }
+
+    private void tie(PostBlockEntity a, PostBlockEntity b) {
+        a.remember(b.getBlockPos(), true);
+        b.remember(a.getBlockPos(), true);
+        wire(a, b);
+        rewire = true;
+    }
+
+    /** A post was given what another remembered, by a plan or the like: makes its wires fit that, as far as the others stand already. */
+    void obey(PostBlockEntity post) {
+        for (PostBlockEntity p : new ArrayList<>(posts.values())) {
+            if (p == post) continue;
+            if (post.cutFrom(p)) part(post, p);
+            else if (post.tiedTo(p) && !post.wiredTo(p) && PoleGraph.inReach(post, p) && post.wireCount() < PoleGraph.MOST_WIRES
+                    && p.wireCount() < PoleGraph.MOST_WIRES) tie(post, p);
         }
     }
 
@@ -305,8 +344,10 @@ public final class PowerGrid {
 
     private void solve(Net net) {
         double demand = 0, supply = 0, stored = 0, capacity = 0;
+        double[] byTurn = new double[PowerNet.TURNS];
         List<BlockEntity> machines = net.machines;
         int n = machines.size();
+        awake.clear();
         for (int i = 0; i < n; i++) {
             BlockEntity be = machines.get(i);
             if (be.isRemoved()) {
@@ -314,23 +355,26 @@ public final class PowerGrid {
                 continue;
             }
             PowerNode node = (PowerNode) be;
+            // Too far from everybody to run: an engine there burns nothing and a drill digs nothing. A battery only holds, and does that anywhere
+            if (node.capacity() <= 0 && !Chunks.ticks(level, be.getBlockPos())) continue;
+            awake.add(node);
             demand += node.demand();
-            supply += node.supply();
+            double makes = node.supply();
+            supply += makes;
+            if (makes > 0) byTurn[node.powerTurn()] += makes;
             stored += node.stored();
             capacity += node.capacity();
         }
         PowerNet.Result r = PowerNet.solve(demand, supply, stored, capacity);
-        for (int i = 0; i < n; i++) {
-            BlockEntity be = machines.get(i);
-            if (be.isRemoved()) continue;
-            PowerNode node = (PowerNode) be;
+        double[] load = PowerNet.shares(r.used() * supply, byTurn);
+        for (PowerNode node : awake) {
             if (r.storedDelta() != 0 && node.capacity() > 0) {
                 // Charge by free room, drain by what is there, so several stores fill and empty together
                 double share = r.storedDelta() > 0 ? (node.capacity() - node.stored()) / Math.max(1e-9, capacity - stored)
                         : node.stored() / Math.max(1e-9, stored);
                 node.addStored(r.storedDelta() * share);
             }
-            node.powerTick(r.satisfaction(), r.used());
+            node.powerTick(r.satisfaction(), load[node.powerTurn()]);
         }
         net.shortFor = demand > 0 && r.satisfaction() < 0.5 ? net.shortFor + 1 : 0;
         net.stats = new Stats(demand, supply, r.used() * supply, stored + r.storedDelta(), capacity, r.satisfaction(), net.posts.size(), n);

@@ -1,12 +1,12 @@
 {
   "parent": "minecraft:recipes/root",
   "criteria": {
-    "has_dispenser": {
+    "has_barrel": {
       "trigger": "minecraft:inventory_changed",
       "conditions": {
         "items": [
           {
-            "items": "minecraft:dispenser"
+            "items": "minecraft:barrel"
           }
         ]
       }
@@ -50,7 +50,7 @@
   },
   "requirements": [
     [
-      "has_dispenser",
+      "has_barrel",
       "has_iron_block",
       "has_cog",
       "has_copper_ingot",

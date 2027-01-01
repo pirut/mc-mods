@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.logistics;
 import io.github.pirut.clamorworks.Platform;
 import io.github.pirut.clamorworks.Reg;
 import io.github.pirut.clamorworks.machine.BigBlockItem;
+import io.github.pirut.clamorworks.world.BlockUse;
 import io.github.pirut.lib.ServerEvents;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -64,6 +65,7 @@ public final class LogisticsContent {
 
     public static void init() {
         BeltSync.init();
+        BlockUse.listen(PoleSpanner::use);
         ServerEvents.onTick(server -> {
             BeltWorld.tickServer(server);
             PowerGrid.tickAll(server);
@@ -73,6 +75,7 @@ public final class LogisticsContent {
             BeltWorld.clear();
             PowerGrid.clear();
             FluidGrid.clear();
+            PoleSpanner.clear();
         });
     }
 

@@ -23,11 +23,14 @@ import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.level.storage.loot.LootParams;
 
-/** Ore that lies at the surface and lasts: each block gives about {@code (richness + 1) * 250} units before it is plain stone. */
+/** Ore that lies at the surface and lasts: each block gives about {@code (richness + 1) * 120} units before it is plain stone. */
 public class LodeBlock extends Block {
     public static final int MAX_RICHNESS = 7;
-    /** On average, a block loses one step of richness after this many units. */
-    public static final int UNITS_PER_STEP = 250;
+    /**
+     * On average, a block loses one step of richness after this many units. The lodes near the start of a world run low about the middle of the
+     * game, and then it is time for a train.
+     */
+    public static final int UNITS_PER_STEP = 120;
     public static final IntegerProperty RICHNESS = IntegerProperty.create("richness", 0, MAX_RICHNESS);
 
     private final Supplier<? extends Item> unit;

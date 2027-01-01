@@ -5,5 +5,5 @@ const html = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.ur
 const browser = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--disable-gpu'] }), page = await browser.newPage(); await page.setViewport({ width: +width, height: 900, deviceScaleFactor: 2 });
 await page.setRequestInterception(true); page.on('request', r => r.url().startsWith('http://localhost') ? r.respond({ contentType: 'text/html', body: html }) : r.url().startsWith('data:') ? r.continue() : r.abort());
 await page.goto('http://localhost:9/', { waitUntil: 'domcontentloaded' }); await new Promise(r => setTimeout(r, 1500));
-for (const id of ['s-fab', 's-loom', 's-react', 's-train', 's-din', 's-hud']) { const e = await page.$('#' + id); await e.scrollIntoView(); await new Promise(r => setTimeout(r, 900)); await e.screenshot({ path: `${out}/panel-${id}-${width}.png` }); }
+for (const id of ['s-fab', 's-loom', 's-book', 's-react', 's-train', 's-tower', 's-wish', 's-din', 's-stamp', 's-hud']) { const e = await page.$('#' + id); await e.scrollIntoView(); await new Promise(r => setTimeout(r, 900)); await e.screenshot({ path: `${out}/panel-${id}-${width}.png` }); }
 console.log('status text without three.js:', await page.$eval('#status', e => e.textContent)); await browser.close();

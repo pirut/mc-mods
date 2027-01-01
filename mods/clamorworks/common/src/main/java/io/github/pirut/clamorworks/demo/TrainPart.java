@@ -1,52 +1,31 @@
 package io.github.pirut.clamorworks.demo;
 
 import io.github.pirut.clamorworks.core.Fluid;
-import io.github.pirut.clamorworks.core.rail.Car;
 import io.github.pirut.clamorworks.core.rail.CarKind;
 import io.github.pirut.clamorworks.core.rail.RailGraph;
-import io.github.pirut.clamorworks.core.rail.RailNet;
 import io.github.pirut.clamorworks.core.rail.Stop;
 import io.github.pirut.clamorworks.core.rail.Train;
-import io.github.pirut.clamorworks.logistics.Ports;
-import io.github.pirut.clamorworks.rail.RailWorld;
-import io.github.pirut.clamorworks.world.Builder;
-import io.github.pirut.clamorworks.world.ItemPort;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.item.DyeColor;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.Mirror;
-import net.minecraft.world.level.block.RailBlock;
-import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.properties.RailShape;
 
 /**
  * Two loops of the game's own rails that cross each other twice, with two stations each and signals before and after the crossings. One
- * train brings iron from barrel to barrel, loaded and unloaded by arms; the other brings oil from a well to the tanks.
+ * train brings iron from barrel to barrel, loaded and unloaded by arms; the other brings oil from a well to the tanks. Round both of them goes a third
+ * line, half of it high-speed rail: the same short train shows what either kind is good for.
  */
-final class TrainPart extends Part {
-    private static final String YARD = "Iron Yard", WORKS = "Works", WELL = "Oil Well", TANKS = "Tanks";
+final class TrainPart extends Tracks {
+    private static final String YARD = "Iron Yard", WORKS = "Works", WELL = "Oil Well", TANKS = "Tanks", GATE = "Gate", LOOKOUT = "Lookout";
 
-    /** One train, and where it has been. */
-    private static final class Trip {
-        final int id;
-        RailGraph.Station last;
-        int arrivals;
-
-        Trip(int id) {
-            this.id = id;
-        }
-    }
-
-    private final List<Trip> trips = new ArrayList<>();
     private BlockPos tanks;
     private BlockPos[] unloaded;
+    /** Where the third train was a tick ago, and the most it went in one on each kind of rail. */
+    private long was, laid;
+    private double plainTop, fastTop;
 
     TrainPart(Site site) {
         super(site);
@@ -59,7 +38,7 @@ final class TrainPart extends Part {
 
     @Override
     protected void build() {
-        clearTrains();
+        clearTrains(site.at(0, 0, 22), 45);
         floor(-34, 34, -2, 50, 9);
         powerhouse("trains", -24, 8);
         pylon(-15, 13);
@@ -95,9 +74,14 @@ final class TrainPart extends Part {
 
         // Twice: a rail that is put down looks round and turns to its neighbours, the second time it stays as it is told
         for (int i = 0; i < 2; i++) {
-            loop(-30, 10, 2, 22);
-            loop(-10, 30, 12, 42);
+            loop(Blocks.RAIL, -30, 10, 2, 22);
+            loop(Blocks.RAIL, -10, 30, 12, 42);
+            loop(Blocks.RAIL, -33, 33, -1, 49);
         }
+        // Its far and its right side
+        Block fast = block("high_speed_rail");
+        for (int x = -33; x <= 33; x++) rail(fast, x, 0, 49, x == -33 ? RailShape.SOUTH_EAST : x == 33 ? RailShape.SOUTH_WEST : RailShape.EAST_WEST);
+        for (int z = 0; z < 49; z++) rail(fast, 33, 0, z, RailShape.NORTH_SOUTH);
         // Before each crossing one that asks whether the train gets out again, behind it a plain one
         post("chain_signal", -12, 22, RIGHT);
         post("rail_signal", -8, 22, RIGHT);
@@ -115,113 +99,41 @@ final class TrainPart extends Part {
         station(WORKS, -22, 2, LEFT, DyeColor.ORANGE, 0);
         station(WELL, -2, 42, LEFT, DyeColor.BLACK, 1);
         station(TANKS, 22, 12, RIGHT, DyeColor.BROWN, 2);
+        station(GATE, 10, -1, LEFT, DyeColor.LIGHT_BLUE, 0);
+        station(LOOKOUT, -33, 20, AHEAD, DyeColor.CYAN, 0);
         // The railway first has to find its rails
         later(40, this::trains);
     }
 
-    /** What is left on these rails from the last time. */
-    private void clearTrains() {
-        RailNet net = RailWorld.of(level).net;
-        for (Train t : new ArrayList<>(net.trains())) {
-            RailGraph.Cell c = t.stepCell(t.noseStep());
-            BlockPos own = new BlockPos(c.x, c.y, c.z);
-            if (Math.abs(own.getY() - site.origin().getY()) < 8 && own.closerThan(site.at(0, 0, 22), 45)) net.remove(t);
-        }
-    }
-
-    /** A loop of rails. Its corners: near is towards who built it. */
-    private void loop(int x0, int x1, int z0, int z1) {
-        for (int x = x0; x <= x1; x++) {
-            rail(x, z1, x == x0 ? RailShape.SOUTH_EAST : x == x1 ? RailShape.SOUTH_WEST : RailShape.EAST_WEST);
-            rail(x, z0, x == x0 ? RailShape.NORTH_EAST : x == x1 ? RailShape.NORTH_WEST : RailShape.EAST_WEST);
-        }
-        for (int z = z0 + 1; z < z1; z++) {
-            rail(x0, z, RailShape.NORTH_SOUTH);
-            rail(x1, z, RailShape.NORTH_SOUTH);
-        }
-    }
-
-    private void rail(int x, int z, RailShape shape) {
-        put(x, 0, z, Blocks.RAIL.defaultBlockState().setValue(RailBlock.SHAPE, shape));
-    }
-
-    /** A post at the right hand of who drives past a rail, looking at the train that comes. */
-    private BlockPos post(String id, int x, int z, Direction way) {
-        Direction right = way.getClockWise();
-        return put(x + right.getStepX(), 0, z - right.getStepZ(), id, way.getOpposite());
-    }
-
-    /** @param pipes what pipes do at it: 0 as the route says, 1 fill, 2 empty */
-    private void station(String name, int x, int z, Direction way, DyeColor color, int pipes) {
-        BlockPos p = post("station_post", x, z, way);
-        if (!(level.getBlockEntity(p) instanceof Builder b)) throw new IllegalStateException("no station at " + p);
-        CompoundTag tag = new CompoundTag();
-        tag.putString("name", name);
-        tag.putByte("color", (byte) color.getId());
-        tag.putByte("limit", (byte) 1);
-        tag.putByte("pipes", (byte) pipes);
-        b.pasteSettings(tag, Mirror.NONE, Rotation.NONE);
-    }
-
     private void trains() {
-        train("Iron Train", 6, 22, RIGHT, CarKind.CARGO, 2, new Stop(YARD, Stop.Leave.TIME, 12, 0), new Stop(WORKS, Stop.Leave.EMPTY, 0, 30));
-        train("Oil Train", -2, 42, LEFT, CarKind.TANK, 1, new Stop(WELL, Stop.Leave.FULL, 0, 20), new Stop(TANKS, Stop.Leave.EMPTY, 0, 20));
-    }
-
-    /** An engine with its front on a rail and cars behind it, fuelled and on its way. */
-    private void train(String name, int x, int z, Direction way, CarKind kind, int cars, Stop... stops) {
-        RailNet net = RailWorld.of(level).net;
-        net.settle();
-        BlockPos front = site.at(x, 0, z);
-        RailGraph.Cell c = net.graph.get(front.getX(), front.getY(), front.getZ());
-        if (c == null) throw new IllegalStateException("the railway knows no rail at " + front);
-        // Sides count from north, clockwise
-        Train t = net.place(c, site.turn(way).get2DDataValue() + 2 & 3, net.newCar(CarKind.ENGINE));
-        if (t == null) throw new IllegalStateException("no room for an engine at " + front);
-        for (int i = 0; i < cars; i++) {
-            long tail = t.firstStep();
-            RailGraph.Cell back = t.stepCell(tail).link(t.stepWay(tail) & 3);
-            Car car = net.newCar(kind);
-            Train next = back == null ? null : net.place(back, t.stepWay(tail) >> 2 & 3, car), one = next == null ? null : net.couple(t, false);
-            if (one == null) throw new IllegalStateException("no room for a car behind the " + name);
-            t = one;
-        }
-        t.name = name;
-        ItemPort engine = Ports.at(level, front);
-        if (engine == null) throw new IllegalStateException("nothing takes coal at " + front);
-        engine.insert(new ItemStack(Items.COAL, 64), 0, 0, false);
-        net.setStops(t, List.of(stops), 0);
-        net.start(t);
-        trips.add(new Trip(t.id));
+        train("Iron Train", 6, 22, RIGHT, List.of(CarKind.ENGINE, CarKind.CARGO, CarKind.CARGO), new Stop(YARD, Stop.Leave.TIME, 12, 0), new Stop(WORKS, Stop.Leave.EMPTY, 0, 30));
+        train("Oil Train", -2, 42, LEFT, List.of(CarKind.ENGINE, CarKind.TANK), new Stop(WELL, Stop.Leave.FULL, 0, 20), new Stop(TANKS, Stop.Leave.EMPTY, 0, 20));
+        train("Round Trip", 10, -1, LEFT, List.of(CarKind.ENGINE, CarKind.CARGO), new Stop(GATE, Stop.Leave.TIME, 3, 0), new Stop(LOOKOUT, Stop.Leave.TIME, 2, 0));
     }
 
     @Override
     protected void watch() {
-        RailNet net = RailWorld.of(level).net;
-        for (Trip trip : trips) {
-            Train t = net.train(trip.id);
-            RailGraph.Station at = t == null ? null : t.station();
-            if (at == null || at == trip.last) continue;
-            trip.last = at;
-            trip.arrivals++;
-        }
+        super.watch();
+        Train t = trips.size() < 3 ? null : net().train(trips.get(2).id);
+        if (t == null) return;
+        // By the way it went, not by what it says
+        double went = t.relaid() == laid ? (t.nose() - was) / (double) RailGraph.BLOCK : 0;
+        if (t.onFast()) fastTop = Math.max(fastTop, went);
+        else if (!t.stepCell(t.noseStep()).fast() && !t.stepCell(t.firstStep()).fast()) plainTop = Math.max(plainTop, went);
+        was = t.nose();
+        laid = t.relaid();
     }
 
     @Override
     protected void facts(Facts f) {
         usual(f);
-        int iron = 0, running = 0, fewest = trips.isEmpty() ? 0 : Integer.MAX_VALUE;
+        trainFacts(f, 3);
+        int iron = 0;
         for (BlockPos p : unloaded) iron += count(p, Items.IRON_INGOT);
-        RailNet net = RailWorld.of(level).net;
-        for (Trip trip : trips) {
-            Train t = net.train(trip.id);
-            if (t != null && t.auto()) running++;
-            fewest = Math.min(fewest, trip.arrivals);
-            f.put("train_" + (trips.indexOf(trip) + 1), t == null ? "gone" : (t.mood() + "/" + trip.arrivals + "_arrivals").toLowerCase(Locale.ROOT));
-        }
         int oil = amount(tanks, Fluid.CRUDE);
         f.put("iron_delivered", iron).put("oil_delivered", oil);
+        f.put("plain_top", plainTop * 20).put("fast_top", fastTop * 20).need("fast_rail_is_fast", plainTop > 0.7 && fastTop >= 1.8 * plainTop);
         // The pipes at the tanks start with a few drops in them
-        f.need("trains_running", running == 2).need("both_arrived", fewest >= 3).need("iron_delivered", iron > 0).need("oil_delivered", oil > 500);
+        f.need("iron_delivered", iron > 0).need("oil_delivered", oil > 500);
     }
 }

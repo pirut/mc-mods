@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.core.gear.Blips;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.machine.TuningForkItem;
 import io.github.pirut.clamorworks.skarn.SkarnEntity;
+import io.github.pirut.clamorworks.skarn.SkarnSpire;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
 import io.github.pirut.clamorworks.world.PowerNode;
 import io.github.pirut.clamorworks.world.Works;
@@ -104,6 +105,11 @@ public final class ListeningPostBlockEntity extends DefenceBlockEntity implement
                 out.mark(pos.getX() + 0.5, pos.getZ() + 0.5, Float.NaN, 0xFF9A7BFF, Txt.of("radar.nest", "Skarn nest"));
             }
         });
+        SkarnWorld.of(level).forEachSpire((pos, grade) -> {
+            if (out.sees(pos.getX(), pos.getZ()) && hears(level, pos.getX(), pos.getZ())) {
+                out.mark(pos.getX() + 0.5, pos.getZ() + 0.5, Float.NaN, 0xFFD05CFF, Txt.of("radar.spire", "Skarn Spire"));
+            }
+        });
         for (Blips.Column c : heard(level)) {
             boolean moves = Math.hypot(c.goX, c.goZ) > 0.6;
             out.mark(c.x, c.z, moves ? (float) (Mth.atan2(c.goZ, c.goX) * Mth.RAD_TO_DEG) - 90 : Float.NaN, moves ? 0xFFF0602A : 0xFFB98A5A, Txt.of("radar.column", "%s Skarn", c.size));
@@ -141,7 +147,7 @@ public final class ListeningPostBlockEntity extends DefenceBlockEntity implement
             signal(level, 0);
             return;
         }
-        List<? extends SkarnEntity> all = level.getEntities(EntityTypeTest.forClass(SkarnEntity.class), e -> e.isAlive() && near(e.getX(), e.getZ()));
+        List<? extends SkarnEntity> all = level.getEntities(EntityTypeTest.forClass(SkarnEntity.class), e -> e.isAlive() && !(e instanceof SkarnSpire) && near(e.getX(), e.getZ()));
         int[] count = {all.size()};
         double[][] dots = {new double[all.size() * 2 + 64]};
         for (int i = 0; i < all.size(); i++) {

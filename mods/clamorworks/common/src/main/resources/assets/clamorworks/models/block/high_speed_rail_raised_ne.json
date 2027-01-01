@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/template_rail_raised_ne",
+  "render_type": "minecraft:cutout",
+  "textures": {
+    "rail": "clamorworks:block/high_speed_rail"
+  }
+}

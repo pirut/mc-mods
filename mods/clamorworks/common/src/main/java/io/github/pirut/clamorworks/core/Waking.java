@@ -12,7 +12,7 @@ public final class Waking {
     /** Din that has to be taken in for any attack at all. */
     public static final double WAVE_MIN = 40;
 
-    private static final double PER_DIN = 1 / 260_000.0, PER_TICK = 1 / 9_000_000.0, PER_GEODE = 0.0015;
+    private static final double PER_DIN = 1 / 400_000.0, PER_TICK = 1 / 9_000_000.0, PER_GEODE = 0.0015;
 
     /** 0..1. Plain so it can be saved and set. */
     public double level;
@@ -106,6 +106,19 @@ public final class Waking {
         if (geodes <= 0) return new Wave(0, 0, 0, 0, grade(level));
         return mix(level, Math.min(20, geodes) * 2.1 + Math.min(38.5, 7 * geodes), new SplittableRandom(seed));
     }
+
+    /**
+     * Spires of a field of {@code geodes} geodes that has been there for {@code days} days: none in a small young one, up to {@link #SPIRES} in a
+     * large old one. More of anything never means fewer.
+     */
+    public static int spires(double level, int geodes, double days, long seed) {
+        if (geodes <= 3) return 0;
+        double want = Math.min(20, geodes) * (0.06 + 0.2 * clamp(level)) + Math.min(2.5, Math.max(0, days) / 6);
+        return Math.min(SPIRES, some(want * 0.95, new SplittableRandom(seed ^ 0x5917eL)));
+    }
+
+    /** The most spires of one field. */
+    public static final int SPIRES = 8;
 
     /** Chippers, and the more awake they are, the more big ones among them (those come on top of {@code heads}): at the end three in ten of all. */
     private static Wave mix(double level, double heads, SplittableRandom r) {

@@ -14,6 +14,7 @@ public class TipItem extends Item {
 
     @Override
     public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> lines, TooltipFlag flag) {
+        Packed.tip(stack, lines);
         Txt.tip(getDescriptionId(), lines);
     }
 }

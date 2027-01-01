@@ -5,6 +5,7 @@ import io.github.pirut.clamorworks.core.FluidNet;
 import io.github.pirut.clamorworks.heat.Drums;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.world.ItemPort;
+import io.github.pirut.clamorworks.world.Packs;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
@@ -20,7 +21,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
 
 /** A tank's {@link PipeBlockEntity}, which also shows clients what is in it. */
-public final class TankBlockEntity extends PipeBlockEntity implements ItemPort {
+public final class TankBlockEntity extends PipeBlockEntity implements ItemPort, Packs {
     /** Steps between empty and full that clients hear of. */
     private static final int STEPS = 200;
 
@@ -68,6 +69,11 @@ public final class TankBlockEntity extends PipeBlockEntity implements ItemPort {
             setChanged();
         }
         return stack.getCount() == 1 ? ItemStack.EMPTY : stack.copyWithCount(stack.getCount() - 1);
+    }
+
+    @Override
+    public void pack(ItemStack item) {
+        packInto(item);
     }
 
     void dropDrums() {

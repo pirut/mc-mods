@@ -1,9 +1,12 @@
 package io.github.pirut.clamorworks.skarn;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.SplittableRandom;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
 
 /**
  * Where the nests of a world lie, worked out from its seed alone: one place in each square of land or none, and round it 6 to 20
@@ -26,7 +29,7 @@ final class NestFields {
         }
     }
 
-    /** The field of a square, or null. {@code spawn}: fields keep {@link GeodeFeature#CALM} blocks away from it and are larger farther out. */
+    /** The field of a square, or null. {@code spawn}: the start of the world ({@link Home}); fields keep {@link GeodeFeature#CALM} blocks away from it and are larger farther out. */
     @Nullable
     static Plan at(long seed, int squareX, int squareZ, BlockPos spawn) {
         SplittableRandom r = new SplittableRandom(seed * 0x9E3779B97F4A7C15L ^ squareX * 0x632BE59BD9B4E019L ^ squareZ * 0xD1B54A32D192ED03L ^ 0x5ca2L);
@@ -54,6 +57,25 @@ final class NestFields {
             n++;
         }
         return n == want ? out : Arrays.copyOf(out, n * 2);
+    }
+
+    /** The square a point lies in, as one number. */
+    static long square(int x, int z) {
+        int side = SQUARE * 16;
+        return ChunkPos.asLong(Math.floorDiv(x, side), Math.floorDiv(z, side));
+    }
+
+    /** Every planned field whose middle lies within {@code blocks} of a point. */
+    static List<Plan> around(long seed, int x, int z, int blocks, BlockPos spawn) {
+        List<Plan> out = new ArrayList<>();
+        int side = SQUARE * 16;
+        for (int sx = Math.floorDiv(x - blocks, side); sx <= Math.floorDiv(x + blocks, side); sx++) {
+            for (int sz = Math.floorDiv(z - blocks, side); sz <= Math.floorDiv(z + blocks, side); sz++) {
+                Plan p = at(seed, sx, sz, spawn);
+                if (p != null && Math.hypot(p.x - x, p.z - z) <= blocks) out.add(p);
+            }
+        }
+        return out;
     }
 
     /** The field whose land a point lies on, or null. */

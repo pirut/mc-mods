@@ -12,6 +12,7 @@ import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -27,7 +28,7 @@ public final class Shell extends ThrowableProjectile {
         /** Thrown. */
         BLAST("blast_charge", 3.6, 28), SLOW("slow_charge", 4.2, 0), SWARM("swarm_charge", 0, 5),
         /** Fired. */
-        SHELL("blast_shell", 4, 34), CANNON("blast_shell", 4.8, 55);
+        SHELL("blast_shell", 4, 34), CANNON("blast_shell", 4.8, 55), EMBER("ember_shell", 9, 260);
 
         /** What it is made of, and looks like in the air. */
         public final String item;
@@ -37,6 +38,11 @@ public final class Shell extends ThrowableProjectile {
             this.item = item;
             this.radius = radius;
             this.damage = damage;
+        }
+
+        /** What leaves the barrel for an item that was put in. */
+        static Kind of(String item, boolean cannon) {
+            return item.equals(EMBER.item) ? EMBER : cannon ? CANNON : SHELL;
         }
     }
 
@@ -101,20 +107,28 @@ public final class Shell extends ThrowableProjectile {
                 }
                 level.sendParticles(ParticleTypes.POOF, at.x, at.y + 0.2, at.z, 12, 0.2, 0.2, 0.2, 0.05);
             }
+            case EMBER -> tell(owner, Bursts.ember(level, at, kind().radius, damage, this, owner));
             default -> {
-                int n = Bursts.burst(level, at, kind().radius, damage, this, owner);
-                if (n > 0 && owner instanceof net.minecraft.server.level.ServerPlayer p) GearNet.hit(p, n, 0);
+                tell(owner, Bursts.burst(level, at, kind().radius, damage, this, owner));
                 Din.emit(level, BlockPos.containing(at), 1.2);
             }
         }
         discard();
     }
 
+    private static void tell(@Nullable Entity owner, GunPlay.Result r) {
+        if (r.hits() > 0 && owner instanceof ServerPlayer p) GearNet.hit(p, r.hits(), r.kills());
+    }
+
     @Override
     public void tick() {
         super.tick();
         if (level().isClientSide()) {
-            level().addParticle(kind() == Kind.SLOW ? ParticleTypes.ITEM_SLIME : ParticleTypes.SMOKE, getX(), getY() + 0.1, getZ(), 0, 0.01, 0);
+            level().addParticle(switch (kind()) {
+                case SLOW -> ParticleTypes.ITEM_SLIME;
+                case EMBER -> ParticleTypes.FLAME;
+                default -> ParticleTypes.SMOKE;
+            }, getX(), getY() + 0.1, getZ(), 0, 0.01, 0);
         } else if (tickCount > 300) {
             discard();
         }

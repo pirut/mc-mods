@@ -8,17 +8,17 @@ import io.github.pirut.clamorworks.core.logic.Op;
 import io.github.pirut.clamorworks.core.logic.Term;
 import io.github.pirut.clamorworks.machine.Txt;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.nbt.CompoundTag;
 
+/** When it goes on, when it goes off, and what it does while it is on; each with how that is right now. */
 final class ComparerScreen extends LogicScreen {
-    private static final int LEFT = PickScreen.SIGNAL | PickScreen.EACH | PickScreen.ALL | PickScreen.TOTALS,
-            RIGHT = PickScreen.SIGNAL | PickScreen.NUMBER | PickScreen.TOTALS;
     private Condition on, off;
     private Term say, red;
     private Integer as;
 
     ComparerScreen(CompoundTag tag) {
-        super(tag, 190);
+        super(tag, 205);
         Comparer.Settings s = Comparer.Settings.parse(tag.getString("set"));
         if (s == null) s = Comparer.Settings.NEW;
         on = s.on();
@@ -35,42 +35,36 @@ final class ComparerScreen extends LogicScreen {
 
     @Override
     void build() {
-        spot(61, 21, LEFT, () -> on.a(), t -> on = new Condition(t, on.op(), on.b()), Txt.of("logic.hint_left", "What to look at"));
-        op(82, 21, () -> on.op(), o -> on = new Condition(on.a(), o, on.b()));
-        spot(106, 21, RIGHT, () -> on.b(), t -> on = new Condition(on.a(), on.op(), t), Txt.of("logic.hint_right", "What to measure it by"));
+        rule(31, () -> on, c -> on = c, null, null);
         if (off == null) {
-            button(60, 41, 108, Txt.of("comparer.at_once", "as soon as it isn't"), () -> {
+            button(8, 63, W - 16, Txt.of("comparer.at_once", "as soon as that is over"), () -> {
                 off = new Condition(on.a().is(Term.Kind.EACH) ? Term.SUM : on.a(), on.op() == Op.LESS || on.op() == Op.AT_MOST ? Op.MORE : Op.LESS, on.b());
                 send();
                 rebuild();
-            });
+            }).setTooltip(Tooltip.create(Txt.of("comparer.at_once_hint", "Click to give it a number of its own, so it doesn't go on and off all the time")));
         } else {
-            spot(61, 41, LEFT, () -> off.a(), t -> off = new Condition(t, off.op(), off.b()), Txt.of("logic.hint_left", "What to look at"));
-            op(82, 41, () -> off.op(), o -> off = new Condition(off.a(), o, off.b()));
-            spot(106, 41, RIGHT, () -> off.b(), t -> off = new Condition(off.a(), off.op(), t), Txt.of("logic.hint_right", "What to measure it by"));
-            button(128, 41, 40, Txt.of("comparer.at_once_short", "At once"), () -> {
-                off = null;
-                send();
-                rebuild();
-            });
+            rule(63, () -> off, c -> off = c, () -> off = null, Txt.of("comparer.at_once_back", "Off as soon as the rule above is over"));
         }
-        spot(61, 61, PickScreen.SIGNAL | PickScreen.EACH | PickScreen.NOTHING, () -> say, t -> say = t, Txt.of("comparer.hint_say", "The signal it says. \"Any signal\" says all that pass"));
-        spot(106, 61, PickScreen.NUMBER | PickScreen.NOTHING, () -> as == null ? null : Term.of(as), t -> as = t == null ? null : t.number(),
+        spot(45, 95, PickScreen.SIGNAL | PickScreen.EACH | PickScreen.NOTHING, () -> say, t -> say = t, Txt.of("comparer.hint_say", "The signal it says. \"Any signal\" says all that pass"));
+        spot(76, 95, PickScreen.NUMBER | PickScreen.NOTHING, () -> as == null ? null : Term.of(as), t -> as = t == null ? null : t.number(),
                 Txt.of("comparer.hint_as", "How much of it. Empty: as much as there is on the cable"));
-        spot(61, 81, PickScreen.SIGNAL | PickScreen.NUMBER | PickScreen.TOTALS, () -> red, t -> red = t, Txt.of("comparer.hint_red", "How strong the redstone in front is, up to 15"));
+        spot(160, 95, PickScreen.SIGNAL | PickScreen.NUMBER | PickScreen.TOTALS, () -> red, t -> red = t, Txt.of("comparer.hint_red", "How strong the redstone in front is, up to 15"));
     }
 
     @Override
     void paint(GuiGraphics g, int mx, int my) {
-        Ui.text(g, Txt.of("comparer.on", "On while"), 8, 25, Theme.SOFT);
-        Ui.text(g, Txt.of("comparer.off", "Off"), 8, 45, Theme.SOFT);
-        Ui.text(g, Txt.of("comparer.says", "Says"), 8, 65, Theme.SOFT);
-        if (say != null) Ui.text(g, as == null ? Txt.of("comparer.its_count", "x all") : Txt.of("comparer.times", "x"), 84, 65, Theme.SOFT);
-        Ui.text(g, Txt.of("comparer.red", "Redstone"), 8, 85, Theme.SOFT);
-        Ui.right(g, yes(met), W - 8, 85, Theme.SOFT);
-        Ui.text(g, Txt.of("logic.hears", "Hears"), 8, 103, Theme.SOFT);
-        grid(g, in, 9, 114, 2, mx, my);
-        Ui.text(g, Txt.of("logic.says", "Says"), 8, 153, Theme.SOFT);
-        grid(g, out, 9, 164, 1, mx, my);
+        state(g, met, Txt.of("comparer.is_on", "On"), Txt.of("comparer.is_off", "Off"));
+        Ui.text(g, Txt.of("comparer.on", "Goes on when there is"), 8, 20, Theme.SOFT);
+        now(g, on, 31);
+        Ui.text(g, Txt.of("comparer.off", "Goes off"), 8, 52, Theme.SOFT);
+        if (off != null) now(g, off, 63);
+        Ui.text(g, Txt.of("comparer.while_on", "While it is on"), 8, 84, Theme.SOFT);
+        Ui.text(g, Txt.of("comparer.says", "it says"), 8, 99, Theme.LABEL);
+        if (say != null) Ui.text(g, "x", 67, 99, Theme.LABEL);
+        Ui.text(g, Txt.of("comparer.red", "redstone"), 110, 99, Theme.LABEL);
+        Ui.text(g, Txt.of("logic.on_cable", "On the cable"), 8, 117, Theme.SOFT);
+        grid(g, in, 9, 128, 2, mx, my, Txt.of("logic.nothing_in", "Nothing. Tie something to this side"));
+        Ui.text(g, Txt.of("logic.says", "It says"), 8, 168, Theme.SOFT);
+        grid(g, out, 9, 179, 1, mx, my, Txt.of("logic.nothing", "Nothing"));
     }
 }

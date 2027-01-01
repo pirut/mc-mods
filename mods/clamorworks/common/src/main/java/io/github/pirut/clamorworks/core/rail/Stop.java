@@ -21,6 +21,21 @@ public final class Stop {
         }
     }
 
+    /** When a train goes there at all: else it skips this line and looks at the next one. */
+    public enum When {
+        ALWAYS,
+        /** Its engines are low on fuel. */
+        LOW_FUEL,
+        /** A post by that name gets a signal. */
+        SIGNAL;
+
+        private static final When[] ALL = values();
+
+        public static When of(int ordinal) {
+            return ALL[Math.max(0, Math.min(ALL.length - 1, ordinal))];
+        }
+    }
+
     public static final int LONGEST = 3600;
 
     public String station;
@@ -29,6 +44,12 @@ public final class Stop {
     public int seconds;
     /** Leaves after this many seconds whatever the rule says; 0 = never. */
     public int atMost;
+    public When when = When.ALWAYS;
+
+    public Stop(String station, Leave leave, int seconds, int atMost, When when) {
+        this(station, leave, seconds, atMost);
+        this.when = when;
+    }
 
     public Stop(String station, Leave leave, int seconds, int atMost) {
         this.station = station;
@@ -42,6 +63,6 @@ public final class Stop {
     }
 
     public Stop copy() {
-        return new Stop(station, leave, seconds, atMost);
+        return new Stop(station, leave, seconds, atMost, when);
     }
 }

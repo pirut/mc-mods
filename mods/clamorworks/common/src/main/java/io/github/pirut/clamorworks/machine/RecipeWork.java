@@ -8,6 +8,8 @@ import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Recipes;
 import io.github.pirut.clamorworks.core.plate.Tuning;
 import io.github.pirut.clamorworks.world.Works;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Player;
@@ -22,6 +24,8 @@ import org.jetbrains.annotations.Nullable;
 final class RecipeWork extends Work {
     /** Two tanks in, one out. */
     static final int FLUIDS_IN = 2;
+    /** Times as loud while it burns something off. */
+    private static final double FLARE_DIN = 2;
 
     private final Tank[] tanks;
     private Recipe recipe;
@@ -34,6 +38,8 @@ final class RecipeWork extends Work {
     private ItemStack product = ItemStack.EMPTY;
     private double progress;
     private boolean ready;
+    /** A still that has no room for one of its two products: it burns that off at its chimney, loudly, so that the other keeps coming. */
+    private boolean flaring;
 
     RecipeWork(MachineBlockEntity m) {
         super(m);
@@ -153,14 +159,12 @@ final class RecipeWork extends Work {
             m.halt(Status.NEEDS_FLUID, arg(f.fluid()));
             return;
         }
-        for (int i = 0; i < out.length; i++) {
-            if (m.fits(i, out[i], recipe.out().get(i).count())) continue;
-            m.halt(Status.FULL, 0);
-            return;
-        }
-        FluidAmount made = recipe.fluidOut();
-        if (made != null && tanks[FLUIDS_IN].room() < made.amount()) {
-            m.halt(Status.FLUID_FULL, arg(made.fluid()));
+        int full = full();
+        boolean wet = fluidFull();
+        flaring = (full >= 0 || wet) && goesOn(full, wet);
+        if ((full >= 0 || wet) && !flaring) {
+            if (full >= 0 && !(wet && spec.category() == Category.REFINE)) m.halt(Status.FULL, Item.getId(out[full]));
+            else m.halt(Status.FLUID_FULL, arg(recipe.fluidOut().fluid()));
             return;
         }
         ready = true;
@@ -169,11 +173,40 @@ final class RecipeWork extends Work {
             m.haltForPower();
             return;
         }
-        m.run(power);
+        m.run(flaring ? Status.FLARING : Status.WORKING, flaring && wet ? arg(recipe.fluidOut().fluid()) + 1 : 0, power);
+        if (flaring && level.getGameTime() % 10 == 0) flame(level);
         progress += m.speed() * power;
         if (progress < recipe.ticks()) return;
         progress -= recipe.ticks();
         finish();
+    }
+
+    /** The first product there is no room for, or -1. */
+    private int full() {
+        for (int i = 0; i < out.length; i++) if (!m.fits(i, out[i], recipe.out().get(i).count())) return i;
+        return -1;
+    }
+
+    private boolean fluidFull() {
+        FluidAmount made = recipe.fluidOut();
+        return made != null && tanks[FLUIDS_IN].room() < made.amount();
+    }
+
+    /** Whether it can make another round: a still if there is room for any of its products, everything else only if there is for all of them. */
+    private boolean goesOn(int full, boolean wet) {
+        if (spec.category() != Category.REFINE) return full < 0 && !wet;
+        return out.length > 0 && full < 0 || recipe.fluidOut() != null && !wet;
+    }
+
+    private void flame(ServerLevel level) {
+        BlockPos p = m.getBlockPos();
+        level.sendParticles(ParticleTypes.FLAME, p.getX() + 0.5, p.getY() + spec.height() + 0.3, p.getZ() + 0.5, 6, 0.12, 0.25, 0.12, 0.02);
+        level.sendParticles(ParticleTypes.LARGE_SMOKE, p.getX() + 0.5, p.getY() + spec.height() + 1, p.getZ() + 0.5, 3, 0.15, 0.3, 0.15, 0.02);
+    }
+
+    @Override
+    double din() {
+        return spec.din() * (flaring ? FLARE_DIN : 1);
     }
 
     private double extra;
@@ -183,17 +216,23 @@ final class RecipeWork extends Work {
         if (m.extra() <= 0 || craft != null || !Tuning.stretches(recipe)) return;
         extra = Math.min(2, extra + m.extra());
         if (extra < 1) return;
-        for (int i = 0; i < out.length; i++) if (!m.fits(i, out[i], recipe.out().get(i).count())) return;
-        FluidAmount made = recipe.fluidOut();
-        if (made != null && tanks[FLUIDS_IN].room() < made.amount()) return;
+        if (!goesOn(full(), fluidFull())) return;
         extra -= 1;
-        for (int i = 0; i < out.length; i++) m.put(i, new ItemStack(out[i], recipe.out().get(i).count()));
-        if (made != null) made(made);
+        give();
     }
 
-    private void made(FluidAmount f) {
-        tanks[FLUIDS_IN].amount += f.amount();
-        Works.made(m.getLevel(), f.fluid(), f.amount());
+    /** What was made, into the slots and the tank. Only what a still burns off can be more than fits. */
+    private void give() {
+        for (int i = 0; i < out.length; i++) {
+            int n = recipe.out().get(i).count();
+            while (n > 0 && !m.fits(i, out[i], n)) n--;
+            if (n > 0) m.put(i, new ItemStack(out[i], n));
+        }
+        FluidAmount f = recipe.fluidOut();
+        int n = f == null ? 0 : Math.min(f.amount(), tanks[FLUIDS_IN].room());
+        if (n <= 0) return;
+        tanks[FLUIDS_IN].amount += n;
+        Works.made(m.getLevel(), f.fluid(), n);
     }
 
     @Override
@@ -210,8 +249,7 @@ final class RecipeWork extends Work {
             Works.used(m.getLevel(), tanks[i].fluid, recipe.fluidIn().get(i).amount());
             tanks[i].amount -= recipe.fluidIn().get(i).amount();
         }
-        for (int i = 0; i < out.length; i++) m.put(i, new ItemStack(out[i], recipe.out().get(i).count()));
-        if (recipe.fluidOut() != null) made(recipe.fluidOut());
+        give();
         extra();
         m.setChanged();
     }
@@ -236,6 +274,17 @@ final class RecipeWork extends Work {
     @Override
     float progress() {
         return recipe == null ? 0 : (float) (progress / recipe.ticks());
+    }
+
+    /** What is in its tanks is for its recipe, and would be poured away without it. */
+    @Override
+    void keep(CompoundTag out, boolean whole) {
+        if (!whole || recipe == null) return;
+        for (Tank t : tanks) {
+            if (t.fluid == null || t.amount <= 0) continue;
+            out.putString("recipe", recipe.id());
+            return;
+        }
     }
 
     @Override

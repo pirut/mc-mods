@@ -1,0 +1,20 @@
+{
+  "parent": "clamorworks:works/motor",
+  "display": {
+    "icon": {
+      "id": "clamorworks:carrier_drone"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.drone.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.drone.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "code": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

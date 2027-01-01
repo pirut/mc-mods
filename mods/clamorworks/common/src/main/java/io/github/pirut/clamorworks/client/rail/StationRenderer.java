@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
@@ -18,9 +19,10 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-/** A station post's pennant in the station's colour, and its name over it for who is near. */
+/** A station post's pennant in the station's colour, and its name over it for who is near: white, with a mark in that colour before it. */
 public final class StationRenderer implements BlockEntityRenderer<StationPostBlockEntity> {
     private static final double NEAR = 28;
+    private static final int PLATE = 0xB0141418;
 
     private final Font font;
     private final PartModel model = PartModel.get("station_post");
@@ -48,14 +50,14 @@ public final class StationRenderer implements BlockEntityRenderer<StationPostBlo
         Minecraft mc = Minecraft.getInstance();
         Vec3 eye = mc.gameRenderer.getMainCamera().getPosition();
         if (Vec3.atCenterOf(be.getBlockPos()).distanceToSqr(eye) > NEAR * NEAR) return;
-        Component name = Component.literal(be.name());
+        Component name = Component.empty().append(Component.literal("\u25A0 ").withStyle(s -> s.withColor(color))).append(be.name());
         ps.pushPose();
         ps.translate(0.5, 2.25, 0.5);
         ps.mulPose(mc.getEntityRenderDispatcher().cameraOrientation());
         ps.scale(0.025f, -0.025f, 0.025f);
         float x = -font.width(name) / 2f;
-        int back = (int) (mc.options.getBackgroundOpacity(0.25f) * 255) << 24;
-        font.drawInBatch(name, x, 0, 0xFF000000 | color, false, ps.last().pose(), buf, Font.DisplayMode.NORMAL, back, light);
+        // As bright at night as by day: it is there to be read
+        font.drawInBatch(name, x, 0, 0xFFFFFFFF, false, ps.last().pose(), buf, Font.DisplayMode.NORMAL, PLATE, LightTexture.FULL_BRIGHT);
         ps.popPose();
     }
 

@@ -1,0 +1,28 @@
+{
+  "parent": "clamorworks:works/arm",
+  "display": {
+    "icon": {
+      "id": "clamorworks:steam_engine"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.steam.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.steam.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "placed": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:block_state_property",
+            "block": "clamorworks:steam_engine"
+          }
+        ]
+      }
+    }
+  }
+}

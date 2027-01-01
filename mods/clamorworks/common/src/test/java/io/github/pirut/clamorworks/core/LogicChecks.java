@@ -6,12 +6,17 @@ import io.github.pirut.clamorworks.core.logic.Condition;
 import io.github.pirut.clamorworks.core.logic.Constant;
 import io.github.pirut.clamorworks.core.logic.In;
 import io.github.pirut.clamorworks.core.logic.Op;
+import io.github.pirut.clamorworks.core.logic.Ration;
 import io.github.pirut.clamorworks.core.logic.Sig;
 import io.github.pirut.clamorworks.core.logic.SignalGraph;
 import io.github.pirut.clamorworks.core.logic.Signals;
 import io.github.pirut.clamorworks.core.logic.Sum;
 import io.github.pirut.clamorworks.core.logic.Term;
 import io.github.pirut.clamorworks.core.logic.Tie;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -21,6 +26,9 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /** Signal cables, calculators, comparers. */
 final class LogicChecks {
@@ -54,6 +62,113 @@ final class LogicChecks {
         Signals s = sig(A, 3, B, -2, A, 4, C, 5, C, -5);
         Check.that(s.size() == 2 && s.get(A) == 7 && s.get(B) == -2 && s.get(C) == 0 && s.equals(sig(B, -2, A, 7)), "adding up: " + s);
         Check.equal(Signals.MOST, sig(A, 1L << 40).get(A), "an end to numbers");
+    }
+
+    /** Block entities whose settings go along in plans and with the copy key; see world/Builder. */
+    private static final Set<String> KEEP = Set.of("MachineBlockEntity", "ArmBlockEntity", "BeltBlockEntity", "StationPostBlockEntity", "LongGunBlockEntity",
+            "PostBlockEntity");
+    /** Those with nothing a player could set, but for a condition on a signal cable, which SignalWorld keeps for every block alike. */
+    private static final Map<String, String> NOTHING_TO_SET = Map.ofEntries(Map.entry("TankBlockEntity", "holds fluid"),
+            Map.entry("PipeBlockEntity", "holds fluid"), Map.entry("PipeDiveBlockEntity", "holds fluid"), Map.entry("HeatPipeBlockEntity", "holds heat"),
+            Map.entry("TowerBlockEntity", "holds drones"), Map.entry("FlameTurretBlockEntity", "holds oil"), Map.entry("ListeningPostBlockEntity", "only listens"),
+            Map.entry("BoltTurretBlockEntity", "holds clips"), Map.entry("LensTurretBlockEntity", "holds power"), Map.entry("GeodeBlockEntity", "not ours to set"));
+
+    /** So that a new block can't be forgotten: whoever adds one has to say here whether it keeps settings. Needs the sources. */
+    static void settings() {
+        Path root = null;
+        for (String s : List.of("src/main/java", "main/java", "common/src/main/java", "mods/clamorworks/common/src/main/java")) {
+            Path p = Path.of(s, "io/github/pirut/clamorworks");
+            if (root == null && Files.isDirectory(p)) root = p;
+        }
+        if (root == null) {
+            System.out.println("      no sources here: nothing compared");
+            return;
+        }
+        Pattern kind = Pattern.compile("(abstract )?class (\\w+BlockEntity)\\b[^{]*?\\bextends \\w*BlockEntity\\b([^{]*)\\{");
+        Set<String> found = new HashSet<>();
+        try (Stream<Path> files = Files.walk(root)) {
+            for (Path f : files.filter(p -> p.toString().endsWith(".java")).sorted().toList()) {
+                String name = f.getFileName().toString(), src = Files.readString(f);
+                if (name.endsWith("Work.java") && !name.equals("Work.java") && src.contains("void turn(int")) {
+                    Check.that(src.contains("void copySettings(") && src.contains("void pasteSettings("), name + " has something to turn, but doesn't keep it for plans");
+                }
+                Matcher m = kind.matcher(src);
+                while (m.find()) {
+                    String c = m.group(2);
+                    if (m.group(1) != null) continue;
+                    found.add(c);
+                    boolean keeps = m.group(3).contains("Builder") && src.contains("void copySettings(") && src.contains("void pasteSettings(");
+                    Check.that(KEEP.contains(c) || NOTHING_TO_SET.containsKey(c), c + " is new: does a player set anything on it? Implement world/Builder, and name it in LogicChecks");
+                    Check.equal(KEEP.contains(c), keeps, c + " keeps its settings");
+                }
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        for (String c : KEEP) Check.that(found.contains(c), c + " is gone: take it off the list");
+        for (String c : NOTHING_TO_SET.keySet()) Check.that(found.contains(c), c + " is gone: take it off the list");
+        System.out.printf("      %d kinds of block, %d keep settings%n", found.size(), KEEP.size());
+    }
+
+    /** What a request tag asks for when a recipe is put on it. */
+    static void rations() {
+        Check.equal(3, Ration.rounds(2000, 0.5), "a slow recipe: a few rounds");
+        Check.equal(30, Ration.rounds(20, 1), "half a minute's worth");
+        Check.equal(64, Ration.rounds(1, 4), "never without end");
+        Check.equal(64, Ration.rounds(0, 9), "a recipe in no time");
+        Check.equal(3, Ration.rounds(20, 0), "a machine that stands still");
+        Check.equal(90, Ration.amount(3, 30, 64), "three of it, thirty times");
+        Check.equal(256, Ration.amount(10, 64, 64), "four stacks at most");
+        Check.equal(4, Ration.amount(2, 30, 1), "what doesn't stack");
+        Check.equal(9, Ration.amount(9, 3, 1), "but always enough for one round");
+        Random r = new Random(5);
+        for (int i = 0; i < 20000; i++) {
+            int count = 1 + r.nextInt(64), rounds = Ration.rounds(1 + r.nextInt(3000), r.nextDouble() * 8), stack = r.nextBoolean() ? 64 : 1 + r.nextInt(64), n = Ration.amount(count, rounds, stack);
+            Check.that(n >= count && n <= Math.max(count, 4 * stack) && n <= (long) count * rounds, count + " x " + rounds + " of " + stack + " gives " + n);
+        }
+    }
+
+    /** Who hangs on the same cable: for the key that ties a block where another one is tied. */
+    static void together() {
+        SignalGraph g = new SignalGraph();
+        SignalGraph.Node[] n = new SignalGraph.Node[6];
+        for (int i = 0; i < n.length; i++) n[i] = g.put(i, i == 3 ? Calculator.NEW : says());
+        g.link(BLUE, 0, IN, 1, IN);
+        g.link(BLUE, 1, IN, 2, IN);
+        g.link(BLUE, 2, IN, 3, OUT);
+        g.link(YELLOW, 2, IN, 4, IN);
+        Check.that(g.together(n[0], IN, n[2], IN, BLUE) && g.together(n[0], IN, n[3], OUT, BLUE), "along the blue one");
+        Check.that(!g.together(n[0], IN, n[3], IN, BLUE) && !g.together(n[0], IN, n[2], IN, YELLOW) && !g.together(n[5], IN, n[5], IN, BLUE), "other side, other colour, none");
+        Set<String> seen = new HashSet<>();
+        g.along(n[1], IN, BLUE, (id, side) -> seen.add(id + "/" + side));
+        Check.equal(Set.of("0/0", "1/0", "2/0", "3/1"), seen, "everybody on it");
+        g.unlink(BLUE, 1, IN, 2, IN);
+        Check.that(!g.together(n[0], IN, n[2], IN, BLUE) && g.together(n[2], IN, n[3], OUT, BLUE), "cut in two");
+        seen.clear();
+        g.along(n[5], IN, BLUE, (id, side) -> seen.add(id + "/" + side));
+        Check.that(seen.isEmpty(), "nobody without a cable");
+    }
+
+    /** A block that waits for "met" must never be told so by an old answer, or by none. */
+    static void sure() {
+        SignalGraph g = new SignalGraph();
+        Tie tie = new Tie(new Tie.Settings(false, when(Term.of(A), Op.AT_LEAST, Term.of(5)), List.of(), false));
+        SignalGraph.Node n = g.put(1, tie);
+        g.put(2, says(A, 7));
+        g.link(BLUE, 1, IN, 2, IN);
+        Check.that(!tie.sure(), "just loaded: nobody has looked");
+        g.tick();
+        g.tick();
+        Check.that(tie.sure() && tie.met(), "met from the start, and known to be");
+        tie.set(tie.set().with(when(Term.of(A), Op.AT_LEAST, Term.of(9))));
+        g.wake(n);
+        Check.that(!tie.sure(), "a new condition: the old answer doesn't count");
+        g.tick();
+        Check.that(tie.sure() && !tie.met(), "looked again");
+        tie.set(new Tie.Settings(true, when(Term.of(A), Op.AT_LEAST, Term.of(9)), List.of(), false));
+        Check.that(tie.sure(), "the same condition, something else set");
+        g.unlink(BLUE, 1, IN, 2, IN);
+        Check.equal(0, n.cables(), "cut");
     }
 
     static void terms() {

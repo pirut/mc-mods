@@ -4,9 +4,12 @@ import io.github.pirut.clamorworks.client.screen.Theme;
 import io.github.pirut.clamorworks.client.screen.Ui;
 import io.github.pirut.clamorworks.core.ledger.Ledger;
 import io.github.pirut.clamorworks.core.ledger.Span;
+import io.github.pirut.clamorworks.drone.DroneLevel;
 import io.github.pirut.clamorworks.logic.LogicNet;
 import io.github.pirut.clamorworks.logic.Names;
 import io.github.pirut.clamorworks.logic.Num;
+import io.github.pirut.clamorworks.logic.Roster;
+import io.github.pirut.clamorworks.machine.Status;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.world.Works;
 import java.util.ArrayList;
@@ -22,12 +25,19 @@ import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
+import net.minecraft.world.item.Item;
 import org.jetbrains.annotations.Nullable;
 
-/** The Works Ledger: what was made and used, the power, and the trouble. A list at the left, the picked line's graph at the right. */
+/** The Works Ledger: what was made and used, how the machines do, the power, and the trouble. A list at the left, more about the picked line at the right. */
 public final class LedgerScreen extends Screen {
-    private static final int W = 312, H = 206, LIST_X = 8, LIST_Y = 56, LIST_W = 140, ROW = 18, ROWS = 7, GRAPH_X = 156, GRAPH_Y = 56, GRAPH_W = 148, GRAPH_H = 92;
-    private static final int GOODS = 0, POWER = 1, TROUBLE = 2;
+    private static final int W = 312, H = 206, LIST_X = 8, LIST_Y = 53, LIST_W = 140, ROW = 18, ROWS = 7, GRAPH_X = 156, GRAPH_Y = 56, GRAPH_W = 148, GRAPH_H = 92;
+    private static final int GOODS = 0, POWER = 1, TROUBLE = 2, MACHINES = 3;
+    /** Under the title's row: what there is to choose on a page, and the headings below that. */
+    private static final int CHOICE_Y = 22, HEAD_Y = 42;
+    /** The picked line, and the one under the pointer: dark enough for white numbers. */
+    private static final int ON = Theme.COPPER_DARK, HOT = Theme.DIM, DRAINS = 0xFFFFB08A;
+    /** By how much more has to be used than made before it counts. */
+    private static final float MORE = 1.05f;
     private static final int MADE = Theme.COPPER, USED = 0xFF3F6FD0, THIRD = 0xFFE0AE34, GRID = 0xFF45454E;
     private static final int ASK_EVERY = 20;
 
@@ -35,14 +45,21 @@ public final class LedgerScreen extends Screen {
     private static int tab = GOODS;
     private static Span span = Span.TEN;
     @Nullable
-    private static String picked;
+    private static String picked, pickedKind;
+    /** Only goods of which more is used than made. */
+    private static boolean drains;
 
-    private record Row(String id, float made, float used, long allMade, long allUsed) {}
+    private record Row(String id, float made, float used, long allMade, long allUsed) {
+        boolean drains() {
+            return used > made * MORE;
+        }
+    }
 
     @Nullable
     private final Screen back;
     private int left, top, first, age;
     private List<Row> rows = List.of(), shown = List.of();
+    private ListTag kinds = new ListTag();
     private CompoundTag page = new CompoundTag();
     private EditBox search;
     private List<Component> note = List.of();
@@ -70,6 +87,13 @@ public final class LedgerScreen extends Screen {
     void page(CompoundTag tag) {
         if (tag.getByte("tab") != tab || tag.getByte("span") != span.ordinal()) return;
         page = tag;
+        if (tab == MACHINES) {
+            kinds = tag.getList("machines", Tag.TAG_COMPOUND);
+            first = Mth.clamp(first, 0, Math.max(0, kinds.size() - ROWS));
+            boolean there = false;
+            for (int i = 0; i < kinds.size(); i++) there |= kinds.getCompound(i).getString("id").equals(pickedKind);
+            if (!there) pickedKind = kinds.isEmpty() ? null : kinds.getCompound(0).getString("id");
+        }
         if (tab != GOODS) return;
         ListTag ids = tag.getList("ids", Tag.TAG_STRING);
         int[] made = tag.getIntArray("made"), used = tag.getIntArray("used");
@@ -88,7 +112,8 @@ public final class LedgerScreen extends Screen {
 
     private void filter() {
         String find = search == null ? "" : search.getValue().strip().toLowerCase(Locale.ROOT);
-        shown = find.isEmpty() ? rows : rows.stream().filter(r -> Names.of(r.id).getString().toLowerCase(Locale.ROOT).contains(find)).toList();
+        shown = find.isEmpty() && !drains ? rows
+                : rows.stream().filter(r -> (!drains || r.drains()) && Names.of(r.id).getString().toLowerCase(Locale.ROOT).contains(find)).toList();
         first = Mth.clamp(first, 0, Math.max(0, shown.size() - ROWS));
     }
 
@@ -112,30 +137,46 @@ public final class LedgerScreen extends Screen {
     protected void init() {
         left = (width - W) / 2;
         top = Math.max(0, (height - H) / 2);
-        Component[] tabs = {Txt.of("ledger.goods", "Goods"), Txt.of("ledger.power", "Power"), Txt.of("ledger.trouble", "Trouble")};
-        for (int i = 0; i < 3; i++) {
-            int t = i;
-            pick(LIST_X + 47 * i, 20, 46, tabs[i], tab == i, () -> tab = t);
+        Component[] tabs = {Txt.of("ledger.goods", "Goods"), Txt.of("ledger.machines", "Machines"), Txt.of("ledger.power", "Power"), Txt.of("ledger.trouble", "Trouble")};
+        int[] order = {GOODS, MACHINES, POWER, TROUBLE};
+        for (int i = 0; i < order.length; i++) {
+            int t = order[i];
+            pick(92 + 53 * i, 5, 52, tabs[i], tab == t, () -> {
+                tab = t;
+                first = 0;
+            });
         }
         Component[] spans = {Txt.of("span.minute", "1 min"), Txt.of("span.ten", "10 min"), Txt.of("span.hour", "1 h"), Txt.of("span.all", "All")};
-        for (Span s : Span.values()) pick(GRAPH_X + 37 * s.ordinal(), 20, 36, spans[s.ordinal()], span == s, () -> span = s);
-        addRenderableWidget(Button.builder(Txt.of("ledger.map", "Map"), b -> minecraft.setScreen(new MapScreen(this))).bounds(left + W - 58, top + H - 23, 50, 16).build());
+        if (tab != MACHINES) for (Span s : Span.values()) pick(GRAPH_X + 37 * s.ordinal(), CHOICE_Y, 36, spans[s.ordinal()], span == s, () -> span = s);
+        addRenderableWidget(Button.builder(Txt.of("ledger.map", "Map"), b -> {
+            if (tab == MACHINES) MapScreen.show("still");
+            minecraft.setScreen(new MapScreen(this));
+        }).bounds(left + W - 58, top + H - 23, 50, 16).build());
         search = null;
         if (tab == GOODS) {
-            search = new EditBox(font, left + LIST_X, top + 38, LIST_W, 15, Txt.of("pick.search", "Search"));
+            search = new EditBox(font, left + LIST_X, top + CHOICE_Y, LIST_W, 15, Txt.of("pick.search", "Search"));
             search.setHint(Txt.of("pick.search_hint", "Search"));
             search.setResponder(s -> filter());
             addRenderableWidget(search);
+            addRenderableWidget(Button.builder(which(), b -> {
+                drains = !drains;
+                b.setMessage(which());
+                filter();
+            }).bounds(left + LIST_X, top + H - 23, LIST_W, 16).build());
         } else if (tab == TROUBLE) {
             for (Works.Alert a : Works.Alert.values()) {
                 int i = a.ordinal();
                 addRenderableWidget(Button.builder(mute(a), b -> {
                     AlertView.mute(a, !AlertView.muted(a));
                     b.setMessage(mute(a));
-                }).bounds(left + LIST_X, top + LIST_Y + 11 + 17 * i, LIST_W, 15).build());
+                }).bounds(left + LIST_X, top + 38 + 17 * i, LIST_W, 15).build());
             }
         }
         ask();
+    }
+
+    private static Component which() {
+        return drains ? Txt.of("ledger.only_short", "Only what runs short") : Txt.of("ledger.everything", "Everything");
     }
 
     private static Component mute(Works.Alert a) {
@@ -162,8 +203,9 @@ public final class LedgerScreen extends Screen {
         g.pose().pushPose();
         g.pose().translate(left, top, 0);
         Ui.panel(g, W, H);
-        Ui.text(g, title, 8, 7, Theme.LABEL);
+        Ui.text(g, title, 8, 9, Theme.LABEL);
         switch (tab) {
+            case MACHINES -> machines(g, mx, my);
             case GOODS -> goods(g, mx, my);
             case POWER -> power(g, mx, my);
             default -> trouble(g, mx, my);
@@ -177,7 +219,67 @@ public final class LedgerScreen extends Screen {
         Ui.note(g, note, mouseX, mouseY);
     }
 
+    /** The page of machines: which kinds stand still the most, and what for. */
+    private void machines(GuiGraphics g, int mx, int my) {
+        Ui.text(g, Txt.of("ledger.at_work", "How much they work"), LIST_X, HEAD_Y, Theme.SOFT);
+        Ui.sunken(g, LIST_X, LIST_Y - 1, LIST_W, ROWS * ROW + 2, Theme.SLOT);
+        if (kinds.isEmpty()) Ui.text(g, Txt.of("ledger.no_machines", "No machines near"), LIST_X + 6, LIST_Y + 6, Theme.WHITE);
+        for (int i = 0; i < ROWS && first + i < kinds.size(); i++) {
+            CompoundTag t = kinds.getCompound(first + i);
+            String id = t.getString("id");
+            int y = LIST_Y + i * ROW, n = t.getInt("n");
+            boolean hot = Ui.in(mx, my, LIST_X + 1, y, LIST_W - 2, ROW);
+            if (id.equals(pickedKind)) Ui.fill(g, LIST_X + 1, y, LIST_W - 2, ROW, ON);
+            else if (hot) Ui.fill(g, LIST_X + 1, y, LIST_W - 2, ROW, HOT);
+            SignalIcon.draw(g, id, LIST_X + 2, y + 1);
+            Ui.clipped(g, Component.literal(n + " ").append(Names.of(id)), LIST_X + 22, y + 1, LIST_W - 25, Theme.WHITE);
+            float pace = Mth.clamp(t.getFloat("pace"), 0, 1);
+            Ui.fill(g, LIST_X + 22, y + 11, 78, 5, Theme.STONE_DARK);
+            Ui.fill(g, LIST_X + 22, y + 11, Math.round(78 * pace), 5, pace < 0.5f ? Roster.Kind.TROUBLE.color : pace < 0.8f ? Roster.Kind.WAITS.color : Roster.Kind.WORKS.color);
+            Ui.text(g, Math.round(100 * pace) + "%", LIST_X + 103, y + 10, Theme.WHITE);
+        }
+        scrollbar(g, kinds.size());
+        for (int i = 0; i < kinds.size(); i++) {
+            CompoundTag t = kinds.getCompound(i);
+            if (!t.getString("id").equals(pickedKind)) continue;
+            Ui.clipped(g, Names.of(pickedKind), GRAPH_X, HEAD_Y, GRAPH_W, Theme.LABEL);
+            int y = LIST_Y;
+            reason(g, y, t.getInt("moving"), Roster.Kind.WORKS.color, Txt.of("status.working", "Working"), mx, my);
+            int[] why = t.getIntArray("why");
+            for (int k = 0; k + 2 < why.length && y < LIST_Y + ROWS * ROW - 24; k += 3) {
+                Status s = Status.byOrdinal(why[k]);
+                reason(g, y += 12, why[k + 2], Roster.Kind.of(s).color, s.text(why[k + 1]), mx, my);
+            }
+            return;
+        }
+    }
+
+    /** "5  Needs Iron Ingot" with the colour the map has for it. */
+    private void reason(GuiGraphics g, int y, int n, int color, Component text, int mx, int my) {
+        Ui.fill(g, GRAPH_X, y, 7, 7, Theme.EDGE);
+        Ui.fill(g, GRAPH_X + 1, y + 1, 5, 5, color);
+        String count = String.valueOf(n);
+        Ui.text(g, count, GRAPH_X + 28 - font.width(count), y, Theme.LABEL);
+        Ui.clipped(g, text, GRAPH_X + 33, y, GRAPH_W - 33, Theme.SOFT);
+        if (font.width(text) > GRAPH_W - 33 && Ui.in(mx, my, GRAPH_X, y - 2, GRAPH_W, 12)) note = List.of(text);
+    }
+
+    private void scrollbar(GuiGraphics g, int n) {
+        if (n <= ROWS) return;
+        int all = ROWS * ROW, size = Math.max(8, all * ROWS / n);
+        Ui.fill(g, LIST_X + LIST_W + 1, LIST_Y, 2, all, Theme.STONE_DARK);
+        Ui.fill(g, LIST_X + LIST_W + 1, LIST_Y + (all - size) * first / Math.max(1, n - ROWS), 2, size, Theme.STONE_LIGHT);
+    }
+
     private void goods(GuiGraphics g, int mx, int my) {
+        // What the two bars and numbers of each line are
+        Component made = Txt.of("ledger.made", "Made"), used = Txt.of("ledger.used", "Used");
+        Ui.fill(g, LIST_X, HEAD_Y + 1, 6, 6, MADE);
+        Ui.text(g, made, LIST_X + 9, HEAD_Y, Theme.SOFT);
+        int after = LIST_X + 9 + font.width(made) + 7;
+        Ui.fill(g, after, HEAD_Y + 1, 6, 6, USED);
+        Ui.text(g, used, after + 9, HEAD_Y, Theme.SOFT);
+        Ui.right(g, Txt.of("ledger.per_minute", "a minute"), LIST_X + LIST_W, HEAD_Y, Theme.SOFT);
         Ui.sunken(g, LIST_X, LIST_Y - 1, LIST_W, ROWS * ROW + 2, Theme.SLOT);
         float most = 1e-3f;
         for (Row r : rows) most = Math.max(most, Math.max(r.made, r.used));
@@ -185,36 +287,37 @@ public final class LedgerScreen extends Screen {
             Row r = shown.get(first + i);
             int y = LIST_Y + i * ROW;
             boolean on = r.id.equals(picked), hot = Ui.in(mx, my, LIST_X + 1, y, LIST_W - 2, ROW);
-            if (on) Ui.fill(g, LIST_X + 1, y, LIST_W - 2, ROW, Theme.PLATE_LIGHT);
-            else if (hot) Ui.fill(g, LIST_X + 1, y, LIST_W - 2, ROW, Theme.PLATE);
+            if (on) Ui.fill(g, LIST_X + 1, y, LIST_W - 2, ROW, ON);
+            else if (hot) Ui.fill(g, LIST_X + 1, y, LIST_W - 2, ROW, HOT);
             SignalIcon.draw(g, r.id, LIST_X + 2, y + 1);
-            bar(g, LIST_X + 22, y + 2, r.made, most, MADE);
-            bar(g, LIST_X + 22, y + 10, r.used, most, USED);
+            bar(g, LIST_X + 22, y + 2, r.made, most, MADE, Theme.WHITE);
+            bar(g, LIST_X + 22, y + 10, r.used, most, USED, r.drains() ? DRAINS : Theme.WHITE);
             if (hot) {
-                note = List.of(Names.of(r.id), Txt.of("ledger.row_made", "Made: %s a minute, %s in all", fine(r.made), all(r.allMade)),
-                        Txt.of("ledger.row_used", "Used: %s a minute, %s in all", fine(r.used), all(r.allUsed)));
+                note = new ArrayList<>(List.of(Names.of(r.id), Txt.of("ledger.row_made", "Made: %s a minute, %s in all", fine(r.made), all(r.allMade)),
+                        Txt.of("ledger.row_used", "Used: %s a minute, %s in all", fine(r.used), all(r.allUsed))));
+                if (r.drains()) note.add(Txt.of("ledger.drains", "More is used than made: it will run out"));
+                else if (r.made > r.used * MORE) note.add(Txt.of("ledger.grows", "More is made than used: it piles up"));
             }
         }
-        if (shown.isEmpty()) Ui.text(g, rows.isEmpty() ? Txt.of("ledger.empty", "Nothing made yet") : Txt.of("ledger.none", "Nothing like it"), LIST_X + 6, LIST_Y + 6, Theme.WHITE);
-        if (shown.size() > ROWS) {
-            int all = ROWS * ROW, size = Math.max(8, all * ROWS / shown.size());
-            Ui.fill(g, LIST_X + LIST_W + 1, LIST_Y, 2, all, Theme.STONE_DARK);
-            Ui.fill(g, LIST_X + LIST_W + 1, LIST_Y + (all - size) * first / Math.max(1, shown.size() - ROWS), 2, size, Theme.STONE_LIGHT);
+        if (shown.isEmpty()) {
+            Ui.clipped(g, rows.isEmpty() ? Txt.of("ledger.empty", "Nothing made yet") : drains ? Txt.of("ledger.none_short", "Nothing runs short") : Txt.of("ledger.none", "Nothing like it"),
+                    LIST_X + 6, LIST_Y + 6, LIST_W - 10, Theme.WHITE);
         }
+        scrollbar(g, shown.size());
         if (picked == null) return;
         Ui.clipped(g, Names.of(picked), GRAPH_X, 42, GRAPH_W, Theme.LABEL);
-        graph(g, mx, my, new float[][] {line("+" + picked), line("-" + picked)}, new int[] {MADE, USED}, new Component[] {Txt.of("ledger.made", "Made"), Txt.of("ledger.used", "Used")},
+        graph(g, mx, my, new float[][] {line("+" + picked), line("-" + picked)}, new int[] {MADE, USED}, new Component[] {made, used},
                 Txt.of("ledger.per_minute", "a minute"));
     }
 
-    private static void bar(GuiGraphics g, int x, int y, float n, float most, int color) {
+    private static void bar(GuiGraphics g, int x, int y, float n, float most, int color, int ink) {
         int room = LIST_W - 62, w = n <= 0 ? 0 : Math.max(1, Math.round(room * Mth.sqrt(n / most)));
         Ui.fill(g, x, y, room, 6, Theme.STONE_DARK);
         Ui.fill(g, x, y, w, 6, color);
         Ui.fill(g, x, y, w, 1, Theme.shade(color, 0.35f));
         g.pose().pushPose();
         g.pose().translate(x + room + 3, y - 1, 0);
-        Ui.text(g, n <= 0 ? "-" : Num.brief(n), 0, 0, Theme.WHITE);
+        Ui.text(g, n <= 0 ? "-" : Num.brief(n), 0, 0, ink);
         g.pose().popPose();
     }
 
@@ -227,13 +330,22 @@ public final class LedgerScreen extends Screen {
             Ui.text(g, Txt.of("ledger.no_power", "No power pole yet"), LIST_X, 46, Theme.SOFT);
             return;
         }
-        int i = made.length - 1;
         float want = now(wanted), got = now(used), have = now(made), bank = now(stored), full = now(room);
         Ui.block(g, Txt.of("ledger.can_make", "Could make"), Component.literal(fine(have)), LIST_X, 44, LIST_W, 1, MADE);
         Ui.block(g, Txt.of("ledger.used", "Used"), Txt.of("screen.of", "%s of %s", fine(got), fine(have)), LIST_X, 76, LIST_W, have <= 0 ? 0 : got / have, USED);
         Ui.block(g, Txt.of("ledger.met", "Wanted and given"), want <= 0 ? Component.literal("-") : Component.literal(Math.round(100 * got / want) + "%"), LIST_X, 108, LIST_W,
                 want <= 0 ? 0 : got / want, THIRD);
         Ui.block(g, Txt.of("screen.stored", "Stored"), Txt.of("screen.of", "%s of %s", fine(bank), fine(full)), LIST_X, 140, LIST_W, full <= 0 ? 0 : bank / full, Theme.COPPER_LIGHT);
+        float[] drones = line(Ledger.POWER_DRONES);
+        if (drones != null) {
+            Ui.block(g, Txt.of("ledger.drones", "Used by drones"), Txt.of("screen.of", "%s of %s", fine(now(drones)), fine(got)), LIST_X, 172, LIST_W, got <= 0 ? 0 : Math.min(1, now(drones) / got), USED);
+        }
+        // What would be better off on a belt
+        if (!page.contains("habit")) return;
+        CompoundTag habit = page.getCompound("habit");
+        int y = GRAPH_Y + GRAPH_H + 17;
+        Ui.clipped(g, DroneLevel.brief(Item.byId(habit.getInt("item")), habit.getBoolean("far")), GRAPH_X, y, GRAPH_W, Theme.ALERT);
+        if (Ui.in(mx, my, GRAPH_X, y, GRAPH_W, 10)) note = DroneLevel.note(habit);
     }
 
     /** The latest number of a line. */
@@ -242,7 +354,7 @@ public final class LedgerScreen extends Screen {
     }
 
     private void trouble(GuiGraphics g, int mx, int my) {
-        Ui.text(g, Txt.of("ledger.alerts", "Notes in the corner"), LIST_X, LIST_Y, Theme.SOFT);
+        Ui.text(g, Txt.of("ledger.alerts", "Notes in the corner"), LIST_X, 26, Theme.SOFT);
         Ui.text(g, Txt.of("ledger.noise", "Noise made a minute"), GRAPH_X, 42, Theme.LABEL);
         graph(g, mx, my, new float[][] {line(Ledger.NOISE)}, new int[] {MADE}, new Component[] {Txt.of("ledger.noise_short", "Noise")}, Component.empty());
         Ui.text(g, Txt.of("ledger.lost", "Blocks lost: %s", all((long) page.getDouble("sum " + Ledger.LOST))), GRAPH_X, GRAPH_Y + GRAPH_H + 16, Theme.LABEL);
@@ -286,8 +398,8 @@ public final class LedgerScreen extends Screen {
         int x = GRAPH_X;
         for (int k = 0; k < lines.length; k++) {
             Ui.fill(g, x, GRAPH_Y + GRAPH_H + 5, 6, 6, colors[k]);
-            Ui.text(g, names[k], x + 9, GRAPH_Y + GRAPH_H + 4, Theme.SOFT);
-            x += 9 + font.width(names[k]) + 7;
+            Ui.text(g, names[k], x + 8, GRAPH_Y + GRAPH_H + 4, Theme.SOFT);
+            x += 8 + font.width(names[k]) + 4;
         }
         if (at < 0) return;
         List<Component> out = new ArrayList<>();
@@ -336,6 +448,14 @@ public final class LedgerScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double x, double y, int button) {
+        if (tab == MACHINES && Ui.in(x - left, y - top, LIST_X + 1, LIST_Y, LIST_W - 2, ROWS * ROW)) {
+            int i = first + ((int) (y - top) - LIST_Y) / ROW;
+            if (i < kinds.size()) {
+                Ui.click();
+                pickedKind = kinds.getCompound(i).getString("id");
+                return true;
+            }
+        }
         if (tab == GOODS && Ui.in(x - left, y - top, LIST_X + 1, LIST_Y, LIST_W - 2, ROWS * ROW)) {
             int i = first + ((int) (y - top) - LIST_Y) / ROW;
             if (i < shown.size()) {
@@ -350,8 +470,8 @@ public final class LedgerScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double x, double y, double dx, double dy) {
-        if (tab != GOODS || dy == 0) return super.mouseScrolled(x, y, dx, dy);
-        first = Mth.clamp(first - (int) Math.signum(dy), 0, Math.max(0, shown.size() - ROWS));
+        if (tab != GOODS && tab != MACHINES || dy == 0) return super.mouseScrolled(x, y, dx, dy);
+        first = Mth.clamp(first - (int) Math.signum(dy), 0, Math.max(0, (tab == GOODS ? shown.size() : kinds.size()) - ROWS));
         return true;
     }
 

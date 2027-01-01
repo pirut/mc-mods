@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.plan;
 
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import io.github.pirut.clamorworks.core.plan.PlanText;
 import io.github.pirut.clamorworks.core.plan.Turn;
 import io.github.pirut.clamorworks.world.Builder;
 import java.util.Map;
@@ -21,15 +22,15 @@ import net.minecraft.world.level.block.entity.SignText;
 import org.jetbrains.annotations.Nullable;
 
 /** What goes along with a block state in a plan: see {@link Builder}. Signs bring their words, as plain text. */
-final class Settings {
+public final class Settings {
     /** In the tag: the block entity's own, a sign's two sides, those of other systems by name, and a chest's tag ({@link Ghosts}). */
-    private static final String OWN = "own", FRONT = "front", BACK = "back", MORE = "more";
+    public static final String OWN = "own", FRONT = "front", BACK = "back", MORE = "more";
     private static final int LINES = 4, LONGEST = 200;
     private static final Pattern PLAIN = Pattern.compile("[\\p{Cntrl}\u00a7]");
 
     /** Null if there are none. */
     @Nullable
-    static CompoundTag copy(ServerLevel level, BlockPos pos) {
+    public static CompoundTag copy(ServerLevel level, BlockPos pos) {
         CompoundTag out = new CompoundTag();
         BlockEntity be = level.getBlockEntity(pos);
         if (be instanceof Builder b) {
@@ -50,7 +51,7 @@ final class Settings {
         return out.isEmpty() ? null : out;
     }
 
-    static void paste(ServerLevel level, BlockPos pos, CompoundTag in, Turn turn) {
+    public static void paste(ServerLevel level, BlockPos pos, CompoundTag in, Turn turn) {
         BlockEntity be = level.getBlockEntity(pos);
         if (be instanceof Builder b) {
             b.pasteSettings(in.getCompound(OWN), mirror(turn), rotation(turn));
@@ -89,13 +90,14 @@ final class Settings {
 
     @Nullable
     static String text(@Nullable CompoundTag tag) {
-        return tag == null || tag.isEmpty() ? null : tag.toString();
+        String text = tag == null || tag.isEmpty() ? null : tag.toString();
+        return text == null || PlanText.tooDeep(text) ? null : text;
     }
 
-    /** Null for nothing, and for what isn't a tag at all. */
+    /** Null for nothing, for what isn't a tag at all, and for one that goes so deep that a world with it could not be read again. */
     @Nullable
     static CompoundTag read(@Nullable String text) {
-        if (text == null || text.isEmpty()) return null;
+        if (text == null || text.isEmpty() || PlanText.tooDeep(text)) return null;
         try {
             return TagParser.parseTag(text);
         } catch (CommandSyntaxException | StackOverflowError e) {

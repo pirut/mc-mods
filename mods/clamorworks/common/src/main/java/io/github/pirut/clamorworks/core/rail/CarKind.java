@@ -1,9 +1,10 @@
 package io.github.pirut.clamorworks.core.rail;
 
-/** What a train can be made of. Engine, cargo car and tank car take two rails each, the vanilla carts one and a half. */
+/** What a train can be made of. Our own cars take two rails each, the vanilla carts one and a half. Saved by number: new ones go to the end. */
 public enum CarKind {
     ENGINE("engine", 2, 40, 40), CARGO("cargo_car", 2, 12, 34), TANK("tank_car", 2, 13, 36),
-    CHEST_CART("chest_cart", 1.5, 7, 20), HOPPER_CART("hopper_cart", 1.5, 8, 12), CART("cart", 1.5, 5, 5);
+    CHEST_CART("chest_cart", 1.5, 7, 20), HOPPER_CART("hopper_cart", 1.5, 8, 12), CART("cart", 1.5, 5, 5),
+    GUN("gun_car", 2, 50, 50);
 
     public final String id;
     /** How much track it takes, in {@link RailGraph#BLOCK}ths of a block. */
@@ -24,7 +25,7 @@ public enum CarKind {
 
     /** Whether it carries goods, and so counts for "full" and "empty". */
     public boolean carries() {
-        return this != ENGINE && this != CART;
+        return this != ENGINE && this != CART && this != GUN;
     }
 
     private static final CarKind[] ALL = values();

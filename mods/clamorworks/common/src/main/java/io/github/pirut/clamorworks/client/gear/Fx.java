@@ -28,16 +28,21 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
-/** What a shot looks like: streaks, muzzle light, flame jets, sparks, and the long shells high up. Nothing here changes anything. */
+/** What a shot looks like: streaks, muzzle stars, flame jets, sparks, the long shells high up, and the one big bang. Nothing here changes anything. */
 public final class Fx {
     /** Blocks a streak flies in a tick, and its length. */
     private static final double FLIES = 11, STREAK = 3.2;
-    private static final int TRACER = 0xFFE9B0, SPARK = 0xBFE8FF, FLASH = 0xFFD070;
+    private static final int TRACER = 0xFFE9B0, SPARK = 0xBFE8FF, EMBER = 0xFF7A2A;
     private static final int MOST = 400;
+    /** Ticks an ember shell goes on smoking and glowing. */
+    private static final int SMOULDERS = 150;
 
     private record Streak(Vec3 from, Vec3 to, double far, int born, float wide) {}
 
-    private record Flash(Vec3 at, Vec3 dir, int born, float size) {}
+    /** @param ticks each of its two pictures is shown for */
+    private record Flash(Vec3 at, int born, int ticks, float size, float angle) {}
+
+    private record Boom(Vec3 at, float radius, int born) {}
 
     private record Arc(Vec3[] points, int born) {}
 
@@ -47,6 +52,7 @@ public final class Fx {
 
     private static final List<Streak> STREAKS = new ArrayList<>();
     private static final List<Flash> FLASHES = new ArrayList<>();
+    private static final List<Boom> BOOMS = new ArrayList<>();
     private static final List<Arc> ARCS = new ArrayList<>();
     private static final List<LongShell> SHELLS = new ArrayList<>();
     private static final Map<Integer, Jet> JETS = new HashMap<>();
@@ -86,17 +92,42 @@ public final class Fx {
     static void longShot(CompoundTag t) {
         Vec3 from = new Vec3(t.getDouble("x"), t.getDouble("y"), t.getDouble("z")), to = new Vec3(t.getDouble("tx"), t.getDouble("ty"), t.getDouble("tz"));
         SHELLS.add(new LongShell(from, to, Math.hypot(to.x - from.x, to.z - from.z), clock, Math.max(1, t.getInt("ticks"))));
+        star(from, 3.4f, 1);
+        Feel.shake(from, 1.1f, 20);
+    }
+
+    /** An ember shell has gone off. */
+    static void boom(CompoundTag t) {
+        if (level == null) return;
+        Vec3 at = new Vec3(t.getDouble("x"), t.getDouble("y") + 0.5, t.getDouble("z"));
+        float r = t.getFloat("r");
+        BOOMS.add(new Boom(at, r, clock));
+        star(at.add(0, 1, 0), r * 1.9f, 3);
+        Feel.shake(at, 4.5f, 70);
+        RandomSource random = level.random;
+        for (int i = 0; i < 70; i++) {
+            // A ring along the ground, and sparks thrown up out of it
+            double a = random.nextDouble() * Math.PI * 2, v = 0.25 + random.nextDouble() * 0.3;
+            level.addParticle(i % 3 == 0 ? ParticleTypes.CAMPFIRE_COSY_SMOKE : ParticleTypes.LARGE_SMOKE, true, at.x, at.y, at.z, Math.cos(a) * v, 0.02 + random.nextDouble() * 0.04, Math.sin(a) * v);
+            level.addParticle(ParticleTypes.FLAME, true, at.x, at.y, at.z, Math.cos(a) * v * 0.7, 0.1 + random.nextDouble() * 0.4, Math.sin(a) * v * 0.7);
+            if (i % 2 == 0) level.addParticle(ParticleTypes.LAVA, true, at.x + Math.cos(a), at.y + 0.3, at.z + Math.sin(a), 0, 0, 0);
+        }
+        for (int i = 0; i < 5; i++) {
+            level.addParticle(ParticleTypes.EXPLOSION, true, at.x + random.nextGaussian() * r * 0.3, at.y + random.nextDouble() * 2, at.z + random.nextGaussian() * r * 0.3, 0, 0, 0);
+        }
+    }
+
+    /** A muzzle star, or a bigger one. {@code ticks} each of its two pictures stays. */
+    static void star(Vec3 at, float size, int ticks) {
+        if (level != null) FLASHES.add(new Flash(at, clock, ticks, size, level.random.nextFloat() * 6.2832f));
     }
 
     // ------------------------------------------------------------------ showing
 
     /** Where a shot seems to leave the gun. */
-    private static Vec3 mouth(Entity e, int mount, float yaw, float pitch) {
+    private static Vec3 mouth(Entity e, Gun gun, int mount, float yaw, float pitch) {
         if (e instanceof Vehicle v) return v.muzzle(yaw, pitch, mount == 2);
-        Minecraft mc = Minecraft.getInstance();
-        Vec3 dir = Vec3.directionFromRotation(pitch, yaw), right = GunPlay.right(dir), up = right.cross(dir), eye = e.getEyePosition();
-        if (e == mc.player && mc.options.getCameraType().isFirstPerson()) return eye.add(dir.scale(0.95)).add(right.scale(0.3)).add(up.scale(-0.22));
-        return eye.add(dir.scale(1.1)).add(right.scale(0.34)).add(up.scale(-0.38));
+        return Muzzle.at(e, gun, yaw, pitch);
     }
 
     /** Shows one shot of anyone's. {@code yaw, pitch}: where it goes. */
@@ -106,9 +137,10 @@ public final class Fx {
             JETS.put(e.getId(), new Jet(gun, mount, yaw, pitch, clock + gun.every + 2));
             return;
         }
-        Vec3 mouth = mouth(e, mount, yaw, pitch), dir = Vec3.directionFromRotation(pitch, yaw);
+        Vec3 mouth = mouth(e, gun, mount, yaw, pitch), dir = Vec3.directionFromRotation(pitch, yaw);
         if (mount == 1) FIRED.put(e.getId(), clock);
-        FLASHES.add(new Flash(mouth, dir, clock, gun == Gun.REPEATER ? 0.16f : mount == 1 ? 0.6f : 0.32f));
+        if (mount == 0 && Muzzle.onScreen(e)) Muzzle.fired(gun, level.random.nextFloat());
+        else star(mouth, mount == 1 ? gun == Gun.REPEATER ? 0.7f : 2.1f : Muzzle.size(gun) * 1.3f, 1);
         if (gun != Gun.REPEATER) {
             for (int i = 0; i < (mount == 1 ? 12 : 4); i++) {
                 level.addParticle(ParticleTypes.SMOKE, mouth.x, mouth.y, mouth.z, dir.x * 0.1 + level.random.nextGaussian() * 0.02, dir.y * 0.1 + 0.02, dir.z * 0.1 + level.random.nextGaussian() * 0.02);
@@ -139,6 +171,7 @@ public final class Fx {
             level = mc.level;
             STREAKS.clear();
             FLASHES.clear();
+            BOOMS.clear();
             ARCS.clear();
             SHELLS.clear();
             JETS.clear();
@@ -146,8 +179,17 @@ public final class Fx {
         }
         if (level == null) return;
         clock++;
+        Muzzle.tick();
         STREAKS.removeIf(s -> (clock - s.born) * FLIES > s.far + STREAK);
-        FLASHES.removeIf(f -> clock - f.born > 2);
+        FLASHES.removeIf(f -> clock - f.born >= f.ticks * Glow.STAR.length);
+        BOOMS.removeIf(b -> clock - b.born > SMOULDERS);
+        for (Boom b : BOOMS) {
+            // A column that stands for a while, and thins out
+            int age = clock - b.born;
+            if (age > 90 && age % 3 != 0) continue;
+            double x = b.at.x + level.random.nextGaussian() * b.radius * 0.16, z = b.at.z + level.random.nextGaussian() * b.radius * 0.16;
+            level.addAlwaysVisibleParticle(ParticleTypes.CAMPFIRE_SIGNAL_SMOKE, x, b.at.y, z, 0, 0.07 + level.random.nextDouble() * 0.05, 0);
+        }
         ARCS.removeIf(a -> clock - a.born > 4);
         for (LongShell s : SHELLS) {
             // It is heard before it is seen
@@ -163,7 +205,7 @@ public final class Fx {
             Jet jet = j.getValue();
             boolean mine = e == mc.player;
             float yaw = mine ? e.getYRot() : jet.yaw, pitch = mine ? e.getXRot() : jet.pitch;
-            Flames.jet(level, mouth(e, jet.mount, yaw, pitch), Vec3.directionFromRotation(pitch, yaw), jet.gun.range + (jet.mount == 2 ? 2 : 0), jet.gun.spread, mine ? 5 : 4);
+            Flames.jet(level, mouth(e, jet.gun, jet.mount, yaw, pitch), Vec3.directionFromRotation(pitch, yaw), jet.gun.range + (jet.mount == 2 ? 2 : 0), jet.gun.spread, mine ? 5 : 4);
         }
         if (clock % 1200 == 0) FIRED.values().removeIf(t -> clock - t > 200);
     }
@@ -175,7 +217,7 @@ public final class Fx {
 
     /** {@link io.github.pirut.clamorworks.client.WorldDraw.Painter} */
     static void paint(PoseStack ps, MultiBufferSource buf, Camera camera, float partial) {
-        if (STREAKS.isEmpty() && FLASHES.isEmpty() && ARCS.isEmpty() && SHELLS.isEmpty()) return;
+        if (STREAKS.isEmpty() && FLASHES.isEmpty() && ARCS.isEmpty() && SHELLS.isEmpty() && BOOMS.isEmpty()) return;
         Vec3 cam = camera.getPosition();
         ps.pushPose();
         ps.translate(-cam.x, -cam.y, -cam.z);
@@ -187,11 +229,15 @@ public final class Fx {
             Glow.bar(ps, buf, s.from.add(dir.scale(tail)), s.from.add(dir.scale(head)), wide, TRACER, 0.85f);
         }
         for (Flash f : FLASHES) {
-            float age = clock - f.born + partial;
-            if (age > 1.6f) continue;
-            float k = 1 - age / 1.6f;
-            Glow.bar(ps, buf, f.at, f.at.add(f.dir.scale(f.size * (1.2 + age))), f.size * 0.7 * k, FLASH, 0.9f * k);
-            Glow.bar(ps, buf, f.at, f.at.add(f.dir.scale(f.size * 0.7)), f.size * 1.3 * k, 0xFFF2C0, 0.55f * k);
+            int picture = (clock - f.born) / f.ticks;
+            if (picture < Glow.STAR.length) Glow.star(ps, buf, camera, f.at, f.size, f.angle, picture, 1);
+        }
+        for (Boom b : BOOMS) {
+            float age = clock - b.born + partial, left = 1 - age / SMOULDERS;
+            if (left <= 0) continue;
+            // Blinding at first, then an ember that breathes
+            float bright = age < 8 ? 1 - age * 0.07f : left * (0.42f + 0.06f * (float) Math.sin(age * 0.35));
+            Glow.halo(ps, buf, camera, b.at, b.radius * (0.55 + 0.5 * Math.min(1, age / 4)) * (0.6 + 0.4 * left), EMBER, bright);
         }
         for (Arc a : ARCS) {
             float k = 1 - (clock - a.born + partial) / 5;

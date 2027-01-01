@@ -26,12 +26,17 @@ import net.minecraft.world.phys.Vec3;
 /** The signal cables around the player: what the server told of them, and drawing them as thin ribbons that hang a little. */
 public final class CableView {
     private static final ResourceLocation WHITE = ResourceLocation.withDefaultNamespace("block/white_concrete");
-    private static final int[] COLORS = {0xFF3F6FD0, 0xFFE0AE34}, DARK = {0xFF2F4F9E, 0xFFA8791A};
+    private static final int[] COLORS = {0xFF5B93FF, 0xFFFFCC3D}, DARK = {0xFF3A6BDC, 0xFFD9981C};
+    /** Block light they have at least, as if the enamel shone a little: the two colours are to be told apart at night too. */
+    private static final int GLOW = 8 << 4;
     /** Blocks within which they are drawn, and within which they hang in a curve of many pieces. */
     private static final double RANGE = 72, CLOSE = 20;
     private static final int STEPS = 9;
     /** Half a cable's width, and half a knob's. */
     private static final float HALF = 0.032f, KNOB = 1.5f / 16;
+
+    /** Long ago, but not so long that the time since then is more than a number holds. */
+    private static final long NEVER = Long.MIN_VALUE / 2;
 
     private static final class Cable {
         final BlockPos a, b;
@@ -40,7 +45,7 @@ public final class CableView {
         /** Looked up again once a second: light at both ends, and whether a knob is needed there. */
         int lightA, lightB;
         boolean knobA, knobB;
-        long fresh = Long.MIN_VALUE;
+        long fresh = NEVER;
 
         Cable(BlockPos a, BlockPos b, int color, int knobA, int knobB) {
             this.a = a;
@@ -84,6 +89,20 @@ public final class CableView {
         else CHUNKS.put(tag.getLong("chunk"), list);
     }
 
+    /** Whether a cable ends at this block. For the label at the crosshair, so only ever asked about one block at a time. */
+    public static boolean tied(BlockPos pos) {
+        if (!here() || CHUNKS.isEmpty()) return false;
+        int cx = pos.getX() >> 4, cz = pos.getZ() >> 4;
+        // A cable is kept with one of its ends, which may be up to a chunk or two away
+        for (int x = cx - 2; x <= cx + 2; x++) {
+            for (int z = cz - 2; z <= cz + 2; z++) {
+                Cable[] list = CHUNKS.get(ChunkPos.asLong(x, z));
+                if (list != null) for (Cable c : list) if (c.a.equals(pos) || c.b.equals(pos)) return true;
+            }
+        }
+        return false;
+    }
+
     public static void hold(CompoundTag tag) {
         if (!here()) return;
         held = tag.contains("pos") ? spot(BlockPos.of(tag.getLong("pos")), tag.getInt("knob")) : null;
@@ -122,7 +141,7 @@ public final class CableView {
         Vec3 look = player.getViewVector(partial), side = look.cross(new Vec3(0, 1, 0));
         side = side.lengthSqr() < 1e-4 ? new Vec3(1, 0, 0) : side.normalize();
         Vec3 hand = player.getEyePosition(partial).add(look.scale(0.7)).add(side.scale(0.35)).add(0, -0.35, 0);
-        int light = LevelRenderer.getLightColor(level, player.blockPosition().above());
+        int light = light(player.blockPosition(), player.getEyePosition(partial));
         hang(out, pose, cam, held, hand, light, light, heldColor, STEPS, u, v);
         knob(out, pose, cam, held, light, heldColor, u, v);
     }
@@ -139,7 +158,7 @@ public final class CableView {
     private static int light(BlockPos pos, Vec3 at) {
         if (!level.isLoaded(pos)) return LightTexture.FULL_SKY;
         int a = LevelRenderer.getLightColor(level, BlockPos.containing(at)), b = LevelRenderer.getLightColor(level, BlockPos.containing(at).above());
-        return Math.max(a & 0xFFFF, b & 0xFFFF) | Math.max(a >>> 16, b >>> 16) << 16;
+        return Math.max(GLOW, Math.max(a & 0xFFFF, b & 0xFFFF)) | Math.max(a >>> 16, b >>> 16) << 16;
     }
 
     private static void hang(VertexConsumer out, PoseStack.Pose pose, Vec3 cam, Vec3 from, Vec3 to, int lightA, int lightB, int color, int n, float u, float v) {

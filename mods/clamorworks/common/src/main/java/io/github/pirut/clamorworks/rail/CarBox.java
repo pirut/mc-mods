@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.rail.Car;
 import io.github.pirut.clamorworks.core.rail.CarKind;
 import io.github.pirut.clamorworks.heat.HeatContent;
+import io.github.pirut.clamorworks.machine.Fuel;
 import io.github.pirut.clamorworks.world.ItemPort;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
@@ -13,7 +14,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
+import net.minecraft.world.item.Items;
 
 /** What is in a car, and how whole it is. Kept with the train, not with the entity one sees, so it is there when nobody is near. */
 final class CarBox {
@@ -22,6 +23,9 @@ final class CarBox {
 
     final Car car;
     final SimpleContainer items;
+    /** Only a gun car has one. */
+    @Nullable
+    final CarGun gun;
     @Nullable
     Fluid fluid;
     int amount;
@@ -47,6 +51,7 @@ final class CarBox {
                 return car.kind != CarKind.ENGINE || fuel(stack) > 0;
             }
         };
+        gun = car.kind == CarKind.GUN ? new CarGun(this) : null;
         car.box = this;
     }
 
@@ -56,7 +61,14 @@ final class CarBox {
 
     /** How many ticks a piece burns in a furnace; 0 if it doesn't. */
     static int fuel(ItemStack stack) {
-        return stack.isEmpty() ? 0 : AbstractFurnaceBlockEntity.getFuel().getOrDefault(stack.getItem(), HeatContent.burns(stack));
+        return Fuel.ticks(stack);
+    }
+
+    /** How much hotter than coal it burns, 0..1. */
+    static double heat(ItemStack stack) {
+        if (stack.is(Items.LAVA_BUCKET)) return 1;
+        if (stack.is(Items.BLAZE_ROD)) return 0.7;
+        return HeatContent.burns(stack) > 0 ? 0.5 : 0;
     }
 
     static int slots(CarKind kind) {
@@ -65,7 +77,7 @@ final class CarBox {
             case CARGO -> 36;
             case CHEST_CART -> 27;
             case HOPPER_CART -> 5;
-            case TANK, CART -> 0;
+            case TANK, CART, GUN -> 0;
         };
     }
 
@@ -97,9 +109,11 @@ final class CarBox {
 
     // ------------------------------------------------------------------ for arms
 
-    /** The slots as arms and hoppers see them. */
+    /** The slots as arms and hoppers see them; null if it has none. */
+    @Nullable
     ItemPort port() {
-        return new Port(items, car.kind == CarKind.ENGINE);
+        if (gun != null) return gun;
+        return items.getContainerSize() == 0 ? null : new Port(items, car.kind == CarKind.ENGINE);
     }
 
     /** Any plain container, as an arm sees it. {@code keep}: nothing comes out but what is no fuel. */
@@ -152,6 +166,11 @@ final class CarBox {
             tag.putInt("amount", amount);
         }
         if (health < 1) tag.putFloat("health", health);
+        if (gun != null) {
+            CompoundTag g = new CompoundTag();
+            gun.core.save(g, registries);
+            tag.put("gun", g);
+        }
         return tag;
     }
 
@@ -160,6 +179,10 @@ final class CarBox {
         fluid = Fluid.byId(tag.getString("fluid"));
         amount = fluid == null ? 0 : Mth.clamp(tag.getInt("amount"), 0, TANK);
         if (tag.contains("health")) health = Mth.clamp(tag.getFloat("health"), 0.01f, 1);
+        if (gun != null && tag.contains("gun")) {
+            gun.core.load(tag.getCompound("gun"), registries);
+            gun.faced();
+        }
         changed = true;
     }
 }

@@ -56,14 +56,15 @@ public final class MachineContent {
             .title(Component.translatableWithFallback("itemGroup.clamorworks", "Clamorworks"))
             .icon(() -> new ItemStack(block(MachineSpec.DIAMOND_FABRICATOR)))
             .displayItems((parameters, out) -> {
-                for (Reg<? extends Item> r : LogisticsContent.ITEMS) out.accept(r.get());
-                for (Reg<? extends Item> r : ITEMS) out.accept(r.get());
-                for (Reg<? extends Item> r : SkarnContent.ITEMS) out.accept(r.get());
-                for (List<Reg<? extends Item>> more : List.of(RailContent.ITEMS, DroneContent.ITEMS, LogicContent.ITEMS, GearContent.ITEMS, HeatContent.ITEMS))
-                    for (Reg<? extends Item> r : more) out.accept(r.get());
-                for (Reg<? extends Item> r : ModItems.ITEMS) out.accept(r.get());
+                for (List<? extends Reg<? extends Item>> group : groups()) for (Reg<? extends Item> r : group) out.accept(r.get());
             })
             .build());
+
+    /** Every item of the mod, a system at a time, in the order of the creative tab and of the handbook (client.screen.Handbook names the groups). */
+    public static List<List<? extends Reg<? extends Item>>> groups() {
+        return List.of(LogisticsContent.ITEMS, ITEMS, SkarnContent.ITEMS, RailContent.ITEMS, DroneContent.ITEMS, LogicContent.ITEMS, GearContent.ITEMS,
+                HeatContent.ITEMS, ModItems.ITEMS);
+    }
 
     /** Loading the class declares the content; this adds the messages and server hooks. */
     public static void init() {

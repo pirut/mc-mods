@@ -4,6 +4,7 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.github.pirut.clamorworks.core.plan.PlanShape;
 import io.github.pirut.clamorworks.drone.DroneLevel;
 import io.github.pirut.clamorworks.drone.ItemKey;
+import io.github.pirut.clamorworks.world.Chunks;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -22,7 +23,7 @@ import org.jetbrains.annotations.Nullable;
 /** Between the world and {@link PlanShape}, which knows blocks by their text only. */
 public final class PlanShapes {
     /** Most blocks looked at for one plan. */
-    private static final int MOST_LOOKED_AT = 400_000;
+    static final int MOST_LOOKED_AT = 400_000;
 
     /** The state a plan's text stands for, or null if this game has no such block. Properties it doesn't know are an error too. */
     @Nullable
@@ -82,12 +83,12 @@ public final class PlanShapes {
         Map<BlockState, String> names = new HashMap<>();
         Set<BlockPos> seen = new HashSet<>();
         for (BlockPos p : BlockPos.betweenClosed(a, b)) {
-            if (!level.isLoaded(p)) continue;
+            if (!Chunks.there(level, p)) continue;
             BlockState there = level.getBlockState(p);
             if (there.isAir()) continue;
             BlockPos at = Parts.anchor(level, p);
             if (!at.equals(p)) {
-                if (!level.isLoaded(at) || !seen.add(at)) continue;
+                if (!Chunks.there(level, at) || !seen.add(at)) continue;
                 there = level.getBlockState(at);
             }
             BlockState s = Parts.plain(there);

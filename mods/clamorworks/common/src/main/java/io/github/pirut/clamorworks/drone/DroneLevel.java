@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.drone;
 
 import io.github.pirut.clamorworks.core.Research;
 import io.github.pirut.clamorworks.core.book.DroneBook;
+import io.github.pirut.clamorworks.core.drone.Cost;
 import io.github.pirut.clamorworks.core.drone.DroneGrid;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Drone;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Kind;
@@ -12,8 +13,11 @@ import io.github.pirut.clamorworks.core.drone.DroneGrid.Spot;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Tower;
 import io.github.pirut.clamorworks.core.drone.Role;
 import io.github.pirut.clamorworks.machine.TechState;
+import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.plan.Ghosts;
 import io.github.pirut.clamorworks.skarn.Din;
+import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Step;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -27,6 +31,7 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -40,6 +45,7 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -52,7 +58,6 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
     private static final int LOOK_EVERY = 40, PLAYER_EVERY = 10;
     /** Ids of players' spots: two for each, where no block position can be. */
     private static final long PLAYERS = Long.MIN_VALUE;
-    private static final double LAUNCH_DIN = 0.05;
 
     /** A tag on a block. */
     public static final class Tagged {
@@ -164,7 +169,7 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
     Tagged tagged(BlockPos pos) {
         if (tags.isEmpty()) return null;
         Tagged t = tags.get(pos);
-        if (t != null || !level.isLoaded(pos)) return t;
+        if (t != null) return t;
         BlockPos other = Boxes.otherHalf(level, pos);
         return other == null ? null : tags.get(other);
     }
@@ -215,6 +220,22 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
         return c;
     }
 
+    /** The same for a block or the other half of its double chest: for a player who copies it. */
+    @Nullable
+    public CompoundTag copyTagAt(BlockPos pos) {
+        Tagged t = tagged(pos);
+        return t == null ? null : copyTag(t.pos);
+    }
+
+    /** Lets the tag on a block, or on the other half of its double chest, ask for something else: {@code c} as from {@link #copyTag}. False without a tag. */
+    public boolean rewish(BlockPos pos, CompoundTag c) {
+        Tagged t = tagged(pos);
+        if (t == null) return false;
+        t.wishes.load(c, level.registryAccess());
+        rewished(t);
+        return true;
+    }
+
     /** The item that a tag in a plan costs. */
     public static Item tagItem(CompoundTag c) {
         return DroneContent.tag(Role.byId(c.getString("role")));
@@ -223,7 +244,7 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
     /** Puts a planned tag on a block. False if it has one, or can't have one. */
     public boolean stick(BlockPos pos, CompoundTag c, UnaryOperator<Direction> turn) {
         Role role = Role.byId(c.getString("role"));
-        if (role == Role.PLAYER || tagged(pos) != null || Boxes.at(level, pos) == null) return false;
+        if (role == Role.PLAYER || !Boxes.there(level, pos) || tagged(pos) != null || Boxes.at(level, pos) == null) return false;
         Tagged t = tag(pos, turn.apply(Direction.from3DDataValue(c.getByte("face"))), role);
         t.wishes.load(c, level.registryAccess());
         rewished(t);
@@ -249,7 +270,7 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
 
     /** Looks into a chest; takes the tag down if there is no chest any more. */
     private void look(Tagged t) {
-        if (!level.isLoaded(t.pos)) {
+        if (!Boxes.there(level, t.pos)) {
             grid.awake(t.spot, false);
             return;
         }
@@ -316,17 +337,20 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
         long now = level.getGameTime();
         plates.tick(level);
         Ghosts.of(level).tick();
-        if (grid.towers().isEmpty() && grid.drones().isEmpty() && tags.isEmpty()) return;
+        if (grid.towers().isEmpty() && grid.drones().isEmpty() && tags.isEmpty()) {
+            if (feed.busy()) feed.tick(level);
+            return;
+        }
         if (now % 20 == 0) {
             Research r = TechState.get(level.getServer()).research();
             grid.speed = 0.42 * (1 + r.bonus(DroneBook.DRONE_SPEED));
-            grid.load = Mth.clamp(8 + (int) Math.round(r.bonus(DroneBook.DRONE_LOAD)), 1, 64);
+            grid.load = Mth.clamp(Cost.CRATE + (int) Math.round(r.bonus(DroneBook.DRONE_LOAD)), 1, 64);
         }
         if (now % 200 == 0) {
             // A tower that was taken away while its chunk was out of our sight
             for (Tower<ItemKey> t : new ArrayList<>(grid.towers())) {
                 BlockPos p = BlockPos.of(t.id);
-                if (t.tag == null && level.isLoaded(p) && !(level.getBlockState(p).getBlock() instanceof TowerBlock)) gone(level, p);
+                if (t.tag == null && Chunks.there(level, p) && !(level.getBlockState(p).getBlock() instanceof TowerBlock)) gone(level, p);
             }
         }
         // Going backwards: a look may take the tag it is at off the list
@@ -339,7 +363,7 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
     // ------------------------------------------------------------------ hands
 
     private boolean here(Spot<ItemKey> s) {
-        return s.tag instanceof ServerPlayer p ? p.isAlive() && !p.hasDisconnected() && p.level() == level : level.isLoaded(((Tagged) s.tag).pos);
+        return s.tag instanceof ServerPlayer p ? p.isAlive() && !p.hasDisconnected() && p.level() == level : Boxes.there(level, ((Tagged) s.tag).pos);
     }
 
     @Override
@@ -352,9 +376,15 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
     @Override
     public int put(Spot<ItemKey> to, ItemKey item, int n) {
         if (!here(to)) return -1;
-        if (!(to.tag instanceof ServerPlayer p)) return Boxes.put(level, ((Tagged) to.tag).pos, item, n);
+        if (!(to.tag instanceof ServerPlayer p)) {
+            BlockPos at = ((Tagged) to.tag).pos;
+            int put = Boxes.put(level, at, item, n);
+            if (put > 0) Step.DRONE.near(level, at);
+            return put;
+        }
         int in = Math.min(n, room(to, item));
         if (in <= 0) return 0;
+        Step.DRONE.to(p);
         ItemStack s = item.stack(in);
         p.getInventory().add(s);
         // In creative mode what doesn't fit is thrown away by the game; anyone else gets it at their feet
@@ -383,9 +413,7 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
 
     @Override
     public boolean launch(Tower<ItemKey> tower, Kind kind) {
-        if (!(tower.tag instanceof TowerBlockEntity be) || !be.launch(kind)) return false;
-        Din.emit(level, be.getBlockPos(), LAUNCH_DIN);
-        return true;
+        return tower.tag instanceof TowerBlockEntity be && be.launch(kind);
     }
 
     @Override
@@ -416,12 +444,88 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
 
     @Override
     public DroneGrid.Done work(Site<ItemKey> site, int room, DroneGrid.Out<ItemKey> out) {
-        return Ghosts.of(level).work(site, room, out);
+        DroneGrid.Done done = Ghosts.of(level).work(site, room, out);
+        if (done == DroneGrid.Done.DONE && site.task == DroneGrid.Task.PLACE) Step.BUILDER.near(level, BlockPos.containing(site.x, site.y, site.z));
+        return done;
     }
 
     @Override
     public void leg(Drone<ItemKey> drone) {
         feed.leg(drone);
+        if (drone.act() == DroneGrid.Act.CHARGE) return;
+        // Rotors buzz. What hears it comes for the tower, not for a spot in the air
+        Tower<ItemKey> t = drone.tower() != null ? drone.tower() : grid.towerAt(drone.x0, drone.z0);
+        if (t == null) return;
+        double dx = drone.x1 - drone.x0, dy = drone.y1 - drone.y0, dz = drone.z1 - drone.z0;
+        Din.emit(level, BlockPos.of(t.id), Cost.blocks(Math.sqrt(dx * dx + dy * dy + dz * dz)) * Cost.DIN);
+    }
+
+    // ------------------------------------------------------------------ small drones
+
+    /** For players to see: a flight of a small drone that lives in somebody's armour and is no business of the grid. {@code id} is below 0. */
+    public void small(int id, Vec3 from, Vec3 to, int ticks, int hold, boolean works, ItemStack cargo) {
+        feed.small(id, from, to, (int) level.getGameTime(), ticks, hold, works ? DroneGrid.Act.WORK : DroneGrid.Act.HOME, cargo);
+    }
+
+    public void smallGone(int id) {
+        feed.gone(id);
+    }
+
+    // ------------------------------------------------------------------ what it costs
+
+    /** Power all Drone Towers there are draw together, evened out over a few seconds. */
+    public static double draw() {
+        double n = 0;
+        for (DroneLevel d : ALL.values()) for (Tower<ItemKey> t : d.grid.towers()) n += t.draw();
+        return n;
+    }
+
+    /** What should be on a belt: the costliest thing that drones bring the same way all the time, for {@link #note(CompoundTag)}; null if there is none. */
+    @Nullable
+    public static CompoundTag habits() {
+        DroneGrid.Habit<ItemKey> worst = null;
+        for (DroneLevel d : ALL.values()) {
+            for (Net<ItemKey> n : d.grid.nets()) if (n.habit() != null && (worst == null || n.habit().power() > worst.power())) worst = n.habit();
+        }
+        if (worst == null) return null;
+        CompoundTag tag = new CompoundTag();
+        tag.putInt("item", Item.getId(worst.item().item()));
+        tag.putInt("rate", (int) Math.round(worst.perMinute()));
+        tag.putInt("power", (int) Math.round(worst.power()));
+        tag.putBoolean("far", far(worst));
+        return tag;
+    }
+
+    /** What {@link #habits} found, in two lines. On either side. */
+    public static List<Component> note(CompoundTag habit) {
+        return note(Item.byId(habit.getInt("item")), habit.getInt("rate"), habit.getInt("power"), habit.getBoolean("far"));
+    }
+
+    /** A few words on it, for where there is no room for more. */
+    public static Component brief(Item item, boolean far) {
+        return far ? Txt.of("tower.by_train", "Better by train: %s", item.getDescription()) : Txt.of("tower.by_belt", "Better on a belt: %s", item.getDescription());
+    }
+
+    static List<Component> note(Item item, int perMinute, int power, boolean far) {
+        return List.of(Txt.of("drone.habit", "%s: %s a minute by drone, %s power.", item.getDescription(), perMinute, power),
+                far ? Txt.of("drone.use_train", "A train would do it for a little coal.") : Txt.of("drone.use_belt", "A belt would do it for nothing."));
+    }
+
+    /** Further than anybody wants to lay a belt. */
+    static boolean far(DroneGrid.Habit<?> h) {
+        return h.way() > 100;
+    }
+
+    /** About what one piece costs that is brought to a chest or a player from the nearest chest that gives it; -1 if none does, -2 if no tower reaches here. */
+    int quote(@Nullable Spot<ItemKey> to, ItemStack item) {
+        return to == null || to.net() == null ? -2 : (int) Math.ceil(grid.quote(to, ItemKey.of(item)));
+    }
+
+    /** The spot of a player who carries a radio; null if they have none, or ask for nothing. */
+    @Nullable
+    Spot<ItemKey> spot(ServerPlayer p) {
+        Spot<ItemKey> s = grid.spot(PLAYERS + 2L * p.getId());
+        return s != null && s.tag == p ? s : null;
     }
 
     @Override
@@ -469,7 +573,7 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
             c.putDouble("x", at[0]);
             c.putDouble("y", at[1]);
             c.putDouble("z", at[2]);
-            c.putDouble("charge", d.charge());
+            c.putDouble("energy", d.charge());
             ListTag cargo = new ListTag();
             for (Load<ItemKey> l : d.cargo()) {
                 CompoundTag i = new CompoundTag();
@@ -518,7 +622,9 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
                     int n = in.getCompound(k).getInt("n");
                     if (!s.isEmpty() && n > 0) cargo.add(new Load<>(ItemKey.of(s), n));
                 }
-                grid.restore(c.getBoolean("builder") ? Kind.BUILDER : Kind.CARRIER, c.getDouble("x"), c.getDouble("y"), c.getDouble("z"), c.getDouble("charge"), cargo);
+                // "charge" is from when a battery was still counted in blocks
+                double energy = c.contains("energy") ? c.getDouble("energy") : Cost.fromBlocks(c.getDouble("charge"));
+                grid.restore(c.getBoolean("builder") ? Kind.BUILDER : Kind.CARRIER, c.getDouble("x"), c.getDouble("y"), c.getDouble("z"), energy, cargo);
             }
         }
         waiting.clear();

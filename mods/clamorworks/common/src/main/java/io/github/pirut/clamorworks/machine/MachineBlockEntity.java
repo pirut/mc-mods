@@ -3,18 +3,19 @@ package io.github.pirut.clamorworks.machine;
 import io.github.pirut.clamorworks.core.Category;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.MachineSpec;
+import io.github.pirut.clamorworks.core.PowerNet;
 import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Recipes;
 import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.clamorworks.core.logic.Sig;
 import io.github.pirut.clamorworks.core.plate.Tuning;
-import io.github.pirut.clamorworks.heat.HeatContent;
 import io.github.pirut.clamorworks.heat.Plates;
 import io.github.pirut.clamorworks.logistics.FluidGrid;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
 import io.github.pirut.clamorworks.skarn.Din;
 import io.github.pirut.clamorworks.world.Builder;
 import io.github.pirut.clamorworks.world.ItemPort;
+import io.github.pirut.clamorworks.world.Packs;
 import io.github.pirut.clamorworks.world.PlateHolder;
 import io.github.pirut.clamorworks.world.PowerNode;
 import io.github.pirut.clamorworks.world.SignalPort;
@@ -44,6 +45,7 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerData;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
@@ -51,7 +53,6 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
-import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
@@ -62,7 +63,7 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>Slots are the inputs, then fuel (if it burns any), then the outputs.
  */
-public final class MachineBlockEntity extends BlockEntity implements WorldlyContainer, ItemPort, PowerNode, PlateHolder, MenuProvider, Builder, SignalPort {
+public final class MachineBlockEntity extends BlockEntity implements WorldlyContainer, ItemPort, PowerNode, PlateHolder, MenuProvider, Builder, SignalPort, Packs {
     /** Numbers an open screen is sent; see {@link #data}. Each travels as 16 bits. */
     public static final int D_PROGRESS = 0, D_POWER = 1, D_STATUS = 2, D_ARG = 3, D_BURN = 4, D_TANKS = 5, D_RECIPE = 11, D_COUNT = 12, D_POS = 13,
             D_DEMAND = 18, D_SUPPLY = 19, D_BANK = 20,
@@ -96,7 +97,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     private boolean changed = true;
     /** By its condition on a signal cable. */
     private boolean allowed = true;
-    /** Seconds without fuel since it last ran; -1 if it never did, or that has been told. */
+    /** Seconds without fuel or wire since it last ran; -1 if it never did, or that has been told. */
     private int idle = -1;
     private long lastSent = -100;
     private int sentRate = -1, sentWindow = -1, lastSignal = -1;
@@ -172,11 +173,17 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
             if (din > 0) Din.emit(level, worldPosition, din);
             din = 0;
             if (rate > 0) level.blockEntityChanged(worldPosition);
-            // Ran a while ago and has stood without fuel since: somebody forgot it. One that was never lit is no news
+            // Ran a while ago and has stood without fuel or wire since: somebody forgot it. One that never ran is no news
             if (rate > 0) idle = 0;
-            else if (status == Status.NO_FUEL && idle >= 0 && ++idle >= 8) {
+            else if ((status == Status.NO_FUEL || status == Status.NO_WIRE) && idle >= 0 && ++idle >= 8) {
                 idle = -1;
-                Works.alert(level, worldPosition, Works.Alert.NO_FUEL, getBlockState().getBlock().getName());
+                Works.alert(level, worldPosition, status == Status.NO_FUEL ? Works.Alert.NO_FUEL : Works.Alert.NO_POWER, getBlockState().getBlock().getName());
+            }
+            switch (spec.category()) {
+                // Nothing that could stand still
+                case BELL, FLYWHEEL, MAST, NONE -> {
+                }
+                default -> Works.runs(level, worldPosition, getBlockState().getBlock(), status.ordinal(), statusArg, rate);
             }
         }
         if (time % 8 == 0) signal(level);
@@ -240,18 +247,12 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
 
     // ------------------------------------------------------------------ fuel
 
-    /** Ticks a stack's item burns; 0 if it doesn't. */
-    @SuppressWarnings("deprecation")
-    public static int fuelTicks(ItemStack stack) {
-        return stack.isEmpty() ? 0 : AbstractFurnaceBlockEntity.getFuel().getOrDefault(stack.getItem(), HeatContent.burns(stack));
-    }
-
     /** Burns one tick of fuel, lighting the next piece if the last is spent. False when there is none. */
     @SuppressWarnings("deprecation")
     boolean burn() {
         if (burn <= 0) {
             ItemStack fuel = items.get(fuelSlot);
-            int ticks = fuelTicks(fuel);
+            int ticks = Fuel.ticks(fuel);
             if (ticks <= 0) return false;
             burn = burnFull = ticks;
             Item left = fuel.getItem().getCraftingRemainingItem();
@@ -268,7 +269,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     }
 
     boolean hasFuel() {
-        return burn > 0 || fuelTicks(items.get(fuelSlot)) > 0;
+        return burn > 0 || Fuel.ticks(items.get(fuelSlot)) > 0;
     }
 
     // ------------------------------------------------------------------ slots, for Work
@@ -314,8 +315,34 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
         setChanged();
     }
 
-    /** Everything inside goes to a player: the spanner picked the machine up. */
+    /** {@link #pack} was called: what is left in here is on the item already. */
+    private boolean packed;
+
+    @Override
+    public void pack(ItemStack item) {
+        keep(item, true);
+        packed = true;
+    }
+
+    /** Puts on its item what stays in it: everything but things if it is picked up {@code whole}, otherwise only its wear. */
+    void keep(ItemStack item, boolean whole) {
+        CompoundTag tag = new CompoundTag(), w = new CompoundTag();
+        work.keep(w, whole);
+        if (!w.isEmpty()) tag.put("work", w);
+        boolean wet = false;
+        for (Tank t : work.tanks()) wet |= t.fluid != null && t.amount > 0;
+        if (whole && wet) tag.put("tanks", saveTanks());
+        BlockItem.setBlockEntityData(item, getType(), tag);
+    }
+
+    /** What drops when it is broken, besides what is in its slots. */
+    List<ItemStack> spill() {
+        return packed ? List.of() : work.spill(true);
+    }
+
+    /** All the things inside go to a player: the spanner picked the machine up. The rest stays with it, see {@link #pack}. */
     void emptyInto(Player player) {
+        for (ItemStack s : work.spill(false)) player.getInventory().placeItemBackInInventory(s);
         for (int i = 0; i < items.size(); i++) {
             ItemStack s = items.get(i);
             items.set(i, ItemStack.EMPTY);
@@ -394,11 +421,9 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
         FluidGrid grid = FluidGrid.of(level);
         for (Tank t : tanks) {
             if (t.fluid == null) continue;
-            if (!t.out) {
-                if (t.room() > 0) grid.ask(worldPosition, t.fluid, t);
-            } else if (t.amount > 0) {
-                t.amount -= grid.push(worldPosition, t.fluid, Math.min(Tank.FLOW, t.amount));
-            }
+            if (!t.out) grid.ask(worldPosition, t.fluid, t);
+            else if (t.amount > 0) t.amount -= grid.push(worldPosition, t.fluid, Math.min(Tank.FLOW, t.amount));
+            else grid.offer(worldPosition, t.fluid);
         }
     }
 
@@ -455,6 +480,15 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     }
 
     @Override
+    public int powerTurn() {
+        return switch (spec.category()) {
+            case TURBINE -> PowerNet.TURBINES;
+            case SUN -> PowerNet.SUN;
+            default -> PowerNet.ENGINES;
+        };
+    }
+
+    @Override
     public double stored() {
         return work.stored();
     }
@@ -480,20 +514,25 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     @Override
     public ItemStack extract(Predicate<ItemStack> want, int max, boolean simulate) {
         for (int i = firstOutput; i < items.size(); i++) {
-            ItemStack have = items.get(i);
-            if (have.isEmpty() || !want.test(have)) continue;
-            int n = Math.min(max, have.getCount());
-            if (n <= 0) return ItemStack.EMPTY;
-            return simulate ? have.copyWithCount(n) : removeItem(i, n);
+            ItemStack got = give(i, want, max, simulate);
+            if (!got.isEmpty()) return got;
         }
-        return ItemStack.EMPTY;
+        // And what fuel leaves behind, the bucket of a bucket of lava, or the slot would be stuck for good
+        return fuelSlot >= 0 && Fuel.ticks(items.get(fuelSlot)) <= 0 ? give(fuelSlot, want, max, simulate) : ItemStack.EMPTY;
+    }
+
+    private ItemStack give(int slot, Predicate<ItemStack> want, int max, boolean simulate) {
+        ItemStack have = items.get(slot);
+        int n = Math.min(max, have.getCount());
+        if (n <= 0 || !want.test(have)) return ItemStack.EMPTY;
+        return simulate ? have.copyWithCount(n) : removeItem(slot, n);
     }
 
     @Override
     public ItemStack insert(ItemStack stack, int stepX, int stepZ, boolean simulate) {
         ItemStack left = stack;
         // Keep a few pieces of fuel before anything else: coal is an ingredient too
-        if (fuelSlot >= 0 && fuelTicks(stack) > 0) left = into(fuelSlot, left, 5, simulate);
+        if (fuelSlot >= 0 && Fuel.ticks(stack) > 0) left = into(fuelSlot, left, 5, simulate);
         for (int i = 0; i < spec.inputs() && !left.isEmpty(); i++) left = into(i, left, work.wants(i, left), simulate);
         return left;
     }
@@ -570,7 +609,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
 
     @Override
     public boolean canPlaceItem(int slot, ItemStack stack) {
-        if (slot == fuelSlot) return fuelTicks(stack) > 0;
+        if (slot == fuelSlot) return Fuel.ticks(stack) > 0;
         return slot < spec.inputs() && work.takes(slot, stack);
     }
 
@@ -587,7 +626,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     @Override
     public boolean canTakeItemThroughFace(int slot, ItemStack stack, Direction side) {
         // Outputs, and what is left of fuel (the bucket of a bucket of lava)
-        return slot >= firstOutput || slot == fuelSlot && fuelTicks(stack) <= 0;
+        return slot >= firstOutput || slot == fuelSlot && Fuel.ticks(stack) <= 0;
     }
 
     @Override
@@ -723,14 +762,41 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
 
     // ------------------------------------------------------------------ plans
 
-    /** The chosen recipe. */
+    /** Whether a player chooses what it makes. */
+    public static boolean picks(MachineSpec spec) {
+        return switch (spec.category()) {
+            case CRAFT, CHEM, REFINE -> true;
+            default -> false;
+        };
+    }
+
+    /** Whether there is anything a player can set on it, conditions aside. */
+    public static boolean settable(MachineSpec spec) {
+        return picks(spec) || spec.category() == Category.MOVE || spec.category() == Category.REACTOR;
+    }
+
+    /** Sets the recipe as somebody copied it from another machine; they get back what no longer fits in. Null if that went well, or why not. */
+    @Nullable
+    public Component take(String recipeId, Player by) {
+        if (!(level instanceof ServerLevel server) || !picks(spec)) return Txt.of("paste.no_recipes", "%s has no recipes", getDisplayName());
+        Recipe r = Crafts.recipe(server, recipeId);
+        if (r == null) return Txt.of("paste.recipe_gone", "That recipe no longer exists");
+        if (!TechState.get(server.getServer()).unlocked(r)) return Txt.of("paste.not_researched", "That recipe is not researched");
+        if (choose(r, by)) return null;
+        return r.category() == spec.category() ? Txt.of("paste.too_many", "%s has too few slots for that recipe", getDisplayName())
+                : Txt.of("paste.cant_make", "%s can't make that", getDisplayName());
+    }
+
+    /** The chosen recipe, and what else can be set. */
     @Override
     public void copySettings(CompoundTag out) {
         if (work.recipe() != null && spec.category() != Category.SMELT) out.putString("recipe", work.recipe().id());
+        work.copySettings(out);
     }
 
     @Override
     public void pasteSettings(CompoundTag in, Mirror mirror, Rotation rotation) {
+        work.pasteSettings(in);
         if (!(level instanceof ServerLevel server) || !in.contains("recipe")) return;
         Recipe r = Crafts.recipe(server, in.getString("recipe"));
         if (r != null && r != work.recipe() && TechState.get(server.getServer()).unlocked(r)) choose(r, null);
@@ -794,12 +860,16 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
         if (!plates.isEmpty()) tag.put("plates", ContainerHelper.saveAllItems(new CompoundTag(), plates, registries));
         tag.putInt("burn", burn);
         tag.putInt("burnFull", burnFull);
-        ListTag tanks = new ListTag();
-        for (Tank t : work.tanks()) tanks.add(t.save());
-        if (!tanks.isEmpty()) tag.put("tanks", tanks);
+        if (work.tanks().length > 0) tag.put("tanks", saveTanks());
         CompoundTag w = new CompoundTag();
         work.save(w);
         tag.put("work", w);
+    }
+
+    private ListTag saveTanks() {
+        ListTag tanks = new ListTag();
+        for (Tank t : work.tanks()) tanks.add(t.save());
+        return tanks;
     }
 
     @Override

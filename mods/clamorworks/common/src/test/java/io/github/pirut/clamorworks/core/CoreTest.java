@@ -25,12 +25,19 @@ class CoreTest {
     @Test void techTree() { DataChecks.techs(); }
     @Test void costs() { DataChecks.costs(); }
     @Test void research() { DataChecks.research(); }
+    @Test void paceOfAWholeGame() { PaceChecks.game(); }
+    @Test void tripsAndDeadEnds() { PaceChecks.trips(); }
+    @Test void ways() { WaysChecks.ways(); }
     @Test void power() { NetChecks.power(); }
     @Test void fluids() { NetChecks.fluids(); }
     @Test void din() { NetChecks.din(); }
     @Test void waking() { NetChecks.waking(); }
     @Test void signalNames() { LogicChecks.names(); }
     @Test void signalTerms() { LogicChecks.terms(); }
+    @Test void settingsKept() { LogicChecks.settings(); }
+    @Test void signalRations() { LogicChecks.rations(); }
+    @Test void signalTogether() { LogicChecks.together(); }
+    @Test void signalConditions() { LogicChecks.sure(); }
     @Test void signalCircuits() { LogicChecks.circuits(); }
     @Test void signalFuzz() { LogicChecks.fuzz(); }
     @Test void signalBenchmark() { LogicChecks.benchmark(); }
@@ -43,6 +50,7 @@ class CoreTest {
     @Test void emberPlant() { HeatChecks.plant(); }
     @Test void sharingOut() { HeatChecks.sharing(); }
     @Test void demoPlant() { HeatChecks.demo(); }
+    @Test void refinery() { HeatChecks.refinery(); }
     @Test void emberLoop() { HeatChecks.loop(); }
     @Test void endlessResearch() { HeatChecks.endless(); }
     @Test void heatBenchmark() { HeatChecks.benchmark(); }
@@ -52,6 +60,7 @@ class CoreTest {
     @Test void columns() { SwarmChecks.columns(); }
     @Test void swarmBenchmark() { SwarmChecks.benchmark(); }
     @Test void guns() { GearChecks.guns(); }
+    @Test void walkersAndLeashes() { GearChecks.ground(); }
     @Test void blasts() { GearChecks.blasts(); }
     @Test void armourPlugs() { GearChecks.plugs(); }
     @Test void shieldAndCharge() { GearChecks.suit(); }
@@ -61,6 +70,9 @@ class CoreTest {
     @Test void drones() { DroneChecks.simple(); }
     @Test void droneNets() { DroneChecks.nets(); }
     @Test void droneCharging() { DroneChecks.charging(); }
+    @Test void droneCost() { DroneChecks.cost(); }
+    @Test void droneLittlePower() { DroneChecks.littlePower(); }
+    @Test void droneOldCharges() { DroneChecks.oldCharges(); }
     @Test void droneLeftovers() { DroneChecks.leftovers(); }
     @Test void droneBuilders() { DroneChecks.builders(); }
     @Test void droneStuckSites() { DroneChecks.stuckSites(); }
@@ -73,6 +85,7 @@ class CoreTest {
     @Test void droneBenchmark() { DroneChecks.benchmark(); }
     @Test void planTurns() { PlanChecks.turns(); }
     @Test void planText() { PlanChecks.text(); }
+    @Test void planDeepSettings() { PlanChecks.deepSettings(); }
     @Test void planBadText() { PlanChecks.badText(); }
     @Test void planLimits() { PlanChecks.limits(); }
     @Test void planTiers() { PlanChecks.tiers(); }
@@ -93,5 +106,13 @@ class CoreTest {
     @Test void railRoadworks() { RailChecks.roadworks(); }
     @Test void railSaving() { RailChecks.saving(); }
     @Test void railShunting() { RailChecks.shunting(); }
+    @Test void railSpeeds() { RailChecks.speeds(); }
+    @Test void railFastAndSlow() { RailChecks.fastAndSlow(); }
+    @Test void railRedAhead() { RailChecks.redAhead(); }
+    @Test void railByTime() { RailChecks.byTime(); }
+    @Test void railNowAndThen() { RailChecks.nowAndThen(); }
+    @Test void railFastCity() { RailChecks.fastCity(); }
+    @Test void railAhead() { RailChecks.ahead(); }
+    @Test void railTornTrack() { RailChecks.tornTrack(); }
     @Test void railBenchmark() { RailChecks.benchmark(); }
 }

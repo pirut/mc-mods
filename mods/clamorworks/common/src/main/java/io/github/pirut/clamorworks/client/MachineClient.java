@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.client;
 
 import io.github.pirut.clamorworks.client.screen.DinScreen;
 import io.github.pirut.clamorworks.client.screen.ForkHud;
+import io.github.pirut.clamorworks.client.screen.Handbook;
 import io.github.pirut.clamorworks.client.screen.LookHud;
 import io.github.pirut.clamorworks.client.screen.MachineScreen;
 import io.github.pirut.clamorworks.core.MachineSpec;
@@ -17,6 +18,7 @@ public final class MachineClient {
     private static ClientPacketListener connection;
 
     public static void init() {
+        Handbook.init();
         MachineNet.clientTech = tag -> {
             freshConnection();
             ClientTech.accept(tag);

@@ -6,3 +6,37 @@ dependencies {
     // javax.annotation.Nullable, which NeoForge brings along and Fabric does not.
     compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// CI-only screenshots and checks, the same as NeoForge's: the driver is in ../shots, its Fabric side in src/shots. A mod
+// of its own (clamorworksshots) in its own source set: never in the release jar, loaded only by the shotsClient run, and
+// idle unless CLAMORWORKS_SHOTS_OUT is set.
+// ---------------------------------------------------------------------------------------------------------------
+sourceSets {
+    shots {
+        java.srcDir '../shots/java'
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
+        runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output
+    }
+}
+loom {
+    mixin {
+        // As in Pirut Lib: Fabric Loader 0.16's Mixin needs the refmap
+        useLegacyMixinAp = true
+        defaultRefmapName = 'clamorworks.refmap.json'
+    }
+    runs {
+        shotsClient {
+            client()
+            source sourceSets.shots
+            runDir 'run-shots'
+            vmArgs '-Xmx3G'
+            programArgs '--width', '1280', '--height', '720'
+        }
+    }
+    // Which class and resource folders are one mod
+    mods {
+        clamorworks { sourceSet sourceSets.main }
+        clamorworksshots { sourceSet sourceSets.shots }
+    }
+}

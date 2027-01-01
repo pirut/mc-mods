@@ -197,8 +197,10 @@ public class CarEntity extends Entity implements Looked {
         TrainView view = TrainView.of(trainId());
         rolledO = rolled;
         if (view == null || !view.place(this)) return;
-        rolled += (float) (view.moved() * (flipped() ? -1 : 1));
-        if (kind() == CarKind.ENGINE) steam(Math.abs(view.moved()));
+        // Turning any faster wheels would seem to stand still or to run backwards
+        double by = view.moved(), shown = Math.abs(by) <= 0.5 ? by : Math.signum(by) * Math.min(0.75, 0.5 + (Math.abs(by) - 0.5) * 0.2);
+        rolled += (float) (shown * (flipped() ? -1 : 1));
+        if (kind() == CarKind.ENGINE) steam(Math.abs(by));
     }
 
     /** From the server's own notes of where it is, for clients that don't know the train yet. */
@@ -212,12 +214,17 @@ public class CarEntity extends Entity implements Looked {
     /** Smoke and the beat of the pistons, by the way it has gone. */
     private void steam(double by) {
         puff += by;
-        if (by == 0 || puff < 0.8) return;
+        if (by == 0 || puff < Math.max(0.8, by * 3)) return;
         puff = 0;
         if (!hot()) return;
         Vec3 pipe = position().add(new Vec3(0, 1.62, 0.55).yRot(-getYRot() * Mth.DEG_TO_RAD));
         level().addParticle(by > 0.3 ? ParticleTypes.LARGE_SMOKE : ParticleTypes.SMOKE, pipe.x, pipe.y, pipe.z, 0, 0.06, 0);
         level().playLocalSound(pipe.x, pipe.y, pipe.z, SoundEvents.PISTON_CONTRACT, SoundSource.NEUTRAL, 0.12f, 1.5f + random.nextFloat() * 0.15f, false);
+    }
+
+    /** Whether the rail below it is one to go fast on. */
+    public boolean onFastRail() {
+        return Sides.fast(level().getBlockState(blockPosition())) || Sides.fast(level().getBlockState(blockPosition().below()));
     }
 
     /** Blocks its wheels have rolled, forwards as the car looks. */
@@ -310,6 +317,7 @@ public class CarEntity extends Entity implements Looked {
             case ENGINE -> RailContent.ENGINE_ITEM.get();
             case CARGO -> RailContent.CARGO_CAR_ITEM.get();
             case TANK -> RailContent.TANK_CAR_ITEM.get();
+            case GUN -> RailContent.GUN_CAR_ITEM.get();
             case CHEST_CART -> Items.CHEST_MINECART;
             case HOPPER_CART -> Items.HOPPER_MINECART;
             case CART -> Items.MINECART;
@@ -397,6 +405,7 @@ public class CarEntity extends Entity implements Looked {
             case ENGINE -> Txt.of("look.engine", "Pulls the train. Get in to drive, or sneak and use it to give it a route");
             case CARGO -> Txt.of("look.cargo_car", "Carries items. Arms and hoppers load it at a station");
             case TANK -> Txt.of("look.tank_car", "Carries fluids. Pipes at a Station Post fill and empty it");
+            case GUN -> Txt.of("look.gun_car", "A Long Gun on wheels. Fires while its train stands. Use it to choose at what, or with long shells to load it");
             case CHEST_CART, HOPPER_CART, CART -> Txt.of("look.coupled_cart", "A minecart, hitched to the train");
         };
     }

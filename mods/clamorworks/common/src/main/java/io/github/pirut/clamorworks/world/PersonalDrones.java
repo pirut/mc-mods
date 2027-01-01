@@ -3,8 +3,7 @@ package io.github.pirut.clamorworks.world;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * Small drones that live in a dock plugged into a player's armour. The drone package sets {@link #core} from its content class's init, before
- * the gear's; as long as nobody does, there is no dock plug-in at all.
+ * Small drones that live in a dock plugged into a player's armour. The drone package sets {@link #core}; the armour calls it and pays.
  */
 public final class PersonalDrones {
     public interface Core {

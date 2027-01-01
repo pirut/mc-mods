@@ -31,6 +31,7 @@ public final class RailContent {
     public static final Reg<EntityType<BoxCarEntity>> ENGINE = car("engine", BoxCarEntity::new, 1.3f);
     public static final Reg<EntityType<BoxCarEntity>> CARGO_CAR = car("cargo_car", BoxCarEntity::new, 1.15f);
     public static final Reg<EntityType<CarEntity>> TANK_CAR = car("tank_car", CarEntity::new, 1.3f);
+    public static final Reg<EntityType<GunCarEntity>> GUN_CAR = car("gun_car", GunCarEntity::new, 1.6f);
     /** One of the game's own minecarts while it is part of a train. */
     public static final Reg<EntityType<BoxCarEntity>> COUPLED_CART = car("coupled_cart", BoxCarEntity::new, 0.9f);
 
@@ -38,6 +39,11 @@ public final class RailContent {
     public static final Reg<Item> CARGO_CAR_ITEM = item("cargo_car", () -> new CarItem(CarKind.CARGO, new Item.Properties().stacksTo(16)));
     public static final Reg<Item> TANK_CAR_ITEM = item("tank_car", () -> new CarItem(CarKind.TANK, new Item.Properties().stacksTo(16)));
 
+    public static final Reg<Item> GUN_CAR_ITEM = item("gun_car", () -> new CarItem(CarKind.GUN, new Item.Properties().stacksTo(16)));
+
+    public static final Reg<HighSpeedRailBlock> HIGH_SPEED_RAIL = Reg.of(Registries.BLOCK, "high_speed_rail", () -> new HighSpeedRailBlock(
+            BlockBehaviour.Properties.of().noCollission().strength(0.8f).sound(SoundType.METAL)));
+    public static final Reg<Item> HIGH_SPEED_RAIL_ITEM = item("high_speed_rail", () -> new HighSpeedRailBlock.Laid(HIGH_SPEED_RAIL.get(), new Item.Properties()));
     public static final Reg<StationPostBlock> STATION_POST = block("station_post", () -> new StationPostBlock(
             post(MapColor.COLOR_BROWN, SoundType.WOOD).lightLevel(s -> 9)));
     public static final Reg<SignalBlock> RAIL_SIGNAL = block("rail_signal", () -> new SignalBlock(post(MapColor.METAL, SoundType.METAL).lightLevel(s -> 4), false));
@@ -63,6 +69,7 @@ public final class RailContent {
             case ENGINE -> ENGINE.get();
             case CARGO -> CARGO_CAR.get();
             case TANK -> TANK_CAR.get();
+            case GUN -> GUN_CAR.get();
             case CHEST_CART, HOPPER_CART, CART -> COUPLED_CART.get();
         };
     }

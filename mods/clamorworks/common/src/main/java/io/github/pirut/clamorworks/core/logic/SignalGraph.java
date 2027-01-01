@@ -129,6 +129,10 @@ public final class SignalGraph {
         void cable(int color, int side, long other, int otherSide);
     }
 
+    public interface EndVisitor {
+        void end(long id, int side);
+    }
+
     static final class Net {
         final Tally total = new Tally();
         final List<End> ends = new ArrayList<>();
@@ -358,6 +362,20 @@ public final class SignalGraph {
         settle();
         Net net = n.end(color, side).net;
         return net == null ? 0 : net.ends.size();
+    }
+
+    /** Visits every block on the cable of one colour at a side of a node, itself included: {id, side}. */
+    public void along(Node n, int side, int color, EndVisitor v) {
+        settle();
+        Net net = n.end(color, side).net;
+        if (net != null) for (End e : net.ends) v.end(e.node.id, e.term);
+    }
+
+    /** Whether two blocks hang on the same cable of a colour, over however many others. */
+    public boolean together(Node a, int sideA, Node b, int sideB, int color) {
+        settle();
+        Net net = a.end(color, sideA).net;
+        return net != null && net == b.end(color, sideB).net;
     }
 
     public long ticks() {

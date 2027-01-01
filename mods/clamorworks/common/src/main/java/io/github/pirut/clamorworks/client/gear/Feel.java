@@ -24,8 +24,8 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.HasCustomInventoryScreen;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.npc.AbstractVillager;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
 /**
@@ -41,6 +41,10 @@ final class Feel {
     /** How far the view still has to come back down after kicks. */
     private static float risen;
     private static int sincePull = 1000;
+    /** Ticks until the new clip is in, and how many that was. */
+    private static int changing, change = 1;
+    /** How hard the ground shakes, in degrees, and how far the view is off because of it right now. */
+    private static float shaking, offYaw, offPitch;
     /** Ticks since the last hit was reported, and whether it killed. */
     static int hitAge = 1000;
     static boolean hitKilled;
@@ -51,10 +55,12 @@ final class Feel {
         age++;
         hitAge++;
         if (p == null) return;
+        quake(mc, p);
         // A shield in the other hand goes up with the first click and is taken down again: the gun comes first
         boolean able = mc.screen == null && p.isAlive() && !p.isSpectator() && !(p.isUsingItem() && p.getUsedItemHand() == InteractionHand.MAIN_HAND);
         point(mc, p);
 
+        pace = p.getVehicle() instanceof Vehicle ride ? pace + (ride.speed() - pace) * 0.25 : 0;
         Gun gun = GunItem.of(p.getMainHandItem());
         Vehicle v = p.getVehicle() instanceof Vehicle x && x.armed() && !x.broken() && x.gunner() == p ? x : null;
         int now = gun != null ? HAND : v != null ? GUN : -1;
@@ -79,6 +85,13 @@ final class Feel {
         if (spray != spraying || spray && age % 10 == 0) tell(SPRAYER, spraying = spray);
 
         sincePull = pull || spray ? 0 : sincePull + 1;
+
+        if (changing > 0) {
+            changing = gun == null ? 0 : changing - 1;
+            // The gun goes down out of sight, and is back up when it is ready
+            if (changing > 3) mc.gameRenderer.itemInHandRenderer.itemUsed(InteractionHand.MAIN_HAND);
+            if (changing == 1) p.playNotifySound(SoundEvents.IRON_TRAPDOOR_CLOSE, SoundSource.PLAYERS, 0.35f, 1.9f);
+        }
 
         double rate = 1 + Math.max(0, ClientTech.research().bonus(GearBook.GUN_SPEED));
         if (now == HAND) {
@@ -120,6 +133,37 @@ final class Feel {
     /** The trigger is held, or was a moment ago. */
     static boolean busy() {
         return sincePull < 12;
+    }
+
+    /** The server has begun to put a new clip in. */
+    static void change(int ticks) {
+        changing = change = Math.max(1, ticks);
+        MINE.dry(ticks);
+    }
+
+    /** 0..1: how far the new clip is in; 1 when there is nothing to wait for. */
+    static float changed(float partial) {
+        return changing <= 0 ? 1 : Math.min(1, 1 - (changing - partial) / change);
+    }
+
+    /** Something big has gone off at a place. {@code degrees}: how much it shakes right there; {@code reach}: how far off nobody feels it any more. */
+    static void shake(Vec3 at, float degrees, double reach) {
+        LocalPlayer p = Minecraft.getInstance().player;
+        if (p == null) return;
+        double k = 1 - Math.sqrt(p.distanceToSqr(at)) / reach;
+        if (k > 0) shaking = Math.max(shaking, degrees * (float) k);
+    }
+
+    /** Shakes the view, and always puts back what it took. Players who have turned such effects down in the game's options get less of it. */
+    private static void quake(Minecraft mc, LocalPlayer p) {
+        if (shaking <= 0 && offYaw == 0 && offPitch == 0) return;
+        float much = shaking * mc.options.screenEffectScale().get().floatValue();
+        float yaw = much * (p.getRandom().nextFloat() - 0.5f) * 1.4f, pitch = much * (p.getRandom().nextFloat() - 0.5f) * 2;
+        shaking = shaking < 0.08f ? 0 : shaking * 0.86f;
+        if (shaking <= 0) yaw = pitch = 0;
+        p.turn((yaw - offYaw) / 0.15, (pitch - offPitch) / 0.15);
+        offYaw = yaw;
+        offPitch = pitch;
     }
 
     private static void tell(int which, boolean on) {
@@ -176,14 +220,8 @@ final class Feel {
     }
 
     /** What the server will open next: see {@link GunPlay}. */
-    private static Gun.Load next(LocalPlayer p, Gun gun) {
-        ItemStack off = p.getOffhandItem();
-        Gun.Load l = off.isEmpty() ? null : GunPlay.load(gun, off);
-        for (int i = 0; l == null && i < p.getInventory().items.size(); i++) {
-            ItemStack s = p.getInventory().items.get(i);
-            if (!s.isEmpty()) l = GunPlay.load(gun, s);
-        }
-        return l;
+    static Gun.Load next(LocalPlayer p, Gun gun) {
+        return GunPlay.load(gun, GunPlay.next(p, gun));
     }
 
     static void hit(CompoundTag t) {
@@ -215,6 +253,13 @@ final class Feel {
             Net.sendToServer(GearNet.MARK, t);
         }
         pointWas = down;
+    }
+
+    private static double pace;
+
+    /** How fast the vehicle that the player rides goes, in blocks a second, steady enough to read. */
+    static double speed() {
+        return pace;
     }
 
     /** The driver's keys, read right before the vehicle moves: see {@link Vehicle#keys}. */

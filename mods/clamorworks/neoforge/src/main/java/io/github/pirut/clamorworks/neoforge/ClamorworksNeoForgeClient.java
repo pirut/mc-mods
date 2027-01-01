@@ -22,6 +22,7 @@ import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
 /** The client half. Only loaded in a game client. */
@@ -48,6 +49,9 @@ final class ClamorworksNeoForgeClient {
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> {
             Minecraft mc = Minecraft.getInstance();
             if (mc.level != null && !mc.isPaused()) ClientContent.tick();
+        });
+        NeoForge.EVENT_BUS.addListener((ScreenEvent.KeyPressed.Pre e) -> {
+            if (ClientContent.key(e.getScreen(), e.getKeyCode(), e.getScanCode())) e.setCanceled(true);
         });
         NeoForge.EVENT_BUS.addListener((RenderLevelStageEvent e) -> {
             boolean solid = e.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES;

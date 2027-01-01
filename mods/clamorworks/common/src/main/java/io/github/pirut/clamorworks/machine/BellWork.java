@@ -4,7 +4,10 @@ import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
+import io.github.pirut.clamorworks.world.Step;
 import io.github.pirut.lib.Titles;
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
@@ -98,6 +101,7 @@ final class BellWork extends Work {
         m.changed();
         strike(level, 6);
         SkarnWorld.hush(level, HUSH);
+        Step.BELL.all(level.getServer());
         for (ServerPlayer p : level.getServer().getPlayerList().getPlayers()) {
             Titles.show(p, Txt.of("bell.title", "The Great Bell"), all == 1 ? Txt.of("bell.subtitle", "One note, and the whole land rests")
                     : Txt.of("bell.subtitle_again", "Rung %s times. Every machine works %s%% faster for it", all, Math.round(all * 100 * TechTree.ring(TechTree.WORK_SPEED))), 10, 100, 40);
@@ -142,6 +146,25 @@ final class BellWork extends Work {
     @Override
     int signal() {
         return (int) (progress() * 15);
+    }
+
+    @Override
+    List<ItemStack> spill(boolean broken) {
+        List<ItemStack> out = new ArrayList<>(1);
+        while (casts > 0) {
+            ItemStack s = new ItemStack(ModItems.BELL_CAST.get());
+            s.setCount(Math.min(casts, s.getMaxStackSize()));
+            casts -= s.getCount();
+            out.add(s);
+        }
+        return out;
+    }
+
+    /** However it is taken down it stays as old as it is: a bell that forgot its rings would give the first one's cards every time. */
+    @Override
+    void keep(CompoundTag out, boolean whole) {
+        if (rung > 0) out.putInt("rung", rung);
+        if (whole && tuned > 0) out.putDouble("tuned", tuned);
     }
 
     @Override

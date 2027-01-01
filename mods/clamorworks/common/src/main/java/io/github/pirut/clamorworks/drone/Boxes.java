@@ -2,6 +2,8 @@ package io.github.pirut.clamorworks.drone;
 
 import io.github.pirut.clamorworks.logistics.Ports;
 import io.github.pirut.clamorworks.machine.BigBlock;
+import io.github.pirut.clamorworks.machine.FillerBlock;
+import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.ItemPort;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
@@ -32,11 +34,23 @@ final class Boxes {
         return c;
     }
 
-    /** The other half of a double chest; null for anything else. */
+    /**
+     * Whether a block is in land that is there now, together with what belongs to it: the other half of a chest, or the machine a filler is
+     * part of. Ask before any of the others here: they would load what is missing.
+     */
+    static boolean there(Level level, BlockPos pos) {
+        BlockState state = Chunks.state(level, pos);
+        if (state == null) return false;
+        if (state.getBlock() instanceof FillerBlock) return Chunks.there(level, FillerBlock.controllerPos(state, pos));
+        BlockPos other = otherHalf(level, pos);
+        return other == null || Chunks.there(level, other);
+    }
+
+    /** The other half of a double chest; null for anything else, and where the land isn't there now. */
     @Nullable
     static BlockPos otherHalf(Level level, BlockPos pos) {
-        BlockState state = level.getBlockState(pos);
-        if (!(state.getBlock() instanceof ChestBlock)) return null;
+        BlockState state = Chunks.state(level, pos);
+        if (state == null || !(state.getBlock() instanceof ChestBlock)) return null;
         return state.getValue(ChestBlock.TYPE) == net.minecraft.world.level.block.state.properties.ChestType.SINGLE ? null
                 : pos.relative(ChestBlock.getConnectedDirection(state));
     }

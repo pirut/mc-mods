@@ -114,6 +114,6 @@ public final class TurretRenderer implements BlockEntityRenderer<TurretBlockEnti
 
     /** NeoForge asks for this before drawing; Fabric has no such method. */
     public AABB getRenderBoundingBox(TurretBlockEntity be) {
-        return new AABB(be.getBlockPos()).inflate(be.range() + 2);
+        return new AABB(be.getBlockPos()).inflate(31);
     }
 }

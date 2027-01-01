@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.client.drone;
 
 import io.github.pirut.clamorworks.client.screen.Theme;
 import io.github.pirut.clamorworks.client.screen.Ui;
+import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.drone.DroneNet;
 import io.github.pirut.clamorworks.drone.TagUse;
 import io.github.pirut.clamorworks.drone.WishKind;
@@ -90,6 +91,11 @@ public final class WishScreen extends AbstractContainerScreen<WishMenu> {
         renderTooltip(g, mouseX, mouseY);
         if (!menu.getCarried().isEmpty() || hoveredSlot != null && hoveredSlot.hasItem()) return;
         if (Ui.in(mx, my, 4, 4, 168, 13)) Ui.note(g, List.of(TagUse.what(kind.role())), mouseX, mouseY);
+        if (chosen >= 0 && menu.costs(chosen) > 0 && Ui.in(mx, my, 8, kind.costY(), 160, 10)) {
+            Ui.note(g, List.of(Txt.of("wish.price_rate", "One every second takes %s power all the time", Math.max(1, Math.round(menu.costs(chosen) / 20f))),
+                    Txt.of("wish.price_engine", "A steam engine makes %s", Math.round(MachineSpec.STEAM_ENGINE.powerMake())),
+                    Txt.of("tower.cost_belt", "Belts carry for nothing, trains for a little coal")), mouseX, mouseY);
+        }
         int i = picture(mx, my);
         if (i < 0) return;
         Component how = kind == WishKind.STORE ? Txt.of("wish.how_store", "Click with an item: only chosen items come here") : Txt.of("wish.how", "Click with an item to ask for it");
@@ -123,6 +129,10 @@ public final class WishScreen extends AbstractContainerScreen<WishMenu> {
         if (kind.amounts) {
             Component line = chosen < 0 ? Txt.of("wish.choose", "Choose an item") : menu.slots.get(chosen).getItem().getHoverName();
             Ui.clipped(g, line, 8, kind.rowY() + 3, 106, chosen < 0 ? Theme.SOFT : Theme.LABEL);
+            // What is under the pointer, or else what is chosen
+            int over = picture(mx, my);
+            Component price = over >= 0 && menu.slots.get(over).hasItem() ? menu.price(over) : chosen >= 0 ? menu.price(chosen) : null;
+            if (price != null) Ui.clipped(g, price, 8, kind.costY(), 160, Theme.SOFT);
         }
         if (kind == WishKind.STORE) {
             boolean any = true;

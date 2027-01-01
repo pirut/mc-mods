@@ -1,0 +1,28 @@
+{
+  "parent": "clamorworks:works/root",
+  "display": {
+    "icon": {
+      "id": "clamorworks:burner_drill"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.dig.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.dig.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "placed": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:block_state_property",
+            "block": "clamorworks:burner_drill"
+          }
+        ]
+      }
+    }
+  }
+}

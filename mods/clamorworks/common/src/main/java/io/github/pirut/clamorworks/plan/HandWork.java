@@ -2,10 +2,12 @@ package io.github.pirut.clamorworks.plan;
 
 import io.github.pirut.clamorworks.core.drone.DroneGrid;
 import io.github.pirut.clamorworks.drone.ItemKey;
+import io.github.pirut.clamorworks.machine.Txt;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.function.Function;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -18,6 +20,7 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -31,12 +34,14 @@ final class HandWork {
     private static final double REACH = 4.8;
     private static final int R = 5;
     /** Steps to all cells within reach, near ones first. */
-    private static final int[][] AROUND = new int[(2 * R + 1) * (2 * R + 1) * (2 * R + 1)][];
+    private static final int[][] AROUND = around(R);
 
-    static {
+    static int[][] around(int r) {
+        int[][] out = new int[(2 * r + 1) * (2 * r + 1) * (2 * r + 1)][];
         int i = 0;
-        for (int x = -R; x <= R; x++) for (int y = -R; y <= R; y++) for (int z = -R; z <= R; z++) AROUND[i++] = new int[] {x, y, z};
-        Arrays.sort(AROUND, (a, b) -> Integer.compare(a[0] * a[0] + a[1] * a[1] + a[2] * a[2], b[0] * b[0] + b[1] * b[1] + b[2] * b[2]));
+        for (int x = -r; x <= r; x++) for (int y = -r; y <= r; y++) for (int z = -r; z <= r; z++) out[i++] = new int[] {x, y, z};
+        Arrays.sort(out, (a, b) -> Integer.compare(a[0] * a[0] + a[1] * a[1] + a[2] * a[2], b[0] * b[0] + b[1] * b[1] + b[2] * b[2]));
+        return out;
     }
 
     /** Ticks until somebody's hands are free again. */
@@ -85,26 +90,35 @@ final class HandWork {
         for (int[] s : AROUND) {
             BlockPos at = eye.offset(s[0], s[1], s[2]);
             Ghosts.Ghost g = all.ghosts.get(at);
-            if (g == null || g.tagOnly) continue;
+            // What is to be taken down first was there before the plan, and nobody paid for it
+            if (g == null || g.tagOnly || all.marks.containsKey(at)) continue;
             BlockState now = level.getBlockState(at);
             if (!now.is(g.state.getBlock())) continue;
             Parts.Cost has = Parts.plain(now) == null ? null : Parts.cost(Parts.plain(now)), wants = Parts.cost(g.state);
-            if (has == null || has.count() < wants.count()) continue;
-            if (!Parts.same(now, g.state) && Parts.second(now, at) == null) level.setBlock(at, g.state, 3);
-            all.build(g);
+            if (has == null || has.count() != wants.count()) continue;
             // A door or a bed can't be turned where it stands: what was built counts
-            if (all.ghosts.get(at) == g) all.drop(at);
+            BlockState turned = Parts.second(now, at) == null ? Parts.turned(now, g.state) : now;
+            if (turned != now) level.setBlock(at, turned, Block.UPDATE_ALL);
+            if (g.settings != null) Settings.paste(level, at, g.settings, g.turn);
+            all.built(g);
         }
     }
 
     // ------------------------------------------------------------------ one block
 
-    private static boolean build(ServerPlayer p, Ghosts all, Ghosts.Ghost g) {
+    static boolean build(ServerPlayer p, Ghosts all, Ghosts.Ghost g) {
         if (g.site == null || !all.canBuild(g)) return false;
         ItemKey item = g.site.item;
         int n = g.site.count;
         boolean free = p.hasInfiniteMaterials();
         if (!free && count(p, item) < n) return false;
+        ServerLevel level = p.serverLevel();
+        if (level.getGameTime() < g.refused) return false;
+        if (!(g.tagOnly ? Land.mayBreak(level, g.pos, p.getUUID()) : Land.mayPlace(level, g.pos, p.getUUID()))) {
+            g.refused = level.getGameTime() + Ghosts.ASK_AGAIN;
+            refused(p);
+            return false;
+        }
         if (all.build(g) && !free) take(p, item, n);
         // One that can't be placed must not keep the others from their turn
         return all.ghosts.get(g.pos) != g;
@@ -113,8 +127,13 @@ final class HandWork {
     private static int mark(ServerPlayer p, Ghosts all, Ghosts.Mark m) {
         ServerLevel level = p.serverLevel();
         DroneGrid.Out<ItemKey> out = (item, n) -> give(p, item, n);
+        if (!all.holds(m)) {
+            all.unmark(m.pos);
+            return 0;
+        }
+        if (level.getGameTime() < m.refused) return 0;
         if (m.to != null) {
-            if (m.site == null || !p.hasInfiniteMaterials() && count(p, m.site.item) < m.site.count) return 0;
+            if (m.site == null || !p.hasInfiniteMaterials() && count(p, m.site.item) < m.site.count || !may(p, all, m)) return 0;
             if (BlockWork.swap(level, m.pos, m.to, out) && !p.hasInfiniteMaterials()) take(p, m.site.item, m.site.count);
             all.unmark(m.pos);
             return 4;
@@ -123,13 +142,25 @@ final class HandWork {
             all.unmark(m.pos);
             return 0;
         }
+        if (!may(p, all, m)) return 0;
         // As long as mining it with a good tool would take, more or less
         float hard = level.getBlockState(m.pos).getDestroySpeed(level, m.pos);
         if (BlockWork.takeDown(level, m.pos, 4096, out, new ItemStack(Items.IRON_PICKAXE))) all.unmark(m.pos);
         return p.hasInfiniteMaterials() ? 2 : Mth.clamp((int) (hard * 5), 3, 160);
     }
 
-    private static int count(ServerPlayer p, ItemKey item) {
+    private static boolean may(ServerPlayer p, Ghosts all, Ghosts.Mark m) {
+        if (all.may(m, p.getUUID())) return true;
+        m.refused = p.serverLevel().getGameTime() + Ghosts.ASK_AGAIN;
+        refused(p);
+        return false;
+    }
+
+    private static void refused(ServerPlayer p) {
+        p.displayClientMessage(Txt.of("plan.not_yours", "You may not build here").withStyle(ChatFormatting.YELLOW), true);
+    }
+
+    static int count(ServerPlayer p, ItemKey item) {
         Inventory in = p.getInventory();
         int n = 0;
         for (int i = 0; i < in.getContainerSize(); i++) if (item.matches(in.getItem(i))) n += in.getItem(i).getCount();

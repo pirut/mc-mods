@@ -19,7 +19,9 @@ public class SeepFeature extends Feature<NoneFeatureConfiguration> {
 
     @Override
     public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context) {
-        return grow(context.level(), context.origin(), 2 + context.random().nextInt(4), context.random()) > 0;
+        BlockPos at = context.origin();
+        if (Home.of(context.level().getLevel()).near(at.getX(), at.getZ(), SPREAD + 2)) return false;
+        return grow(context.level(), at, 2 + context.random().nextInt(4), context.random()) > 0;
     }
 
     /** Opens up to {@code count} seeps round a column and returns how many there are. Also for a live level. */

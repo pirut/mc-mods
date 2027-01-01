@@ -10,6 +10,8 @@ public final class Car {
     public double load;
     /** An engine's fire: how many ticks of full work are left in it. */
     public double heat;
+    /** What the fuel in it is worth: factors on its pull and on the train's top speed. */
+    public double pull = 1, top = 1;
     /** Whatever the game keeps for this car: slots, a tank, its health. */
     public Object box;
 

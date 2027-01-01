@@ -90,8 +90,8 @@ void main(){
   vec3 p = mix(a.xyz,b.xyz,position.y+.5) + side*position.x*iA.w + up*position.y*iA.w; vCol=iCol; vP=position.xy*2.; vBeam = l<.0001?0.:1.;
   gl_Position = projectionMatrix*vec4(p,1.);
 }`;
-const FX_FRAG = `precision highp float; in vec4 vCol; in vec2 vP; flat in float vBeam; out vec4 o;
-void main(){ float a = vCol.a; if (a<0.) { a = -a*pow(max(0.,1.-length(vP)),2.); } o = vec4(vCol.rgb,a); }`;
+const FX_FRAG = `precision highp float; uniform highp sampler2DArray uTex; in vec4 vCol; in vec2 vP; flat in float vBeam; out vec4 o; ${TILE}
+void main(){ float a = vCol.a; if (vCol.r<0.) { vec2 q = vCol.b>2.5 ? vec2(vP.y,-vP.x) : vCol.b>1.5 ? -vP : vCol.b>.5 ? vec2(-vP.y,vP.x) : vP; vec4 c = textureLod(uTex, tile(q*8.+8., vCol.g), 0.); if (c.a<.35) discard; o = vec4(c.rgb,1.); return; } if (a<0.) { a = -a*pow(max(0.,1.-length(vP)),2.); } o = vec4(vCol.rgb,a); }`;
 
 async function startEngine(canvas) {
   THREE = await import('__THREE_URL__');
@@ -173,15 +173,15 @@ class World {
   static charge(inst, f) { for (const i of inst.m.charge) inst.pose.code[i * 3 + 1] = Math.max(.001, f); }
   light(x, y, z, r, col) { const l = { p: [x, y, z], r, col, k: 1 }; this.lights.push(l); return l; }
   /** A wire that hangs between two points: two crossed ribbons, 1 px wide. */
-  wire(a, b, sag = .5, tex = 'mock_wire') {
+  wire(a, b, sag = .5, tex = 'mock_wire', bone = 0) {
     const n = Math.max(8, Math.ceil(Math.hypot(a[0] - b[0], a[2] - b[2]) * 2)), w = .5 / 16;
     const at = t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t - sag * 4 * t * (1 - t), a[2] + (b[2] - a[2]) * t];
     let dx = b[0] - a[0], dz = b[2] - a[2]; const l = Math.hypot(dx, dz) || 1; const sx = -dz / l * w, sz = dx / l * w;
     const T = LAYER_OF.has(tex) ? tex : 'missing';
     for (let i = 0; i < n; i++) {
       const p = at(i / n), q = at((i + 1) / n);
-      this.quad(T, [[p[0] + sx, p[1], p[2] + sz, 0, 2], [p[0] - sx, p[1], p[2] - sz, 2, 2], [q[0] - sx, q[1], q[2] - sz, 2, 0], [q[0] + sx, q[1], q[2] + sz, 0, 0]], [0, 1, 0]);
-      this.quad(T, [[p[0], p[1] - w, p[2], 0, 2], [p[0], p[1] + w, p[2], 2, 2], [q[0], q[1] + w, q[2], 2, 0], [q[0], q[1] - w, q[2], 0, 0]], [sx / w * .9, .4, sz / w * .9]);
+      this.quad(T, [[p[0] + sx, p[1], p[2] + sz, 0, 2], [p[0] - sx, p[1], p[2] - sz, 2, 2], [q[0] - sx, q[1], q[2] - sz, 2, 0], [q[0] + sx, q[1], q[2] + sz, 0, 0]], [0, 1, 0], bone);
+      this.quad(T, [[p[0], p[1] - w, p[2], 0, 2], [p[0], p[1] + w, p[2], 2, 2], [q[0], q[1] + w, q[2], 2, 0], [q[0], q[1] - w, q[2], 0, 0]], [sx / w * .9, .4, sz / w * .9], bone);
     }
   }
   finish() {
@@ -228,7 +228,7 @@ class World {
     const fg = new THREE.InstancedBufferGeometry(); fg.setAttribute('position', new THREE.Float32BufferAttribute([-.5, -.5, 0, .5, -.5, 0, .5, .5, 0, -.5, .5, 0], 3)); fg.setIndex(QUAD_CORNERS);
     this.fA = new THREE.InstancedBufferAttribute(new Float32Array(this.maxFx * 4), 4); this.fB = new THREE.InstancedBufferAttribute(new Float32Array(this.maxFx * 4), 4); this.fC = new THREE.InstancedBufferAttribute(new Float32Array(this.maxFx * 4), 4);
     for (const [k, a] of [['iA', this.fA], ['iB', this.fB], ['iCol', this.fC]]) { a.setUsage(THREE.DynamicDrawUsage); fg.setAttribute(k, a); } fg.instanceCount = 0; this.fxGeo = fg;
-    add(fg, new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: FX_VERT, fragmentShader: FX_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide }), null, 5);
+    add(fg, new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { uTex: this.uni.uTex }, vertexShader: FX_VERT, fragmentShader: FX_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide }), null, 5);
     return this;
   }
   setBone(slot, m, on = 1) { this.boneData.set(m, slot * 16); this.boneData[slot * 16 + 12] = on; }
@@ -250,18 +250,21 @@ class World {
     if (this.nFx >= this.maxFx) return; const k = this.nFx++ * 4, A = this.fA.array, B = this.fB.array, C = this.fC.array;
     A[k] = a[0]; A[k + 1] = a[1]; A[k + 2] = a[2]; A[k + 3] = w; B[k] = b[0]; B[k + 1] = b[1]; B[k + 2] = b[2]; C[k] = col[0]; C[k + 1] = col[1]; C[k + 2] = col[2]; C[k + 3] = alpha;
   }
+  /** A pixel star at a muzzle: one picture in the first tick, another in the second, turned at random. */
+  flash(p, size, tick, turn) { const n = 'muzzle_flash_' + tick; if (tick < 2 && LAYER_OF.has(n)) this.fx(p, p, size, [-1, layer(n), turn], 1); }
   begin() { this.nItems = 0; this.nFx = 0; }
   draw(camera, box, target = null, f = 0) {
     const u = this.uni; this.boneTex.needsUpdate = true; u.uTicks.value = (this.ticks + f - 1) % 4096; // items are drawn between the last tick and this one
     this.itemGeo.instanceCount = this.nItems; this.fxGeo.instanceCount = this.nFx;
     for (const [a, n] of [[this.iPos, this.nItems], [this.iRot, this.nItems], [this.fA, this.nFx], [this.fB, this.nFx], [this.fC, this.nFx]]) { a.clearUpdateRanges(); if (n) { a.addUpdateRange(0, n * 4); a.needsUpdate = true; } }
     let n = 0; for (const l of this.lights) { if (n >= MAX_LIGHTS || l.k <= 0) continue; u.uLights.value[n].set(...l.p, l.r); u.uLightCol.value[n].set(l.col[0] * l.k, l.col[1] * l.k, l.col[2] * l.k); n++; } u.uLightN.value = n;
-    if (!this.sunCam) { // the shadow box fits the scene once
-      const c = new THREE.OrthographicCamera(), [x0, y0, z0, x1, y1, z1] = box, mid = new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-      c.position.copy(mid).addScaledVector(u.uSunDir.value, 60); c.up.set(0, 0, -1); c.lookAt(mid); c.updateMatrixWorld(true);
-      const inv = c.matrixWorld.clone().invert(); let a = 1e9, b = -1e9, e = 1e9, f = -1e9, near = 1e9, far = -1e9;
-      for (let i = 0; i < 8; i++) { const v = new THREE.Vector3(i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0).applyMatrix4(inv); a = Math.min(a, v.x); b = Math.max(b, v.x); e = Math.min(e, v.y); f = Math.max(f, v.y); near = Math.min(near, -v.z); far = Math.max(far, -v.z); }
-      Object.assign(c, { left: a, right: b, bottom: e, top: f, near: near - 2, far: far + 2 }); c.updateProjectionMatrix(); u.uSun.value.multiplyMatrices(c.projectionMatrix, inv); this.sunCam = c;
+    if (!this.sunCam || this.focus) { // the shadow box fits the scene once; over a long scene it goes along with what is looked at, in steps of one of its own pixels
+      const c = this.sunCam ?? new THREE.OrthographicCamera(), F = this.focus, [x0, y0, z0, x1, y1, z1] = F ? [F[0] - F[2], box[1], F[1] - F[2], F[0] + F[2], box[4], F[1] + F[2]] : box;
+      if (!this.sunCam) { const mid = new THREE.Vector3((box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2); c.position.copy(mid).addScaledVector(u.uSunDir.value, 60); c.up.set(0, 0, -1); c.lookAt(mid); c.updateMatrixWorld(true); this.sunInv = c.matrixWorld.clone().invert(); }
+      let a = 1e9, b = -1e9, e = 1e9, f = -1e9, near = 1e9, far = -1e9;
+      for (let i = 0; i < 8; i++) { const v = new THREE.Vector3(i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0).applyMatrix4(this.sunInv); a = Math.min(a, v.x); b = Math.max(b, v.x); e = Math.min(e, v.y); f = Math.max(f, v.y); near = Math.min(near, -v.z); far = Math.max(far, -v.z); }
+      if (F) { const px = (b - a) / SHADOW, py = (f - e) / SHADOW, da = Math.round(a / px) * px - a, de = Math.round(e / py) * py - e; a += da; b += da; e += de; f += de; }
+      Object.assign(c, { left: a, right: b, bottom: e, top: f, near: near - 2, far: far + 2 }); c.updateProjectionMatrix(); u.uSun.value.multiplyMatrices(c.projectionMatrix, this.sunInv); this.sunCam = c;
     }
     renderer.setRenderTarget(this.shadow); renderer.clear(true, true, false); renderer.render(this.depthScene, this.sunCam);
     renderer.setRenderTarget(target); const bare = this.fogCol[0] < 0; renderer.setClearColor(bare ? 0 : new THREE.Color().setRGB(...this.fogCol, THREE.LinearSRGBColorSpace), bare ? 0 : 1);

@@ -32,6 +32,7 @@ import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.DirectionProperty;
 import net.minecraft.world.level.pathfinder.PathComputationType;
 import net.minecraft.world.level.storage.loot.LootParams;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
@@ -113,6 +114,7 @@ public final class MachineBlock extends BaseEntityBlock implements BigBlock {
         if (gone && level.getBlockEntity(pos) instanceof MachineBlockEntity m) {
             Containers.dropContents(level, pos, m);
             Containers.dropContents(level, pos, m.plateItems());
+            for (ItemStack s : m.spill()) Containers.dropItemStack(level, pos.getX(), pos.getY(), pos.getZ(), s);
         }
         super.onRemove(state, level, pos, newState, movedByPiston);
         if (!gone) return;
@@ -120,10 +122,12 @@ public final class MachineBlock extends BaseEntityBlock implements BigBlock {
         PowerGrid.touch(level, pos);
     }
 
-    /** Always one machine, whatever broke it. */
+    /** Always one machine, whatever broke it, as worn as it was. */
     @Override
     public List<ItemStack> getDrops(BlockState state, LootParams.Builder params) {
-        return List.of(new ItemStack(this));
+        ItemStack item = new ItemStack(this);
+        if (params.getOptionalParameter(LootContextParams.BLOCK_ENTITY) instanceof MachineBlockEntity m) m.keep(item, false);
+        return List.of(item);
     }
 
     // ------------------------------------------------------------------ using

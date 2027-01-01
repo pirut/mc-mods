@@ -3,7 +3,7 @@
   "category": "misc",
   "ingredients": [
     {
-      "item": "minecraft:dispenser"
+      "item": "minecraft:barrel"
     },
     {
       "item": "minecraft:iron_block"

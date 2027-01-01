@@ -1,10 +1,10 @@
 {
   "blocks": {
-    "drone_tower": ["Drone Tower", "Reaches 32 blocks each way. Towers whose squares touch work as one. Needs power."]
+    "drone_tower": ["Drone Tower", "Reaches 32 blocks each way. Charges four drones at a time, which takes 180 power. Towers whose squares touch work as one."]
   },
   "items": {
     "rotor": ["Rotor", null],
-    "carrier_drone": ["Carrier Drone", "Carries items between tagged chests, and to you. Put it into a Drone Tower."],
+    "carrier_drone": ["Carrier Drone", "Carries items between tagged chests, and to you. Every block it flies costs power. Put it into a Drone Tower."],
     "builder_drone": ["Builder Drone", "Builds plans, takes down what is marked, and repairs. Put it into a Drone Tower."],
     "supply_tag": ["Supply Tag", "Stick it on a chest: drones may take from it."],
     "request_tag": ["Request Tag", "Stick it on a chest: drones keep the items you choose in it."],
@@ -14,7 +14,8 @@
     "plan": ["Plan", "Copies a piece of your factory. Use it on two corners."],
     "plan_book": ["Plan Book", "Keeps 45 plans. Use it to open it."],
     "takedown_marker": ["Take-down Marker", "Marks blocks to be taken down. Use it on two corners. Sneak and use to change what it does."],
-    "upgrade_marker": ["Upgrade Marker", "Marks belts, arms and machines to be changed for better ones. Use it on two corners. Sneak and use to change what it does."]
+    "upgrade_marker": ["Upgrade Marker", "Marks belts, arms and machines to be changed for better ones. Use it on two corners. Sneak and use to change what it does."],
+    "plug_dock": ["Dock Plug-in", "Four small drones build plans near you, out of your pockets. Every flight takes charge."]
   },
   "entities": {},
   "no_loot": [],

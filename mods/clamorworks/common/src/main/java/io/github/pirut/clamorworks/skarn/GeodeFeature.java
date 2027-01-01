@@ -16,17 +16,20 @@ import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConf
 
 /** The nests: runs once in every chunk and puts down the geodes that {@link NestFields} has planned there. */
 public class GeodeFeature extends Feature<NoneFeatureConfiguration> {
-    /** No geode is closer to the world's spawn than this. */
+    /** No geode is closer to the start of the world than this. */
     public static final int CALM = 250;
 
     public GeodeFeature() {
         super(NoneFeatureConfiguration.CODEC);
     }
 
-    /** True where the ground near spawn is kept free of geodes. */
+    /** True where the ground near the start of the world, or near its spawn point if that was moved, is kept free of geodes. */
     static boolean calm(WorldGenLevel level, BlockPos pos) {
-        BlockPos spawn = level.getLevelData().getSpawnPos();
-        return Mth.square((double) pos.getX() - spawn.getX()) + Mth.square((double) pos.getZ() - spawn.getZ()) < CALM * CALM;
+        return near(pos, level.getLevelData().getSpawnPos()) || near(pos, Home.start(level.getLevel()));
+    }
+
+    private static boolean near(BlockPos pos, BlockPos to) {
+        return Mth.square((double) pos.getX() - to.getX()) + Mth.square((double) pos.getZ() - to.getZ()) < CALM * CALM;
     }
 
     @Override
@@ -34,7 +37,7 @@ public class GeodeFeature extends Feature<NoneFeatureConfiguration> {
         if (!SkarnConfig.skarn()) return false;
         WorldGenLevel level = context.level();
         int cx = context.origin().getX() >> 4, cz = context.origin().getZ() >> 4;
-        NestFields.Plan plan = NestFields.round(level.getSeed(), cx * 16 + 8, cz * 16 + 8, level.getLevelData().getSpawnPos());
+        NestFields.Plan plan = NestFields.round(level.getSeed(), cx * 16 + 8, cz * 16 + 8, Home.start(level.getLevel()));
         if (plan == null) return false;
         boolean any = false;
         for (int i = 0; i < plan.size(); i++) {

@@ -12,13 +12,21 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.inventory.InventoryMenu;
 
-/** The thrown stone, tumbling the way it flies. */
+/** The thrown stone, tumbling the way it flies; and the spire's shard, point first. */
 public final class ShotRenderer extends EntityRenderer<SkarnShot> {
-    private final PartModel model = PartModel.get("skarn_shot");
+    private final PartModel model;
+    private final boolean straight;
     private final PartModel.Options options = new PartModel.Options();
 
     public ShotRenderer(EntityRendererProvider.Context context) {
+        this(context, "skarn_shot", false);
+    }
+
+    /** @param straight the model points north, lies round the middle of its block, and is to point where it flies */
+    public ShotRenderer(EntityRendererProvider.Context context, String model, boolean straight) {
         super(context);
+        this.model = PartModel.get(model);
+        this.straight = straight;
         shadowRadius = 0.25f;
     }
 
@@ -27,7 +35,11 @@ public final class ShotRenderer extends EntityRenderer<SkarnShot> {
         ps.pushPose();
         // Projectiles measure yaw the other way round from creatures
         ps.mulPose(Axis.YP.rotationDegrees(180 + Mth.rotLerp(partialTick, shot.yRotO, shot.getYRot())));
-        ps.translate(-0.5, 0, -0.5);
+        if (straight) {
+            ps.translate(0, shot.getBbHeight() * 0.5, 0);
+            ps.mulPose(Axis.XP.rotationDegrees(Mth.lerp(partialTick, shot.xRotO, shot.getXRot())));
+        }
+        ps.translate(-0.5, straight ? -0.5 : 0, -0.5);
         options.grade = shot.grade();
         model.render(ps, buf, light, OverlayTexture.NO_OVERLAY, "idle", (shot.tickCount + partialTick) / 20f, options);
         ps.popPose();

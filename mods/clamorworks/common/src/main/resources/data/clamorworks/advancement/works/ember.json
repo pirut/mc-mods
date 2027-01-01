@@ -1,0 +1,27 @@
+{
+  "parent": "clamorworks:works/volt",
+  "display": {
+    "icon": {
+      "id": "clamorworks:raw_ember"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.ember.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.ember.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "has": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "clamorworks:raw_ember"
+          }
+        ]
+      }
+    }
+  }
+}

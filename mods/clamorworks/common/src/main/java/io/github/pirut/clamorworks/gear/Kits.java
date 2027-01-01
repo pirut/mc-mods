@@ -36,6 +36,8 @@ public final class Kits extends SavedData {
         /** What the HUD was last told. */
         long told;
         int lit, pulseIn, zapIn;
+        /** A clip is being changed: ticks it takes, until the HUD has been told. */
+        int opening;
         boolean suitOn, hopped;
 
         Chamber chamber(Gun g) {

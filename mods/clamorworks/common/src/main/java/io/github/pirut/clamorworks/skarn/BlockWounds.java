@@ -11,7 +11,10 @@ import java.util.Map;
 import java.util.WeakHashMap;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.BlockParticleOption;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.BlockGetter;
@@ -33,6 +36,8 @@ final class BlockWounds {
     /** Crack overlays are told apart by a number; vanilla uses entity ids, which are never negative. */
     private static int nextId = -4000;
     private static final int FORGET_AFTER = 1200;
+    /** A blow this hard is seen and heard on the far side of a wall. */
+    private static final float HEAVY = 8;
     private static final Map<ServerLevel, Map<BlockPos, Wound>> ALL = new WeakHashMap<>();
 
     static boolean allowed(ServerLevel level) {
@@ -70,6 +75,11 @@ final class BlockWounds {
             Mending.lost.lost(level, at, state);
             // What players built drops as usual; earth and trees that are merely in the way are crushed
             return level.destroyBlock(at, !Solid.of(state).loose, by);
+        }
+        if (damage >= HEAVY) {
+            // Dust off both sides of a wall, and a thud that goes through it
+            level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, state), at.getX() + 0.5, at.getY() + 0.5, at.getZ() + 0.5, 12, 0.45, 0.4, 0.45, 0.05);
+            level.playSound(null, at, state.getSoundType().getHitSound(), SoundSource.BLOCKS, 1.6f, 0.5f);
         }
         // The cracks go to everyone near: only when they grow, or before clients would forget them
         int stage = Mth.clamp((int) (w.dealt / toughness * 10), 0, 9);

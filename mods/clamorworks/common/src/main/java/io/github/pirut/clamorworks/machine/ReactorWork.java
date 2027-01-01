@@ -6,8 +6,10 @@ import io.github.pirut.clamorworks.heat.HeatConfig;
 import io.github.pirut.clamorworks.heat.HeatContent;
 import io.github.pirut.clamorworks.heat.HeatGrid;
 import io.github.pirut.clamorworks.skarn.Din;
+import io.github.pirut.clamorworks.world.Step;
 import io.github.pirut.clamorworks.world.Works;
 import io.github.pirut.clamorworks.ModItems;
+import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
@@ -31,6 +33,8 @@ final class ReactorWork extends Work {
     /** Noise of a crack: heard far and wide. */
     private static final double CRACK_DIN = 2500;
     private static final double BURNS = 6;
+    /** As {@link Reactor} starts out. */
+    private static final int NEW_DRIVE = 1;
 
     private final Reactor reactor = new Reactor();
     private HeatNet.Node<BlockPos> node;
@@ -56,7 +60,7 @@ final class ReactorWork extends Work {
         if (level.getGameTime() % 5 == 0) cut = !m.allowed() || powered(level);
         ItemStack cells = m.input(CELLS);
         if (reactor.empty() && !cut && reactor.drive() > 0 && !cells.isEmpty() && roomForSpent()) {
-            reactor.load(cells.is(HeatContent.BRIGHT_CELL.get()));
+            Packed.load(reactor, cells);
             Works.used(level, cells.getItem(), 1);
             cells.shrink(1);
             m.setChanged();
@@ -65,11 +69,16 @@ final class ReactorWork extends Work {
         grid.heat(node, reactor.made());
         switch (event) {
             case SPENT -> give(level, new ItemStack(HeatContent.SPENT_CELL.get()));
-            case GLOWING -> give(level, new ItemStack(HeatContent.GLOWING_CELL.get()));
+            case GLOWING -> {
+                give(level, new ItemStack(HeatContent.GLOWING_CELL.get()));
+                Step.REACTOR.near(level, m.getBlockPos());
+            }
             case CRACKED -> crack(level, grid);
             default -> {
             }
         }
+        // Whatever came of that may have taken the reactor itself away
+        if (node == null) return;
         mend(level);
         say(level);
         int heat = (int) (40 * Mth.clamp(node.temp() / Reactor.CRACK, 0, 1));
@@ -118,7 +127,8 @@ final class ReactorWork extends Work {
         }
         m.setChanged();
         m.changed();
-        if (HeatConfig.blast()) level.explode(null, p.getX() + 0.5, p.getY() + 1.5, p.getZ() + 0.5, 7, true, Level.ExplosionInteraction.BLOCK);
+        // Not in the middle of its own tick: the blast takes the reactor along
+        if (HeatConfig.blast()) grid.later(() -> level.explode(null, p.getX() + 0.5, p.getY() + 1.5, p.getZ() + 0.5, 7, true, Level.ExplosionInteraction.BLOCK));
     }
 
     private void mend(ServerLevel level) {
@@ -149,6 +159,8 @@ final class ReactorWork extends Work {
                 level.playSound(null, m.getBlockPos().above(2), SoundEvents.BELL_BLOCK, SoundSource.BLOCKS, 3, 1.6f);
                 level.sendParticles(ParticleTypes.LARGE_SMOKE, m.getBlockPos().getX() + 0.5, m.getBlockPos().getY() + spec.height(), m.getBlockPos().getZ() + 0.5, 8, 0.8, 0.1, 0.8, 0.05);
             }
+        } else if (reactor.level() > 0.05 && t > Reactor.SONG_HIGH && reactor.held() > 0) {
+            m.run(Status.HOLDING_BACK, (int) t, pace = Math.max(0.05, reactor.level() * (1 - reactor.held()) / Reactor.DRIVES));
         } else if (reactor.level() > 0.05) {
             m.run(reactor.song() > 0.95 ? Status.SINGING : Status.WORKING, (int) t, pace = reactor.level() / Reactor.DRIVES);
         } else if (cut) {
@@ -211,6 +223,17 @@ final class ReactorWork extends Work {
         return reactor.drive();
     }
 
+    @Override
+    void copySettings(CompoundTag out) {
+        if (reactor.drive() != NEW_DRIVE) out.putByte("drive", (byte) reactor.drive());
+    }
+
+    /** Never above the drive at which it looks after itself: plans come from anywhere, and nobody should build a reactor that is out to crack. */
+    @Override
+    void pasteSettings(CompoundTag in) {
+        turn(in.contains("drive") ? Math.min(Reactor.GENTLE, in.getByte("drive")) : NEW_DRIVE);
+    }
+
     double heat() {
         return temp();
     }
@@ -234,6 +257,20 @@ final class ReactorWork extends Work {
     }
 
     @Override
+    List<ItemStack> spill(boolean broken) {
+        if (!broken || reactor.left() <= 0) return List.of();
+        ItemStack cell = Packed.cell(reactor);
+        reactor.unload();
+        return List.of(cell);
+    }
+
+    /** With its cell, as hot as it is; and a crack is there until somebody mends it. */
+    @Override
+    void keep(CompoundTag out, boolean whole) {
+        if (reactor.cracked() || whole && reactor.left() > 0) save(out);
+    }
+
+    @Override
     void save(CompoundTag tag) {
         ListTag list = new ListTag();
         for (double d : reactor.save()) list.add(DoubleTag.valueOf(d));
@@ -244,12 +281,17 @@ final class ReactorWork extends Work {
 
     @Override
     void load(CompoundTag tag) {
+        reactor.restore(numbers(tag));
+        temp = ExchangeWork.sane(tag);
+        mending = tag.getBoolean("mending");
+    }
+
+    /** {@link Reactor#save()}, from where {@link #save} put it. */
+    static double[] numbers(CompoundTag tag) {
         ListTag list = tag.getList("reactor", Tag.TAG_DOUBLE);
         double[] s = new double[list.size()];
         for (int i = 0; i < s.length; i++) s[i] = list.getDouble(i);
-        reactor.restore(s);
-        temp = ExchangeWork.sane(tag);
-        mending = tag.getBoolean("mending");
+        return s;
     }
 
     @Override

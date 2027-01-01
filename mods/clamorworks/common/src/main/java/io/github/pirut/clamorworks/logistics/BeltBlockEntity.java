@@ -28,6 +28,9 @@ import net.minecraft.world.level.block.state.BlockState;
  * the cell there when it enters the level, takes it out when it leaves, and saves what is on it; it does not tick.
  */
 public final class BeltBlockEntity extends BlockEntity implements ItemPort, Builder, SignalPort {
+    /** Where an arm lays a single item, and a handful: the middle first, then ahead of it and behind. */
+    private static final int[] MIDDLE = {BeltGraph.UNIT / 2}, ROW = {BeltGraph.UNIT / 2, BeltGraph.UNIT * 3 / 4, BeltGraph.UNIT / 4, BeltGraph.UNIT - 1, 0};
+
     /** Null while this isn't in a level. */
     private BeltGraph.Cell<ItemStack> cell;
     /** What goes on the cell once there is one. */
@@ -343,21 +346,29 @@ public final class BeltBlockEntity extends BlockEntity implements ItemPort, Buil
         return out;
     }
 
-    /** Onto the lane furthest from where the item comes from. Reached from an end, either lane will do. */
+    /**
+     * Onto the lane furthest from where the items come from; reached from an end, either lane will do. A handful lies down in a
+     * row, as many as there is room for on this block. With simulate it only says whether there is room for one.
+     */
     @Override
     public ItemStack insert(ItemStack stack, int stepX, int stepZ, boolean simulate) {
         if (cell == null || stack.isEmpty()) return stack;
         float a = along(BeltGraph.LEFT, stepX, stepZ), b = along(BeltGraph.RIGHT, stepX, stepZ);
         boolean either = Math.abs(a - b) < 0.01f;
         int lane = a > b + 0.01f ? BeltGraph.LEFT : BeltGraph.RIGHT;
-        int mid = BeltGraph.UNIT / 2;
-        if (simulate) {
-            boolean room = cell.fit(lane, mid) >= 0 || either && cell.fit(lane ^ 1, mid) >= 0;
-            return !room ? stack : stack.getCount() == 1 ? ItemStack.EMPTY : stack.copyWithCount(stack.getCount() - 1);
+        int had = stack.getCount(), left = had;
+        for (int near : stack.getCount() == 1 ? MIDDLE : ROW) {
+            if (simulate && left < had) break;
+            if (simulate) left -= cell.fit(lane, near) >= 0 || either && cell.fit(lane ^ 1, near) >= 0 ? 1 : 0;
+            else while (left > 0 && put(stack, lane, near, either)) left--;
         }
-        int left = stack.getCount();
-        while (left > 0 && put(stack, lane, mid, either)) left--;
-        return left == stack.getCount() ? stack : left == 0 ? ItemStack.EMPTY : stack.copyWithCount(left);
+        return left == had ? stack : left == 0 ? ItemStack.EMPTY : stack.copyWithCount(left);
+    }
+
+    /** A belt carries off what is laid on it, so a full hand is always welcome. */
+    @Override
+    public int room(ItemStack kind, int most, int stepX, int stepZ) {
+        return most;
     }
 
     /** How far the middle of a lane is in a direction. */

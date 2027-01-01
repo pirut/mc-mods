@@ -4,7 +4,7 @@
 
 First version.
 
-- **Belts** in stone, iron and diamond with two lanes, slopes, curves, tunnels and three-way dividers. Four loader arms, which also work
+- **Belts** in stone, iron and diamond with two lanes, slopes, curves, tunnels and three-way dividers. Five loader arms, which also work
   Minecraft's furnaces, chests and hoppers.
 - **Machines**: drills, an arc kiln, fabricators in three tiers, a mixer and a still. Steam, solar and battery power over poles. Pipes,
   pumps and tanks.

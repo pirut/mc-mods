@@ -1,0 +1,22 @@
+{
+  "display": {
+    "icon": {
+      "id": "clamorworks:burner_drill"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.root.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.root.description"
+    },
+    "frame": "task",
+    "background": "minecraft:textures/block/deepslate_tiles.png",
+    "show_toast": false,
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "start": {
+      "trigger": "minecraft:tick"
+    }
+  }
+}

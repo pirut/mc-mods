@@ -4,7 +4,9 @@ const CYCLE = { rail_signal_green: ['rail_signal_red', 'rail_signal_amber'], cha
 const SKIN = { crawler: 'roll', walker: null }, STANDS = 5; // how high a walker carries its cabin
 function kit(w, id, grade) {
   const more = CYCLE[id], put = (id, x, y, z, turns, o) => w.place(id, x, y, z, turns, { grade, ...o }), inst = put(id, 0, id === 'walker' ? STANDS : 0, /^tag_/.test(id) ? .0625 : 0, 0, { free: !!more || id === 'walker' }), m = inst.m, lo = [...m.lo], hi = [...m.hi], parts = [];
+  if (id === 'gun_car') inst.pose.extra[m.index.get('pitch') * 3] = 34; // its barrel never lies level
   const grow = (l, h) => { for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], l[k]); hi[k] = Math.max(hi[k], h[k]); } };
+  if (id === 'gun_car') grow([1, 0, -14], [15, 50, 22]);
   if (/^tag_/.test(id)) { put('mock_chest', 0, 0, 0, 0); grow([1, 0, 0], [15, 14, 15]); }
   if (id === 'crawler') for (const x of [0, 36 / 16]) { const t = put('crawler_track', x, 0, 0, 0, { anim: 'roll', rate: .5 }); parts.push(t); grow([t.m.lo[0] + x * 16, t.m.lo[1], t.m.lo[2]], [t.m.hi[0] + x * 16, t.m.hi[1], t.m.hi[2]]); }
   if (id === 'walker') { // hips a block out, feet 2.1, as core/gear/Legs.java stands them
@@ -25,13 +27,13 @@ function standWorld(id, grade, o = {}) {
   return { world: w, inst, m, cycle, reach: [lo, hi], box: [Math.min(.5 - R, lo[0] / 16) - .6, gy - .4, Math.min(.5 - R, lo[2] / 16) - .6, Math.max(.5 + R, hi[0] / 16) + .6, hi[1] / 16 + 1, Math.max(.5 + R, hi[2] / 16) + .6], view: { fit: [Math.min(.5 - R * .9, lo[0] / 16), gy - .2, Math.min(.5 - R * .9, lo[2] / 16), Math.max(.5 + R * .9, hi[0] / 16), hi[1] / 16, Math.max(.5 + R * .9, hi[2] / 16)], tight: [lo[0] / 16, lo[1] / 16, lo[2] / 16, hi[0] / 16, hi[1] / 16, hi[2] / 16], yaw: 205, pitch: 26, r } };
 }
 function viewerScene(state) {
-  const s = standWorld(state.id, state.grade), i = s.inst, names = Object.keys(s.m.anims); let anim = state.anim && names.includes(state.anim) ? state.anim : (['work', 'idle', 'swing'].find(n => names.includes(n)) ?? names[0] ?? null);
-  i.anim = anim; if (anim === 'swing') i.rate = .8; let hold = 0;
+  const s = standWorld(state.id, state.grade), i = s.inst, names = s.m.anims.off ? ['on', 'off'] : Object.keys(s.m.anims); let anim = state.anim && names.includes(state.anim) ? state.anim : (['work', 'idle', 'swing'].find(n => names.includes(n)) ?? names[0] ?? null);
+  i.anim = anim === 'on' ? null : anim; if (anim === 'swing') i.rate = .8; let hold = 0;
   const bone = (...n) => n.map(k => s.m.index.get(k)).find(k => k !== undefined), yb = bone('yaw', 'turret', 'gun_yaw'), pb = bone('pitch', 'cannon', 'gun_pitch'); let tm = 0;
-  return { ...s, names, get anim() { return i.anim; }, play(n) { i.anim = n; i.time = 0; i.rate = n === 'swing' ? .8 : 1; },
+  return { ...s, names, get anim() { return i.anim ?? names[0]; }, play(n) { i.anim = n === 'on' ? null : n; if (names[1] === 'off') i.lit = { [s.m.index.get('glass')]: n === 'on' ? 1 : 0 }; i.time = 0; i.rate = n === 'swing' ? .8 : 1; },
     step: makeTicker(() => { s.world.ticks++; }), frame(f, dt) {
       tm += dt; if (state.id === 'flywheel') setCharge(i, tm + 5); const a = s.m.anims[i.anim]; if (a && !a.loop && i.time > a.length + .9) i.time = 0; // one-shots play again after a rest
-      if (yb !== undefined) { i.pose.extra[yb * 3 + 1] = Math.sin(tm * .6) * 38; if (pb !== undefined) i.pose.extra[pb * 3] = state.id === 'long_gun' ? 42 + Math.sin(tm * .9) * 10 : Math.sin(tm * .9) * 12; } if (s.cycle) s.cycle.forEach((c, k) => c.hidden = k !== Math.floor(tm / 1.6) % s.cycle.length); if (/^tank(_car)?$/.test(state.id)) World.fill(i, .5 - .42 * Math.cos(tm * .7));
+      if (yb !== undefined) { i.pose.extra[yb * 3 + 1] = Math.sin(tm * .6) * 38; if (pb !== undefined) i.pose.extra[pb * 3] = /^(long_gun|gun_car)$/.test(state.id) ? 42 + Math.sin(tm * .9) * 10 : Math.sin(tm * .9) * 12; } if (s.cycle) s.cycle.forEach((c, k) => c.hidden = k !== Math.floor(tm / 1.6) % s.cycle.length); if (/^tank(_car)?$/.test(state.id)) World.fill(i, .5 - .42 * Math.cos(tm * .7));
       const h = s.m.index.get('hold'), L = s.m.anims.swing?.length; if (h !== undefined && i.anim === 'swing') { const k = (i.time + dt * i.rate) % L / L; if (k < .5) { const M = i.pose.mats[h], p = mulPoint(M, ...s.m.bones[h].pivot); holdItem(s.world, M, p, itemLayer('iron_ingot')); } } // it carries something, as in the game
       return f; } };
 }

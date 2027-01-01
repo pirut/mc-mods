@@ -18,6 +18,8 @@ public final class DinField {
     public static final double SPREAD = 0.18;
     /** Chunks with less than this keep it to themselves. */
     public static final double FAINT = 0.5;
+    /** Through the rock sound goes much farther than through the air: how much of it, and at how many chunks that has fallen to half. */
+    public static final double CARRY = 0.016, HALF = 5;
     /** No new chunks are reached beyond this many. */
     public static final int MAX_CHUNKS = 20_000;
 
@@ -37,6 +39,20 @@ public final class DinField {
 
     public double at(int cx, int cz) {
         return din.get(cx, cz);
+    }
+
+    /**
+     * What is heard at a chunk of all the noise in the land, near and far, through the ground. This is how nests that no noise reaches over
+     * land know of large works all the same. What is soaked up at the works doesn't come through either.
+     */
+    public double rumble(int cx, int cz) {
+        double sum = 0;
+        for (int i = 0; i < din.cap; i++) {
+            if (!din.used[i]) continue;
+            double dx = din.xs[i] - cx, dz = din.zs[i] - cz;
+            sum += din.values[i] / (1 + (dx * dx + dz * dz) / (HALF * HALF));
+        }
+        return sum * CARRY;
     }
 
     /** Replaces the Din of a chunk (load, sync). */

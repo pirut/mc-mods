@@ -1,0 +1,28 @@
+{
+  "parent": "clamorworks:works/research",
+  "display": {
+    "icon": {
+      "id": "clamorworks:bolt_turret"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.turret.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.turret.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "placed": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:block_state_property",
+            "block": "clamorworks:bolt_turret"
+          }
+        ]
+      }
+    }
+  }
+}

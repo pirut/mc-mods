@@ -54,6 +54,10 @@ final class Land implements io.github.pirut.clamorworks.core.swarm.Ground {
         return chunk;
     }
 
+    boolean loaded(int chunkX, int chunkZ) {
+        return level.getChunkSource().getChunkNow(chunkX, chunkZ) != null;
+    }
+
     /** The block there; null if its chunk isn't loaded. */
     @Nullable
     BlockState state(int x, int y, int z) {

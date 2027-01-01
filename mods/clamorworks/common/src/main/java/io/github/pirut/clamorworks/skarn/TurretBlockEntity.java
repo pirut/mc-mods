@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.skarn;
 import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.TechState;
+import io.github.pirut.clamorworks.world.SignalPort;
 import java.util.List;
 import java.util.Objects;
 import javax.annotation.Nullable;
@@ -34,7 +35,7 @@ import net.minecraft.world.phys.shapes.CollisionContext;
  *
  * <p>Angles are the model's: yaw 0 looks north and grows towards west, pitch grows upwards.
  */
-public abstract class TurretBlockEntity extends BlockEntity {
+public abstract class TurretBlockEntity extends BlockEntity implements SignalPort {
     private static final float TURN = 18, ON_TARGET = 5;
 
     protected float yaw, pitch;
@@ -56,6 +57,12 @@ public abstract class TurretBlockEntity extends BlockEntity {
     protected TurretBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
         super(type, pos, state);
         yaw = yawO = 180 - state.getValue(TurretBlock.FACING).toYRot();
+    }
+
+    /** The player may give it a condition on a signal cable: without a target it does nothing. */
+    @Override
+    public boolean takesCondition() {
+        return true;
     }
 
     /** How far it sees, in blocks. */
@@ -157,7 +164,7 @@ public abstract class TurretBlockEntity extends BlockEntity {
      * promised enough to kill. Guards asleep round a nest are left to sleep.
      */
     protected void choose(ServerLevel level) {
-        if (!able()) {
+        if (!able() || !SignalPort.allowed(level, worldPosition)) {
             target(null, null);
             return;
         }

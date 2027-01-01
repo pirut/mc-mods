@@ -7,6 +7,7 @@ import io.github.pirut.clamorworks.drone.ItemKey;
 import io.github.pirut.clamorworks.logistics.Ports;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.MachineBlockEntity;
+import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.ItemPort;
 import io.github.pirut.clamorworks.world.PlateHolder;
 import java.util.ArrayList;
@@ -31,6 +32,7 @@ import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.gameevent.GameEvent;
+import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.Fluids;
 
 /** Placing, taking down and changing blocks the way the works' builders do it: nothing in them is lost. Server thread, loaded blocks only. */
@@ -41,8 +43,23 @@ final class BlockWork {
     static boolean fits(ServerLevel level, BlockPos pos, BlockState state) {
         if (state.getBlock() instanceof BigBlock big) return BigBlock.fits(level, pos, big.footRadius(), big.footHeight());
         BlockPos second = Parts.second(state, pos);
-        // Above the top of the world, or over the edge of what is loaded, there is no place for the second half
-        return level.getBlockState(pos).canBeReplaced() && (second == null || level.isLoaded(second) && level.getBlockState(second).canBeReplaced());
+        // Above the top of the world there is no place for the second half
+        return level.getBlockState(pos).canBeReplaced() && (second == null || !level.isOutsideBuildHeight(second) && level.getBlockState(second).canBeReplaced());
+    }
+
+    /** Whether the land a block takes up, and what it touches, is there now: looking further would stop the game until it is. */
+    static boolean there(ServerLevel level, BlockPos pos, BlockState state) {
+        int r = (state.getBlock() instanceof BigBlock big ? big.footRadius() : 0) + 1;
+        for (int x = -r; x <= r; x += 2 * r) for (int z = -r; z <= r; z += 2 * r) if (!Chunks.there(level, pos.offset(x, 0, z))) return false;
+        return true;
+    }
+
+    /** False for kelp and the like where there is no water for it. */
+    static boolean wet(ServerLevel level, BlockPos pos, BlockState state) {
+        Fluid needs = Parts.needs(state);
+        if (needs == null) return true;
+        BlockPos second = Parts.second(state, pos);
+        return level.getFluidState(pos).isSourceOfType(needs) && (second == null || level.getFluidState(second).isSourceOfType(needs));
     }
 
     /** What is in the way of a block: each once, by the position that stands for it. */
@@ -61,10 +78,10 @@ final class BlockWork {
         if (!out.contains(at)) out.add(at);
     }
 
-    /** Not air, water, bedrock or anything else that nobody can break. */
+    /** Not air, water, bedrock or anything else that nobody can break, and nothing that came with the land. */
     static boolean canTakeDown(ServerLevel level, BlockPos pos) {
         BlockState s = level.getBlockState(pos);
-        return !s.isAir() && !(s.getBlock() instanceof LiquidBlock) && !(s.getBlock() instanceof GameMasterBlock) && s.getDestroySpeed(level, pos) >= 0;
+        return !s.isAir() && !Parts.wild(s) && !(s.getBlock() instanceof LiquidBlock) && !(s.getBlock() instanceof GameMasterBlock) && s.getDestroySpeed(level, pos) >= 0;
     }
 
     // ------------------------------------------------------------------ building
@@ -156,9 +173,12 @@ final class BlockWork {
 
     /** One block for another of its kind: facing, settings and contents stay. What doesn't fit any more, and the old block, go to {@code out}. */
     static boolean swap(ServerLevel level, BlockPos pos, Block to, DroneGrid.Out<ItemKey> out) {
-        BlockState old = level.getBlockState(pos), now = to.withPropertiesOf(old);
-        Parts.Cost back = Parts.plain(old) == null ? null : Parts.cost(Parts.plain(old));
+        // At rest: a furnace that burns would leave a blast furnace lit for good
+        BlockState old = level.getBlockState(pos), plain = Parts.plain(old);
+        Parts.Cost back = plain == null ? null : Parts.cost(plain);
         if (old.is(to) || back == null) return false;
+        if (old.hasProperty(BlockStateProperties.WATERLOGGED)) plain = plain.setValue(BlockStateProperties.WATERLOGGED, old.getValue(BlockStateProperties.WATERLOGGED));
+        BlockState now = to.withPropertiesOf(plain);
         if (to instanceof BigBlock a && (!(old.getBlock() instanceof BigBlock b) || a.footRadius() > b.footRadius() || a.footHeight() > b.footHeight())) return false;
         BlockEntity be = level.getBlockEntity(pos);
         CompoundTag settings = Settings.copy(level, pos);

@@ -12,15 +12,15 @@ import java.util.Map;
  */
 public enum Plate {
     //                     speed  power  extra noise
-    STONE_SWIFT     (Mark.SWIFT,   0,  0.15,  0.25, 0,     0.10),
+    STONE_SWIFT     (Mark.SWIFT,   0,  0.15,  0.25, 0,     0.20),
     STONE_THRIFTY   (Mark.THRIFTY, 0, -0.03, -0.17, 0,     0),
-    STONE_PLENTY    (Mark.PLENTY,  0, -0.08,  0.18, 0.03,  0.04),
+    STONE_PLENTY    (Mark.PLENTY,  0, -0.08,  0.18, 0.04,  0.04),
     STONE_QUIET     (Mark.QUIET,   0, -0.02,  0.04, 0,    -0.18),
-    IRON_SWIFT      (Mark.SWIFT,   1,  0.35,  0.55, 0,     0.22),
+    IRON_SWIFT      (Mark.SWIFT,   1,  0.35,  0.55, 0,     0.50),
     IRON_THRIFTY    (Mark.THRIFTY, 1, -0.05, -0.30, 0,     0),
-    IRON_PLENTY     (Mark.PLENTY,  1, -0.14,  0.42, 0.07,  0.08),
+    IRON_PLENTY     (Mark.PLENTY,  1, -0.14,  0.42, 0.08,  0.08),
     IRON_QUIET      (Mark.QUIET,   1, -0.04,  0.07, 0,    -0.36),
-    DIAMOND_SWIFT   (Mark.SWIFT,   2,  0.70,  1.05, 0,     0.40),
+    DIAMOND_SWIFT   (Mark.SWIFT,   2,  0.70,  1.05, 0,     1.00),
     DIAMOND_THRIFTY (Mark.THRIFTY, 2, -0.08, -0.46, 0,     0),
     DIAMOND_PLENTY  (Mark.PLENTY,  2, -0.20,  0.85, 0.12,  0.12),
     DIAMOND_QUIET   (Mark.QUIET,   2, -0.06,  0.10, 0,    -0.58);

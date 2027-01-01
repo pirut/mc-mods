@@ -7,7 +7,7 @@ public final class RailBook implements Book {
 
     @Override
     public String items() {
-        return "engine cargo_car tank_car station_post rail_signal chain_signal";
+        return "engine cargo_car tank_car gun_car high_speed_rail station_post rail_signal chain_signal";
     }
 
     @Override
@@ -20,7 +20,9 @@ public final class RailBook implements Book {
 
         r.craft("rail_signal", "red_and_green", 60, "1 redstone_torch, 1 relay, 2 iron_ingot", "2 rail_signal");
         r.craft("chain_signal", "linked_lamps", 70, "1 rail_signal, 1 chain, 1 relay", "1 chain_signal");
+        r.craft("high_speed_rail", "dead_level", 360, "32 rail, 16 smooth_stone, 8 steel_ingot, 4 gold_ingot, 1 diamond", "32 high_speed_rail");
         r.craft("tank_car", "rolling_barrels", 180, "1 minecart, 6 glass, 3 pipe, 3 steel_ingot, 2 copper_ingot", "1 tank_car");
+        r.craft("gun_car", "rolling_thunder", 600, "1 long_gun, 1 cargo_car, 8 steel_ingot, 2 motor", "1 gun_car");
     }
 
     @Override
@@ -33,6 +35,8 @@ public final class RailBook implements Book {
                 "chain_signal", "red_and_green turning_force", "brass verdigris", 40, 160, "", 5, 9);
         t.tech("rolling_barrels", "Rolling Barrels", "Where no pipe reaches, a barrel on wheels does.",
                 "tank_car", "iron_road black_water", "brass verdigris iron", 55, 210, "", 5, 8);
+        t.tech("dead_level", "Dead Level", "Stone laid flat as a table, steel ground smooth as glass. Trains stop rattling and start flying.",
+                "high_speed_rail", "red_and_green heavy_type", "brass verdigris iron", 60, 220, "", 6, 8);
         t.tech("long_haul", "Long Haul", "A hotter fire and a deeper breath. Hitch on a few more.",
                 "cargo_car", "red_and_green heavy_type", "brass verdigris iron", 60, 220, "train_pull 0.5", 6, 9);
         t.tech("greased_axles", "Greased Axles", "Tar in every wheel. The squeak is gone, and so is the train.",
@@ -41,5 +45,7 @@ public final class RailBook implements Book {
                 "station_post", "long_haul tar_press", "verdigris iron tar", 80, 260, "train_brake 0.5", 7, 9);
         t.tech("the_express", "The Express", "Charged pistons. Hold on to your hat.",
                 "engine", "greased_axles steam_brakes volt_press", "iron tar volt", 120, 360, "train_speed 0.3, train_pull 0.5", 9, 8);
+        t.tech("rolling_thunder", "Rolling Thunder", "The nests moved out of reach. So the gun got wheels.",
+                "gun_car", "the_express over_the_hills", "iron tar volt", 130, 380, "", 10, 9);
     }
 }

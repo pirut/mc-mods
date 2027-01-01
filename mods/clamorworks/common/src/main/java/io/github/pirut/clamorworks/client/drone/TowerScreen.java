@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.client.screen.Theme;
 import io.github.pirut.clamorworks.client.screen.Ui;
 import io.github.pirut.clamorworks.core.drone.DroneGrid;
 import io.github.pirut.clamorworks.drone.DroneContent;
+import io.github.pirut.clamorworks.drone.DroneLevel;
 import io.github.pirut.clamorworks.drone.TowerMenu;
 import io.github.pirut.clamorworks.machine.Txt;
 import java.util.List;
@@ -13,6 +14,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 /** A Drone Tower: its drones on the left, power and pads on the right, and below what the whole net is doing and short of. */
 public final class TowerScreen extends AbstractContainerScreen<TowerMenu> {
@@ -65,6 +67,7 @@ public final class TowerScreen extends AbstractContainerScreen<TowerMenu> {
         drones(g, true, 62);
         Ui.groove(g, 8, LINES + 19, 160);
         status(g);
+        cost(g);
         g.pose().popPose();
     }
 
@@ -78,6 +81,16 @@ public final class TowerScreen extends AbstractContainerScreen<TowerMenu> {
                 Txt.of("tower.net", "in %s linked towers", menu.towers()));
     }
 
+    /** What they take now, and what that comes to for each piece. */
+    private void cost(GuiGraphics g) {
+        int y = LINES + 38;
+        Ui.clipped(g, Txt.of("tower.takes", "They take %s power now", menu.draw()), 8, y, 160, Theme.LABEL);
+        Ui.clipped(g, menu.each() == 0 ? Txt.of("tower.each_none", "Nothing brought lately") : Txt.of("tower.each", "Each item brought: about %s", menu.each()), 8, y + 11, 160, Theme.SOFT);
+        if (!Ui.in(mx, my, 8, y, 160, 20)) return;
+        note = List.of(Txt.of("tower.cost", "Every block flown costs power"), Txt.of("tower.cost_load", "More with a load. At rest they only sip"),
+                Txt.of("tower.cost_belt", "Belts carry for nothing, trains for a little coal"));
+    }
+
     private void status(GuiGraphics g) {
         int y = LINES + 25;
         boolean any = menu.resting(false) + menu.flying(false) + menu.resting(true) + menu.flying(true) > 0;
@@ -89,6 +102,16 @@ public final class TowerScreen extends AbstractContainerScreen<TowerMenu> {
             Ui.clipped(g, Txt.of("tower.no_store", "No room in a Store chest"), 8, y, 160, Theme.ALERT);
             if (Ui.in(mx, my, 8, y, 160, 10)) note = List.of(Txt.of("tower.no_store", "No room in a Store chest"),
                     Txt.of("tower.no_store_why", "What is taken down has to go somewhere"), Txt.of("tower.no_store_do", "Stick a Store Tag on a chest"));
+            return;
+        }
+        if (menu.shortOf(0).isEmpty() && menu.queued() > 0) {
+            Ui.clipped(g, Txt.of("tower.wait", "%s drones wait to be charged", menu.queued()), 8, y, 160, Theme.ALERT);
+            if (Ui.in(mx, my, 8, y, 160, 10)) note = List.of(Txt.of("tower.wait_why", "A tower charges four at a time"), Txt.of("tower.wait_do", "Build another tower beside it, or let belts do some of it"));
+            return;
+        }
+        if (menu.shortOf(0).isEmpty() && menu.habit() != Items.AIR) {
+            Ui.clipped(g, DroneLevel.brief(menu.habit(), menu.far()), 8, y, 160, Theme.ALERT);
+            if (Ui.in(mx, my, 8, y, 160, 10)) note = menu.habitNote();
             return;
         }
         if (menu.shortOf(0).isEmpty()) {

@@ -88,6 +88,28 @@ final class PlanChecks {
         }
     }
 
+    /** Settings that go so deep that the game could not read its own file again. */
+    static void deepSettings() {
+        for (String s : new String[] {"", "{}", "{own:{recipe:\"cog\"}}", "{front:['[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[','{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{']}",
+                "{a:\"\\\"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\"}", "[".repeat(32) + "]".repeat(32), "{a:[" + "[],".repeat(500) + "]}"}) {
+            Check.that(!PlanText.tooDeep(s), "fine: " + s.substring(0, Math.min(20, s.length())));
+        }
+        for (int deep : new int[] {33, 500, 15_000}) {
+            String s = "{own:{x:" + "[".repeat(deep) + "]".repeat(deep) + "}}";
+            Check.that(PlanText.tooDeep(s), deep + " deep");
+            PlanShape.Maker m = new PlanShape.Maker();
+            m.put(0, 0, 0, "minecraft:chest", s);
+            Check.that(refused(PlanText.write(List.of(new PlanText.Named("", "", m.make())))), "refused when it is " + deep + " deep");
+        }
+        PlanShape.Maker m = new PlanShape.Maker();
+        m.put(0, 0, 0, "minecraft:chest", "{own:{x:[[[1]]]}}");
+        try {
+            Check.equal("{own:{x:[[[1]]]}}", PlanText.read(PlanText.write(List.of(new PlanText.Named("", "", m.make())))).get(0).shape().settings(0), "and what is honest comes through");
+        } catch (PlanText.Bad e) {
+            throw new AssertionError(e);
+        }
+    }
+
     static void badText() {
         Random r = new Random(12);
         String text = PlanText.write(List.of(new PlanText.Named("A", "minecraft:stone", some(r, 30))));

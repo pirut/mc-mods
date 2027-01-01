@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import io.github.pirut.clamorworks.core.Tech;
 import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.clamorworks.core.Waking;
@@ -11,14 +12,19 @@ import io.github.pirut.clamorworks.demo.Demos;
 import io.github.pirut.clamorworks.demo.Facts;
 import io.github.pirut.clamorworks.demo.Part;
 import io.github.pirut.clamorworks.demo.Zoo;
+import io.github.pirut.clamorworks.logic.Finds;
 import io.github.pirut.clamorworks.machine.TechState;
+import io.github.pirut.clamorworks.machine.TuningForkItem;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.Din;
+import io.github.pirut.clamorworks.skarn.LodeScan;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
 import io.github.pirut.clamorworks.skarn.Swarm;
 import io.github.pirut.lib.ServerEvents;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
@@ -30,7 +36,8 @@ import net.minecraft.server.level.ServerLevel;
 /**
  * Operator commands: {@code /clamorworks demo} builds a working factory in front of you, {@code demo <part>} a working piece of one other
  * system, {@code demo all} everything, and {@code demo check} says how they do. {@code zoo} lines up the Skarn, {@code wave} and
- * {@code swarm} send some, {@code tech} hands out research and {@code din} says how loud it is. What is built is in the demo package.
+ * {@code swarm} send some, {@code tech} hands out research, {@code lodes check} looks for the ore near the spawn and {@code din} says how
+ * loud it is. What is built is in the demo package. {@code lodes} is for everybody: where the nearest of each kind lies, as far as the land is known.
  */
 public final class DemoCommand {
     static void init() {
@@ -39,8 +46,8 @@ public final class DemoCommand {
     }
 
     private static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(Commands.literal("clamorworks").requires(s -> s.hasPermission(2))
-                .then(Commands.literal("demo")
+        dispatcher.register(Commands.literal("clamorworks")
+                .then(operator("demo")
                         .executes(c -> demo(c.getSource(), Demos.FACTORY))
                         .then(Commands.literal("all").executes(c -> demoAll(c.getSource())))
                         .then(Commands.literal("check")
@@ -49,29 +56,38 @@ public final class DemoCommand {
                                 .then(Commands.argument("part", StringArgumentType.word())
                                         .suggests((c, b) -> SharedSuggestionProvider.suggest(Demos.ids(), b))
                                         .executes(c -> check(c.getSource(), StringArgumentType.getString(c, "part")))))
+                        .then(Commands.literal("recount").executes(c -> recount(c.getSource())))
                         .then(Commands.argument("part", StringArgumentType.word())
                                 .suggests((c, b) -> SharedSuggestionProvider.suggest(Demos.ids(), b))
                                 .executes(c -> demo(c.getSource(), StringArgumentType.getString(c, "part")))))
-                .then(Commands.literal("zoo").executes(c -> zoo(c.getSource())))
-                .then(Commands.literal("wave")
+                .then(operator("zoo").executes(c -> zoo(c.getSource())))
+                .then(operator("wave")
                         .then(Commands.argument("count", IntegerArgumentType.integer(1, 60))
                                 .executes(c -> wave(c.getSource(), IntegerArgumentType.getInteger(c, "count"), -1))
                                 .then(Commands.argument("grade", IntegerArgumentType.integer(0, 3))
                                         .executes(c -> wave(c.getSource(), IntegerArgumentType.getInteger(c, "count"),
                                                 IntegerArgumentType.getInteger(c, "grade"))))))
-                .then(Commands.literal("swarm")
+                .then(operator("swarm")
                         .then(Commands.argument("count", IntegerArgumentType.integer(1, 1000))
                                 .executes(c -> swarm(c.getSource(), IntegerArgumentType.getInteger(c, "count"), 48))
                                 .then(Commands.argument("distance", IntegerArgumentType.integer(8, 160))
                                         .executes(c -> swarm(c.getSource(), IntegerArgumentType.getInteger(c, "count"),
                                                 IntegerArgumentType.getInteger(c, "distance"))))))
-                .then(Commands.literal("tech")
+                .then(operator("tech")
                         .then(Commands.literal("all").executes(c -> techAll(c.getSource())))
                         .then(Commands.literal("none").executes(c -> techNone(c.getSource())))
                         .then(Commands.argument("id", StringArgumentType.word())
                                 .suggests((c, b) -> SharedSuggestionProvider.suggest(TechTree.all().stream().map(Tech::id), b))
                                 .executes(c -> tech(c.getSource(), StringArgumentType.getString(c, "id")))))
-                .then(Commands.literal("din").executes(c -> din(c.getSource()))));
+                .then(Commands.literal("lodes").executes(c -> lodes(c.getSource()))
+                        .then(operator("check").executes(c -> lodesCheck(c.getSource()))))
+                .then(operator("forecast").executes(c -> forecast(c.getSource()))
+                        .then(operator("send").executes(c -> hurry(c.getSource()))))
+                .then(operator("din").executes(c -> din(c.getSource()))));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> operator(String name) {
+        return Commands.literal(name).requires(s -> s.hasPermission(2));
     }
 
     // ------------------------------------------------------------------ the demo
@@ -120,7 +136,16 @@ public final class DemoCommand {
             source.sendFailure(Txt.of("demo.no_part", "No demo of %s here. Build it with /clamorworks demo %s", id, id));
             return 0;
         }
-        Facts facts = Demos.check(part);
+        return tell(source, id, Demos.check(part));
+    }
+
+    /** The same for a vault that was built from here before the game was last closed. */
+    private static int recount(CommandSourceStack source) {
+        Part part = Demos.find("vault", source.getLevel(), BlockPos.containing(source.getPosition()), look(source));
+        return part == null ? 0 : tell(source, "vault", Demos.check(part));
+    }
+
+    private static int tell(CommandSourceStack source, String id, Facts facts) {
         String line = id + ": " + facts;
         Clamorworks.LOG.info("Demo {}", line);
         source.sendSuccess(() -> Component.literal(line), false);
@@ -177,6 +202,62 @@ public final class DemoCommand {
         int n = DemoTech.learn(TechState.get(source.getServer()), id);
         source.sendSuccess(() -> Txt.of("demo.tech", "Done: %s, with everything it needs (%s new)", tech.name(), n), true);
         return n;
+    }
+
+    /** The nearest of each kind, as the tuning fork points to them. Returns how many kinds are known. */
+    private static int lodes(CommandSourceStack source) {
+        BlockPos from = BlockPos.containing(source.getPosition());
+        Finds.Find[] near = Finds.nearest(source.getLevel(), from);
+        int n = 0;
+        for (int i = 0; i < near.length; i++) {
+            Component name = Finds.name(i);
+            if (near[i] == null) {
+                source.sendSuccess(() -> Txt.of("lodes.unknown", "%s: none found yet", name), false);
+                continue;
+            }
+            n++;
+            BlockPos at = near[i].at();
+            int away = (int) Math.round(Math.hypot(at.getX() - from.getX(), at.getZ() - from.getZ()));
+            source.sendSuccess(() -> Txt.of("lodes.at", "%s: %s blocks %s, at %s, %s", name, away, TuningForkItem.way(at.getX() - from.getX(), at.getZ() - from.getZ()),
+                    at.getX(), at.getZ()), false);
+        }
+        return n;
+    }
+
+    /** The four lodes every world has near its spawn: where, how far, and whether they are really there. */
+    private static int lodesCheck(CommandSourceStack source) {
+        Map<String, String> found = LodeScan.home(source.getServer().overworld());
+        String line = found.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).collect(Collectors.joining(" "));
+        Clamorworks.LOG.info("Lodes: {}", line);
+        source.sendSuccess(() -> Component.literal(line), false);
+        return found.size();
+    }
+
+    /** What would attack works at the start of the world in the course of a game: the first, and when each grade comes. Returns 1 if that is as it should be. */
+    private static int forecast(CommandSourceStack source) {
+        ServerLevel level = source.getServer().overworld();
+        BlockPos start = SkarnWorld.start(level);
+        List<SkarnWorld.Foreseen> all = SkarnWorld.of(level).forecast(start, SkarnWorld.A_GAME);
+        double[] grade = {-1, -1, -1, -1};
+        int largest = 0;
+        for (SkarnWorld.Foreseen f : all) {
+            for (int g = 0; g <= f.grade(); g++) if (grade[g] < 0) grade[g] = f.hours();
+            largest = Math.max(largest, f.size());
+        }
+        int first = all.isEmpty() ? 0 : all.get(0).size();
+        boolean well = grade[0] >= 1 && grade[0] <= 6.5 && first >= 10 && first <= 40 && grade[2] > 0 && largest >= 100;
+        String line = String.format(Locale.ROOT, "forecast=%s attacks=%d first_hours=%.1f first=%d grade2_hours=%.1f grade3_hours=%.1f largest=%d start=%d,%d", well, all.size(), grade[0], first,
+                grade[1], grade[2], largest, start.getX(), start.getZ());
+        Clamorworks.LOG.info("Forecast: {}", line);
+        source.sendSuccess(() -> Component.literal(line), false);
+        return well ? 1 : 0;
+    }
+
+    /** The nests round here have heard enough, now: the attack they would send sets out from where they lie. */
+    private static int hurry(CommandSourceStack source) {
+        int sent = SkarnWorld.of(source.getLevel()).hurry(BlockPos.containing(source.getPosition()));
+        source.sendSuccess(() -> Component.literal("sent=" + sent), true);
+        return sent;
     }
 
     private static int din(CommandSourceStack source) {

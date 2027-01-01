@@ -4,10 +4,8 @@ import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
 import io.github.pirut.clamorworks.world.Works;
-import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Map;
-import java.util.Set;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -19,11 +17,12 @@ import net.minecraft.world.phys.HitResult;
 /** Pointing at a place: through the game's own spyglass, or on a map. Long guns fire there, or a walker goes there. */
 public final class Orders {
     private static final double SEES = 400, CALLS = 400;
-    private static final Map<ServerLevel, Set<LongGunBlockEntity>> GUNS = new IdentityHashMap<>();
+    /** When each gun was last heard of. */
+    private static final Map<ServerLevel, Map<LongGunCore, Long>> GUNS = new IdentityHashMap<>();
 
     /** Every gun says each tick that it is there. */
-    static void know(ServerLevel level, LongGunBlockEntity gun) {
-        GUNS.computeIfAbsent(level, k -> Collections.newSetFromMap(new IdentityHashMap<>())).add(gun);
+    static void know(ServerLevel level, LongGunCore gun) {
+        GUNS.computeIfAbsent(level, k -> new IdentityHashMap<>()).put(gun, level.getGameTime());
     }
 
     static void clear() {
@@ -32,12 +31,13 @@ public final class Orders {
 
     /** Every loaded long gun in reach gives that place three shells. Returns how many guns that is. */
     public static int fireAt(ServerLevel level, BlockPos at) {
-        Set<LongGunBlockEntity> guns = GUNS.get(level);
+        Map<LongGunCore, Long> guns = GUNS.get(level);
         if (guns == null) return 0;
-        guns.removeIf(g -> g.isRemoved() || g.getLevel() != level);
+        long now = level.getGameTime();
+        guns.values().removeIf(last -> now - last > 5);
         int n = 0;
-        for (LongGunBlockEntity g : guns) {
-            if (g.empty() || !g.reaches(at)) continue;
+        for (LongGunCore g : guns.keySet()) {
+            if (g.shells().isEmpty() || !g.reaches(at)) continue;
             g.order(at);
             n++;
         }

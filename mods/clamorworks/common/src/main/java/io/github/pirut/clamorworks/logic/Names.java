@@ -1,7 +1,9 @@
 package io.github.pirut.clamorworks.logic;
 
 import io.github.pirut.clamorworks.core.Fluid;
+import io.github.pirut.clamorworks.core.logic.Calculator;
 import io.github.pirut.clamorworks.core.logic.Condition;
+import io.github.pirut.clamorworks.core.logic.Sense;
 import io.github.pirut.clamorworks.core.logic.Sig;
 import io.github.pirut.clamorworks.core.logic.Term;
 import io.github.pirut.clamorworks.machine.Status;
@@ -75,6 +77,26 @@ public final class Names {
             case MOST -> Txt.of("term.most", "The largest");
             case LEAST -> Txt.of("term.least", "The smallest");
         };
+    }
+
+    /** What a sensor looks at. */
+    public static MutableComponent of(Sense.Mode m) {
+        return switch (m) {
+            case ALL -> Txt.of("sense.all", "What is in it");
+            case FULL -> Txt.of("sense.full", "How full it is");
+            case REDSTONE -> Txt.of("sense.redstone", "Its redstone");
+            case PASSING -> Txt.of("sense.passing", "What goes by");
+        };
+    }
+
+    /** "Wanted - Iron Ingot" */
+    public static MutableComponent of(Calculator c) {
+        return Component.empty().append(side(c.a())).append(" " + c.op().sign + " ").append(side(c.b()));
+    }
+
+    /** In a sum "any signal" means each of them by itself. */
+    private static MutableComponent side(Term t) {
+        return t.is(Term.Kind.EACH) ? Txt.of("term.each_sum", "Each signal") : of(t);
     }
 
     /** "Iron Ingot < 200" */

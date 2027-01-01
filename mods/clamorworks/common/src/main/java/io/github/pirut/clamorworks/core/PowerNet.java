@@ -9,7 +9,7 @@ public final class PowerNet {
      */
     public record Result(double satisfaction, double used, double storedDelta) {}
 
-    /** Makers go first, storage fills the gap, and what is left over charges storage. */
+    /** Makers go first (in what order: {@link #shares}), storage fills the gap, and what is left over charges storage. */
     public static Result solve(double demand, double supply, double stored, double capacity) {
         demand = Math.max(0, demand);
         supply = Math.max(0, supply);
@@ -21,6 +21,25 @@ public final class PowerNet {
         double satisfaction = demand <= 0 ? 1 : Math.min(1, (direct + drawn) / demand);
         double used = supply <= 0 ? 0 : Math.min(1, (direct + charge) / supply);
         return new Result(satisfaction, used, charge - drawn);
+    }
+
+    /** Turns in which makers of power are asked: {@link #shares} loads all of one turn before any of the next. */
+    public static final int TURBINES = 0, SUN = 1, ENGINES = 2, TURNS = 3;
+
+    /**
+     * How hard each turn's makers have to work, 0..1, for {@code drawn} power in all: turbines first, whose reactor has to get rid of its
+     * heat, then the sun, which costs nothing, and what burns fuel last.
+     *
+     * @param supply what the makers of each turn could make together
+     */
+    public static double[] shares(double drawn, double[] supply) {
+        double[] out = new double[supply.length];
+        for (int i = 0; i < out.length; i++) {
+            if (supply[i] <= 0) continue;
+            out[i] = Math.max(0, Math.min(1, drawn / supply[i]));
+            drawn -= out[i] * supply[i];
+        }
+        return out;
     }
 
     /** Ticks of steam, at full output, below which an engine eases off. */

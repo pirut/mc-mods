@@ -5,6 +5,7 @@ import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.Reg;
 import io.github.pirut.clamorworks.core.gear.Plug;
 import io.github.pirut.clamorworks.core.gear.PlugGrid;
+import io.github.pirut.clamorworks.machine.Txt;
 import javax.annotation.Nullable;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.Registries;
@@ -16,13 +17,19 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.AnvilMenu;
+import net.minecraft.world.inventory.ContainerListener;
+import net.minecraft.world.inventory.CraftingContainer;
+import net.minecraft.world.inventory.GrindstoneMenu;
+import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ArmorMaterial;
 import net.minecraft.world.item.ItemStack;
 
 /**
  * Plug-ins inside ordinary armour. They are a data component on the piece itself, so they go along into a chest, through an anvil and
- * through the smithing table, where a better material makes the grid larger.
+ * through the smithing table, where a better material makes the grid larger. Where the piece itself is used up, they come back out of it first.
  */
 public final class Plugs {
     public static final Reg<DataComponentType<PlugGrid>> COMPONENT = Reg.of(Registries.DATA_COMPONENT_TYPE, "plugs",
@@ -111,11 +118,66 @@ public final class Plugs {
 
     /** A piece about to break hands its plug-ins back first. */
     static void rescue(ServerPlayer player, ItemStack armour) {
+        rescue(player, armour, 4);
+    }
+
+    private static void rescue(ServerPlayer player, ItemStack armour, double wear) {
+        if (!armour.has(COMPONENT.get()) || !armour.isDamageableItem() || armour.getMaxDamage() - armour.getDamageValue() > wear) return;
+        out(player, armour);
+        player.displayClientMessage(Txt.of("plug.rescued", "%s is about to break: its plug-ins are in your bag", armour.getHoverName()), true);
+    }
+
+    /** A blow is about to land: every piece wears by a quarter of it, a helmet under something that falls by twice that. One big enough breaks a piece at once. */
+    static void brace(ServerPlayer player, float blow) {
+        double wear = 2 * Math.max(1, Math.ceil(blow / 4.0));
+        for (PlugGrid.Piece piece : PlugGrid.Piece.values()) rescue(player, worn(player, piece), wear);
+    }
+
+    /** All plug-ins of a piece into the player's bag. */
+    private static void out(ServerPlayer player, ItemStack armour) {
         PlugGrid grid = grid(armour);
-        if (grid.isEmpty() || !armour.isDamageableItem() || armour.getMaxDamage() - armour.getDamageValue() > 4) return;
-        for (PlugGrid.Spot s : grid.spots()) player.getInventory().placeItemBackInInventory(ModItems.stack("clamorworks:" + s.plug().id, 1));
         armour.remove(COMPONENT.get());
-        player.displayClientMessage(io.github.pirut.clamorworks.machine.Txt.of("plug.rescued", "%s is about to break: its plug-ins are in your bag", armour.getHoverName()), true);
+        for (PlugGrid.Spot s : grid.spots()) player.getInventory().placeItemBackInInventory(ModItems.stack("clamorworks:" + s.plug().id, 1));
+    }
+
+    // ------------------------------------------------------------------ on a workbench
+
+    /** Told of every change in a menu right after the click that made it, before the next one is read. */
+    private record Watch(ServerPlayer player) implements ContainerListener {
+        @Override
+        public void slotChanged(AbstractContainerMenu menu, int slot, ItemStack stack) {
+            bench(player, menu);
+        }
+
+        @Override
+        public void dataChanged(AbstractContainerMenu menu, int what, int value) {}
+    }
+
+    /** Every tick: a menu that is watched already stays as it is. */
+    static void watch(ServerPlayer player) {
+        player.containerMenu.addSlotListener(new Watch(player));
+    }
+
+    /** Two pieces of armour put together make one without plug-ins (in the crafting grid), or with those of the first (anvil, grindstone). What would be lost comes out. */
+    private static void bench(ServerPlayer player, AbstractContainerMenu menu) {
+        if (menu instanceof AnvilMenu || menu instanceof GrindstoneMenu) {
+            Slot second = menu.slots.get(1);
+            if (second.getItem().is(menu.slots.get(0).getItem().getItem())) strip(player, second);
+            return;
+        }
+        for (Slot a : menu.slots) {
+            if (!(a.container instanceof CraftingContainer grid) || !a.getItem().has(COMPONENT.get())) continue;
+            if (grid.countItem(a.getItem().getItem()) > 1) strip(player, a);
+        }
+    }
+
+    private static void strip(ServerPlayer player, Slot slot) {
+        if (!slot.getItem().has(COMPONENT.get())) return;
+        ItemStack bare = slot.getItem().copy();
+        out(player, bare);
+        // Set anew, so that the menu works out again what comes of it
+        slot.set(bare);
+        player.displayClientMessage(Txt.of("plug.taken_out", "%s is about to be used up: its plug-ins are in your bag", bare.getHoverName()), true);
     }
 
     private Plugs() {}

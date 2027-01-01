@@ -4,7 +4,9 @@ import io.github.pirut.clamorworks.core.book.GearBook;
 import io.github.pirut.clamorworks.core.gear.Blast;
 import io.github.pirut.clamorworks.core.gear.Blips;
 import io.github.pirut.clamorworks.core.gear.Drive;
+import io.github.pirut.clamorworks.core.gear.Floor;
 import io.github.pirut.clamorworks.core.gear.Gun;
+import io.github.pirut.clamorworks.core.gear.Leash;
 import io.github.pirut.clamorworks.core.gear.Legs;
 import io.github.pirut.clamorworks.core.gear.Plug;
 import io.github.pirut.clamorworks.core.gear.PlugGrid;
@@ -24,9 +26,15 @@ final class GearChecks {
             Check.that(Gun.byId(g.id) == g && items.contains(g.id), "gun " + g.id);
             for (Gun.Load l : g.loads) {
                 Check.that(g.load(l.item()) == l && l.shots() > 0 && l.damage() > 0 && l.pellets() > 0, g.id + " with " + l.item());
-                Check.that(items.contains(l.item()) || Set.of("bolt_clip", "hard_clip").contains(l.item()), "ammo " + l.item());
+                Check.that(items.contains(l.item()) || Set.of("bolt_clip", "hard_clip", "diamond_clip").contains(l.item()), "ammo " + l.item());
             }
             Check.that(g.load("teapot") == null, "no teapots");
+            // Dearer clips of the same kind never do less
+            for (int i = 1; i < g.loads.size(); i++) {
+                Gun.Load a = g.loads.get(i - 1), b = g.loads.get(i);
+                Check.that(!a.item().equals(b.item()), "twice " + b.item());
+                if (a.shots() == b.shots() && a.pellets() == b.pellets()) Check.that(b.damage() > a.damage() && b.pierce() >= a.pierce(), b.item() + " beats " + a.item());
+            }
             Check.near(1, g.atDistance(0), 1e-9, "full force up close");
             double last = 1;
             for (double d = 0; d <= g.range; d += 0.5) {
@@ -82,10 +90,66 @@ final class GearChecks {
         Check.that(n <= Trigger.STALE / 3 + 2, "a lost release ends by itself: " + n);
     }
 
+    /** What a walker takes for a floor, and how far a driver is believed. */
+    static void ground() {
+        // Ground with its top at 64; then things on it, each given as {from, to} in blocks, both filled
+        Check.near(64, Floor.find(column(), 64.85, 3), 1e-9, "kneeling on flat land");
+        Check.near(64, Floor.find(column(67, 67), 64.85, 3), 1e-9, "a roof right over a kneeling one is no floor");
+        Check.near(64, Floor.find(column(72, 90), 68.8, 3), 1e-9, "nor one over a standing one, however thick");
+        Check.near(67, Floor.find(column(64, 66), 68.8, 3), 1e-9, "a wall lower than the cabin");
+        Check.near(80, Floor.find(column(64, 79), 68.8, 3), 1e-9, "a hill higher than it: over it");
+        Check.near(74, Floor.find(column(70, 73), 68.8, 3), 1e-9, "a tree that only its head runs into: over it");
+        Check.near(74, Floor.find(column(64, 66, 69, 69, 72, 73), 68.8, 3), 1e-9, "two blocks between two floors are no room for three");
+        Check.near(70, Floor.find(column(64, 66, 69, 69, 73, 80), 68.8, 3), 1e-9, "three are");
+        Check.that(Double.isNaN(Floor.find(column(64, 200), 68.8, 3)), "a wall without an end");
+        Check.that(Double.isNaN(Floor.find(y -> -1, 68.8, 3)), "nothing below");
+        Check.near(64.5, Floor.find(y -> y < 64 ? 1 : y == 64 ? 0.5 : -1, 68.8, 1), 1e-9, "a slab");
+
+        // Blocks a second: 12. Believed: that, half a second too early or late, three seconds at once after a stutter
+        for (double top : new double[]{12.4, 5.4, 4.8}) {
+            Leash honest = new Leash();
+            Random r = new Random(7);
+            double owed = 0;
+            for (int s = 0; s < 2000; s++) {
+                owed += top;
+                // The line holds some of it back, and sends it later
+                double goes = r.nextInt(12) == 0 ? 0 : owed > top * 2 ? owed : Math.min(owed, top * (0.8 + r.nextDouble() * 0.6));
+                owed -= goes;
+                if (owed > top * 2) goes += owed - top * 2;
+                owed = Math.min(owed, top * 2);
+                Check.that(honest.passes(1, goes, top), "an honest driver is believed: " + goes + " of " + top);
+            }
+            // One that is half as fast again gets no farther than a good fifth more, whatever second it is
+            Leash not = new Leash();
+            double far = 0;
+            int caught = 0;
+            for (int s = 0; s < 600; s++) {
+                if (not.passes(1, top * 1.5, top)) far += top * 1.5;
+                else caught++;
+            }
+            Check.that(caught > 90 && far < 600 * top * Leash.SLACK + top * 5, "a fast one is held back: " + caught + " times, " + far / (600 * top));
+            Check.that(!new Leash().passes(1, top * 5, top), "a leap is not believed at all");
+        }
+    }
+
+    /** Ground up to 64, and blocks from..to on top of it. */
+    private static Floor.Column column(int... fromTo) {
+        return y -> {
+            if (y < 64) return 1;
+            for (int i = 0; i < fromTo.length; i += 2) if (y >= fromTo[i] && y <= fromTo[i + 1]) return 1;
+            return -1;
+        };
+    }
+
     static void blasts() {
         Check.near(1, Blast.falloff(0, 4), 1e-9, "middle");
         Check.near(0.3, Blast.falloff(3.99999, 4), 1e-3, "rim");
         Check.equal(0.0, Blast.falloff(4, 4), "outside");
+        // The big one: chippers of every grade fall out to its rim (the toughest has 23.4), a young monolith (300) hardly survives it and an old one does;
+        // whoever stands right on it is dead without armour, and nobody is hurt as far off as it kills
+        double ember = Gun.LAUNCHER.load("ember_shell").damage();
+        Check.that(ember * 0.3 > 23.4 && ember > 300 * 0.7 && ember < 1000 * 0.5, "ember shell " + ember);
+        Check.that(Blast.SELF > 20 && Blast.SELF * Blast.falloff(Blast.SELF_REACH * 0.9, Blast.SELF_REACH) < 20 && Blast.SELF_REACH < 9, "it can hurt who fires it");
         // What lob() promises is where it comes down
         Random r = new Random(3);
         for (int k = 0; k < 200; k++) {

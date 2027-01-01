@@ -603,6 +603,18 @@ def glass(w, h, ox, oy, r):
     return c
 
 
+@mat(0, sized=True)
+def glass_round(w, h, ox, oy, r):
+    """The glass of a round tank: no upright edges, since one at every step looks like a cage of bars. Glints near the middle."""
+    c = Tones(w, h, 'clear')
+    for x in range(w): c.put(x, 0, 4, 'glass'); c.put(x, h - 1, 2, 'glass')
+    if 12 <= w <= 30:
+        for y0 in range(5, h - 9, 17):
+            for k in range(7):
+                for q in ((0, 1) if 1 < k < 5 else (0,)): c.put(w // 2 - 4 + k + q, y0 + 7 - k, 4, 'glass')
+    return c
+
+
 @mat(.5)
 def knob(w, h, ox, oy, r):
     """Solid teal glass: insulators."""

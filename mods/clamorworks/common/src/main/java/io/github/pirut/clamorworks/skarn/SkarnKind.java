@@ -3,15 +3,20 @@ package io.github.pirut.clamorworks.skarn;
 import net.minecraft.util.Mth;
 
 /**
- * The four Skarn and their numbers. Times are in ticks and follow the art's {@code attack} and {@code death} animations:
+ * The five Skarn and their numbers. Times are in ticks and follow the art's {@code attack} and {@code death} animations:
  * {@code hitTick} is the frame on which the blow lands. They are made for crowds: one chipper is a nuisance, forty are a flood.
+ * The first four march ({@link #MARCHERS}); the spire stands at its nest.
  */
 public enum SkarnKind {
     //      id               wide  high  health dmg  speed  step  hold  reach strike hit rest death blocks shards stride cycle
     CHIPPER("skarn_chipper", 0.8f, 0.8f, 6, 1.4, 0.235f, 1.05f, 0.1, 0.9, 18, 8, 8, 26, 1.1f, 1, 1.25f, 0.6f),
     RAM("skarn_ram", 1.5f, 1.6f, 44, 6, 0.17f, 1.05f, 0.75, 1.5, 26, 13, 20, 36, 14, 3, 1.04f, 1.2f),
     LOBBER("skarn_lobber", 1.2f, 1.8f, 22, 4.5, 0.15f, 1.05f, 0.25, 20, 34, 19, 34, 36, 8, 3, 2f, 1.4f),
-    MONOLITH("skarn_monolith", 2.6f, 4.5f, 300, 14, 0.115f, 2.1f, 1.0, 2.6, 46, 26, 28, 52, 40, 14, 2.1f, 2.4f);
+    MONOLITH("skarn_monolith", 2.6f, 4.5f, 300, 14, 0.115f, 2.1f, 1.0, 2.6, 46, 26, 28, 52, 40, 14, 2.1f, 2.4f),
+    SPIRE("spire", 1.6f, 3.5f, 300, 7, 0, 0, 1.0, 24, 40, 24, 16, 48, 26, 9, 1, 1);
+
+    /** Those that can be in an attack: the first so many. */
+    public static final int MARCHERS = 4;
 
     /** Entity id, model id and name. */
     public final String id;

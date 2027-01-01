@@ -5,6 +5,7 @@ import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Research;
 import io.github.pirut.clamorworks.core.Tech;
 import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.world.Step;
 import io.github.pirut.lib.Net;
 import io.github.pirut.lib.Stores;
 import java.util.HashMap;
@@ -97,6 +98,7 @@ public final class TechState extends SavedData {
         if (done) {
             changed();
             announce(server, TechTree.byId(current));
+            Step.RESEARCH.all(server);
         } else {
             progressed = true;
         }

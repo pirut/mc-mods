@@ -9,11 +9,12 @@ import java.util.List;
 import java.util.PriorityQueue;
 
 /**
- * Finds the cheapest way from a place on the track to any post of a station. What a way costs is its length in blocks, plus something for every
- * section that is taken, for running through stations, and for posts that others are on their way to already.
+ * Finds the cheapest way from a place on the track to any post of a station. What a way costs is the time it takes, counted in blocks of plain rail at full
+ * speed, plus something for every section that is taken, for running through stations, and for posts that others are on their way to already.
  */
 final class Finder {
-    private static final double ROLLING = 25, WAITING = 60, LOADING = 90, PARKED = 400, THROUGH_STATION = 25, TURN = 2, BOOKED = 60, TURN_ROUND = 40, KEEP_RIGHT = 14;
+    private static final double ROLLING = 25, WAITING = 60, LOADING = 90, PARKED = 400, THROUGH_STATION = 25, TURN = 2, BOOKED = 60, TURN_ROUND = 40, KEEP_RIGHT = 14, SPEED_UP = 20;
+    private static final double B = RailGraph.BLOCK;
 
     /** {@code goal} is set for a post reached; {@code near} if it is ahead in the very piece the way starts in. */
     private record Node(double cost, long order, Piece piece, int in, Station goal, boolean near) implements Comparable<Node> {
@@ -35,6 +36,8 @@ final class Finder {
     long clearFor;
     private Piece firstPiece;
     private int firstIn, firstCell;
+    /** What a block of high-speed rail costs. */
+    double fast = Train.PLAIN / Train.FAST;
     /** How the last search failed: whether there is a post by that name at all, and one that is not full. */
     boolean known, free;
 
@@ -111,8 +114,8 @@ final class Finder {
                 firstIn = 1 - end;
                 firstCell = next;
                 long skipped = end == 1 ? p.starts[next] : p.length() - p.starts[next + 1];
-                goals(p, firstIn, next, -skipped, 0);
-                cross(p, -2, end, p.length() - skipped, (p.length() - skipped) / (double) RailGraph.BLOCK);
+                goals(p, firstIn, next, 0);
+                cross(p, -2, end, p.length() - skipped, part(p, firstIn, next, end == 1 ? p.cells.length - 1 : 0));
             }
         }
         for (Node n; (n = open.poll()) != null; ) {
@@ -122,23 +125,62 @@ final class Finder {
             q.done[n.in] = true;
             long way = q.way[n.in];
             int in = n.in & 3;
-            goals(q, n.in, -1, way, n.cost);
+            goals(q, n.in, -1, n.cost);
             double on = n.cost + (q.stations.isEmpty() ? 0 : THROUGH_STATION * q.stations.size());
             if (!q.junction) {
-                cross(q, n.in, 1 - in, way + q.length(), on + q.length() / (double) RailGraph.BLOCK);
+                cross(q, n.in, 1 - in, way + q.length(), on + whole(q, in));
                 continue;
             }
             for (int e = 0; e < 4; e++) {
                 if (e == in || q.next[e] == null) continue;
-                long length = q.length(in, e);
-                cross(q, n.in, e, way + length, on + length / (double) RailGraph.BLOCK + turn(q, in, e));
+                cross(q, n.in, e, way + q.length(in, e), on + over(q, in, e) + turn(q, in, e));
             }
         }
         return null;
     }
 
+    /** What getting up to speed on a stretch of high-speed rail, and down again, costs: it does not go fast before all of it is there. */
+    private double speedUp() {
+        return SPEED_UP + train.length / B * (1 - fast);
+    }
+
+    /** What it costs to run through a stretch that is entered by an end. */
+    private double whole(Piece p, int in) {
+        double all = p.length() / B;
+        if (p.fast() == 0) return all;
+        int first = in == 0 ? 0 : p.cells.length - 1;
+        return Math.min(all, all - p.fast() / B * (1 - fast) + (p.runs() - (fromFast(p, in, first) ? 1 : 0)) * speedUp());
+    }
+
+    private double over(Piece junction, int in, int out) {
+        return junction.length(in, out) / B * (junction.cells[0].fast ? fast : 1);
+    }
+
+    /** The same as {@link #whole} from one cell to another, both counted, in the order they are passed. */
+    private double part(Piece p, int in, int from, int to) {
+        double all = 0, quick = 0;
+        int runs = 0, step = from <= to ? 1 : -1;
+        boolean was = fromFast(p, in, from);
+        for (int i = from; i != to + step; i += step) {
+            double length = (p.starts[i + 1] - p.starts[i]) / B;
+            all += length;
+            if (p.cells[i].fast) {
+                quick += length;
+                if (!was) runs++;
+            }
+            was = p.cells[i].fast;
+        }
+        return Math.min(all, all - quick * (1 - fast) + runs * speedUp());
+    }
+
+    /** Whether a cell and the one before it, for a train that comes from an end, are both high-speed rail. */
+    private static boolean fromFast(Piece p, int in, int cell) {
+        Cell c = p.cells[cell], before = c.link[in == 0 ? p.back[cell] : p.fore[cell]];
+        return c.fast && before != null && before.fast;
+    }
+
     /** Offers the stations in a piece that is entered by an end, from a cell on. */
-    private void goals(Piece p, int state, int from, long way, double cost) {
+    private void goals(Piece p, int state, int from, double cost) {
         int in = state & 3;
         for (Station s : p.stations) {
             if (!s.name.equals(name) || !anyLimit && (s.shut || s.full(train))) continue;
@@ -146,11 +188,9 @@ final class Finder {
             if (from >= 0 && (in == 0 ? i < from : i > from)) continue;
             int enter = in == 0 ? p.back[i] : p.fore[i], leave = in == 0 ? p.fore[i] : p.back[i];
             if (s.dir != leave && s.dir != (enter + 2 & 3)) continue;
-            long length = in == 0 ? p.starts[i + 1] : p.length() - p.starts[i];
-            if (from >= 0) length += way;
-            double extra = 0;
+            double extra = part(p, in, from >= 0 ? from : in == 0 ? 0 : p.cells.length - 1, i);
             for (Train t : s.booked) if (t != train) extra += BOOKED;
-            open.add(new Node(cost + length / (double) RailGraph.BLOCK + extra, order++, p, state, s, from >= 0));
+            open.add(new Node(cost + extra, order++, p, state, s, from >= 0));
         }
     }
 
@@ -269,8 +309,7 @@ final class Finder {
             Piece p = r.pieces[k];
             if (p.section != last) sum += toll(p.section);
             last = p.section;
-            sum += p.length(r.in[k], r.out[k]) / (double) RailGraph.BLOCK;
-            if (p.junction) sum += turn(p, r.in[k], r.out[k]);
+            sum += p.junction ? over(p, r.in[k], r.out[k]) + turn(p, r.in[k], r.out[k]) : whole(p, r.in[k]);
             if (k < r.pieces.length - 1) sum += THROUGH_STATION * p.stations.size();
         }
         return sum;

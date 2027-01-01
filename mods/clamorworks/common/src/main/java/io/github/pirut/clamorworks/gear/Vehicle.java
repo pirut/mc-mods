@@ -3,19 +3,25 @@ package io.github.pirut.clamorworks.gear;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.gear.Drive;
 import io.github.pirut.clamorworks.core.gear.Gun;
+import io.github.pirut.clamorworks.core.gear.Leash;
 import io.github.pirut.clamorworks.core.gear.Rig;
 import io.github.pirut.clamorworks.core.gear.Trigger;
+import io.github.pirut.clamorworks.machine.Fuel;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.Din;
 import io.github.pirut.clamorworks.world.ItemPort;
+import io.github.pirut.clamorworks.world.Looked;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.NonNullList;
+import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundMoveVehiclePacket;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
@@ -44,11 +50,11 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -60,9 +66,9 @@ import net.minecraft.world.phys.Vec3;
  * position, checks it, and does everything that counts: fuel, guns, damage, running things over. Fuel and ammunition come straight out
  * of the trunk. It is never destroyed: at no health it breaks down, and a repair kit gets it going again.
  */
-public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProvider {
+public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProvider, Looked {
     private static final EntityDataAccessor<Float> HEALTH = SynchedEntityData.defineId(Vehicle.class, EntityDataSerializers.FLOAT);
-    /** Seconds of driving left in the fire box. */
+    /** Seconds of driving left, with everything in the trunk that burns. */
     private static final EntityDataAccessor<Integer> FUEL = SynchedEntityData.defineId(Vehicle.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Byte> FLAGS = SynchedEntityData.defineId(Vehicle.class, EntityDataSerializers.BYTE);
     /** Shots for the gun, and for the sprayer. */
@@ -71,6 +77,8 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
     /** What the gun follows by itself, or -1. */
     private static final EntityDataAccessor<Integer> TARGET = SynchedEntityData.defineId(Vehicle.class, EntityDataSerializers.INT);
     private static final int ARMED = 1, ORDERED = 2;
+    /** Which of the gun's loads it fires next. */
+    private static final EntityDataAccessor<Byte> LOADED = SynchedEntityData.defineId(Vehicle.class, EntityDataSerializers.BYTE);
     /** How far the guns can turn up and down. */
     private static final float UP = 60, DOWN = 25;
 
@@ -80,6 +88,10 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
 
     /** Set by the client: reads the driver's keys into {@link #throttle}, {@link #turn} and {@link #hand} right before a tick of driving. */
     public static Consumer<Vehicle> keys = v -> {};
+    /** Set by the client: called for every vehicle whose engine runs, every tick. */
+    public static Consumer<Vehicle> hum = v -> {};
+    /** Client: the sound of its engine, while there is one. */
+    public Object engine;
     /** What the driver wants. The server sets them when it drives by itself. */
     public double throttle, turn;
     public boolean hand;
@@ -89,8 +101,18 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
     /** Ticks for which the gunner counts as firing by hand: then a walker's gun doesn't choose for itself. */
     private int byHand;
     private double burn;
+    /** Burn time of what lies in the trunk, as last counted. */
+    private double stock;
+    /** There was a fire when last looked. */
+    private boolean lit;
+    /** Who has just got in, and ticks until they are told what the keys do: the game's own line about getting out comes first. */
+    @Nullable
+    private ServerPlayer aboard;
+    private int greet;
     private Vec3 was = Vec3.ZERO, good = Vec3.ZERO;
-    private int warned;
+    /** What the driver's client is believed. */
+    private final Leash leash = new Leash();
+    private long checked;
     /** Where it has been told to go by itself. */
     @Nullable
     protected BlockPos order;
@@ -108,6 +130,11 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
             public boolean stillValid(Player player) {
                 return !isRemoved() && player.distanceToSqr(Vehicle.this) < 100;
             }
+
+            @Override
+            public boolean canPlaceItem(int slot, ItemStack stack) {
+                return fits(stack);
+            }
         };
         blocksBuilding = true;
     }
@@ -120,6 +147,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         builder.define(SHOTS, 0);
         builder.define(LICKS, 0);
         builder.define(TARGET, -1);
+        builder.define(LOADED, (byte) 0);
     }
 
     // ------------------------------------------------------------------ how it is
@@ -133,13 +161,19 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         return health() <= 0;
     }
 
-    /** Seconds of driving left in the fire box. */
+    /** Seconds of driving left, with everything in the trunk that burns. */
     public int fuelSeconds() {
         return entityData.get(FUEL);
     }
 
     public int shots(boolean sprayer) {
         return entityData.get(sprayer ? LICKS : SHOTS);
+    }
+
+    /** Bare id of what its gun fires next. */
+    public String loaded() {
+        List<Gun.Load> all = gun().loads;
+        return all.get(Mth.clamp(entityData.get(LOADED), 0, all.size() - 1)).item();
     }
 
     private boolean flag(int f) {
@@ -195,6 +229,33 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
     @Override
     protected boolean canAddPassenger(Entity passenger) {
         return passenger instanceof Player && getPassengers().size() < 2;
+    }
+
+    @Override
+    protected void addPassenger(Entity passenger) {
+        super.addPassenger(passenger);
+        if (!(passenger instanceof ServerPlayer p)) return;
+        aboard = p;
+        greet = 5;
+        level().playSound(null, getX(), getY(), getZ(), rig == Rig.BUGGY ? SoundEvents.WOODEN_TRAPDOOR_CLOSE : SoundEvents.IRON_TRAPDOOR_CLOSE, SoundSource.NEUTRAL, 0.6f, 0.9f);
+    }
+
+    /** What somebody who got in has to know: why it won't go, or what the keys do. */
+    private Component greeting(Player p) {
+        if (broken()) return Txt.of("vehicle.is_broken", "It is broken down. Get out and use a Repair Kit on it").withStyle(ChatFormatting.YELLOW);
+        if (p == getFirstPassenger() && burn + stock() <= 0) return noFuel();
+        Component out = Component.keybind("key.sneak"), fire = Component.keybind("key.use"), jump = Component.keybind("key.jump");
+        boolean guns = armed() && gunner() == p;
+        if (rig == Rig.CRAWLER && guns) return Txt.of("vehicle.keys_crawler", "%s: cannon. %s: flame sprayer. %s: get out", fire, jump, out);
+        if (rig == Rig.WALKER && guns) return Txt.of("vehicle.keys_walker", "It shoots by itself. %s: shoot where you look. %s: get out", fire, out);
+        if (rig == Rig.BUGGY && p == getFirstPassenger()) {
+            return guns ? Txt.of("vehicle.keys_buggy_gun", "%s: fire. %s: slide. %s: get out", fire, jump, out) : Txt.of("vehicle.keys_buggy", "%s: slide. %s: get out", jump, out);
+        }
+        return guns ? Txt.of("vehicle.keys_gun", "%s: fire. %s: get out", fire, out) : Txt.of("vehicle.keys_out", "%s: get out", out);
+    }
+
+    private static Component noFuel() {
+        return Txt.of("vehicle.no_fuel", "No fuel. Put coal or anything else that burns in the trunk").withStyle(ChatFormatting.YELLOW);
     }
 
     /** Seats as in the art, in blocks from the middle, looking north: x to the right, z to the back. */
@@ -363,13 +424,28 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         double rise = getY() - yo;
         float slope = Math.abs(ahead) > 0.03 && onGround() ? (float) Math.toDegrees(Math.atan2(rise, Math.abs(ahead))) * Math.signum(ahead) : 0;
         lean += (Mth.clamp(slope, -28, 28) - lean) * 0.25f;
+        if (running()) hum.accept(this);
+        if (hand && Math.abs(ahead) > 0.15f && onGround()) skid();
         if (level().random.nextInt(4) != 0) return;
+        if (!broken() && health() < 0.35f) level().addParticle(ParticleTypes.SMOKE, getRandomX(0.4), getY() + getBbHeight() * 0.8, getRandomZ(0.4), 0, 0.04, 0);
         if (broken()) {
             level().addParticle(ParticleTypes.LARGE_SMOKE, getRandomX(0.4), getY() + getBbHeight() * 0.8, getRandomZ(0.4), 0, 0.05, 0);
         } else if (running() && rig != Rig.WALKER) {
             Vec3 pipe = position().add(turned(rig == Rig.BUGGY ? new Vec3(0.62, 0.62, 1.4) : new Vec3(1, 1.75, 1.6)));
             level().addParticle(ParticleTypes.SMOKE, pipe.x, pipe.y, pipe.z, 0, 0.03, 0);
         }
+    }
+
+    /** Client: the buggy slides, and throws up what it slides on. */
+    private void skid() {
+        BlockPos on = getBlockPosBelowThatAffectsMyMovement();
+        BlockState ground = level().getBlockState(on);
+        if (ground.isAir()) return;
+        for (int s = -1; s <= 1; s += 2) {
+            Vec3 wheel = position().add(turned(new Vec3(s * 0.8, 0.1, 0.9)));
+            level().addParticle(new BlockParticleOption(ParticleTypes.BLOCK, ground), wheel.x, wheel.y, wheel.z, 0, 0.12, 0);
+        }
+        if (tickCount % 4 == 0) level().playLocalSound(getX(), getY(), getZ(), ground.getSoundType().getHitSound(), SoundSource.NEUTRAL, 0.5f, 0.6f, false);
     }
 
     public float lean(float partial) {
@@ -399,6 +475,10 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
 
     private void serve(ServerLevel level) {
         if (tickCount <= 1) was = good = position();
+        if (greet > 0 && --greet == 0 && aboard != null) {
+            if (aboard.getVehicle() == this) aboard.displayClientMessage(greeting(aboard), true);
+            aboard = null;
+        }
         Vec3 now = position();
         double went = Math.hypot(now.x - was.x, now.z - was.z);
         ServerPlayer driver = getControllingPassenger() instanceof ServerPlayer p ? p : null;
@@ -410,8 +490,12 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         }
         if (tickCount % 4 == 0 && went > 0.07 && rig.crushes() > 0) crush(level, driver, now.subtract(was), went);
         if (driver != null && tickCount % 20 == 0) check(driver, now);
-        if (driver == null) good = now;
-        was = now;
+        if (driver == null) {
+            good = now;
+            leash.reset();
+        }
+        // It may just have been put back
+        was = position();
         if (!broken()) guns(level);
         if (tickCount % 10 == 0) count();
     }
@@ -422,16 +506,32 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         if (burn <= 0 && (isVehicle() || order != null)) {
             for (int i = 0; i < trunk.getContainerSize(); i++) {
                 ItemStack s = trunk.getItem(i);
-                int ticks = s.isEmpty() || s.is(Items.LAVA_BUCKET) ? 0 : AbstractFurnaceBlockEntity.getFuel().getOrDefault(s.getItem(), 0);
+                int ticks = Fuel.ticks(s);
                 if (ticks <= 0) continue;
                 burn = ticks;
+                Item leaves = s.getItem().getCraftingRemainingItem();
                 trunk.removeItem(i, 1);
+                // The bucket that the lava came in
+                if (leaves != null) Containers.dropItemStack(level(), getX(), getY() + 1, getZ(), trunk.addItem(new ItemStack(leaves)));
+                stock = stock();
+                if (!lit) level().playSound(null, getX(), getY(), getZ(), SoundEvents.FIRECHARGE_USE, SoundSource.NEUTRAL, 0.5f, 0.7f);
                 break;
             }
-            if (burn <= 0 && tickCount % 40 == 0) tell(Txt.of("vehicle.no_fuel", "No fuel. Put coal or anything else that burns in the trunk"));
+            boolean out = lit && burn <= 0;
+            lit = burn > 0;
+            if (out) level().playSound(null, getX(), getY(), getZ(), SoundEvents.FIRE_EXTINGUISH, SoundSource.NEUTRAL, 0.8f, 0.7f);
+            // At once when it goes out, and again whenever somebody tries to drive without
+            if (out || burn <= 0 && pulls && tickCount % 40 == 0) tell(noFuel());
         }
-        int seconds = Mth.ceil(burn / rig.fuel / 20);
+        if (tickCount % 10 == 0) stock = stock();
+        int seconds = Mth.ceil((burn + stock) / rig.fuel / 20);
         if (seconds != fuelSeconds()) entityData.set(FUEL, seconds);
+    }
+
+    private double stock() {
+        double sum = 0;
+        for (int i = 0; i < trunk.getContainerSize(); i++) sum += (double) Fuel.ticks(trunk.getItem(i)) * trunk.getItem(i).getCount();
+        return sum;
     }
 
     /** Runs over what is in front. */
@@ -456,21 +556,18 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
 
     /** Once a second: a driver can't have gone farther than the vehicle can. The game itself only stops what is faster than an arrow. */
     private void check(ServerPlayer driver, Vec3 now) {
-        double far = Math.hypot(now.x - good.x, now.z - good.z), most = (fuelSeconds() > 0 ? rig.top : rig.top * 0.5) * 20 * 1.35 + 2.5;
-        if (far <= most || driver.isCreative()) {
+        long clock = System.nanoTime();
+        double seconds = Mth.clamp((clock - checked) / 1e9, 0, 5);
+        checked = clock;
+        if (leash.passes(seconds, Math.hypot(now.x - good.x, now.z - good.z), (fuelSeconds() > 0 ? rig.top : rig.top * 0.5) * 20) || driver.isCreative()) {
             good = now;
-            warned = 0;
-        } else if (++warned >= 2) {
-            // A hiccup of the line can squeeze two seconds into one; twice running it is no hiccup
-            warned = 0;
-            setPos(good);
-            driver.connection.send(new ClientboundMoveVehiclePacket(this));
-        } else {
-            good = now;
+            return;
         }
+        setPos(good);
+        driver.connection.send(new ClientboundMoveVehiclePacket(this));
     }
 
-    protected final void tell(net.minecraft.network.chat.Component line) {
+    protected final void tell(Component line) {
         for (Entity e : getPassengers()) if (e instanceof Player p) p.displayClientMessage(line, true);
     }
 
@@ -563,7 +660,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         if (load == null) {
             main.dry(30);
             level.playSound(null, getX(), getY(), getZ(), SoundEvents.DISPENSER_FAIL, SoundSource.NEUTRAL, 0.7f, 1.2f);
-            if (g != null) g.displayClientMessage(Txt.of("vehicle.no_ammo", "Nothing to fire. The trunk needs %s", GunItem.ammo(gun)), true);
+            if (g != null) g.displayClientMessage(noAmmo(gun), true);
             return;
         }
         float[] a = self != null ? angles(Targets.middle(self).subtract(pivot())) : aim(1);
@@ -578,7 +675,8 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         } else {
             LivingEntity owner = g != null ? g : getControllingPassenger();
             if (owner == null) return;
-            Shell s = new Shell(level, owner, Shell.Kind.CANNON, Shell.Kind.CANNON.damage * power);
+            Shell.Kind kind = Shell.Kind.of(load.item(), true);
+            Shell s = new Shell(level, owner, kind, kind.damage * power);
             s.setPos(mouth);
             s.shoot(dir.x, dir.y, dir.z, 2.3f, 0.4f);
             level.addFreshEntity(s);
@@ -594,7 +692,8 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         Gun.Load load = next(Gun.LANCE, secondClip);
         if (load == null) {
             second.dry(30);
-            g.displayClientMessage(Txt.of("vehicle.no_ammo", "Nothing to fire. The trunk needs %s", GunItem.ammo(Gun.LANCE)), true);
+            level.playSound(null, getX(), getY(), getZ(), SoundEvents.DISPENSER_FAIL, SoundSource.NEUTRAL, 0.5f, 1.5f);
+            g.displayClientMessage(noAmmo(Gun.LANCE), true);
             return;
         }
         // The nozzle sits on the nose and turns a third of the way round
@@ -607,6 +706,10 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         level.playSound(shooter, mouth.x, mouth.y, mouth.z, GunPlay.sound(Gun.LANCE), SoundSource.NEUTRAL, 0.5f, GunPlay.pitch(Gun.LANCE, roll));
         GearNet.shot(level, shooter, getId(), Gun.LANCE, 2, 1, roll, getX(), getY(), getZ(), yaw, Mth.clamp(g.getXRot(), -15, 20));
         Din.emit(level, blockPosition(), Gun.LANCE.din);
+    }
+
+    private static Component noAmmo(Gun gun) {
+        return Txt.of("vehicle.no_ammo", "Nothing to fire. The trunk needs %s", GunItem.ammo(gun)).withStyle(ChatFormatting.YELLOW);
     }
 
     /** One shot from the open clip, or from the next one in the trunk. */
@@ -630,16 +733,40 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
     private void count() {
         if (!armed()) return;
         int n = mainClip.left, m = secondClip.left;
+        Gun.Load next = n > 0 ? gun().load(mainClip.item) : null;
         for (int i = 0; i < trunk.getContainerSize(); i++) {
             ItemStack s = trunk.getItem(i);
             if (s.isEmpty()) continue;
             Gun.Load l = GunPlay.load(gun(), s);
             if (l != null) n += l.shots() * s.getCount();
+            if (next == null) next = l;
             l = rig == Rig.CRAWLER ? GunPlay.load(Gun.LANCE, s) : null;
             if (l != null) m += l.shots() * s.getCount();
         }
         entityData.set(SHOTS, n);
         entityData.set(LICKS, m);
+        entityData.set(LOADED, (byte) Math.max(0, gun().loads.indexOf(next)));
+    }
+
+    // ------------------------------------------------------------------ the label at the crosshair
+
+    @Override
+    public Component lookWhat() {
+        return switch (rig) {
+            case BUGGY -> Txt.of("look.buggy", "Two seats, and fast. Use it to get in, sneak and use it for its trunk");
+            case CRAWLER -> Txt.of("look.crawler", "Drives over Skarn. Use it to get in, sneak and use it for its trunk");
+            case WALKER -> Txt.of("look.walker", "Steps over everything. Use it to get in, sneak and use it for its trunk");
+        };
+    }
+
+    @Override
+    public Component lookNow() {
+        if (broken()) return Txt.of("look.now.vehicle_broken", "Broken down. Use a Repair Kit on it").withStyle(ChatFormatting.YELLOW);
+        int whole = Math.max(1, Math.round(health() * 100));
+        if (ordered()) return Txt.of("look.now.vehicle_goes", "On its way by itself. %s%% whole", whole);
+        int fuel = fuelSeconds();
+        if (fuel <= 0) return Txt.of("look.now.vehicle_cold", "No fuel in the trunk. %s%% whole", whole).withStyle(ChatFormatting.YELLOW);
+        return fuel < 120 ? Txt.of("look.now.vehicle_seconds", "Fuel for %s seconds. %s%% whole", fuel, whole) : Txt.of("look.now.vehicle", "Fuel for %s minutes. %s%% whole", fuel / 60, whole);
     }
 
     // ------------------------------------------------------------------ orders
@@ -730,7 +857,24 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
     @Override
     public AbstractContainerMenu createMenu(int id, Inventory inventory, Player player) {
         int rows = rig.trunk / 9;
-        return new ChestMenu(rows == 3 ? MenuType.GENERIC_9x3 : rows == 4 ? MenuType.GENERIC_9x4 : MenuType.GENERIC_9x6, id, inventory, trunk, rows);
+        ChestMenu menu = new ChestMenu(rows == 3 ? MenuType.GENERIC_9x3 : rows == 4 ? MenuType.GENERIC_9x4 : MenuType.GENERIC_9x6, id, inventory, trunk, rows);
+        // A chest's slots take anything. These ask first
+        for (int i = 0; i < rig.trunk; i++) {
+            Slot was = menu.slots.get(i), now = new Slot(trunk, i, was.x, was.y) {
+                @Override
+                public boolean mayPlace(ItemStack stack) {
+                    return fits(stack);
+                }
+            };
+            now.index = was.index;
+            menu.slots.set(i, now);
+        }
+        return menu;
+    }
+
+    /** A vehicle folds up with its trunk, so another one in there would fold up with its own, and so on without end. */
+    private static boolean fits(ItemStack stack) {
+        return !(stack.getItem() instanceof VehicleItem);
     }
 
     /** What an arm beside it can load and unload, while it stands. */
@@ -748,6 +892,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
 
         @Override
         public ItemStack insert(ItemStack stack, int stepX, int stepZ, boolean simulate) {
+            if (!fits(stack)) return stack;
             if (!simulate) return trunk.addItem(stack.copy());
             int left = stack.getCount();
             for (int i = 0; i < trunk.getContainerSize() && left > 0; i++) {
@@ -773,6 +918,10 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
     private void pickUp(Player player) {
         ejectPassengers();
         order(null);
+        // What holds things itself stays out, as with the game's own boxes: a bag in a bag in a bag is more than a line can carry
+        for (int i = 0; i < trunk.getContainerSize(); i++) {
+            if (!trunk.getItem(i).getItem().canFitInsideContainerItems()) Containers.dropItemStack(level(), getX(), getY() + 0.5, getZ(), trunk.removeItemNoUpdate(i));
+        }
         ItemStack s = new ItemStack(GearContent.vehicleItem(rig));
         CompoundTag tag = new CompoundTag();
         addAdditionalSaveData(tag);
@@ -809,6 +958,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
     protected void readAdditionalSaveData(CompoundTag tag) {
         entityData.set(HEALTH, tag.contains("health") ? Mth.clamp(tag.getFloat("health"), 0, 1) : 1);
         burn = tag.getDouble("burn");
+        lit = burn > 0;
         entityData.set(FUEL, Mth.ceil(burn / rig.fuel / 20));
         flag(ARMED, tag.getBoolean("armed"));
         order = tag.contains("order") ? BlockPos.of(tag.getLong("order")) : null;

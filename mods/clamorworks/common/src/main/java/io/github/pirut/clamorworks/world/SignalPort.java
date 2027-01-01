@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.logic.Sig;
 import io.github.pirut.clamorworks.core.logic.Signals;
+import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.ItemStack;
@@ -64,7 +65,7 @@ public interface SignalPort {
 
     /**
      * Whether its condition is met. Called when that changes, and once soon after the block was loaded or tied if it is not met.
-     * Without a cable or without a condition it counts as met.
+     * Without a cable or without a condition it counts as met. To tell those apart ask {@link #rule}.
      */
     default void conditionChanged(boolean met) {}
 
@@ -81,9 +82,26 @@ public interface SignalPort {
         return Hook.allowed.test(level, pos);
     }
 
+    /** How it stands with the condition of a block. */
+    enum Rule {
+        /** It has none, or no cable to hear (any more), or nobody has looked yet: that takes a tick after it was set or loaded. */
+        NONE,
+        MET, UNMET
+    }
+
+    /**
+     * Whether there is a condition on the block at this position (a controller, not a filler), and whether it is met right now. For blocks to
+     * which "met" is something else than "has none", as for a train that waits for a signal: {@link #conditionChanged} doesn't tell these two
+     * apart. One look into a table, good for every tick; always up to date, also after loading and when the cable is cut. NONE on a client.
+     */
+    static Rule rule(Level level, BlockPos pos) {
+        return Hook.rule.apply(level, pos);
+    }
+
     /** Filled in by the logic package. */
     final class Hook {
         public static BiPredicate<Level, BlockPos> allowed = (level, pos) -> true;
+        public static BiFunction<Level, BlockPos, Rule> rule = (level, pos) -> Rule.NONE;
 
         private Hook() {}
     }

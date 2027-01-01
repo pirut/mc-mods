@@ -15,6 +15,11 @@ import net.minecraft.world.phys.AABB;
 
 /** A loader arm and what it carries. */
 public final class ArmRenderer implements BlockEntityRenderer<ArmBlockEntity> {
+    /** Where the heap in a scoop lies: one bone more for every third of it that is full without research. */
+    private static final String[] HEAP = {"hold", "hold_2", "hold_3"};
+    /** Where the second and the third thing hang in an ordinary hand, in pixels from the first. */
+    private static final float[][] BESIDE = {{0, 0, 0}, {2, -1.25f, 1.5f}, {-2, -1.75f, -1.5f}};
+
     private final PartModel[] models = new PartModel[ArmKind.values().length];
     private final PartModel.Options options = new PartModel.Options();
     private final Brush brush = new Brush();
@@ -33,10 +38,20 @@ public final class ArmRenderer implements BlockEntityRenderer<ArmBlockEntity> {
         BeltRenderer.turn(ps, facing.get2DDataValue() + 2 & 3);
         options.glow = be.activity(partialTick);
         model.render(ps, buf, light, overlay, "swing", swing, options);
-        if (!item.isEmpty() && model.bone("swing", swing, "hold", ps, null)) {
-            // The bone is turned so that a picture on it is seen from the sides of the arm
+        if (!item.isEmpty()) {
             ItemDraw.reloads();
-            ItemDraw.held(item, ItemDraw.look(item), brush.begin(ps, buf, light, overlay), ps, buf);
+            ItemDraw.Look look = ItemDraw.look(item);
+            boolean heap = be.kind().hand(0) > 1;
+            int n = Math.min(3, heap ? 1 + (item.getCount() - 1) * 3 / be.kind().hand(0) : item.getCount());
+            for (int i = 0; i < n; i++) {
+                ps.pushPose();
+                // The bone is turned so that a picture on it is seen from the sides of the arm
+                if (model.bone("swing", swing, heap ? HEAP[i] : HEAP[0], ps, null)) {
+                    if (!heap && i > 0) ps.translate(BESIDE[i][0] / 16, BESIDE[i][1] / 16, BESIDE[i][2] / 16);
+                    ItemDraw.held(item, look, brush.begin(ps, buf, light, overlay), ps, buf);
+                }
+                ps.popPose();
+            }
         }
         ps.popPose();
     }

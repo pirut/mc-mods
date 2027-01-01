@@ -1,6 +1,9 @@
 package io.github.pirut.clamorworks.client.screen;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import io.github.pirut.clamorworks.ModItems;
+import io.github.pirut.clamorworks.core.Fluid;
+import io.github.pirut.clamorworks.core.Ways;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.ChatFormatting;
@@ -10,6 +13,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
 
 /** The parts every screen is made of, drawn in the manner of the game's own containers. Positions are {@code x, y, width, height}. */
@@ -80,6 +84,33 @@ public final class Ui {
         fill(g, x + 1, y + h - 1, w - 1, 1, dark);
         fill(g, x + w - 1, y + 1, 1, h - 2, dark);
     }
+
+    /** A small plate to click, 15 high, copper while what it stands for is on. */
+    public static void tab(GuiGraphics g, int x, int y, int w, boolean on) {
+        raised(g, x, y, w, 15, on ? Theme.COPPER : Theme.PLATE, on ? Theme.COPPER_LIGHT : Theme.PLATE_LIGHT, on ? Theme.COPPER_DARK : Theme.PLATE_DARK);
+    }
+
+    /** A picture on such a plate, at three quarters of its size. */
+    public static void tabIcon(GuiGraphics g, ItemStack icon, int x, int y, int w) {
+        PoseStack ps = g.pose();
+        ps.pushPose();
+        ps.translate(x + (w - 12) / 2f, y + 1.5f, 0);
+        ps.scale(0.75f, 0.75f, 0.75f);
+        if (!icon.isEmpty()) g.renderItem(icon, 0, 0);
+        ps.popPose();
+    }
+
+    /** A sign on such a plate, 9 x 9, a row of bits a line: {@link #LENS}, {@link #ASK}, {@link #BACK}. */
+    public static void tabSign(GuiGraphics g, int[] sign, int x, int y, int w) {
+        for (int row = 0; row < 9; row++) {
+            for (int i = 0; i < 9; i++) if ((sign[row] >> 8 - i & 1) != 0) fill(g, x + (w - 9) / 2 + i, y + 3 + row, 1, 1, Theme.LABEL);
+        }
+    }
+
+    /** A magnifying glass, a question mark, an arrow back. */
+    public static final int[] LENS = {0b001110000, 0b010001000, 0b100000100, 0b100000100, 0b100000100, 0b010001000, 0b001111100, 0b000000110, 0b000000011},
+            ASK = {0b001111100, 0b011000110, 0b000000110, 0b000001100, 0b000011000, 0b000110000, 0b000110000, 0b000000000, 0b000110000},
+            BACK = {0b000010000, 0b000110000, 0b001110000, 0b011111111, 0b111111111, 0b011111111, 0b001110000, 0b000110000, 0b000010000};
 
     /** A line scored into the panel. */
     public static void groove(GuiGraphics g, int x, int y, int w) {
@@ -195,7 +226,22 @@ public final class Ui {
 
     /** An item without its count. */
     public static void item(GuiGraphics g, ItemStack stack, int x, int y) {
-        if (!stack.isEmpty()) g.renderItem(stack, x, y);
+        if (stack.isEmpty()) return;
+        g.renderItem(stack, x, y);
+        Pointed.item(g, stack, x, y);
+    }
+
+    /** An item or a fluid by its id in core.Ways. */
+    public static void thing(GuiGraphics g, String id, int x, int y) {
+        Fluid f = Ways.fluid(id);
+        if (f != null) fluid(g, f, x, y);
+        else item(g, ModItems.stack(id, 1), x, y);
+    }
+
+    /** A fluid as a drop of it. */
+    public static void fluid(GuiGraphics g, Fluid f, int x, int y) {
+        drop(g, x, y, f.color());
+        Pointed.thing(g, Ways.id(f), x, y);
     }
 
     /** An item behind a veil: wanted, or not to be had yet. */
@@ -220,12 +266,15 @@ public final class Ui {
 
     // ------------------------------------------------------------------ the pointer
 
+    /** Longer lines in a tooltip are broken. */
+    private static final int WIDEST = 220;
+
     /** The game's own tooltip, with every line but the first in grey. Coordinates are the whole screen's. */
     public static void note(GuiGraphics g, List<Component> lines, int mx, int my) {
         if (lines.isEmpty()) return;
-        List<Component> out = new ArrayList<>(lines.size());
-        for (int i = 0; i < lines.size(); i++) out.add(i == 0 ? lines.get(i) : lines.get(i).copy().withStyle(ChatFormatting.GRAY));
-        g.renderComponentTooltip(font(), out, mx, my);
+        List<FormattedCharSequence> out = new ArrayList<>(lines.size());
+        for (int i = 0; i < lines.size(); i++) out.addAll(font().split(i == 0 ? lines.get(i) : lines.get(i).copy().withStyle(ChatFormatting.GRAY), WIDEST));
+        g.renderTooltip(font(), out, mx, my);
     }
 
     public static boolean in(double mx, double my, int x, int y, int w, int h) {

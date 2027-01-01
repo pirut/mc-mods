@@ -15,9 +15,13 @@ import java.util.List;
  */
 public final class Train {
     private static final double B = RailGraph.BLOCK;
-    /** Blocks a tick, and blocks a tick per tick. */
-    public static final double TOP = 0.8, BACKING = 0.45, BEND = 0.42, CRAWL = 0.1, STARVED = 0.05, BRAKE = 0.022;
-    private static final double THRUST = 1.5, FULL_THRUST_TO = 0.3, ROLLING = 0.0011, SLOPE = 0.0045;
+    /** Blocks a tick before any research: on plain and on high-speed rail, the same for sharp bends, and as far as research and fuel can take it. */
+    public static final double PLAIN = 0.9, FAST = 2.0, PLAIN_BEND = 0.6, FAST_BEND = 1.3, PLAIN_MOST = 1.2, FAST_MOST = 3.0;
+    /** The share of that with the engine pushing from behind; what an engine keeps up on any hill, and without any fuel. */
+    public static final double PUSHING = 0.7, CRAWL = 0.15, STARVED = 0.05;
+    /** Blocks a tick per tick. */
+    public static final double BRAKE = 0.0425;
+    private static final double THRUST = 1.4, FULL_THRUST_TO = 1.4, ROLLING = 0.0011, SLOPE = 0.0045;
     /** How far past a bend the front has to be before it may go faster again. */
     private static final long BEND_TAIL = 2 * RailGraph.BLOCK;
 
@@ -49,8 +53,9 @@ public final class Train {
     /** The step the front is on. */
     private int front;
     long length;
-    /** Blocks a tick. */
+    /** Blocks a tick, and by how much engine and brakes changed that in the last one. */
     double speed;
+    private double gain;
 
     final List<Section> held = new ArrayList<>();
     private int[] counts = new int[8];
@@ -78,7 +83,10 @@ public final class Train {
     // By hand
     int push, steer;
     boolean driven;
-    double handTop = TOP;
+    double handTop = FAST_MOST;
+
+    /** No faster than this in the next tick, whatever the track allows. */
+    double cap = Double.MAX_VALUE;
 
     private int refuel;
     boolean hot;
@@ -139,6 +147,17 @@ public final class Train {
         return speed;
     }
 
+    /** How much faster, or slower, it got by itself in the last tick. */
+    public double gain() {
+        return gain;
+    }
+
+    /** Whether all of it is on high-speed rail. */
+    public boolean onFast() {
+        for (int i = 0; i <= front && i < size; i++) if (!cellOf(i).fast) return false;
+        return true;
+    }
+
     /** Whether it can be loaded: it stands, and not just for a signal. */
     public boolean standing() {
         return speed == 0 && state != State.GOING;
@@ -196,9 +215,17 @@ public final class Train {
         return false;
     }
 
-    /** How fast it may go: slower with the engine pushing from behind. */
-    double top(RailNet net) {
-        return (cars.get(0).kind == CarKind.ENGINE ? TOP : BACKING) * net.top;
+    /** How fast it may go on a kind of rail: slower with the engine pushing from behind, faster with a better fire. */
+    public double top(RailNet net, boolean fast) {
+        double fire = 0;
+        int lit = 0;
+        for (Car c : cars) {
+            if (c.kind != CarKind.ENGINE || c.heat <= 0) continue;
+            fire += c.top;
+            lit++;
+        }
+        double top = Math.min(fast ? FAST_MOST : PLAIN_MOST, net.top(fast) * (lit == 0 ? 1 : fire / lit));
+        return cars.get(0).kind == CarKind.ENGINE ? top : top * PUSHING;
     }
 
     // Steps, by their number since the train was made
@@ -345,6 +372,8 @@ public final class Train {
     }
 
     void hold(Cell c, RailGraph graph) {
+        // A rail that is gone is in no section
+        if (c.piece == null) return;
         Section s = c.piece.section;
         int i = held.lastIndexOf(s);
         if (i < 0) {
@@ -490,14 +519,14 @@ public final class Train {
         return m;
     }
 
-    /** Distance it takes to stop from a speed, in blocks. */
+    /** Distance it takes to stop from a speed, in blocks: this tick still at that speed, and a little less in each after it. */
     static double braking(double v, double brake) {
-        return v * v / (2 * brake);
+        return v * (v + brake) / (2 * brake);
     }
 
-    /** The speed at which a train may roll this tick and can still stop after that many blocks. */
-    static double fit(double room, double brake) {
-        return room <= 0 ? 0 : Math.sqrt(brake * brake + 2 * brake * room) - brake;
+    /** The speed at which a train may roll this tick and, braking from the next one on, be down to another after that many blocks. */
+    static double fit(double room, double to, double brake) {
+        return room <= 0 ? to : Math.sqrt(brake * brake / 4 + to * (to + brake) + 2 * brake * room) - brake / 2;
     }
 
     /** -1 left, 1 right, 0 straight on. */
@@ -513,16 +542,18 @@ public final class Train {
         return t != 0 && turn(i - 1) != -t && turn(i + 1) != -t;
     }
 
-    /** What the bends under and ahead of the front allow. */
-    private double bendLimit(double v, double brake) {
-        double limit = Double.MAX_VALUE, far = braking(v, brake) + 1;
+    /** What the track allows: as long as any of the train is on plain rail it goes no faster than that, and it is down to it, and to bends, in time. */
+    private double limit(double v, double brake, RailNet net) {
+        double plain = top(net, false), fast = top(net, true), limit = onFast() ? fast : plain, far = braking(v, brake) + v + 1;
         int i = front;
         while (i > 0 && startOf(i) > nose - BEND_TAIL) i--;
         for (; i < size; i++) {
             double ahead = (startOf(i) - nose) / B;
             if (ahead > far) break;
-            if (!sharp(i)) continue;
-            limit = Math.min(limit, ahead <= 0 ? BEND : Math.sqrt(BEND * BEND + 2 * brake * ahead));
+            Cell c = cellOf(i);
+            double most = c.fast ? fast : plain;
+            if (sharp(i)) most = Math.min(most, net.bend(c.fast));
+            if (most < limit) limit = Math.min(limit, fit(ahead, most, brake));
         }
         return limit;
     }
@@ -547,28 +578,29 @@ public final class Train {
      * @param crawl whether it creeps on when it has no fuel, so it doesn't block the line for ever
      */
     void roll(double want, boolean crawl, RailNet net) {
-        double brake = BRAKE * net.brakes, room = room() / B;
-        want = Math.min(want, bendLimit(speed + 0.02, brake));
+        double brake = BRAKE * net.brakes, room = room() / B, engines = 0;
+        if (room > 1e-6 && want > 0) for (Car c : cars) if (c.kind == CarKind.ENGINE && lit(c, net)) engines += c.pull;
+        want = Math.min(Math.min(want, cap), limit(speed + 0.1, brake, net));
+        cap = Double.MAX_VALUE;
         double v = speed;
         if (room <= 1e-6 || want <= 0) {
             v = room <= 1e-6 ? 0 : Math.max(0, v - brake);
         } else {
             double mass = mass(), hill = SLOPE * slope(), drag = ROLLING * mass + hill * mass;
-            int engines = 0;
-            for (Car c : cars) if (c.kind == CarKind.ENGINE && lit(c, net)) engines++;
             hot = engines > 0;
             double pull = THRUST * net.pull * engines * Math.min(1, FULL_THRUST_TO / Math.max(FULL_THRUST_TO, v));
             if (v > want) {
                 v = Math.max(want, v - brake);
             } else {
                 double a = (pull - drag) / mass, up = Math.min(want, v + a), effort = a <= 0 ? 1 : Math.min(1, (drag + mass * (up - v)) / Math.max(1e-9, pull));
-                v = Math.max(up, Math.min(want, engines > 0 ? CRAWL : crawl ? STARVED : 0));
+                v = Math.max(up, Math.min(Math.min(want, v + 0.02), engines > 0 ? CRAWL : crawl ? STARVED : 0));
                 if (up < v && engines > 0) effort = 1;
                 if (effort > 0) for (Car c : cars) if (c.kind == CarKind.ENGINE && c.heat > 0) c.heat -= Math.max(0.05, effort);
             }
             // Brakes hold on any hill, so it always stops where it has to
-            v = Math.min(v, Math.max(0.01, fit(room, brake)));
+            v = Math.min(v, fit(room, 0, brake));
         }
+        gain = v - speed;
         speed = v;
         if (v <= 0) return;
         long by = Math.max(1, (long) (v * B));
@@ -593,7 +625,7 @@ public final class Train {
 
     /** Sets the junctions right in front of it. */
     private void bendAhead(RailNet net) {
-        for (int i = front; i < size && startOf(i) - nose < 3 * RailGraph.BLOCK; i++) {
+        for (int i = front; i < size && startOf(i) - nose < (3 + 4 * speed) * B; i++) {
             Cell c = cellOf(i);
             if (c.uses > 1 || net.graph.bend(c, inOf(i), outOf(i)) < 0) continue;
             net.host.bent(c);

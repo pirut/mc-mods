@@ -56,12 +56,13 @@ function attackScene() {
   for (const x of [21.5, 26.5]) w.light(x, 1, D - 2, 5, [.8, .5, .22]); // light from the machines' windows
   const blast = [0, 1, 2].map(() => { const l = w.light(0, 0, 0, 10, [2, 1.2, .5]); l.k = 0; return l; }); let blastN = 0;
 
+  const spires = DATA.models.spire ? [[11, 6, 0], [27, 5, 0], [36, 6, 1]].map(([x, z, k], n) => { const i = w.place('spire', x, 0, z, 2, { free: true, anim: 'idle', grade: G[k] }), s = w.place('spire_shard', 0, 0, 0, 0, { free: true, anim: 'idle', grade: G[k] }); s.hidden = true; return { i, x, z, k, shard: s, wait: 20 + n * 34, hp: 34, state: 'idle', t: 0, fly: -1, yaw: 0, pitch: 0 }; }) : [];
   const crowd = Object.fromEntries(Object.keys(SKARN).map(id => [id, new Horde(w, id, CROWD)])), pool = [];
   for (const [id, s] of Object.entries(SKARN)) for (const g of G) for (let n = 0; n < s.n; n++) { const i = w.place(id, 0, 0, 0, 0, { free: true, grade: g, anim: 'walk' }); i.hidden = true; pool.push({ id, g, i, foe: null }); }
   const rocks = [0, 1, 2, 3, 4, 5].map(k => { const i = w.place('skarn_shot', 0, 0, 0, 0, { free: true, grade: G[k & 1], anim: 'idle' }); i.hidden = true; return { i, t: -1 }; });
   w.finish();
 
-  let want = CROWD, near = []; const foes = [], bolts = [], shells = [], cells = new Map(), CELL = 2.6, K = (x, z) => Math.floor(x / CELL) * 64 + Math.floor(z / CELL) + 128;
+  let want = CROWD, near = [], volley = 0; const foes = [], bolts = [], shells = [], cells = new Map(), CELL = 2.6, K = (x, z) => Math.floor(x / CELL) * 64 + Math.floor(z / CELL) + 128;
   const spawn = (f, z) => { const r = rand(); f.id = r < .78 ? 'skarn_chipper' : r < .9 ? 'skarn_ram' : r < .982 ? 'skarn_lobber' : 'skarn_monolith'; f.s = SKARN[f.id]; f.m = model(f.id); f.x = f.px = 1.5 + rand() * (W - 3); f.z = f.pz = z ?? rand() * 5; f.g = G[f.x < W / 2 ? 0 : 1]; f.goal = clamp(f.x + (rand() - .5) * 8, 2, W - 2); f.end = WALL - f.s.reach - (f.id === 'skarn_lobber' ? rand() * 3 : 0); f.hp = f.s.hp; f.yaw = f.pyaw = Math.PI; f.stride = f.pstride = rand(); f.pace = f.s.v * PACE * (.85 + rand() * .3); f.state = 'walk'; f.rise = z === undefined ? 0 : 1; f.hit = 0; f.atk = Math.floor(rand() * 30); f.wait = 0; };
   for (let n = 0; n < CROWD * 1.25; n++) { const f = { full: null, get hidden() { return this.state === 'nest'; }, get base() { return placement(this.x - .5, 0, this.z - .5, this.yaw / (Math.PI / 2), 1); } }; spawn(f, rand() * (WALL - 7)); foes.push(f); }
   const centre = f => [f.x, f.m.hi[1] / 16 * .55, f.z], shard = (c, n, g, sp) => { if (fx.p.length < 700) fx.shards(...c, n, g, sp); };
@@ -71,8 +72,19 @@ function attackScene() {
   };
   const release = f => { if (f.full) { f.full.i.hidden = true; f.full.foe = null; f.full = null; } };
   const around = (x, z, r, fn) => { const a = Math.ceil(r / CELL); for (let i = -a; i <= a; i++) for (let j = -a; j <= a; j++) { const L = cells.get(K(x + i * CELL, z + j * CELL)); if (L) for (const f of L) fn(f); } };
+  /** A spire rears back, lets go at the hit of its `attack`, and grows a new shard. Shells bring it down; some time later it comes up again. */
+  const spireTick = s => {
+    const i = s.i, play = (a, next) => { i.anim = a; i.time = 0; i.rate = 1; s.state = a; s.t = 0; s.next = next; }; s.t += .05;
+    if (s.fly >= 0) { s.fly += 1 / 26; if (s.fly >= 1) { s.fly = -1; s.shard.hidden = true; shard(s.b, 12, SEAM[G[s.k]], 3); shard(s.b, 6, [.42, .42, .42], 2.6); } }
+    if (s.state === 'gone') { if (s.t > 5) { i.hidden = false; play('grow'); } return; }
+    if (s.hp <= 0 && s.state !== 'death') { play('death'); return; }
+    if (s.state === 'death') { if (s.t > 2.6) { s.state = 'gone'; s.t = 0; s.hp = 34; i.hidden = true; } return; }
+    if (s.state === 'grow') { if (s.t > 3) play('idle'); return; }
+    if (s.state === 'idle' && --s.wait <= 0) { const t = T[Math.floor(rand() * T.length)], dx = t.x - s.x; s.b = [t.x + .5 + (rand() - .5) * 2, 1.2, WALL + .4]; s.aim = -Math.atan2(dx, WALL - s.z) / D2R; s.sent = false; play('attack'); }
+    if (s.state === 'attack') { if (s.t < 1) { s.yaw = easeTo(s.yaw, s.aim, .12); s.pitch = easeTo(s.pitch, 14, .1); } const a = i.m.anims.attack, hit = a.hit ?? 1.2; if (!s.sent && s.t >= hit) { s.sent = true; s.fly = 0; s.a = mulPoint(i.pose.mats[i.m.index.get('launch')], ...i.m.bones[i.m.index.get('launch')].pivot); } if (s.t > a.length) { s.wait = 30 + rand() * 50; play('idle'); } }
+  };
   const all = () => {
-    w.ticks++; cells.clear(); let alive = 0;
+    w.ticks++; for (const s of spires) spireTick(s); cells.clear(); let alive = 0;
     for (const f of foes) { if (f.state === 'walk') { alive++; const k = K(f.x, f.z), L = cells.get(k); if (L) L.push(f); else cells.set(k, [f]); } }
     near = [];
     for (const f of foes) {
@@ -108,21 +120,21 @@ function attackScene() {
         if (fx.p.length < 900) for (let n = 0; n < 3; n++) { const sp = 11 + rand() * 4, b = a + (rand() - .5) * .34; fx.puff(...m, { vx: Math.sin(b) * sp, vz: -Math.cos(b) * sp, vy: -1 + rand() * 1.5, s: .22, grow: 1.7, life: .42 + rand() * .2, c: [[1, .95, .75], [1, .82, .44], [.94, .6, .2], [.78, .39, .12]][Math.floor(rand() * 4)], a: .8 }); } continue; }
       if (t.cool > 0 || Math.abs(wy - t.yaw) > 3) continue; t.fire = 0; t.i.anim = 'fire'; t.i.time = 0;
       if (t.id === 'lens') { t.cool = 32; t.beam = { to: [X + dx / far * 15, .5, Z + dz / far * 15], n: 8 }; for (const f of near) { const qx = f.x - X, qz = f.z - Z, q = (qx * dx + qz * dz) / far; if (q > 0 && q < 15 && Math.abs(qx * dz - qz * dx) / far < .5 + f.s.w / 2) hurt(f, 3); } }
-      else if (t.id === 'long') { t.cool = 46; const lead = Math.round(16 + far * .5), to = [best.x, .2, Math.min(WALL - 8, best.z + best.pace * lead)]; shells.push({ a: [...m], b: to, n: lead, k: 0, h: 5 + far * .28 }); fx.puff(...m, { s: 1, grow: 1.2, life: 1.1, c: [.8, .8, .8], a: .6 }); }
+      else if (t.id === 'long') { t.cool = 46; const lead = Math.round(16 + far * .5), up = ++volley % 4 === 0 && spires.find(s => s.state === 'idle' && Math.abs(s.x - X) < 16), to = up ? [up.x + .5, .5, up.z + .5] : [best.x, .2, Math.min(WALL - 8, best.z + best.pace * lead)]; shells.push({ a: [...m], b: to, n: lead, k: 0, h: 5 + far * .28 }); fx.puff(...m, { s: 1, grow: 1.2, life: 1.1, c: [.8, .8, .8], a: .6 }); }
       else { t.cool = 9; bolts.push({ a: [...m], f: best, k: 0, n: Math.max(2, Math.round(far / 2.4)) }); }
     }
     for (const t of T) if (t.beam && --t.beam.n <= 0) t.beam = null;
     for (const b of bolts) if (++b.k >= b.n) { b.done = true; hurt(b.f, 1); } for (let i = bolts.length; i--;) if (bolts[i].done) bolts.splice(i, 1);
-    for (const s of shells) if (++s.k >= s.n) { s.done = true; around(s.b[0], s.b[2], 3.4, f => { const d = Math.hypot(f.x - s.b[0], f.z - s.b[2]); if (d < 3.4) hurt(f, 7 - d); }); const l = blast[blastN++ % 3]; l.p = [s.b[0], 1.6, s.b[2]]; l.k = 1;
+    for (const s of shells) if (++s.k >= s.n) { s.done = true; for (const q of spires) if (Math.hypot(q.x + .5 - s.b[0], q.z + .5 - s.b[2]) < 3) q.hp -= 9; around(s.b[0], s.b[2], 3.4, f => { const d = Math.hypot(f.x - s.b[0], f.z - s.b[2]); if (d < 3.4) hurt(f, 7 - d); }); const l = blast[blastN++ % 3]; l.p = [s.b[0], 1.6, s.b[2]]; l.k = 1;
       fx.beam([s.b[0], .6, s.b[2]], [s.b[0], .61, s.b[2]], 5, [1, .85, .5], .18); for (let n = 0; n < 16; n++) { const a = rand() * 6.283, v = 1 + rand() * 3; fx.puff(s.b[0], .5, s.b[2], { vx: Math.cos(a) * v, vz: Math.sin(a) * v, vy: 1 + rand() * 4, s: .7, grow: .9, life: .7 + rand() * .7, c: n < 7 ? [1, .72, .3] : [.34, .32, .34], a: .75 }); } shard([s.b[0], .4, s.b[2]], 10, [.38, .3, .22], 5); } for (let i = shells.length; i--;) if (shells[i].done) shells.splice(i, 1);
     for (const l of blast) l.k = Math.max(0, l.k - .09);
     for (const s of rocks) if (s.t >= 0) { s.t += 1 / 24; if (s.t >= 1) { s.t = -1; s.i.hidden = true; shard(s.b, 7, [.5, .5, .55], 2); } }
   };
-  for (let i = 0; i < 420; i++) { all(); for (const t of T) t.tipW = null; } fx.p = [];
+  for (let i = 0; i < 200; i++) { all(); for (const t of T) t.tipW = null; } fx.p = [];
   const step = makeTicker(all);
   return { world: w, foes, turrets: T, others: foes, box: [-.4, -1.8, -.4, W + .4, 5, D + .4], night: true, get crowd() { return want; }, slower(back) { want = back ? CROWD : Math.max(110, Math.round(want * .8)); },
     view: { fit: [4, 0, 1, 42, 2, D - 2], yaw: 12, pitch: 29, r: 24, out: .75, tall: { yaw: 8, pitch: 36, fit: [9, 0, 3, 37, 2, D - 1] } },
-    labels: labelsFor(w, [/^(flame|lens|bolt)_turret/, /long_gun/, /listening_post/], ['geode', 'mock_wall', 'mock_wool', 'tank', 'iron_fabricator', 'steam_engine']).slice(0, 18),
+    labels: [...spires.slice(0, 2).map((s, k) => ({ text: title('spire'), at: [], follow: () => { const q = k && s.i.hidden ? spires[2] : s; return q.i.hidden ? null : [q.x + .5, 4.6, q.z + .5]; } })), ...labelsFor(w, [/^(flame|lens|bolt)_turret/, /long_gun/, /listening_post/], ['geode', 'mock_wall', 'mock_wool', 'tank', 'iron_fabricator', 'steam_engine']).slice(0, 18)],
     step, frame(f, dt) {
       sky(dt); for (const e of foes) { if (e.state === 'nest') continue; const x = e.px + (e.x - e.px) * f, z = e.pz + (e.z - e.pz) * f, dead = e.state === 'dead', yaw = e.pyaw + (e.yaw - e.pyaw) * f, up = .35 + .65 * e.rise;
         if (e.full) { const sink = dead && e.wait < 14 ? (14 - e.wait) / 14 : 0; e.full.i.base = placement(x - .5 + (e.hit ? (rand() - .5) * .06 : 0), -sink * .5, z - .5, yaw / (Math.PI / 2), up * (1 - sink * .6)); }
@@ -131,7 +143,8 @@ function attackScene() {
       for (const t of T) { const yaw = t.pyaw + (t.yaw - t.pyaw) * f, pitch = t.ppitch + (t.pitch - t.ppitch) * f; if (t.yb !== undefined) t.i.pose.extra[t.yb * 3 + 1] = -yaw; if (t.pb !== undefined) { t.i.pose.extra[t.pb * 3] = pitch; t.tipW = mulPoint(t.i.pose.mats[t.pb], ...t.tip); }
         const m = t.tipW ?? [t.x + .5, 1.6, t.z]; if (t.id !== 'flame') t.flash.p = [m[0], m[1], m[2]]; else { const a = t.yaw * D2R; t.flash.p = [m[0] + Math.sin(a) * 2.5, 1.2, m[2] - Math.cos(a) * 2.5]; w.fx(m, m, .8, [1, .8, .4], -t.flash.k); }
         if (t.beam) { const a = Math.min(1, t.beam.n / 5); w.fx(m, t.beam.to, .22, [1, .72, .3], .45 * a); w.fx(m, t.beam.to, .08, [1, .95, .76], a); }
-        if (t.fire < 2 && t.id === 'bolt') w.fx(m, m, .9, [1, .82, .44], -1); if (t.fire < 3 && t.id === 'long') w.fx(m, m, 2.4, [1, .86, .5], -1); }
+        if (t.id === 'bolt') w.flash(m, 1.2, t.fire, (t.x + t.cool) & 3); if (t.id === 'long') w.flash(m, 2, t.fire, t.x & 3); }
+      for (const s of spires) { const i = s.i, e = i.pose.extra; e[i.m.index.get('yaw') * 3 + 1] = s.yaw; e[i.m.index.get('pitch') * 3] = s.pitch; if (s.fly >= 0 && s.a) { const P = q => [easeTo(s.a[0], s.b[0], q), easeTo(s.a[1], s.b[1], q) + 4 * 3.4 * q * (1 - q), easeTo(s.a[2], s.b[2], q)], k = Math.min(1, s.fly + f / 26), p = P(k), q = P(Math.min(1, k + .02)), dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2], tip = Math.atan2(dy, Math.hypot(dx, dz)), c = Math.cos(tip), n = Math.sin(tip); s.shard.hidden = false; s.shard.base = mul(placement(p[0] - .5, p[1] - .5, p[2] - .5, Math.atan2(dx, -dz) / (Math.PI / 2)), [1, 0, 0, 0, 0, c, -n, 8 - c * 8 + n * 8, 0, n, c, 8 - n * 8 - c * 8]); w.fx(P(Math.max(0, k - .06)), p, .22, SEAM[G[s.k]], .5); } }
       for (const b of bolts) { const c = centre(b.f), k = Math.min(1, (b.k + f) / b.n), k0 = Math.max(0, k - .9 / Math.max(1, b.n)), P = q => [b.a[0] + (c[0] - b.a[0]) * q, b.a[1] + (c[1] - b.a[1]) * q, b.a[2] + (c[2] - b.a[2]) * q]; w.fx(P(k0), P(k), .1, [1, .82, .44], 1); }
       for (const s of shells) { const P = q => [easeTo(s.a[0], s.b[0], q), easeTo(s.a[1], s.b[1], q) + 4 * s.h * q * (1 - q), easeTo(s.a[2], s.b[2], q)], k = Math.min(1, (s.k + f) / s.n); w.fx(P(Math.max(0, k - .05)), P(k), .26, [.55, .55, .6], 1); w.fx(P(Math.max(0, k - .16)), P(Math.max(0, k - .05)), .16, [1, .8, .5], .5); }
       for (const s of rocks) if (s.t >= 0 && s.a) { const k = Math.min(1, s.t + f / 24), y = s.a[1] + (s.b[1] - s.a[1]) * k + 4 * 2.6 * k * (1 - k); s.i.hidden = false; s.i.base = placement(easeTo(s.a[0], s.b[0], k) - .5, y - .5, easeTo(s.a[2], s.b[2], k) - .5, k * 5); }

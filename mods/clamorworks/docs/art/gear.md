@@ -35,6 +35,7 @@ mouth to the upper left, filling 15 of the 16 px and readable. `ground`, `fixed`
 | `fire_flask` | vanilla-sized round glass flask of thick orange oil, rag in the neck |
 | `blast_charge` | round stone-and-iron ball, short fuse, spark |
 | `slow_charge` | the same ball, in honey amber, dripping |
+| `ember_shell` | the big brother of `blast_shell`: dark, with a star of bright ember glowing through its side |
 | `swarm_charge` | the same ball with a wind-up key on top and two tiny feet sticking out below |
 | `repair_kit` | small spruce box, open: trowel, brick and a dab of mortar |
 | `swivel_mount` | iron fork on a stub of pole: what holds a rifle on a vehicle |
@@ -68,6 +69,9 @@ A copper oil pot with a blowtorch on a swivel: the same foot, yoke and proportio
 | `mouth` | pitch | no quads | pivot [8,25,-8]: the fire starts here |
 
 anims: `idle` loop 2.0 s (pilot flickers), `fire` loop 0.4 s (pipe shivers, pilot big).
+
+### `blast_charge`: a plain vanilla block model, no `facing` (`art_charge.py`)
+The ball of the icon, buried to its belt: 8 px across, 4 high, the fuse with its spark on top up to y = 6. Small, but plain to see in grass. Turned at random.
 
 ### `long_gun`: size [3,3,3], spans -16..32, radius 1, 3 high
 A huge mortar: plainly a cannon far too big for its stone ring. Sign on the foot's front: a falling shell over a broken stone.
@@ -172,4 +176,20 @@ anim: `hop` loop 0.5 s (crouch, stretch, land; key turns 180).
 ## 5. Notes
 
 - Oil flames, goo puddles, tracers, arcs and shield flashes are drawn by code from vanilla sprites and particles.
+- **Ember shell going off**: the same star nine times as big, a glow, smoke and sparks. All code.
 - Shells in flight are drawn with their flat icons (`blast_shell`, `long_shell`).
+
+## Muzzle flash (done): `textures/block/muzzle_flash_0.png`, `muzzle_flash_1.png`
+
+16x16, see-through, in the block atlas (`clamorworks:block/muzzle_flash_0`), but code (`client/gear/Glow`) takes the files themselves and *adds* them to what is behind, as light
+does: see-through pixels have to stay black (0,0,0,0), and the middle four pixels of frame 0 plain white, because glows are made from them. In one's own hand it is drawn over the barrel
+at the muzzle point of the table in section 1 (`client/gear/Muzzle`), so those have to stay right.
+
+- Frame 0 in the first tick, frame 1 in the second, then nothing. No fading, no tint.
+- One square that faces the camera, its middle 1 px ahead of the muzzle point. Turn it by 0, 90, 180 or 270 degrees at random for each shot and swell it a little (0.9..1.1), so that quick fire doesn't look like a stamp.
+- Side of the square in blocks: repeater rifle 0.4, scatter gun 0.7, blast launcher 0.8, turrets and the long guns 1.2 to 2. Keep it a little further forward in first person, or the barrel's end cuts it.
+
+## Clips and shells (done): flat icons
+
+`bolt_clip` is the stone clip (three blunt stone heads, wooden holder), `hard_clip` the iron one (four long points, iron holder), `diamond_clip` is new (three barbed diamond heads, deep stone holder): told apart by the shape of
+the heads as well as by colour. `ember_shell` is new: a fat black shell, split, with the ember glaring out of it.

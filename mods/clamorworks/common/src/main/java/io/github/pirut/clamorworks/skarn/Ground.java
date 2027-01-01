@@ -28,6 +28,13 @@ final class Ground {
         return NONE;
     }
 
+    /** The same under water: the bed of a lake or the sea. For columns that are known to be wet. */
+    static int bed(WorldGenLevel level, int x, int z) {
+        Heightmap.Types type = level instanceof WorldGenRegion ? Heightmap.Types.OCEAN_FLOOR_WG : Heightmap.Types.OCEAN_FLOOR;
+        int y = level.getHeight(type, x, z) - 1;
+        return y > level.getMinBuildHeight() && isGround(level.getBlockState(new BlockPos(x, y, z))) ? y : NONE;
+    }
+
     static boolean isGround(BlockState s) {
         return s.is(BlockTags.DIRT) || s.is(BlockTags.SAND) || s.is(BlockTags.BASE_STONE_OVERWORLD) || s.is(BlockTags.TERRACOTTA)
                 || s.is(Blocks.GRAVEL) || s.is(Blocks.CLAY) || s.is(Blocks.SNOW_BLOCK) || s.is(Blocks.CALCITE) || s.is(Blocks.SANDSTONE)

@@ -49,7 +49,7 @@ final class TurbineWork extends Work {
         water = Math.min(water, hot.room());
         hot.amount += water;
         Works.made(level, Fluid.HOT_WATER, water);
-        m.run(load);
+        m.run(Status.WORKING, offered < 0.99 && m.used() > 0.99 ? SHORT : 0, load);
     }
 
     @Override

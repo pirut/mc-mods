@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.plan;
 import io.github.pirut.clamorworks.Reg;
 import io.github.pirut.clamorworks.drone.DroneContent;
 import io.github.pirut.clamorworks.world.BlockUse;
+import io.github.pirut.clamorworks.world.PersonalDrones;
 import io.github.pirut.lib.ServerEvents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.Item;
@@ -15,6 +16,8 @@ public final class PlanContent {
     public static final Reg<Item> UPGRADE = DroneContent.item("upgrade_marker", () -> new PlanTool(new Item.Properties().stacksTo(1)));
 
     public static void init() {
+        // Before the gear declares its plug-ins: with this there is a dock among them
+        PersonalDrones.core = new DockWork();
         PlanNet.init();
         Ghosts.listen();
         // A tool in the main hand works on blocks that would open otherwise
@@ -26,9 +29,12 @@ public final class PlanContent {
         BlockUse.listen(HandWork::use);
         ServerEvents.onUseItem(HandWork::use);
         ServerEvents.onTick(HandWork::tickAll);
+        ServerEvents.onTick(DockWork::tickAll);
+        ServerEvents.onTick(PlanNet::tick);
         ServerEvents.onStopped(server -> {
             Ghosts.clear();
             HandWork.clear();
+            DockWork.clear();
         });
     }
 

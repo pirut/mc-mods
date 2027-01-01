@@ -194,6 +194,40 @@ final class SwarmChecks {
                 }
             }
         }
+        // After a restart the land comes back chunk by chunk, long after the field was first worked out.
+        for (int seed = 0; seed < 8; seed++) {
+            Random r = new Random(seed);
+            Land there = new Land(160), late = new Land(160);
+            for (int i = 0; i < there.c.length; i++) {
+                there.y[i] = r.nextInt(9) == 0 ? r.nextInt(4) : 0;
+                if (r.nextInt(6) == 0) there.c[i] = 1 + r.nextInt(30);
+            }
+            Arrays.fill(late.y, Ground.NONE);
+            FlowField f = field(late, 2, FlowField.Rules.WALKER);
+            f.target(80, 80, 0);
+            finish(f);
+            Check.that(!f.busy() && !f.way(30, 30, new float[2]), "nothing known of land that isn't there");
+            List<Integer> chunks = new java.util.ArrayList<>();
+            for (int i = 0; i < 100; i++) chunks.add(i);
+            java.util.Collections.shuffle(chunks, r);
+            for (int i : chunks) {
+                int cx = i % 10 * 16, cz = i / 10 * 16;
+                for (int z = cz; z < cz + 16; z++) for (int x = cx; x < cx + 16; x++) {
+                    late.y[z * 160 + x] = there.y[z * 160 + x];
+                    late.c[z * 160 + x] = there.c[z * 160 + x];
+                }
+                f.changed(cx, cz, cx + 15, cz + 15);
+                f.work(r.nextInt(400));
+            }
+            finish(f);
+            FlowField whole = field(there, 2, FlowField.Rules.WALKER);
+            whole.target(80, 80, 0);
+            finish(whole);
+            for (int z = 1; z < 160; z += 2) for (int x = 1; x < 160; x += 2) {
+                float want = whole.distance(x, z), got = f.distance(x, z);
+                Check.that(want == got || Math.abs(want - got) < 0.3f + want * 0.01f, "as if it had always been there: " + got + " instead of " + want);
+            }
+        }
         // A wall falls far out: next to nothing to do.
         Land l = new Land(400);
         for (int x = 0; x < 400; x++) l.c[100 * 400 + x] = x == 300 ? 1 : 300;
@@ -282,6 +316,11 @@ final class SwarmChecks {
                 if (w[i] == 0) Check.that(c.pushX(i) == 0 && c.pushZ(i) == 0, "what has no mass is a rock");
             }
             Check.equal(want, got, "how many are near");
+            // A list longer than what was asked for
+            int[] roomy = new int[m + 50];
+            Arrays.fill(roomy, -1);
+            Check.equal(Math.min(3, want), c.near(3, 4, 7, roomy, 3), "no more than asked for");
+            Check.equal(-1, roomy[3], "and nothing beyond");
             for (int i = 0; i < m; i++) {
                 double most = 0.5 * pr[i] + 0.15, p = Math.hypot(wantX[i], wantZ[i]), k = p > most ? most / p : 1;
                 Check.near(wantX[i] * k, c.pushX(i), 2e-3, "push x");

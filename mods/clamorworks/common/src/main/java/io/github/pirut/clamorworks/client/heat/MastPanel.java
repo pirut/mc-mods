@@ -66,8 +66,8 @@ final class MastPanel extends HeatPanel {
     @Override
     void draw(GuiGraphics g) {
         boolean on = menu.status() == Status.WORKING;
-        Ui.text(g, Txt.of("mast.share", "Shared at %s%%", Math.round(Tuning.SHARE * 100)), 8, TEXT_Y, Theme.SOFT);
-        Ui.text(g, Txt.of("mast.reach", "Reach %s blocks", Tuning.REACH), 8, TEXT_Y + 34, Theme.SOFT);
+        Ui.text(g, Txt.of("mast.gives_part", "Gives %s%% of", Math.round(Tuning.SHARE * 100)), 8, TEXT_Y, Theme.SOFT);
+        Ui.text(g, Txt.of("mast.within", "within %s blocks", Tuning.REACH), 8, TEXT_Y + 34, Theme.SOFT);
 
         Ui.sunken(g, FIELD_X, FIELD_Y, FIELD + 2, FIELD + 2, Theme.WELL);
         // A dot every third block, to count by

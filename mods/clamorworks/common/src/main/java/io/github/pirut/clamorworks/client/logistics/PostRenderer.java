@@ -6,6 +6,8 @@ import io.github.pirut.clamorworks.logistics.BeltWorld;
 import io.github.pirut.clamorworks.logistics.PostBlock;
 import io.github.pirut.clamorworks.logistics.PostBlockEntity;
 import io.github.pirut.clamorworks.logistics.PostKind;
+import java.util.HashMap;
+import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -23,15 +25,26 @@ import net.minecraft.world.phys.AABB;
 /** The top of a power pole, and its wires: thin ribbons turned to the camera, hanging in a shallow curve and swaying a little. */
 public final class PostRenderer implements BlockEntityRenderer<PostBlockEntity> {
     private static final ResourceLocation WHITE = ResourceLocation.withDefaultNamespace("block/white_concrete");
-    private static final int WIRE = 0xFF5A4238;
+    /** A live wire, and one of a pole that is switched off: that one also hangs this much lower. */
+    private static final int WIRE = 0xFF5A4238, DEAD = 0xFF2B2624;
+    private static final float SLACK = 1.5f;
+    /** The insulators of a pole that is off. */
+    private static final int DULL = 0x40464C;
     private static final int MOST_STEPS = 18;
 
     private final PartModel[] models = new PartModel[PostKind.values().length];
+    private final PartModel.Options options = new PartModel.Options();
+    private final Map<String, Integer> tint = new HashMap<>();
     private final Brush brush = new Brush();
     private final float[] px = new float[MOST_STEPS + 1], py = new float[MOST_STEPS + 1], pz = new float[MOST_STEPS + 1];
+    /** Of the wire being drawn. */
+    private int color;
+    private float slacker;
 
     public PostRenderer(BlockEntityRendererProvider.Context context) {
         for (PostKind k : PostKind.values()) models[k.ordinal()] = PartModel.get(k.id);
+        options.mixAnim = "off";
+        options.boneTint = tint;
     }
 
     @Override
@@ -44,13 +57,17 @@ public final class PostRenderer implements BlockEntityRenderer<PostBlockEntity> 
         Direction facing = be.getBlockState().getValue(PostBlock.FACING);
         ps.pushPose();
         BeltRenderer.turn(ps, facing.get2DDataValue() + 2 & 3);
-        models[kind.ordinal()].render(ps, buf, top, overlay, null, 0, null);
+        double time = BeltWorld.of(level).clock(partialTick);
+        float slack = be.slack(time);
+        // Lever down and glass dark, in step with the wires
+        options.mix = slack;
+        tint.put("glass", shade(0xFFFFFF, DULL, slack));
+        models[kind.ordinal()].render(ps, buf, top, overlay, null, 0, slack > 0 ? options : null);
         ps.popPose();
         if (be.wireCount() == 0) return;
         TextureAtlasSprite white = Minecraft.getInstance().getModelManager().getAtlas(InventoryMenu.BLOCK_ATLAS).getSprite(WHITE);
         float u = (white.getU0() + white.getU1()) / 2, v = (white.getV0() + white.getV1()) / 2;
         Brush b = brush.begin(ps, buf, top, overlay);
-        double time = BeltWorld.of(level).clock(partialTick);
         for (int i = 0; i < be.wireCount(); i++) {
             BlockPos far = be.wire(i);
             // One end draws the wire; the other only when that one isn't here
@@ -59,14 +76,25 @@ public final class PostRenderer implements BlockEntityRenderer<PostBlockEntity> 
             PostKind farKind = kind;
             Direction farFacing = facing;
             int farLight = top;
+            float hang = slack;
             if (there && level.getBlockEntity(far) instanceof PostBlockEntity other) {
                 farKind = other.kind();
                 farFacing = other.getBlockState().getValue(PostBlock.FACING);
                 farLight = LevelRenderer.getLightColor(level, far.above(farKind.height - 1));
+                hang = Math.max(hang, other.slack(time));
             }
+            color = 0xFF000000 | shade(WIRE, DEAD, hang);
+            slacker = 1 + SLACK * hang;
             wires(b, kind, facing, top, farKind, farFacing, farLight, far.getX() - pos.getX(), far.getY() - pos.getY(), far.getZ() - pos.getZ(),
                     time + (pos.asLong() ^ far.asLong()) % 97, u, v);
         }
+    }
+
+    /** From one colour to another, without alpha. */
+    private static int shade(int from, int to, float t) {
+        int out = 0;
+        for (int s = 0; s <= 16; s += 8) out |= (int) Mth.lerp(t, from >> s & 255, to >> s & 255) << s;
+        return out;
     }
 
     private void wires(Brush b, PostKind a, Direction aFacing, int aLight, PostKind c, Direction cFacing, int cLight, int dx, int dy, int dz,
@@ -87,7 +115,7 @@ public final class PostRenderer implements BlockEntityRenderer<PostBlockEntity> 
     private void wire(Brush b, float x0, float y0, float z0, int light0, float x1, float y1, float z1, int light1, double time, float u, float v) {
         float dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, len = Mth.sqrt(dx * dx + dy * dy + dz * dz);
         int n = Mth.clamp((int) (len * 1.2f) + 2, 4, MOST_STEPS);
-        float sag = 0.05f + len * 0.055f, flat = Math.max(0.01f, Mth.sqrt(dx * dx + dz * dz));
+        float sag = (0.05f + len * 0.055f) * slacker, flat = Math.max(0.01f, Mth.sqrt(dx * dx + dz * dz));
         float sway = (float) (Math.sin(time * 0.045) + 0.4 * Math.sin(time * 0.11 + 2)) * 0.008f * len, sx = -dz / flat * sway, sz = dx / flat * sway;
         for (int i = 0; i <= n; i++) {
             float t = i / (float) n, hang = 4 * t * (1 - t);
@@ -112,12 +140,12 @@ public final class PostRenderer implements BlockEntityRenderer<PostBlockEntity> 
             if (i > 0) {
                 int j = i - 1;
                 b.light = lit;
-                b.point(px[j] + ox, py[j] + oy, pz[j] + oz, WIRE, u, v);
+                b.point(px[j] + ox, py[j] + oy, pz[j] + oz, color, u, v);
                 b.light = l;
-                b.point(px[i] + cx, py[i] + cy, pz[i] + cz, WIRE, u, v);
-                b.point(px[i] - cx, py[i] - cy, pz[i] - cz, WIRE, u, v);
+                b.point(px[i] + cx, py[i] + cy, pz[i] + cz, color, u, v);
+                b.point(px[i] - cx, py[i] - cy, pz[i] - cz, color, u, v);
                 b.light = lit;
-                b.point(px[j] - ox, py[j] - oy, pz[j] - oz, WIRE, u, v);
+                b.point(px[j] - ox, py[j] - oy, pz[j] - oz, color, u, v);
             }
             ox = cx;
             oy = cy;

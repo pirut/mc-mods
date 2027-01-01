@@ -158,7 +158,13 @@ public final class Crowd {
 
     /** The bodies that touch a circle, as of the last {@link #solve}. Fills {@code out} and returns how many; stops when it is full. */
     public int near(double px, double pz, double radius, int[] out) {
-        if (size == 0) return 0;
+        return near(px, pz, radius, out, out.length);
+    }
+
+    /** The same, and never more than {@code most}, however long {@code out} is. */
+    public int near(double px, double pz, double radius, int[] out, int most) {
+        most = Math.min(most, out.length);
+        if (size == 0 || most <= 0) return 0;
         float cx = (float) (px - originX), cz = (float) (pz - originZ), rad = (float) radius;
         int found = 0, mask = start.length - 2;
         float big = 0;
@@ -167,7 +173,7 @@ public final class Crowd {
         int x0 = floor((cx - reach) / CELL), x1 = floor((cx + reach) / CELL), z0 = floor((cz - reach) / CELL), z1 = floor((cz + reach) / CELL);
         boolean all = (long) (x1 - x0 + 1) * (z1 - z0 + 1) > size;
         if (all) {
-            for (int i = 0; i < size && found < out.length; i++) if (touches(i, cx, cz, rad)) out[found++] = i;
+            for (int i = 0; i < size && found < most; i++) if (touches(i, cx, cz, rad)) out[found++] = i;
             return found;
         }
         for (int gz = z0; gz <= z1; gz++) for (int gx = x0; gx <= x1; gx++) {
@@ -175,7 +181,7 @@ public final class Crowd {
             for (int k = start[s + 1]; k < end; k++) {
                 int j = order[k];
                 if (cellX[j] != gx || cellZ[j] != gz || !touches(j, cx, cz, rad)) continue;
-                if (found == out.length) return found;
+                if (found == most) return found;
                 out[found++] = j;
             }
         }

@@ -7,6 +7,7 @@ import io.github.pirut.clamorworks.core.rail.Train;
 import java.util.ArrayList;
 import java.util.List;
 import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -182,6 +183,7 @@ public final class TrainMenu extends AbstractContainerMenu {
             c.putByte("leave", (byte) s.leave.ordinal());
             c.putInt("seconds", s.seconds);
             c.putInt("most", s.atMost);
+            c.putByte("when", (byte) s.when.ordinal());
             list.add(c);
         }
         return list;
@@ -192,16 +194,26 @@ public final class TrainMenu extends AbstractContainerMenu {
         for (int i = 0; i < Math.min(list.size(), MOST_STOPS); i++) {
             CompoundTag c = list.getCompound(i);
             String name = StationPostBlockEntity.clean(c.getString("station"));
-            if (!name.isEmpty()) out.add(new Stop(name, Stop.Leave.of(c.getByte("leave")), c.getInt("seconds"), c.getInt("most")));
+            if (!name.isEmpty()) out.add(new Stop(name, Stop.Leave.of(c.getByte("leave")), c.getInt("seconds"), c.getInt("most"), Stop.When.of(c.getByte("when"))));
         }
         return out;
     }
 
+    /** Server: whether a player may change what this train does. */
+    boolean mayEdit(ServerPlayer player) {
+        Train t = train();
+        if (t == null) return false;
+        var c = t.stepCell(t.noseStep());
+        return RailWorld.may(player, new BlockPos(c.x, c.y, c.z));
+    }
+
     /** Server: what a player did on the screen. */
-    void edit(CompoundTag tag) {
+    void edit(CompoundTag tag, boolean may) {
         Train t = train();
         if (t == null || world == null) return;
+        // Heard in any case, or the screen would go on showing what was not done
         heard = tag.getInt("edit");
+        if (!may) return;
         if (tag.contains("name")) {
             String name = StationPostBlockEntity.clean(tag.getString("name"));
             if (!name.isEmpty()) t.name = name;

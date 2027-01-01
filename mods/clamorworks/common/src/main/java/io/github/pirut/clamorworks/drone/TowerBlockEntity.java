@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.drone;
 
+import io.github.pirut.clamorworks.core.drone.Cost;
 import io.github.pirut.clamorworks.core.drone.DroneGrid;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Kind;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Net;
@@ -44,12 +45,10 @@ import org.jetbrains.annotations.Nullable;
 /** A Drone Tower's drones at rest (items in its slots), and its power. Who flies where is decided in {@link DroneLevel}. */
 public final class TowerBlockEntity extends BlockEntity implements Container, PowerNode, MenuProvider, SignalPort {
     public static final int SLOTS = 12;
-    /** Power a tick: for the tower itself, and for each pad with a drone on it. */
-    static final double IDLE_POWER = 3, PAD_POWER = 9;
 
     /** What an open screen is sent, each as 16 bits. */
     static final int D_POWER = 0, D_REST_C = 1, D_FLY_C = 2, D_REST_B = 3, D_FLY_B = 4, D_WAITING = 5, D_SITES = 6, D_PADS = 7, D_QUEUE = 8, D_TOWERS = 9,
-            D_CHESTS = 10, D_NO_STORE = 11, D_SHORT = 12, SHORTS = 3, DATA_SIZE = D_SHORT + 2 * SHORTS;
+            D_CHESTS = 10, D_NO_STORE = 11, D_DRAW = 12, D_EACH = 13, D_HABIT = 14, D_HABIT_RATE = 15, D_HABIT_POWER = 16, D_HABIT_FAR = 17, D_SHORT = 18, SHORTS = 3, DATA_SIZE = D_SHORT + 2 * SHORTS;
 
     private final NonNullList<ItemStack> items = NonNullList.withSize(SLOTS, ItemStack.EMPTY);
     private Tower<ItemKey> tower;
@@ -81,13 +80,14 @@ public final class TowerBlockEntity extends BlockEntity implements Container, Po
         if (tower == null || drones.tower(worldPosition) != tower || tower.tag != this) {
             drones.tower(this);
             tower = drones.tower(worldPosition);
+            // It may have had power when it was last seen. If it still has, the next powerTick says so
+            drones.grid().power(tower, satisfaction);
             recount = true;
         }
         if (recount) {
             recount = false;
             for (Kind k : Kind.values()) drones.grid().resting(tower, k, count(k));
         }
-        drones.grid().power(tower, satisfaction);
         long now = level.getGameTime() + worldPosition.hashCode();
         if (now % 20 == 0) shorts = tower.net() == null ? Map.of() : tower.net().shortages(SHORTS);
         if (now % 8 == 0) sync(level);
@@ -157,12 +157,14 @@ public final class TowerBlockEntity extends BlockEntity implements Container, Po
 
     @Override
     public double demand() {
-        return IDLE_POWER + (tower == null ? 0 : PAD_POWER * tower.charging());
+        return tower != null && level instanceof ServerLevel s ? DroneLevel.of(s).grid().demand(tower) : Cost.TOWER;
     }
 
     @Override
     public void powerTick(double satisfaction, double used) {
         this.satisfaction = satisfaction;
+        // What the pads take next is what was just asked for
+        if (tower != null && level instanceof ServerLevel s) DroneLevel.of(s).grid().power(tower, satisfaction);
     }
 
     /** A cable on a tower hears what is in all tagged chests of its net that give, and how many drones there are and are free. */
@@ -199,7 +201,13 @@ public final class TowerBlockEntity extends BlockEntity implements Container, Po
         }
         // While builders are about, what can't be done yet may only be waiting for its turn
         Component stuck = net.flying(Kind.BUILDER) > 0 ? null : Ghosts.of(level).stuck(net.stuck());
-        return stuck != null ? stuck : Txt.of("look.now.tower", "%s drones at rest, %s flying", rest, fly);
+        if (stuck != null) return stuck;
+        DroneGrid.Habit<ItemKey> h = net.habit();
+        if (h != null) {
+            List<Component> note = DroneLevel.note(h.item().item(), (int) Math.round(h.perMinute()), (int) Math.round(h.power()), DroneLevel.far(h));
+            return Component.empty().append(note.get(0)).append(" ").append(note.get(1)).withStyle(ChatFormatting.YELLOW);
+        }
+        return Txt.of("look.now.tower_power", "%s drones at rest, %s flying. They take %s power", rest, fly, Math.round(net.draw()));
     }
 
     // ------------------------------------------------------------------ telling clients
@@ -294,6 +302,12 @@ public final class TowerBlockEntity extends BlockEntity implements Container, Po
                 case D_TOWERS -> net.towers().size();
                 case D_CHESTS -> net.spots();
                 case D_NO_STORE -> net.noStore() ? 1 : 0;
+                case D_DRAW -> (int) Math.round(net.draw());
+                case D_EACH -> (int) Math.round(net.perPiece());
+                case D_HABIT -> net.habit() == null ? 0 : Item.getId(net.habit().item().item());
+                case D_HABIT_RATE -> net.habit() == null ? 0 : (int) Math.round(net.habit().perMinute());
+                case D_HABIT_POWER -> net.habit() == null ? 0 : (int) Math.round(net.habit().power());
+                case D_HABIT_FAR -> net.habit() != null && DroneLevel.far(net.habit()) ? 1 : 0;
                 default -> 0;
             });
         }

@@ -23,7 +23,7 @@ public final class ShellRenderer extends EntityRenderer<Shell> {
         if (shell.tickCount >= 2 || entityRenderDispatcher.camera.getEntity().distanceToSqr(shell) > 9) {
             ps.pushPose();
             ps.mulPose(entityRenderDispatcher.cameraOrientation());
-            float size = shell.kind() == Shell.Kind.CANNON ? 1.6f : 1.1f;
+            float size = shell.kind() == Shell.Kind.CANNON || shell.kind() == Shell.Kind.EMBER ? 1.6f : 1.1f;
             ps.scale(size, size, size);
             Minecraft.getInstance().getItemRenderer().renderStatic(shell.look(), ItemDisplayContext.GROUND, light, OverlayTexture.NO_OVERLAY, ps, buf, shell.level(), shell.getId());
             ps.popPose();

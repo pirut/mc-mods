@@ -232,7 +232,7 @@ def m_bowwood(w, h, v): return toned('planks', [[max(3, k) for k in r] for r in 
 def m_chalky(w, h, v): return toned('rock', [[5 if x + y < (w + h) * .55 and (x * 3 + y * 5) % 7 else 3 if (x == w - 1 or y == h - 1) else 4 for x in range(w)] for y in range(h)])
 def m_horn(w, h, v): return toned('rock', [[3 if x == w - 1 or y == h - 1 else 4 if (x + y * 2) % 5 == 0 or x == w - 2 else 5 for x in range(w)] for y in range(h)])
 def m_groove(w, h, v): return [[f'planks:{4 if x in (0, w - 1) else 0 if x == 1 else 1}' for x in range(w)] for y in range(h)]      # the channel the arrow lies in
-def m_dark(w, h, v): return toned('deep', edges(crop(SHEET, w, h, v, -1), frame=True))
+def m_dark(w, h, v): return rivets(toned('deep', edges([[2 if (c + (x * 5 + y * 3) % 7 // 6) < 3 else 3 if c == 3 else 1 for x, c in enumerate(row)] for y, row in enumerate(crop(SHEET, w, h, v))], frame=True)), 'deep')      # blackened iron, riveted
 def m_red(w, h, v): return toned('red', edges([[1] * w for _ in range(h)], frame=True))
 def m_rope(w, h, v): return [[f'string:{(0, 1, 2)[(y + x * 2) % 3]}' for x in range(w)] for y in range(h)]
 
@@ -266,7 +266,7 @@ def m_void(w, h, v): return [[f'void:{0 if y < 2 or x < 1 else 1 if (x * 3 + y *
 
 def m_lamp(w, h, v):
     """A lit window: orange at the rim, hot in the middle."""
-    if min(w, h) < 3: return [[f'lamp:{3 if x + y else 4}' for x in range(w)] for y in range(h)]
+    if min(w, h) < 3: return [[f'lamp:{max(2, 4 - (h - 1 - y) - x // 2)}' for x in range(w)] for y in range(h)]
     return [[f'lamp:{min(4, min(x, y, w - 1 - x, h - 1 - y) + 1 + (1 if x + y < (w + h) // 2 - 1 else 0))}' for x in range(w)] for y in range(h)]
 
 
@@ -594,9 +594,10 @@ class Art(Model):
         f.anims['walk']['stride'] = self.anims['walk']['stride']
         f.anim('idle', 1., [('step2', 'scale', [(0, *off), (1, *off)], 'linear')]); f.save(block_model=False)
 
-    def collapse(self, length, order, spread=6., pop=4., snuff=(), flat=None, n=30, stagger=.25, g=420., delay=None):
+    def collapse(self, length, order, spread=6., pop=4., snuff=(), flat=None, n=30, stagger=.25, g=420., delay=None, also=None):
         """Death: each stone in `order` (parents first) lets go in turn, drops, knocks on the ground and lies still.
-        snuff: glowing bones that go out. flat: {bone: final world rotation}. delay: {bone: seconds before it lets go}."""
+        snuff: glowing bones that go out. flat: {bone: final world rotation}. delay: {bone: seconds before it lets go}.
+        also(t): a pose for bones outside `order`."""
         r = rng('death:' + self.id); plan = {}; loose = set(order)
         for i, name in enumerate(order):
             m0, o0 = self.world({}, name); pts = self.cloud(name, loose)
@@ -608,7 +609,7 @@ class Art(Model):
                           r.uniform(.6, 1.2) * pop * 8, r.uniform(0, 6))
         last = {}
         def pose(t):
-            p = {}
+            p = also(t) if also else {}
             for name in order:
                 o0, mid, e0, (dx, dz), end, t0, v, ph = plan[name]; s = max(0, t - t0); E = rot(end)
                 rest = -self.low(name, E, loose); H = o0[1] - rest
@@ -642,7 +643,7 @@ def saw(n, teeth, h):
         row = ''
         for i in range(n):
             x, y = R - i - .5, j + .5 - R; r = math.hypot(x, y); k = (math.atan2(y, x) / TAU * teeth + .5) % 1
-            row += '.' if r > gum + (h + .45) * k ** .8 else '0' if r < 1.5 else '2' if r < 2.5 else '5' if r > gum - .2 else '3' if r > gum - 1.2 else '4'
+            row += '.' if r > gum + (h + .45) * k ** .8 else '0' if r < 1.5 else '5' if r > gum - .2 else '1' if r > gum - 1.1 and (i + j) % 3 == 0 else '5' if abs(x + y) < 1.6 else '4' if x - y > -3 else '3'
         rows.append(row)
     return rows
 
@@ -809,13 +810,13 @@ def monolith():
     """A stone giant: two legs, a face under a heavy brow, arms like pillars, a light in its chest."""
     m = Art('skarn_monolith', (4, 5, 2)); HIP, SH = 26., 47.
     for side, s in (('l', -1), ('r', 1)):
-        x = 8 + 8 * s; b = m.bone(f'leg_{side}', None, (x, HIP, 8)); m.box(b, (x - 6, 9, 2), (x + 6, 25, 14), 'strata', skip='du'); m.box(b, (x - 7, 0, -2), (x + 7, 9, 14), 'rock')
+        x = 8 + 9 * s; b = m.bone(f'leg_{side}', None, (x, HIP, 8)); m.box(b, (x - 6, 9, 2), (x + 6, 25, 14), 'strata', skip='du'); m.box(b, (x - 7, 0, -2), (x + 7, 9, 14), 'rock')
     body = m.bone('body', None, (8, HIP, 8))
     m.box(body, (-4, 22, 1), (20, 36, 15), 'strata', skip='u'); m.box(body, (-8, 36, -1), (24, 52, 15), 'rock', marks={'north': [(10, 2, socket(12, 12))]})
     m.box(m.bone('core', body, (8, 43, 0)), (4, 39, -2), (12, 48, 0), 'crystal', skip='s')
     for side, s in (('l', -1), ('r', 1)):
-        x = 8 + 22 * s; b = m.bone(f'arm_{side}', body, (x, SH, 8))
-        m.box(b, (x - 6, 38, 0), (x + 6, 54, 15), 'strata'); m.box(b, (x - 5, 22, 3), (x + 5, 38, 13), 'rock', skip='ud'); m.box(b, (x - 6, 6, 0), (x + 6, 22, 15), 'plain')
+        x = 8 + 23 * s; b = m.bone(f'arm_{side}', body, (x, SH, 8))
+        m.box(b, (x - 6, 39, 0), (x + 6, 55, 15), 'strata'); m.box(b, (x - 4, 20, 3), (x + 4, 39, 12), 'under', skip='ud'); m.box(b, (x - 6, 5, -2), (x + 6, 20, 13), 'pale')
     head = m.bone('head', body, (8, 52, 6))
     m.box(head, (-2, 50, -6), (18, 63, 10), 'plain', skip='u', marks={'north': [(0, 1, socket(9, 6)), (11, 1, socket(9, 6)), (3, 8, socket(14, 4))]})
     m.box(head, (-4, 62, -8), (20, 67, 8), 'strata', skip='s')
@@ -855,6 +856,77 @@ def monolith():
     m.save(block_model=False); legs = ['leg_l', 'leg_r']
     m.far([((-8, 22, -1), (24, 52, 15), ['body', 'core'], 'nswe', 1), ((-2, 50, -2), (18, 71, 9), ['head', 'eyes', 'mouth', 'crest1'], 'nsweu', 1), ((-20, 5, 2), (36, 54, 13), ['arm_l', 'arm_r'], 'nswe', 0)],
           [((-5, 0, 0), (21, 23, 13), 'ns')], legs, glow=[((-2, 50, -2), (18, 71, 9), ['eyes', 'mouth']), ((-8, 22, -1), (24, 52, 15), ['core'])])
+
+
+def spire():
+    """A leaning tower of rock with a face. A long shard lies over its head like a spear; it rears back, snaps, and lets go."""
+    m = Art('spire', (3, 4, 3)); col = m.bone('collar'); LEAN = (11, 0, 7)
+    for a, b, k in (((-10, 0, -7), (-1, 8, 3), 'plain'), ((-4, 0, -12), (7, 4, -2), 'rock'), ((9, 0, -10), (20, 6, 0), 'plain'), ((15, 0, 3), (25, 10, 13), 'rock'), ((6, 0, 15), (18, 6, 25), 'plain'), ((-9, 0, 9), (3, 9, 21), 'rock')): m.box(col, a, b, k, skip='d')
+    tr_ = m.bone('trunk', None, (8, 0, 8)); m.box(tr_, (-1, 0, 2), (15, 10, 18), 'rock', skip='d'); m.box(tr_, (1, 10, 1), (16, 18, 15), 'strata')
+    for i, (at, lean) in enumerate((((-1, 8, 8), (8, 0, 40)), ((16, 12, 10), (-16, 0, -40)))): m.spike(f'crystal{i + 1}', at, lean, SPIKES[1], tr_)
+    yaw = m.bone('yaw', tr_, (8, 18, 8)); neck = m.bone('neck', yaw, (8, 18, 8), LEAN); glow = m.bone('core', neck, (8, 27, 8))
+    m.box(glow, (3, 17, 3), (13, 21, 13), 'crystal', skip='ud'); m.box(neck, (1, 21, 1), (15, 29, 15), 'rock'); m.box(glow, (4, 29, 3), (12, 32, 12), 'crystal', skip='ud'); m.box(neck, (2, 32, 1), (14, 39, 13), 'strata', skip='u')
+    pitch = m.bone('pitch', neck, (8, 38, 6), mul(LEAN, -1)); head = m.bone('head', pitch, (8, 38, 6))
+    m.box(head, (1, 38, -6), (15, 49, 10), 'plain', marks={'north': [(0, 2, ['000000..000000'] * 4)]}); m.box(head, (-1, 47, -9), (17, 51, 3), 'strata'); m.box(head, (1, 38, -10), (15, 42, -6), 'rock', skip='s')      # skull, brow, lip
+    m.eyes(m.bone('eyes', head, (8, 45, -6)), -6, 43, (1, 9), ('###...', '#####.', '.#####', '..###.'))
+    m.card(head, ('55.55..55.55', '55.55..55.55', '5..5....5..5'), (2, 35, -10), 'z', .5)                   # fangs
+    jaw = m.bone('jaw', head, (8, 38, 2)); m.box(jaw, (2, 33, -9), (14, 38, 3), 'plain', skip='s'); m.card(jaw, ('cbbcccbbcc', 'bbccdcccbb', 'bcccddccbb', 'bccdddccbb', 'bbccddcccb', 'cbbccccbbc'), (3, 38, -8), 'y', .05, back=False, g=1)      # light in the throat
+    for x in (-2, 12): m.box(head, (x, 51, -4), (x + 6, 56, 8), 'pale', skip='d'); m.box(head, (x + (0 if x < 0 else 2), 56, 2), (x + (4 if x < 0 else 6), 59, 8), 'pale', skip='d')      # the cradle the shard lies in: low and broad, so it never looks like ears
+    m.spike('shot', (8, 56, 18), (-85, 0, 0), ((5, 6), (8, 15), (6, 11), (4, 7), (2, 3)), head); m.bone('launch', head, (8, 59, -22))
+    for i, (at, lean, k) in enumerate((((1, 46, 9), (34, 0, 32), 2), ((15, 46, 9), (34, 0, -32), 2), ((5, 46, 10), (56, 0, 10), 2), ((11, 46, 10), (56, 0, -12), 2))): m.spike(f'spare{i + 1}', at, lean, SPIKES[k], head)
+    SP = [f'spare{i}' for i in range(1, 5)]; CR = ['crystal1', 'crystal2']; same = lambda k: {'scale': (k, k, k)}
+
+    def idle(t):
+        a = TAU * t / 4; k = 1 + .05 * math.sin(2 * a); p = {n: same(k) for n in SP + CR}; p['core'] = {'scale': (1 + .06 * math.sin(2 * a), 1, 1 + .06 * math.sin(2 * a))}
+        p['neck'] = {'rot': (2.5 * math.sin(a), 0, 2.5 * math.cos(a))}; p['head'] = {'rot': (-3 * math.sin(a - .7), 0, -3 * math.cos(a - .5))}; p['jaw'] = {'rot': (-3 - 3 * math.sin(a), 0, 0)}
+        p['eyes'] = {'scale': (1, .1 if 2.5 < t < 2.66 else 1, 1)}; return p
+    m.motion('idle', 4., idle, 32)
+
+    L, hit = 2., 1.2
+    def attack(t):
+        sh = .8 * math.sin(t * 70) * clamp((t - .6) / .3) * (t < 1.04); p = {}
+        p['neck'] = {'rot': (track(t, (0, 0), (.15, -3), (.8, 27), (1.04, 30), (hit, -9, fall), (1.27, -31, line), (1.42, -25), (1.85, 2), (L, 0)) + sh, 0, sh)}
+        p['head'] = {'rot': (track(t, (0, 0), (.8, 24), (1.04, 27), (hit, 6, fall), (1.28, -24, line), (1.45, -18), (1.85, 2), (L, 0)), 0, 0)}
+        p['jaw'] = {'rot': (track(t, (0, 0), (.9, -26), (1.04, -28), (1.24, 0, fall), (1.5, -6), (L, 0)), 0, 0)}; p['trunk'] = {'rot': (track(t, (0, 0), (.9, 2), (1.24, -3, fall), (1.6, .8), (L, 0)), 0, 0)}
+        p['collar'] = {'pos': (0, abs(ring_out(t, hit, 1.2, 5, 7)), 0)}; k = track(t, (0, 1), (1.04, 1.3), (1.4, 1)); p['core'] = {'scale': (k, 1, k)}
+        s_ = track(t, (0, 1), (1.04, 1.12)) if t < hit - .001 else max(OFF, ease((t - 1.5) / .45)); p['shot'] = same(s_)
+        for i, n in enumerate(SP): p[n] = same(1 + .18 * math.sin(math.pi * clamp((t - 1.4 - .05 * i) / .3)))
+        return p
+    m.motion('attack', L, attack, 80, loop=False, hit=hit)
+
+    def hurt(t):
+        sq = track(t, (0, 1), (.05, .15, rise), (.25, .15), (.38, 1)); return {'neck': {'rot': (ring_out(t, 0, 12, 3, 7), 0, ring_out(t, 0, 9, 4, 7))}, 'head': {'rot': (ring_out(t, .03, -10, 4, 7), ring_out(t, 0, 12, 4, 7), 0)}, 'eyes': {'scale': (1, sq, 1)}, 'jaw': {'rot': (track(t, (0, 0), (.07, -16, rise), (.5, 0)), 0, 0)}}
+    m.motion('hurt', .5, hurt, 25, loop=False)
+
+    def grow(t):      # rubble heaves, the trunk shoves up through it, the head lifts and looks, the shards come last
+        q = .7 * math.sin(t * 55) * (1 if .05 < t < 1.75 else 0); up = track(t, (0, -72), (.35, -72), (1.1, -34, ease), (1.25, -36), (1.8, 1.5, ease), (1.95, 0)); p = {}
+        p['collar'] = {'pos': (q * .4, track(t, (0, -11), (.5, 1, rise), (.7, 0)) + abs(ring_out(t, 1.8, 1.4, 5, 6)), 0), 'rot': (0, 0, q)}; p['trunk'] = {'pos': (q, up, 0), 'rot': (0, track(t, (.35, -40), (1.8, 0)), 0)}
+        p['neck'] = {'rot': (track(t, (0, -16), (1.6, -16), (2.1, 8), (2.5, 0)), 0, 0)}; p['head'] = {'rot': (track(t, (0, -30), (1.7, -30), (2.2, 12), (2.6, 0)), track(t, (0, 0), (2.2, 0), (2.4, 14), (2.7, -12), (3, 0)), 0)}; p['jaw'] = {'rot': (track(t, (0, 0), (2., 0), (2.3, -24), (2.7, 0)), 0, 0)}
+        p['eyes'] = {'scale': (1, track(t, (0, .05), (2.15, .05), (2.35, 1)), 1)}; p['shot'] = same(max(OFF, ease((t - 2.45) / .45)))
+        for i, n in enumerate(SP + CR): p[n] = same(max(OFF, ease((t - 2. - .1 * i) / .4)))
+        return p
+    m.motion('grow', 3., grow, 90, loop=False)
+
+    D = 2.4      # the stump stays upright, so the pieces fall right whichever way the top was turned
+    def stump(t): q = .6 * math.sin(t * 60) * (t < .5); return {'trunk': {'pos': (q, -9 * ease((t - .5) / .9), 0)}, 'core': same(max(OFF, 1 - ease(t / .7))), 'crystal1': same(max(OFF, 1 - ease((t - .2) / .8))), 'crystal2': same(max(OFF, 1 - ease((t - .3) / .8))), 'collar': {'pos': (0, abs(ring_out(t, .7, 1.5, 4, 5)), 0)}}
+    m.collapse(D, ['neck', 'head', 'jaw', 'shot', *SP], 15, 3, snuff=('eyes',), stagger=.3, n=60, g=330., also=stump, delay={'shot': .05, 'spare1': .12, 'spare2': .2, 'spare3': .16, 'spare4': .26, 'head': .34, 'jaw': .3, 'neck': .55},
+               flat={'neck': (84, 30, 0), 'head': (-10, 40, 78), 'jaw': (14, -50, 6), 'shot': (-88, 24, 0), 'spare1': (88, 70, 0), 'spare2': (-86, 30, 0), 'spare3': (86, -60, 0), 'spare4': (-88, -40, 0)})
+    m.save(block_model=False)
+
+    # far: the same shapes as plain boxes that wear pictures of the near one
+    f = Art('spire_far', m.size); rest = m.moment('idle', 0); letter = {k[0]: k for k in FACES}; t_ = f.bone('trunk'); fy = f.bone('yaw', t_, (8, 18, 8)); fn = f.bone('neck', fy, (8, 18, 8)); fs = f.bone('shot', fn, (8, 56, 18))
+    def wear(b, faces, lo, hi, bones, solid=True, lit_=False):
+        for k in faces: px = m.seen(rest, bones, letter[k], lo, hi)[1 if lit_ else 0]; f._paint(b, letter[k], lo, hi, [[c or 'rock:2' for c in row] for row in px] if solid else px, 1 if lit_ else 0)
+    wear(t_, 'nswe', (-1, 4, 1), (16, 18, 18), ['trunk']); wear(t_, 'nsweu', (-9, 0, -11), (24, 6, 24), ['collar'], False)
+    wear(fn, 'nswe', (1, 18, 2), (15, 38, 18), ['neck', 'core']); wear(fn, 'nswed', (1, 33, -5), (15, 50, 13), ['head', 'jaw', 'eyes']); wear(fn, 'n', (1, 33, -5.1), (15, 50, 13), ['eyes'], False, True); wear(fn, 'n', (1, 18, 1.9), (15, 38, 18), ['core'], False, True); wear(fn, 'ns', (-2, 50, 2), (18, 60, 6), ['head'], False)
+    wear(fs, 'we', (7.9, 50, -20), (8.1, 66, 21), ['shot'], False, True); wear(fs, 'ud', (2, 58.9, -20), (14, 59.1, 21), ['shot'], False, True); wear(fn, 'ns', (-10, 44, 17.9), (26, 64, 18.1), SP, False, True)
+    f.motion('idle', 4., lambda t: {'neck': {'rot': (2.5 * math.sin(TAU * t / 4), 0, 2.5 * math.cos(TAU * t / 4))}}, 16)
+    def fa(t): p = attack(t); return {'neck': {'rot': (p['neck']['rot'][0] + .5 * p['head']['rot'][0], 0, 0)}, 'shot': p['shot']}
+    f.motion('attack', L, fa, 40, loop=False, hit=hit); f.motion('grow', 3., lambda t: {'trunk': {'pos': (0, track(t, (0, -72), (.35, -72), (1.8, 0)), 0)}, 'shot': grow(t)['shot']}, 30, loop=False)
+    f.motion('death', D, lambda t: {'trunk': {'pos': (0, -68 * fall(t / 1.8), 0)}, 'neck': {'rot': (0, 0, 70 * fall(t / 1.5))}, 'shot': same(max(OFF, 1 - t / .4))}, 24, loop=False); f.save(block_model=False)
+
+    q = Art('spire_shard', (1, 1, 2)); b = q.bone('shard', None, (8, 8, 8)); q.spike('point', (8, 8, 17), (-90, 0, 0), ((5, 5), (7, 9), (5, 6), (3, 5)), b)      # what it throws, tip to the north
+    q.motion('idle', .8, lambda t: {'shard': {'rot': (0, 0, 450 * t)}}, 8); q.save(block_model=False)
 
 
 def shot():
@@ -1130,19 +1202,20 @@ def icons():
         'chipper': ('...5..5..5....', '..55.55.55.5..', '..5555555555..', '..3333333333..', '..cb0....0bc..', '..ccb0..0bcc..', '...cb0..0bc...'),
         'ram': ('..5555555555..', '..5555005555..', '..4555500554..', '..0000000000..', '..ccb0..0bcc..', '...cb0..0bc...', '..............', '.....0..0.....'),
         'lobber': ('.....5555.....', '....55c555....', '....455c54....', '..0.0444400...', '..cb0....0bc..', '..ccb0..0bcc..', '..............', '...cbbccbbc...'),
-        'monolith': ('.444444444444.', '.000000000000.', '.0cbb0..0bbc0.', '.0ccb0..0bcc0.', '..0000..0000..', '..............', '...bccbbccb...', '..............')}
+        'monolith': ('.444444444444.', '.000000000000.', '.0cbb0..0bbc0.', '.0ccb0..0bcc0.', '..0000..0000..', '..............', '...bccbbccb...', '..............'),
+        'spire': ('......cd......', '.....bccd.....', '.4...bcc...4..', '.444.0bc0.444.', '..cb0....0bc..', '..ccb0..0bcc..', '..............', '..0c0cc0c0c0..')}
     for g, (who, mark) in enumerate(marks.items()):
         rows = [list(r) for r in egg]
         for y, r in enumerate(mark):
             for x, c in enumerate(r):
                 if c != '.' and rows[4 + y][1 + x] != '.': rows[4 + y][1 + x] = c
-        icon(f'skarn_{who}_egg', rows, g)
+        icon('spire_egg' if who == 'spire' else f'skarn_{who}_egg', rows, g % 4)
 
 
 def build():
     for n, t in (('skarn_rock', m_rock(16, 16, 0)),):
         for g in range(4): save_tex(f'{n}_g{g}', paint(lambda x, y: GRADES[g][0][int(ROCK[y][x])]))      # whole tiles, for particles
     bricks = [[f'deep:{k}' for k in row] for row in ashlar(16, 16, 0)]; save_tex('ward_bricks', paint(lambda x, y: colour(bricks[y][x], 0)))
-    chipper(); ram(); lobber(); monolith(); shot(); nests()
+    chipper(); ram(); lobber(); monolith(); spire(); shot(); nests()
     bolt_turret(); lens_turret(); great_bell()
     SHEETS.write(); lodes(); seep(); icons()

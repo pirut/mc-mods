@@ -18,24 +18,34 @@ import net.minecraft.network.chat.MutableComponent;
 
 /** What an ordinary block does on a cable: runs, lights or rings while something is so; tells what it holds; shows numbers. */
 final class TieScreen extends LogicScreen {
-    private static final int LEFT = PickScreen.SIGNAL | PickScreen.EACH | PickScreen.ALL | PickScreen.TOTALS,
-            RIGHT = PickScreen.SIGNAL | PickScreen.NUMBER | PickScreen.TOTALS;
-
     private final Ties.Sort sort;
     private final boolean takes;
+    /** Where the switch is, and the numbers on the cable. */
+    private final int switchY, cableY;
     private boolean send, alarm;
     private Condition when;
     private final List<String> show;
 
     TieScreen(CompoundTag tag) {
-        super(tag, 150);
-        sort = Ties.Sort.values()[Math.floorMod(tag.getInt("sort"), Ties.Sort.values().length)];
+        super(tag, cableY(tag) + 51 + 22);
+        sort = sort(tag);
         takes = tag.getBoolean("condition");
+        switchY = takes || sort == Ties.Sort.SIGN ? 53 : 21;
+        cableY = cableY(tag);
         Tie.Settings s = Tie.Settings.parse(tag.getString("set"));
         send = s != null && s.send();
         alarm = s != null && s.alarm();
         when = s == null ? null : s.when();
         show = new ArrayList<>(s == null ? List.of() : s.show());
+    }
+
+    private static Ties.Sort sort(CompoundTag tag) {
+        return Ties.Sort.values()[Math.floorMod(tag.getInt("sort"), Ties.Sort.values().length)];
+    }
+
+    private static int cableY(CompoundTag tag) {
+        Ties.Sort sort = sort(tag);
+        return (tag.getBoolean("condition") || sort == Ties.Sort.SIGN ? 53 : 21) + (sort == Ties.Sort.PORT || sort == Ties.Sort.NOTE ? 22 : 0);
     }
 
     @Override
@@ -49,26 +59,23 @@ final class TieScreen extends LogicScreen {
 
     @Override
     void build() {
-        if (takes) {
-            if (when != null) {
-                spot(9, 34, LEFT, () -> when.a(), t -> when = new Condition(t, when.op(), when.b()), Txt.of("logic.hint_left", "What to look at"));
-                op(30, 34, () -> when.op(), o -> when = new Condition(when.a(), o, when.b()));
-                spot(54, 34, RIGHT, () -> when.b(), t -> when = new Condition(when.a(), when.op(), t), Txt.of("logic.hint_right", "What to measure it by"));
-            }
-            button(104, 34, 64, when == null ? Txt.of("logic.add", "Set one") : Txt.of("logic.always", "Always"), () -> {
-                when = when == null ? new Condition(Term.EACH, Op.MORE, Term.of(0)) : null;
+        if (takes && when != null) {
+            rule(31, () -> when, c -> when = c, () -> when = null, Txt.of("logic.drop_rule", "Take this rule away"));
+        } else if (takes) {
+            button(8, 31, W - 16, Txt.of("logic.add", "Add a rule"), () -> {
+                when = new Condition(Term.EACH, Op.MORE, Term.of(0));
                 send();
                 rebuild();
             });
         }
         if (sort == Ties.Sort.PORT) {
-            button(8, 58, 160, onOff(Txt.of("logic.send", "Tell the cable what is in it"), send), () -> {
+            button(8, switchY, W - 16, onOff(Txt.of("logic.send", "Tells the cable what is in it"), send), () -> {
                 send = !send;
                 send();
                 rebuild();
             });
         } else if (sort == Ties.Sort.NOTE) {
-            button(8, 58, 160, onOff(Txt.of("logic.alarm", "Tell all players as well"), alarm), () -> {
+            button(8, switchY, W - 16, onOff(Txt.of("logic.alarm", "Tells all players as well"), alarm), () -> {
                 alarm = !alarm;
                 send();
                 rebuild();
@@ -76,13 +83,13 @@ final class TieScreen extends LogicScreen {
         } else if (sort == Ties.Sort.SIGN) {
             for (int i = 0; i < Tie.Settings.MOST_SHOWN; i++) {
                 int k = i;
-                spot(9 + 20 * i, 34, PickScreen.SIGNAL | PickScreen.NOTHING, () -> k < show.size() ? Term.of(show.get(k)) : null, t -> {
+                spot(9 + 20 * i, 31, PickScreen.SIGNAL | PickScreen.NOTHING, () -> k < show.size() ? Term.of(show.get(k)) : null, t -> {
                     if (k < show.size()) show.remove(k);
                     if (t != null) show.add(Math.min(k, show.size()), t.signal());
-                }, Txt.of("logic.hint_line", "A line on the sign. Right-click empties it"));
+                }, Txt.of("logic.hint_line", "A line on the sign. Right-click empties it")).plus = i == show.size();
             }
         }
-        if (cables > 0) button(104, 128, 64, Txt.of("logic.cut", "Cut cables"), () -> {
+        if (cables > 0) button(W - 80, h - 22, 72, Txt.of("logic.cut", "Cut cables"), () -> {
             LogicNet.cut(pos);
             onClose();
         });
@@ -91,23 +98,20 @@ final class TieScreen extends LogicScreen {
     @Override
     void paint(GuiGraphics g, int mx, int my) {
         if (takes) {
-            Component what = when == null ? Txt.of("logic.free", "Always runs") : switch (sort) {
-                case LAMP -> Txt.of("logic.while_lit", "Shines while");
-                case NOTE -> Txt.of("logic.while_rings", "Rings while");
-                default -> Txt.of("logic.while_runs", "Runs while");
-            };
-            if (when == null && sort != Ties.Sort.PORT) what = Txt.of("logic.idle", "The cable does nothing here");
-            Ui.text(g, what, 8, 21, Theme.SOFT);
-            if (when != null && cables > 0) Ui.right(g, yes(met), W - 8, 21, Theme.SOFT);
+            Component what = when != null ? switch (sort) {
+                case LAMP -> Txt.of("logic.while_lit", "Shines while there is");
+                case NOTE -> Txt.of("logic.while_rings", "Rings while there is");
+                default -> Txt.of("logic.while_runs", "Runs only while there is");
+            } : sort == Ties.Sort.PORT ? Txt.of("logic.free", "Always runs") : Txt.of("logic.idle", "The cable does nothing here yet");
+            Ui.text(g, what, 8, 20, Theme.SOFT);
+            if (when != null && cables > 0) {
+                now(g, when, 31);
+                state(g, met, Txt.of("logic.yes", "Yes, right now"), Txt.of("logic.no", "Not right now"));
+            }
         } else if (sort == Ties.Sort.SIGN) {
-            Ui.text(g, show.isEmpty() ? Txt.of("logic.sign_all", "Shows the largest numbers") : Txt.of("logic.sign", "Shows"), 8, 21, Theme.SOFT);
+            Ui.text(g, show.isEmpty() ? Txt.of("logic.sign_all", "Shows the largest numbers") : Txt.of("logic.sign", "Shows, line by line"), 8, 20, Theme.SOFT);
         }
-        if (cables == 0) {
-            Ui.text(g, Txt.of("logic.no_cable", "No cable here yet."), 8, 84, Theme.ALERT);
-            Ui.text(g, Txt.of("logic.no_cable_2", "Click it with a signal cable."), 8, 95, Theme.ALERT);
-            return;
-        }
-        Ui.text(g, Txt.of("logic.on_cable", "On the cable"), 8, 79, Theme.SOFT);
-        grid(g, in, 9, 90, 2, mx, my);
+        Ui.text(g, Txt.of("logic.on_cable", "On the cable"), 8, cableY, Theme.SOFT);
+        grid(g, in, 9, cableY + 11, 2, mx, my, cables == 0 ? Txt.of("logic.no_cable", "No cable yet. Click it with one") : Txt.of("logic.nothing", "Nothing"));
     }
 }

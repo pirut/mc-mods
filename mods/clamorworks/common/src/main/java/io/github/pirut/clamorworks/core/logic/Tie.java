@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.core.logic;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /** Any other block on a cable: says what the game tells it to, and checks the block's condition. */
 public final class Tie implements SignalGraph.Brain {
@@ -42,6 +43,8 @@ public final class Tie implements SignalGraph.Brain {
     private Settings set;
     private Signals words = Signals.NONE;
     private boolean met = true;
+    /** The condition is new, or this was just loaded: it has not been looked at yet. */
+    private boolean unsure = true;
     /** The block wants to hear everything, condition or not. */
     public boolean curious;
     /** Goes up whenever it heard something new. */
@@ -57,6 +60,7 @@ public final class Tie implements SignalGraph.Brain {
 
     /** Wake the node afterwards. */
     public void set(Settings set) {
+        if (!Objects.equals(this.set.when, set.when)) unsure = true;
         this.set = set;
     }
 
@@ -68,6 +72,11 @@ public final class Tie implements SignalGraph.Brain {
     /** Whether the condition was met when it last heard something; true without one. */
     public boolean met() {
         return met;
+    }
+
+    /** Whether {@link #met} is the answer to the condition as it is now, and not to an older one or to none. */
+    public boolean sure() {
+        return !unsure;
     }
 
     public int heard() {
@@ -82,6 +91,7 @@ public final class Tie implements SignalGraph.Brain {
     @Override
     public Signals think(In in) {
         met = set.when == null || set.when.test(in);
+        unsure = false;
         heard++;
         return set.send ? words : Signals.NONE;
     }

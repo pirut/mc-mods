@@ -17,10 +17,10 @@ public final class Recipes {
     /** Our own items and blocks that appear in recipes; any other name below is a vanilla one. */
     private static final Set<String> OWN = new HashSet<>(Arrays.asList((
             "stone_belt iron_belt diamond_belt stone_dive iron_dive diamond_dive stone_divider iron_divider diamond_divider "
-            + "burner_arm swing_arm long_arm quick_arm line_post pylon pipe tank "
+            + "burner_arm swing_arm long_arm quick_arm bulk_arm line_post pylon pipe tank "
             + "burner_drill bore arc_kiln stone_fabricator iron_fabricator diamond_fabricator mixer still intake_pump seep_jack "
             + "boiler steam_engine sunplate flywheel reckoner great_bell bolt_turret lens_turret "
-            + "cog wire_coil relay logic_core steel_blend steel_ingot motor tar resin sulfur cell frame bolt_clip hard_clip skarn_shard "
+            + "cog wire_coil relay logic_core steel_blend steel_ingot motor tar resin sulfur cell frame bolt_clip hard_clip diamond_clip skarn_shard "
             + "brass_card verdigris_card iron_card tar_card volt_card star_card bell_cast spanner tuning_fork").split(" ")));
 
     private static final Map<String, Recipe> BY_ID = new LinkedHashMap<>();
@@ -56,7 +56,7 @@ public final class Recipes {
         craft("star_card", "star_press", 600, "4 skarn_shard, 2 logic_core, 2 cell, 2 gold_ingot, 1 frame", "3 star_card");
 
         // Belts, arms, wires and pipes.
-        craft("stone_belt", null, 50, "4 cobblestone, 2 cog, 1 string", "10 stone_belt");
+        craft("stone_belt", null, 50, "4 cobblestone, 2 cog, 1 copper_ingot", "10 stone_belt");
         craft("stone_divider", "opening_bars", 60, "2 stone_belt, 3 cog, 1 relay", "1 stone_divider");
         craft("stone_dive", "under_the_boards", 70, "4 stone_belt, 8 cobblestone, 1 cog", "2 stone_dive");
         craft("iron_belt", "iron_stride", 60, "5 iron_ingot, 3 cog, 1 steel_ingot", "6 iron_belt");
@@ -69,6 +69,7 @@ public final class Recipes {
         craft("swing_arm", null, 70, "3 cog, 2 stick, 1 relay, 1 copper_ingot", "2 swing_arm");
         craft("long_arm", "spare_elbow", 60, "1 swing_arm, 4 copper_ingot, 3 stick", "1 long_arm");
         craft("quick_arm", "steady_hands", 90, "2 swing_arm, 3 relay, 1 motor", "2 quick_arm");
+        craft("bulk_arm", "the_big_scoop", 200, "2 quick_arm, 3 steel_ingot, 2 diamond, 1 logic_core", "1 bulk_arm");
         craft("line_post", null, 40, "3 stick, 2 wire_coil, 1 copper_ingot", "3 line_post");
         craft("pylon", "long_wires", 110, "8 wire_coil, 6 iron_bars, 3 steel_ingot, 1 lightning_rod", "2 pylon");
         craft("pipe", null, 36, "3 copper_ingot, 1 iron_ingot", "5 pipe");
@@ -86,28 +87,29 @@ public final class Recipes {
         craft("intake_pump", null, 60, "3 pipe, 2 cog, 1 bucket", "1 intake_pump");
         craft("seep_jack", "black_water", 240, "3 piston, 7 pipe, 5 steel_ingot, 2 motor", "1 seep_jack");
         craft("boiler", null, 90, "1 cauldron, 1 campfire, 4 stone, 3 pipe", "1 boiler");
-        craft("steam_engine", null, 160, "2 piston, 1 iron_block, 3 pipe, 2 cog", "1 steam_engine");
+        craft("steam_engine", null, 160, "1 cauldron, 1 iron_block, 3 pipe, 2 cog", "1 steam_engine");
         craft("sunplate", "sun_and_wheel", 120, "7 glass, 6 copper_ingot, 2 relay, 1 steel_ingot", "1 sunplate");
         craft("flywheel", "sun_and_wheel", 240, "12 stone, 10 steel_ingot, 5 cog, 2 motor", "1 flywheel");
-        craft("reckoner", null, 150, "3 relay, 2 cog, 2 glass, 1 repeater", "1 reckoner");
+        craft("reckoner", null, 150, "1 crafting_table, 3 relay, 2 cog, 2 glass", "1 reckoner");
         craft("great_bell", "the_great_bell", 1800,
                 "48 steel_ingot, 30 frame, 24 skarn_shard, 24 copper_block, 16 motor, 12 logic_core", "1 great_bell");
         craft("bell_cast", "bell_metal", 500, "12 copper_ingot, 4 tar, 2 skarn_shard, 1 gold_ingot, 1 frame", "1 bell_cast");
 
         // Defence and quiet.
         craft("spun_wool", "spun_wool", 60, "3 resin, 2 sand", "5 white_wool");
-        craft("bolt_turret", null, 140, "1 dispenser, 1 iron_block, 3 cog, 2 copper_ingot", "1 bolt_turret");
+        craft("bolt_turret", null, 140, "1 barrel, 1 iron_block, 3 cog, 2 copper_ingot", "1 bolt_turret");
         craft("lens_turret", "burning_glass", 320, "10 glass, 4 cell, 3 frame, 2 logic_core, 1 motor", "1 lens_turret");
         craft("bolt_clip", null, 40, "2 iron_ingot, 1 copper_ingot, 1 coal", "4 bolt_clip");
         craft("hard_clip", "hard_points", 70, "3 bolt_clip, 1 steel_ingot, 1 coal", "3 hard_clip");
+        craft("diamond_clip", "diamond_points", 110, "3 hard_clip, 1 diamond, 2 skarn_shard", "3 diamond_clip");
 
         // Tools.
         craft("spanner", null, 40, "3 iron_ingot, 1 copper_ingot, 1 stick", "1 spanner");
-        craft("tuning_fork", null, 40, "3 iron_ingot, 1 redstone", "1 tuning_fork");
+        craft("tuning_fork", null, 40, "3 iron_ingot, 1 relay", "1 tuning_fork");
 
         // Mixer.
-        mix(Category.CHEM, "resin", "stirring_rods", 70, "2 tar", "45 VAPOR", "3 resin", null);
-        mix(Category.CHEM, "sulfur", "stirring_rods", 90, "3 tar", "60 STEAM", "2 sulfur", "15 VAPOR");
+        mix(Category.CHEM, "resin", "stirring_rods", 70, "2 tar", "80 VAPOR", "4 resin", null);
+        mix(Category.CHEM, "sulfur", "stirring_rods", 90, "2 tar", "45 VAPOR, 40 STEAM", "3 sulfur", null);
         mix(Category.CHEM, "coke", "second_cut", 120, "5 tar", "30 STEAM", "2 coal", null);
         mix(Category.CHEM, "acid", "sour_bath", 100, "3 sulfur", "140 WATER", "", "110 ACID");
         mix(Category.CHEM, "gold_rinse", "sour_bath", 160, "7 raw_copper", "35 ACID", "1 gold_ingot, 4 copper_ingot", null);
@@ -161,6 +163,11 @@ public final class Recipes {
             }
         }
         HAND = Collections.unmodifiableList(hand);
+    }
+
+    /** Full ids of everything of ours that a recipe may name, whether one makes it or not. */
+    public static List<String> items() {
+        return OWN.stream().sorted().map(i -> "clamorworks:" + i).toList();
     }
 
     /** In a fixed order: kilns, then crafting by theme, then chemistry. */

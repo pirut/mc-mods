@@ -36,6 +36,12 @@ public final class VehicleItem extends TipItem {
         this.type = type;
     }
 
+    /** It has a trunk of its own: not into shulker boxes and bundles. */
+    @Override
+    public boolean canFitInsideContainerItems() {
+        return false;
+    }
+
     static void pack(ItemStack stack, CompoundTag vehicle) {
         CustomData.update(DataComponents.CUSTOM_DATA, stack, t -> t.put(KEY, vehicle));
     }

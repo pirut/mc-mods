@@ -10,6 +10,7 @@ import glob, json, os, re, shutil, subprocess, sys, tempfile
 
 from PIL import Image
 
+import steps
 from cwlib import ASSETS, HERE, write_json
 
 COMMON = os.path.normpath(os.path.join(HERE, '../../common/src/main'))
@@ -33,9 +34,10 @@ BLOCKS = {
     'swing_arm': ('Swing Arm', 'Moves items from back to front. Redstone stops it.'),
     'long_arm': ('Long Arm', 'Moves items from back to front, two blocks each way.'),
     'quick_arm': ('Quick Arm', 'Twice as fast. Use an item on it to move only that.'),
-    'line_post': ('Power Pole', 'Powers 3 blocks around. Wires reach 8.'),
-    'pylon': ('Tall Power Pole', 'Powers 5 blocks around. Wires reach 20.'),
-    'pipe': ('Pipe', 'Carries one fluid.'),
+    'bulk_arm': ('Bulk Arm', 'Moves 12 of one kind at a swing. Use an item on it to move only that.'),
+    'line_post': ('Power Pole', 'Powers 3 blocks around. Wires reach 8. Redstone switches it off.'),
+    'pylon': ('Tall Power Pole', 'Powers 5 blocks around. Wires reach 20. Redstone switches it off.'),
+    'pipe': ('Pipe', 'Carries one fluid. Its window shows which.'),
     'tank': ('Tank', 'Holds as much as 25 pipes.'),
     'burner_drill': ('Burner Drill', 'Mines lodes and ore below it, 3 by 3 and 4 deep. Burns fuel.'),
     'bore': ('Ore Drill', 'Mines lodes and ore below it, 5 by 5 and 8 deep. Loud.'),
@@ -44,16 +46,16 @@ BLOCKS = {
     'iron_fabricator': ('Iron Fabricator', 'Makes one recipe over and over.'),
     'diamond_fabricator': ('Diamond Fabricator', 'Makes one recipe over and over. Double speed.'),
     'mixer': ('Chemical Mixer', 'Works with fluids.'),
-    'still': ('Oil Still', 'Draws one cut from oil at a time. Each leaves tar.'),
+    'still': ('Oil Still', 'You pick what it makes of oil: heavy oil, light oil or vapor. Every time tar is left over. What there is no room for it burns off, loudly.'),
     'intake_pump': ('Water Pump', 'Place it on or beside water.'),
-    'seep_jack': ('Oil Pump', 'Pumps oil. Place it on an oil seep.'),
+    'seep_jack': ('Oil Pump', 'Place it on an oil seep, a black spring in the ground. The map marks the ones you came near.'),
     'boiler': ('Boiler', 'Turns water into steam. Burns fuel.'),
     'steam_engine': ('Steam Engine', 'Turns steam into 60 power.'),
     'sunplate': ('Solar Panel', 'Makes 6 power by day. Silent.'),
     'flywheel': ('Battery', 'Stores 2000 power.'),
     'reckoner': ('Research Desk', 'Eats punch cards, does research.'),
     'great_bell': ('Great Bell', 'Takes 60 castings. Then ring it.'),
-    'bolt_turret': ('Crossbow Turret', 'Shoots Skarn. Needs clips.'),
+    'bolt_turret': ('Crossbow Turret', 'Shoots Skarn. Needs clips: better ones hit harder and reach farther.'),
     'lens_turret': ('Beam Turret', 'Burns Skarn. Uses 20 power while it fires.'),
     'geode': ('Skarn Nest', 'Skarn sleep here. Noise wakes them.'),
     'lode_iron': ('Iron Lode', None), 'lode_copper': ('Copper Lode', None),
@@ -61,25 +63,27 @@ BLOCKS = {
     'seep': ('Oil Seep', 'Oil comes up here. It never runs dry.'), 'filler': ('Machine', None),
 }
 ITEMS = {
-    'cog': ('Cog', None), 'wire_coil': ('Wire Coil', None), 'relay': ('Relay', None), 'logic_core': ('Logic Core', None),
+    'cog': ('Cog', 'The first part to make. Nearly everything has some.'), 'wire_coil': ('Wire Coil', 'Copper wire, for relays, poles and motors.'), 'relay': ('Relay', 'The simple electric part, for arms and machines.'), 'logic_core': ('Logic Core', 'The clever electric part, for late machines.'),
     'steel_blend': ('Steel Blend', 'Smelt it in any furnace to get steel.'),
-    'steel_ingot': ('Steel Ingot', None), 'motor': ('Motor', None), 'tar': ('Tar', None), 'resin': ('Resin', None),
-    'sulfur': ('Sulfur', None), 'cell': ('Cell', None), 'frame': ('Frame', None),
-    'bolt_clip': ('Bolt Clip', 'For crossbow turrets and rifles.'),
-    'hard_clip': ('Hard Clip', 'For crossbow turrets and rifles. Hits harder.'),
-    'skarn_shard': ('Skarn Shard', None),
+    'steel_ingot': ('Steel Ingot', 'Hard metal, for everything past the first evening.'), 'motor': ('Motor', 'Turns what has to turn, for fast and big machines.'), 'tar': ('Tar', 'What is left when oil is boiled. Resin and sulfur are made of it.'), 'resin': ('Resin', 'Made of tar. Keeps electric parts apart.'),
+    'sulfur': ('Sulfur', 'Made of tar. For acid and gunpowder.'), 'cell': ('Cell', 'Holds a charge. For late machines and armour.'), 'frame': ('Frame', 'The strong body of big machines.'),
+    'bolt_clip': ('Stone Clip', 'In a Crossbow Turret: 3 damage a bolt, 24 blocks far. Also for rifles and scatter guns.'),
+    'hard_clip': ('Iron Clip', 'In a Crossbow Turret: 6 damage a bolt, 26 blocks far: farther than a spire throws. Also for rifles and scatter guns.'),
+    'diamond_clip': ('Diamond Clip', 'In a Crossbow Turret: 10 damage a bolt, 28 blocks far. Also for rifles and scatter guns.'),
+    'skarn_shard': ('Skarn Shard', 'A living stone, gone quiet. Star cards need it.'),
     'brass_card': ('Brass Card', 'For the research desk.'), 'verdigris_card': ('Verdigris Card', 'For the research desk.'),
     'iron_card': ('Iron Card', 'For the research desk.'), 'tar_card': ('Tar Card', 'For the research desk.'),
     'volt_card': ('Volt Card', 'For the research desk.'), 'star_card': ('Star Card', 'For the research desk.'),
     'bell_cast': ('Bell Casting', 'The great bell takes 60.'),
     'spanner': ('Spanner', 'Turns a block. Sneak to pick it up, contents and all.'),
-    'tuning_fork': ('Tuning Fork', 'Tells how loud it is here. Sneak for the map.'),
+    'tuning_fork': ('Tuning Fork', 'Tells how loud it is here. In your hand it points to lodes and oil. Sneak for the map.'),
     'skarn_chipper_egg': ('Skarn Chipper Spawn Egg', None), 'skarn_ram_egg': ('Skarn Ram Spawn Egg', None),
     'skarn_lobber_egg': ('Skarn Lobber Spawn Egg', None), 'skarn_monolith_egg': ('Skarn Monolith Spawn Egg', None),
+    'spire_egg': ('Skarn Spire Spawn Egg', None),
 }
 ENTITIES = {
     'skarn_chipper': 'Skarn Chipper', 'skarn_ram': 'Skarn Ram', 'skarn_lobber': 'Skarn Lobber',
-    'skarn_monolith': 'Skarn Monolith', 'skarn_shot': 'Lobbed Shard', 'bolt': 'Bolt',
+    'skarn_monolith': 'Skarn Monolith', 'spire': 'Skarn Spire', 'skarn_shot': 'Lobbed Shard', 'spire_shard': 'Spire Shard', 'bolt': 'Bolt',
 }
 # Each system of part 2 brings its own names: tools/gen/names/<pkg>.json =
 # {"blocks": {id: [name, tip]}, "items": {...}, "entities": {id: name}, "no_loot": [ids], "axe": [ids]}. Items may have tip null.
@@ -93,7 +97,7 @@ EXTRA = {
     'itemGroup.clamorworks': 'Clamorworks',
     'key.categories.clamorworks': 'Clamorworks',
     'key.clamorworks.plan_turn': 'Plan: turn', 'key.clamorworks.plan_flip': 'Plan: mirror', 'key.clamorworks.plan_undo': 'Plan: take back the last paste',
-    'key.clamorworks.ledger': 'Works Ledger', 'key.clamorworks.map': 'Works Map',
+    'key.clamorworks.page': "How it's made", 'key.clamorworks.ledger': 'Works Ledger', 'key.clamorworks.map': 'Works Map',
 }
 
 # ---------------------------------------------------------------------------------------------------------- blocks
@@ -152,6 +156,7 @@ def language():
             if tip: lang[f'{kind}.{NS}.{id}.tip'] = tip
     for id, name in ENTITIES.items(): lang[f'entity.{NS}.{id}'] = name
     lang.update(EXTRA)
+    lang.update(steps.lang())
     for key, english in fallbacks().items(): lang.setdefault(key, english)
     return dict(sorted(lang.items()))
 
@@ -173,6 +178,8 @@ def tags():
     for name, ids in (('mineable/pickaxe', [i for i in BLOCKS if i not in other]), ('mineable/axe', [i for i in BLOCKS if i in AXE]),
                       ('mineable/shovel', [i for i in BLOCKS if i in SHOVEL]), ('needs_stone_tool', [i for i in BLOCKS if i in NEEDS_STONE])):
         write_data(f'minecraft/tags/block/{name}.json', {'replace': False, 'values': [f'{NS}:{i}' for i in ids]})
+    # Rails, as the game knows them: minecarts run on them, other rails join on to them
+    for kind in ('block', 'item'): write_data(f'minecraft/tags/{kind}/rails.json', {'replace': False, 'values': [f'{NS}:high_speed_rail']})
 
 
 def hand_recipes():
@@ -260,6 +267,9 @@ def build():
     tags()
     recipes()
     furnace_recipes()
+    shutil.rmtree(os.path.join(DATA, f'{NS}/advancement/works'), ignore_errors=True)
+    steps.build(write_data)
+    for problem in steps.check({*BLOCKS, *ITEMS, *ENTITIES}): print(f'  advancements: {problem}', file=sys.stderr)
     for key, where in check(): print(f'  missing translation: {key} ({where})', file=sys.stderr)
     for name in check_solid(): print(f'  see-through block texture: {name}', file=sys.stderr)
 

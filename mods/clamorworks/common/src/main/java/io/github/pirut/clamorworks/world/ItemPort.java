@@ -10,4 +10,9 @@ public interface ItemPort {
 
     /** Offers a stack; returns what did not fit. {@code fromX/Z} is the horizontal step from the arm to this block (belts use it to pick the far lane). */
     ItemStack insert(ItemStack stack, int stepX, int stepZ, boolean simulate);
+
+    /** How many of a kind an arm should bring at once, {@code most} at the highest. */
+    default int room(ItemStack kind, int most, int stepX, int stepZ) {
+        return most - insert(kind.copyWithCount(most), stepX, stepZ, true).getCount();
+    }
 }

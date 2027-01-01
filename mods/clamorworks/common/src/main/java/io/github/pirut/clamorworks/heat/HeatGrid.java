@@ -2,9 +2,12 @@ package io.github.pirut.clamorworks.heat;
 
 import io.github.pirut.clamorworks.core.heat.HeatNet;
 import io.github.pirut.clamorworks.machine.BigBlock;
+import io.github.pirut.clamorworks.world.Chunks;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.util.ArrayList;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -31,6 +34,8 @@ public final class HeatGrid {
     /** Pipes with an open side towards a chunk that wasn't there. */
     private final LongOpenHashSet unsure = new LongOpenHashSet();
     private long ticks;
+    /** What has to wait until no block entity is ticking. */
+    private List<Runnable> later = new ArrayList<>();
 
     private HeatGrid(ServerLevel level) {
         this.level = level;
@@ -72,13 +77,18 @@ public final class HeatGrid {
         if (nodes.containsKey(pos.asLong())) stale.add(pos.asLong());
     }
 
+    /** Runs something between two ticks of the block entities: a blast that breaks some of them, and the one that asks for it. */
+    public void later(Runnable r) {
+        later.add(r);
+    }
+
     public void heat(HeatNet.Node<BlockPos> n, double units) {
         net.heat(n, units);
     }
 
     /** Degrees of the pipe or machine at a position (any block of it); NaN if there is no heat here. */
     public double temp(BlockPos pos) {
-        HeatNet.Node<BlockPos> n = nodes.get(BigBlock.resolve(level, pos).asLong());
+        HeatNet.Node<BlockPos> n = Chunks.there(level, pos) ? nodes.get(BigBlock.resolve(level, pos).asLong()) : null;
         return n == null ? Double.NaN : n.temp();
     }
 
@@ -104,7 +114,7 @@ public final class HeatGrid {
         for (Direction d : Direction.values()) {
             if (!state.getValue(HeatPipeBlock.SIDES.get(d))) continue;
             BlockPos at = n.tag.relative(d);
-            if (!level.isLoaded(at)) {
+            if (!Chunks.there(level, at)) {
                 unsure.add(key);
                 continue;
             }
@@ -113,7 +123,8 @@ public final class HeatGrid {
     }
 
     private void linkMachine(HeatNet.Node<BlockPos> n) {
-        if (!(level.getBlockState(n.tag).getBlock() instanceof BigBlock big)) return;
+        BlockState state = Chunks.state(level, n.tag);
+        if (state == null || !(state.getBlock() instanceof BigBlock big)) return;
         int r = big.footRadius(), h = big.footHeight();
         BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
         for (int x = -r; x <= r; x++) {
@@ -132,9 +143,9 @@ public final class HeatGrid {
         }
     }
 
-    /** Joins a node to what is at a position next to it, on its side {@code d}, if that is open towards it. */
+    /** Joins a node to what is at a position next to it, on its side {@code d}, if that is open towards it. What isn't there yet joins when it comes. */
     private void join(HeatNet.Node<BlockPos> n, BlockPos at, Direction d) {
-        if (!level.isLoaded(at)) return;
+        if (!Chunks.there(level, at)) return;
         long key = BigBlock.resolve(level, at).asLong();
         HeatNet.Node<BlockPos> other = nodes.get(key);
         if (other == null) return;
@@ -156,6 +167,11 @@ public final class HeatGrid {
 
     private void tick() {
         ticks++;
+        if (!later.isEmpty()) {
+            List<Runnable> now = later;
+            later = new ArrayList<>();
+            now.forEach(Runnable::run);
+        }
         if (nodes.isEmpty()) return;
         if (ticks % LOOK_EVERY == 0 && !unsure.isEmpty()) stale.addAll(unsure);
         settle();
@@ -166,6 +182,7 @@ public final class HeatGrid {
 
     /** Lets a pipe look as hot as it is, and has its chunk saved when that has changed a good deal. */
     private void glow(HeatPipeBlockEntity pipe) {
+        if (!Chunks.there(level, pipe.getBlockPos())) return;
         double temp = pipe.temp();
         if (Math.abs(temp - pipe.marked) > 8) {
             pipe.marked = temp;

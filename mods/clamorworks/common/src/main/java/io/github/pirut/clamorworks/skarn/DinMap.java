@@ -1,8 +1,11 @@
 package io.github.pirut.clamorworks.skarn;
 
 import io.github.pirut.clamorworks.Clamorworks;
+import io.github.pirut.clamorworks.ModItems;
+import io.github.pirut.clamorworks.logic.Finds;
 import io.github.pirut.lib.Net;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -60,6 +63,16 @@ public record DinMap(int centreX, int centreZ, float[] din, byte[] ground, List<
     /** A wave that was announced near this player. {@code nanos}: System.nanoTime() when the news came. */
     public record Wave(BlockPos at, int grade, long nanos) {}
 
+    /** A lode or a seep. {@code kind}: its place in {@link Finds#KINDS}. */
+    public record Found(int kind, int x, int z) {}
+
+    private static volatile List<Found> found = List.of();
+
+    /** Client: the nearest of each kind of lode, and of oil, that is known. Only kept up to date while a fork is in hand. */
+    public static List<Found> found() {
+        return found;
+    }
+
     /** Client: the last answer, or null. */
     @Nullable
     public static DinMap latest() {
@@ -75,6 +88,7 @@ public record DinMap(int centreX, int centreZ, float[] din, byte[] ground, List<
     public static void forget() {
         latest = null;
         wave = null;
+        found = List.of();
     }
 
     static void receiveWave(CompoundTag tag) {
@@ -93,13 +107,20 @@ public record DinMap(int centreX, int centreZ, float[] din, byte[] ground, List<
             CompoundTag g = list.getCompound(i);
             geodes.add(new Nest(BlockPos.of(g.getLong("pos")), g.getInt("grade"), g.getFloat("fill")));
         }
+        if (tag.contains("found")) {
+            int[] f = tag.getIntArray("found");
+            List<Found> all = new ArrayList<>();
+            for (int i = 0; i + 2 < f.length; i += 3) all.add(new Found(f[i], f[i + 1], f[i + 2]));
+            found = List.copyOf(all);
+        }
         latest = new DinMap(tag.getInt("x"), tag.getInt("z"), din, ground, List.copyOf(geodes), tag.getFloat("waking"), tag.getInt("grade"),
                 tag.getFloat("wakesAt"), tag.getInt("hush"));
     }
 
     // ------------------------------------------------------------------ server
 
-    private static final int ANSWER_EVERY = 10, LOOKS = 16;
+    /** Ticks between two answers, and between two looks for lodes: the client asks every 20. */
+    private static final int ANSWER_EVERY = 10, FIND_EVERY = 60, LOOKS = 16;
     private static final Map<ServerPlayer, Long> ANSWERED = new WeakHashMap<>();
 
     static void answer(ServerPlayer player, CompoundTag ask) {
@@ -147,6 +168,18 @@ public record DinMap(int centreX, int centreZ, float[] din, byte[] ground, List<
         tag.putInt("grade", world.grade());
         tag.putFloat("wakesAt", (float) SkarnWorld.WAKES_AT);
         tag.putInt("hush", world.hushLeft(level));
+        if (player.isHolding(ModItems.TUNING_FORK.get()) && now % FIND_EVERY < ANSWER_EVERY * 2) {
+            Finds.Find[] near = Finds.nearest(level, player.blockPosition());
+            int[] f = new int[near.length * 3];
+            int n = 0;
+            for (int i = 0; i < near.length; i++) {
+                if (near[i] == null) continue;
+                f[n++] = i;
+                f[n++] = near[i].at().getX();
+                f[n++] = near[i].at().getZ();
+            }
+            tag.putIntArray("found", Arrays.copyOf(f, n));
+        }
         Net.send(player, DATA, tag);
     }
 

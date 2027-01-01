@@ -34,10 +34,8 @@ public final class StationPostBlockEntity extends BlockEntity implements Builder
     /** How many trains may be here or on their way; 0 for any number. */
     private int limit = 2;
     private int pipes;
-    /** Redstone, and a condition on a signal cable: null while there is none or nothing is known of it. */
-    private boolean powered;
-    @Nullable
-    private Boolean told;
+    /** Redstone; and a condition on a signal cable that is met. */
+    private boolean powered, met;
     private int shown;
 
     public StationPostBlockEntity(BlockPos pos, BlockState state) {
@@ -83,7 +81,8 @@ public final class StationPostBlockEntity extends BlockEntity implements Builder
         if (!(level instanceof ServerLevel server) || remove) return;
         // Only what the state says, and without looking at the world: this may be called while the chunk is still loading
         RailGraph.Station s = RailWorld.of(server).station(worldPosition, StationPostBlock.travel(state), name(), color.getTextureDiffuseColor() & 0xFFFFFF, limit);
-        s.signalled = powered || Boolean.TRUE.equals(told);
+        met = SignalPort.rule(server, worldPosition) == SignalPort.Rule.MET;
+        s.signalled = powered || met;
     }
 
     void power(boolean on) {
@@ -132,6 +131,8 @@ public final class StationPostBlockEntity extends BlockEntity implements Builder
     }
 
     static void tick(Level level, BlockPos pos, BlockState state, StationPostBlockEntity post) {
+        // Asked, not waited for: a condition that was met before the post was there to hear it, or whose cable was cut, makes no news
+        if (post.met != (SignalPort.rule(level, pos) == SignalPort.Rule.MET)) post.register();
         if (level.getGameTime() % 10 != 0) return;
         int now = post.fullness();
         if (now == post.shown) return;
@@ -141,16 +142,10 @@ public final class StationPostBlockEntity extends BlockEntity implements Builder
 
     // ------------------------------------------------------------------ signal cables
 
-    /** A condition counts as the signal that the "on a signal" rule waits for. */
+    /** A condition that is met counts as the signal that the "on a signal" rule waits for. */
     @Override
     public boolean takesCondition() {
         return true;
-    }
-
-    @Override
-    public void conditionChanged(boolean met) {
-        told = met;
-        register();
     }
 
     @Override

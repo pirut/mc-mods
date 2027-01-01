@@ -1,6 +1,16 @@
 {
   "parent": "minecraft:recipes/root",
   "criteria": {
+    "has_crafting_table": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "minecraft:crafting_table"
+          }
+        ]
+      }
+    },
     "has_relay": {
       "trigger": "minecraft:inventory_changed",
       "conditions": {
@@ -31,16 +41,6 @@
         ]
       }
     },
-    "has_repeater": {
-      "trigger": "minecraft:inventory_changed",
-      "conditions": {
-        "items": [
-          {
-            "items": "minecraft:repeater"
-          }
-        ]
-      }
-    },
     "has_the_recipe": {
       "trigger": "minecraft:recipe_unlocked",
       "conditions": {
@@ -50,10 +50,10 @@
   },
   "requirements": [
     [
+      "has_crafting_table",
       "has_relay",
       "has_cog",
       "has_glass",
-      "has_repeater",
       "has_the_recipe"
     ]
   ],

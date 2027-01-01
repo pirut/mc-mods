@@ -1,0 +1,28 @@
+{
+  "parent": "clamorworks:works/train",
+  "display": {
+    "icon": {
+      "id": "clamorworks:rail_signal"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.signals.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.signals.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "placed": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:block_state_property",
+            "block": "clamorworks:rail_signal"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -12,5 +12,9 @@
   },
   "entities": {},
   "no_loot": [],
-  "axe": ["sensor", "comparer", "calculator", "constant_board", "ledger_board"]
+  "axe": ["sensor", "comparer", "calculator", "constant_board", "ledger_board"],
+  "extra": {
+    "key.clamorworks.copy_settings": "Copy a block's settings",
+    "key.clamorworks.paste_settings": "Put copied settings on a block"
+  }
 }

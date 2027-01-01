@@ -1,7 +1,7 @@
 """Trains: an engine, two cars, and the posts beside the track. Cars are drawn whole by code: no baked bones."""
 import math
 from artkit import *
-from cwlib import write_json
+from cwlib import rng, save_tex, write_json
 from items import Icon, capsule, disc, poly, rect
 
 
@@ -68,11 +68,13 @@ def cargo_car():
     m = Car('cargo_car', 3, (1.3, 2.8))
     b = m.body
     frame(m)
-    m.box(b, (1, 4, -5), (15, 5, 21), {'u': 'planks', 'd': 'deep'}, 'nswe')
-    for x, i in ((1, 'w'), (13, 'e')): m.box(b, (x, 4, -5), (x + 2, 14, 21), 'planks', 'ud', edge='lrd')
-    for z in (-5, 19): m.box(b, (3, 4, z), (13, 14, z + 2), 'planks', 'udwe', edge='d')
+    # the tub begins over the wheels (y 6), so that they stand free and show that it rolls
+    m.box(b, (1, 6, -5), (15, 6.5, 21), {'u': 'planks', 'd': 'deep'}, 'nswe'); m.box(b, (4, 4, -4.5), (12, 6, 20.5), 'deep', 'u')
+    for x, i in ((1, 'w'), (13, 'e')): m.box(b, (x, 6, -5), (x + 2, 14, 21), 'planks', 'ud', edge='lrd')
+    for z in (-5, 19): m.box(b, (3, 6, z), (13, 14, z + 2), 'planks', 'udwe', edge='d')
     for x in (.75, 12.25):                                                   # iron: corner posts, one in the middle, a rim
-        for z in (-5.25, 6.5, 18.25): m.box(b, (x, 4, z), (x + 3, 14, z + 3), 'iron', 'ud')
+        for z in (-5.25, 6.5, 18.25): m.box(b, (x, 5.75, z), (x + 3, 14, z + 3), 'iron', 'u')
+    for x in (1, 13): m.box(b, (x, 3.5, 6.5), (x + 2, 5.75, 9.5), 'iron', 'u')          # a step, half way
     for a, c, k in (((.5, 14, -5.5), (3, 16, 21.5), ''), ((13, 14, -5.5), (15.5, 16, 21.5), ''), ((3, 14, -5.5), (13, 16, -3), 'we'), ((3, 14, 19), (13, 16, 21.5), 'we')): m.box(b, a, c, 'iron', k)
     crate = lambda g, a, c: (m.box(g, a, c, 'chest_wood', 'd'), m.box(g, (a[0] - .2, a[1] + 2, a[2] - .2), (c[0] + .2, a[1] + 3, c[2] + .2), 'iron', 'ud'))
     bag = lambda g, x, y, z: (m.box(g, (x, y, z), (x + 5, y + 5, z + 5), 'sack', 'd'), m.box(g, (x + 1.5, y + 5, z + 1.5), (x + 3.5, y + 6.5, z + 3.5), 'leather', 'd'))
@@ -98,6 +100,95 @@ def tank_car():
     f = m.bone('fluid', 'body', (8, 6, 8))
     m.box(f, (2.4, 6, -2), (13.6, 7, 18), 'fluid', 'd')
     m.done()
+
+
+def gun_car():
+    """The long gun on wheels: a slab-stone mount that turns on a ring, a fat dark barrel in copper bands, shells in a rack behind.
+    Bones and pivots of the gun are the long gun's own (docs/art/gear.md); only the barrel is shorter and slimmer."""
+    m = Car('gun_car', 3, (1.3, 2.8))
+    b = m.body
+    frame(m)
+    m.box(b, (1, 5.9, -5), (15, 7, 21), {'side': 'iron', 'u': 'planks', 'd': 'deep'}); m.box(b, (4, 4, -4.5), (12, 5.9, 20.5), 'deep', 'u')
+    for z in (-5.5, 18.5): m.box(b, (.5, 5, z), (15.5, 9, z + 3), 'deep')
+    m.round(b, (8, 8.5, 8), 'y', 7, 3, 'iron', 1, skip='f')
+    for x in (2.5, 6.5, 10.5):                                               # shells, points up, in a rack
+        m.box(b, (x, 9, 18.75), (x + 3, 13, 21.25), 'iron', 'd'); m.box(b, (x + .5, 13, 19), (x + 2.5, 15, 21), 'deep', 'd'); m.box(b, (x - .2, 10, 18.55), (x + 3.2, 11, 21.45), 'sheet', 'ud')
+    yaw = m.bone('yaw', 'body', (8, 14, 8))
+    m.round(yaw, (8, 11.5, 8), 'y', 6, 3, 'deep', 1, skip='f')
+    for x, o in ((.75, .25), (13, 15.25)):
+        m.box(yaw, (x, 12, 1), (x + 2.25, 21, 15), 'deep_bricks'); m.box(yaw, (x, 21, 4), (x + 2.25, 31, 12), 'deep', 'd'); m.box(yaw, (o, 24, 6), (o + .5, 28, 10), 'sheet')
+    l = m.bone('lamp', 'yaw', (14, 31, 8)); m.box(l, (13.1, 31, 7), (15.1, 33, 9), 'lamp', 'd', 'nsweu')
+    pitch = m.bone('pitch', 'yaw', (8, 26, 8))
+    m.box(pitch, (2.9, 20.5, 3.75), (13.1, 31.5, 12.25), 'iron')
+    barrel = m.bone('barrel', 'pitch', (8, 26, 8))
+    m.box(barrel, (3, 21, 12), (13, 31, 17), 'deep', 'n'); m.box(barrel, (3.5, 21.5, -18), (12.5, 30.5, 4), 'deep', 'ns')
+    for z in (-10, -1): m.box(barrel, (3, 21, z), (13, 31, z + 3), 'sheet')
+    m.box(barrel, (2, 20, -22), (14, 32, -17), 'deep', marks={'n': [(3, 3, 9, 9, 'hole')]})
+    d = m.bone('breech', 'pitch', (3, 26, 17))
+    m.box(d, (3.5, 21.5, 17), (12.5, 30.5, 18.5), 'iron', 'n'); m.box(d, (7, 23, 18.5), (9, 29, 19.5), 'sheet', 'n'); m.box(d, (5, 25, 18.5), (11, 27, 19.25), 'sheet', 'n')
+    m.bone('mouth', 'barrel', (8, 26, -22))
+    back = [(0, 0), (.08, 6), (.2, 5.6), (.8, 0), (1.6, 0)]
+    m.anim('fire', 1.6, [(barrel, 'pos', [(t, 0, 0, z) for t, z in back], 'smooth'), (d, 'pos', [(t, 0, 0, z) for t, z in back], 'smooth'),
+                         (d, 'rot', [(0, 0, 0, 0), (.85, 0, 0, 0), (1.05, 0, -100, 0), (1.3, 0, -100, 0), (1.5, 0, 0, 0), (1.6, 0, 0, 0)], 'smooth'),
+                         (pitch, 'rot', [(0, 0, 0, 0), (.06, 3, 0, 0), (.16, -1.5, 0, 0), (.28, .8, 0, 0), (.4, 0, 0, 0), (1.6, 0, 0, 0)], 'smooth')], loop=False)
+    m.done()
+
+
+# ------------------------------------------------------------------------------------------------------- high-speed track
+# one line across the track, from its left edge: the heads of the rails lie where the game's own lie (2-3, 12-13), a pixel heavier
+STEEL = {1: ('metal', 1.6), 2: ('metal', 5), 3: ('metal', 3.4), 4: ('deep', 1.6), 11: ('metal', 1.6), 12: ('metal', 5), 13: ('metal', 3.4), 14: ('deep', 1.6)}
+STRIP = {7: ('diamond', 3.6), 8: ('diamond', 2)}       # diamond is the fast one, as it is with belts; gold read as a line on a road
+
+
+def fast_track(corner):
+    """Smooth stone slabs laid close, two to a block, heavy bright rails, and a diamond strip that never breaks. Straight: runs up
+    the picture; corner: joins the bottom and the right edge, the same line across swept round the corner of the block."""
+    c = Px(16, 16)
+    r = rng('fast track')
+    grain = [[r.choice((0, 0, 0, .5, -.5)) for _ in range(16)] for _ in range(16)]
+    for y in range(16):
+        for x in range(16):
+            if corner:
+                d = math.hypot(16 - x - .5, 16 - y - .5)
+                k, along = int(16 - d) if d < 16 else -1, math.degrees(math.atan2(16 - y - .5, 16 - x - .5)) / 90
+                near = [(along - j) * d * math.pi / 2 for j in (.25, .75)]
+                joint, first = any(abs(q) < .55 for q in near), any(.55 <= q < 1.5 for q in near)
+            else: k, joint, first = x, y in (3, 11), y in (4, 12)
+            if k < 0: continue
+            if k in STRIP: q = STRIP[k]
+            elif k in STEEL: q = STEEL[k]
+            elif joint: q = ('stone', .2)
+            else: q = ('stone', 4.3 + grain[y][x] + (.9 if first else 0) - (1.3 if k in (0, 15) else 0))
+            c.set(x, y, tone(*q))
+    return c
+
+
+def icon_gun(i):
+    """The barrel points up and to the left, out of a mount on the wagon."""
+    i.part(rect(0, 10, 16, 13), 'deep', 3.2); i.part(rect(6, 6, 14, 12), 'stone', 2.4)
+    i.part(capsule(4, 3.4, 11, 8.6, 2.7), 'deep', 3.4); i.part(poly((4.4, -.6), (7.4, 2.6), (3, 7.6), (-.2, 4.2)), 'deep', 2.8)
+    i.dots([(2, 3), (2, 4), (3, 2)], 'pitch', 0); i.dots([(8, 4), (7, 5), (6, 6)], 'copper', 4); i.dots([(9, 4), (8, 5), (7, 6), (6, 7)], 'copper', 2.6)
+    i.part(rect(9, 7, 13, 11), 'copper', 3); _wheels(i)
+
+
+def icon_fast(i):
+    """Three slabs, the rails and the strip over them, from above, as the game shows its own rails."""
+    for y in (1, 6, 11):
+        for x in range(16):
+            for k in range(4): i.set(x, y + k, tone('stone', (5, 4.2, 3.6, 1)[k] - (1.4 if x == 15 else 0) + (.6 if x == 0 and k < 3 else 0)))
+    for y in range(16):
+        for x, q in {**STEEL, **STRIP}.items(): i.set(x, y, tone(*q))
+
+
+def fast_rail():
+    """A real rail: flat pictures on the game's own rail models, turned as the game turns them."""
+    id = 'high_speed_rail'
+    save_tex(id, fast_track(False).image()); save_tex(id + '_corner', fast_track(True).image())
+    for end, parent in (('', 'rail_flat'), ('_corner', 'rail_curved'), ('_raised_ne', 'template_rail_raised_ne'), ('_raised_sw', 'template_rail_raised_sw')):
+        write_json(f'models/block/{id}{end}.json', {'parent': f'minecraft:block/{parent}', 'render_type': 'minecraft:cutout', 'textures': {'rail': f'clamorworks:block/{id}' + ('_corner' if end == '_corner' else '')}})
+    shapes = {'north_south': ('', 0), 'east_west': ('', 90), 'ascending_north': ('_raised_ne', 0), 'ascending_east': ('_raised_ne', 90), 'ascending_south': ('_raised_sw', 0), 'ascending_west': ('_raised_sw', 90),
+              'south_east': ('_corner', 0), 'south_west': ('_corner', 90), 'north_west': ('_corner', 180), 'north_east': ('_corner', 270)}
+    write_json(f'blockstates/{id}.json', {'variants': {f'shape={k}': variant(id + end, y) for k, (end, y) in shapes.items()}})
 
 
 # ------------------------------------------------------------------------------------------------------- beside the track
@@ -162,7 +253,7 @@ def icon_tank(i):
     i.part(rect(5, 0, 9, 3), 'copper', 3); _wheels(i)
 
 
-ICONS = {'engine': icon_engine, 'cargo_car': icon_cargo, 'tank_car': icon_tank}
+ICONS = {'engine': icon_engine, 'cargo_car': icon_cargo, 'tank_car': icon_tank, 'gun_car': icon_gun, 'high_speed_rail': icon_fast}
 
 
 def save_icons(icons, handheld=()):
@@ -174,5 +265,5 @@ def save_icons(icons, handheld=()):
 
 
 def build():
-    engine(); cargo_car(); tank_car(); station_post(); signals()
+    engine(); cargo_car(); tank_car(); gun_car(); fast_rail(); station_post(); signals()
     save_icons(ICONS)

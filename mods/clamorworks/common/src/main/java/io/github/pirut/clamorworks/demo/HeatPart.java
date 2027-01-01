@@ -19,10 +19,9 @@ import net.minecraft.nbt.Tag;
  * they tune. On the right oil is drawn off three ways, and the heavy oil goes through a pump and under a wall. The reactor comes with its
  * heat in it, or the first minutes would be a wait.
  *
- * <p>The power is two networks. A reactor whose power nobody wants runs hot, so the turbines (354 from this drive) share theirs with two
- * steam engines and have the masts to feed, which never stop: 414 with the bores' chests full, 463 with the bores running, of 474. All makers
- * are loaded alike, so with much less to do, or more engines, the turbines would leave steam behind: HeatChecks.demo has the sums. The
- * oil, which comes and goes, has two engines of its own, and line posts, too far from the pylons to be wired to them.
+ * <p>The power is two networks. The turbines make 354 from this drive, two steam engines the rest: the yard wants 414 with the bores' chests
+ * full and 463 with the bores running, of 474. Turbines go first, and the masts never stop, so the reactor always has its load and stays in
+ * tune: HeatChecks.demo has the sums. The oil has two engines of its own, and line posts, too far from the pylons to be wired to them.
  */
 final class HeatPart extends Part {
     private static final int DRIVE = 2;

@@ -2,7 +2,7 @@
  "blocks": {
   "tuning_mast": [
    "Tuning Mast",
-   "Three plates, shared at 40% with every machine within 6 blocks. The next mast counts half as much."
+   "Holds three tuning plates. Every machine within 6 blocks gets 40% of what they do. The next mast counts half as much."
   ],
   "pump": [
    "Pump",
@@ -14,7 +14,7 @@
   ],
   "ember_reactor": [
    "Ember Reactor",
-   "In tune from 560 to 760 degrees: cells last longer and come out glowing. Redstone cuts it off. Cracks at 1150."
+   "In tune from 560 to 760 degrees: cells last longer and come out glowing. Up to drive 3 it is safe: it holds itself back. Above that it can crack. Redstone cuts it off."
   ],
   "heat_pipe": [
    "Heat Pipe",
@@ -22,21 +22,21 @@
   ],
   "heat_exchanger": [
    "Heat Exchanger",
-   "Steam from 260 degrees, full pace at 700. Hot water from a turbine takes less heat."
+   "Turns water into dry steam for turbines. Works from 260 degrees, at full pace from 700. Hot water from a turbine takes less heat."
   ],
   "turbine": [
    "Turbine",
-   "Turns dry steam into 360 power, and gives hot water back."
+   "Turns dry steam into 360 power, and gives hot water back. Lead that to the exchanger again."
   ],
   "lode_ember": [
    "Ember Lode",
-   null
+   "Lies 700 blocks and more from where the world began. The map marks the ones you came near."
   ]
  },
  "items": {
   "stone_swift_plate": [
    "Stone Swift Plate",
-   "Faster, for more power."
+   "Faster, for more power and noise."
   ],
   "stone_thrifty_plate": [
    "Stone Thrifty Plate",
@@ -44,7 +44,7 @@
   ],
   "stone_plenty_plate": [
    "Stone Plenty Plate",
-   "Now and then one for nothing. Slower and hungry."
+   "Now and then one for nothing. Slower, and hungry for power."
   ],
   "stone_quiet_plate": [
    "Stone Quiet Plate",
@@ -52,7 +52,7 @@
   ],
   "iron_swift_plate": [
    "Iron Swift Plate",
-   "Faster, for more power."
+   "Faster, for more power and noise."
   ],
   "iron_thrifty_plate": [
    "Iron Thrifty Plate",
@@ -60,7 +60,7 @@
   ],
   "iron_plenty_plate": [
    "Iron Plenty Plate",
-   "Now and then one for nothing. Slower and hungry."
+   "Now and then one for nothing. Slower, and hungry for power."
   ],
   "iron_quiet_plate": [
    "Iron Quiet Plate",
@@ -68,7 +68,7 @@
   ],
   "diamond_swift_plate": [
    "Diamond Swift Plate",
-   "Faster, for more power."
+   "Faster, for more power and noise."
   ],
   "diamond_thrifty_plate": [
    "Diamond Thrifty Plate",
@@ -76,7 +76,7 @@
   ],
   "diamond_plenty_plate": [
    "Diamond Plenty Plate",
-   "Now and then one for nothing. Slower and hungry."
+   "Now and then one for nothing. Slower, and hungry for power."
   ],
   "diamond_quiet_plate": [
    "Diamond Quiet Plate",
@@ -116,7 +116,7 @@
   ],
   "raw_ember": [
    "Raw Ember",
-   "Wash it in acid in a mixer."
+   "Comes from ember lodes, 700 blocks and more from where the world began. Wash it in acid in a mixer."
   ],
   "ember_grain": [
    "Ember Grain",
@@ -136,11 +136,11 @@
   ],
   "spent_cell": [
    "Spent Cell",
-   "Wash it in a mixer to get some ember back."
+   "Burnt out. Wash it in acid in a mixer to get some ember back."
   ],
   "glowing_cell": [
    "Glowing Cell",
-   "From a reactor that ran in tune. Wash it in a mixer: there is a bright ember in it."
+   "From a reactor that ran in tune. Wash it in acid in a mixer: there is a bright ember in it."
   ],
   "fuel_brick": [
    "Fuel Brick",

@@ -14,6 +14,7 @@ import io.github.pirut.clamorworks.core.Recipes;
 import io.github.pirut.clamorworks.core.Research;
 import io.github.pirut.clamorworks.core.Tech;
 import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.core.Ways;
 import io.github.pirut.clamorworks.machine.Crafts;
 import io.github.pirut.clamorworks.machine.MachineBlockEntity;
 import io.github.pirut.clamorworks.machine.MachineLayout;
@@ -23,8 +24,12 @@ import io.github.pirut.clamorworks.machine.Status;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.LodeBlock;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import net.minecraft.client.gui.GuiGraphics;
@@ -51,8 +56,9 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
     /** The still's choice of recipe, at the right of the title. */
     private static final int CUT_X = 99, CUT_Y = 4, CUT_W = 70, CUT_H = 14;
 
-    private static final int PAGE_X = 116, PAGE_Y = 3;
-    private static final ItemStack SEARCH_ICON = new ItemStack(Items.SPYGLASS), TABLE_ICON = new ItemStack(Items.CRAFTING_TABLE);
+    /** The plates at the right of the title: search, our recipes, the crafting table's (fabricators only), and the handbook's. */
+    private static final int PAGE_X = 106, PAGE_Y = 3, PAGE_W = 15, PAGE_STEP = 16, ASK_X = PAGE_X + 3 * PAGE_STEP, CUT_ASK_X = CUT_X - 18;
+    private static final ItemStack TABLE_ICON = new ItemStack(Items.CRAFTING_TABLE);
 
     /**
      * For the logic package, set at client start: a machine's condition in a few words (null if it has none and always
@@ -104,7 +110,7 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
         super.init();
         search = null;
         if (spec.category() == Category.CRAFT) {
-            search = addRenderableWidget(new EditBox(font, leftPos + 8, topPos + 4, 104, 14, Txt.of("screen.search", "Search")));
+            search = addRenderableWidget(new EditBox(font, leftPos + 8, topPos + 4, 95, 14, Txt.of("screen.search", "Search")));
             search.setHint(Txt.of("screen.search", "Search"));
             search.setMaxLength(30);
             search.setValue(sought);
@@ -193,8 +199,14 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
         g.pose().pushPose();
         g.pose().translate(leftPos, topPos, 0);
         Ui.panel(g, imageWidth, imageHeight);
-        if (!searching) Ui.clipped(g, title, 8, 7, search == null ? 160 : 106, Theme.LABEL);
+        if (!searching) Ui.clipped(g, title, 8, 7, askX() > 0 ? (search == null ? askX() : PAGE_X) - 9 : 160, Theme.LABEL);
+        if (!searching && Ui.in(mx, my, 8, 5, Math.min(font.width(title), 96), 12)) Pointed.note(g, "clamorworks:" + spec.id());
         if (search != null) pages(g);
+        if (askX() > 0) {
+            Ui.tab(g, askX(), PAGE_Y, PAGE_W, false);
+            Ui.tabSign(g, Ui.ASK, askX(), PAGE_Y, PAGE_W);
+            if (onAsk()) note = List.of(Txt.of("page.title", "How it's made"), Txt.of("page.about_recipe", "Every recipe, what goes in and what comes out"));
+        }
         side(g);
         if (layout.picker) tray(g);
         slots(g);
@@ -206,7 +218,10 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
         } else switch (spec.category()) {
             case RESEARCH -> research(g);
             case BELL -> {
-                if (menu.status() != Status.BELL_READY && Ui.in(mx, my, 7, BUTTON_Y, 162, 16)) note = List.of(menu.status().text(menu.statusArg()));
+                if (Ui.in(mx, my, 7, BUTTON_Y, 162, 16)) {
+                    Component does = Txt.of("screen.ring_note", "Every Skarn sleeps for three days, you get star cards, and all machines run a little faster for good");
+                    note = menu.status() == Status.BELL_READY ? List.of(Txt.of("screen.ring", "Ring"), does) : List.of(menu.status().text(menu.statusArg()), does);
+                }
             }
             case CHEM -> {
                 fluids(g);
@@ -214,7 +229,10 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
             }
             case REFINE -> {
                 Recipe r = menu.recipe();
-                if (r != null && Ui.in(mx, my, CUT_X, CUT_Y, CUT_W, CUT_H)) note = Words.recipe(r, spec, true);
+                if (r != null && Ui.in(mx, my, CUT_X, CUT_Y, CUT_W, CUT_H)) {
+                    note = new ArrayList<>(Words.recipe(r, spec, true));
+                    if (cutAfter(r) != r) note.add(Txt.of("still.next", "Click for another cut"));
+                }
                 status(g);
             }
             default -> status(g);
@@ -230,23 +248,32 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
             if (!s.isActive()) continue;
             if (layout.result && i == menu.firstOutput()) Ui.bigSlot(g, s.x, s.y);
             else Ui.slot(g, s.x, s.y);
-            if (s.hasItem() || i >= spec.inputs()) continue;
             boolean hot = Ui.in(mx, my, s.x - 1, s.y - 1, 18, 18);
+            if (!s.hasItem() && hot && i == menu.firstOutput()) {
+                if (spec.category() == Category.REACTOR) note = List.of(Txt.of("reactor.ash", "Burnt cells come out here"), Txt.of("reactor.ash_wash", "Wash them in a mixer. Glowing ones are worth the most"));
+                if (spec.category() == Category.REFINE) note = List.of(Txt.of("still.tar", "Tar comes out here"), Txt.of("still.burns", "What there is no room for is burnt off. That is loud"));
+            }
+            if (spec.fuel() && i == spec.inputs() && !s.hasItem() && hot) note = List.of(Txt.of("screen.fuel_slot", "Put fuel in: coal, charcoal, wood, lava"));
+            if (s.hasItem() || i >= spec.inputs()) continue;
             if (layout.picker && r != null && i < r.in().size()) {
                 int count = r.in().get(i).count();
                 Ui.faint(g, Words.example(r, i), s.x, s.y, Theme.SLOT_VEIL);
                 if (count > 1) Ui.count(g, String.valueOf(count), s.x, s.y, Theme.PLATE_LIGHT);
-                if (hot) note = List.of(Words.ingredient(r, i));
+                if (hot) note = List.of(Words.ingredient(r, i), Handbook.hint());
             } else if (spec.category() == Category.RESEARCH) {
                 ItemStack card = ModItems.stack(CARDS[i], 1);
                 Ui.faint(g, card, s.x, s.y, Theme.SLOT_VEIL);
-                if (hot) note = List.of(card.getHoverName());
+                if (hot) note = List.of(card.getHoverName(), Handbook.hint());
+            } else if (spec.category() == Category.SMELT) {
+                if (hot) note = List.of(Txt.of("screen.smelt_slot", "Put in anything a furnace smelts"));
             } else if (spec.category() == Category.REACTOR) {
                 ItemStack want = ModItems.stack(i == 0 ? "ember_cell" : "frame", 1);
                 Ui.faint(g, want, s.x, s.y, Theme.SLOT_VEIL);
                 if (hot) note = List.of(want.getHoverName(), i == 0 ? Txt.of("reactor.cells", "Burnt one after the other") : Txt.of("reactor.frame", "Mends it, should it crack"));
             } else if (spec.category() == Category.BELL) {
-                Ui.faint(g, ModItems.stack("bell_cast", 1), s.x, s.y, Theme.SLOT_VEIL);
+                ItemStack cast = ModItems.stack("bell_cast", 1);
+                Ui.faint(g, cast, s.x, s.y, Theme.SLOT_VEIL);
+                if (hot) note = List.of(cast.getHoverName(), Handbook.hint());
             }
         }
     }
@@ -270,7 +297,10 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
         boolean fine = s.moving() || s == Status.IDLE;
         Component text = s.text(menu.statusArg());
         Recipe r = menu.recipe();
-        if (s == Status.WORKING && r != null) text = Txt.of("status.making", "%s in %s", Words.made(r), Words.seconds(r, spec));
+        boolean engine = spec.category() == Category.ENGINE || spec.category() == Category.TURBINE;
+        if (s == Status.WORKING && engine) text = menu.statusArg() == 0 ? Txt.of("status.enough", "Makes all that is wanted") : Txt.of("status.more_steam", "More steam would make more");
+        else if (s == Status.WORKING && spec.category() == Category.REFINE) text = Txt.of("status.round", "%s, %s a round", Words.made(r), Words.seconds(r, spec));
+        else if (s == Status.WORKING && r != null) text = Txt.of("status.making", "%s in %s", Words.made(r), Words.seconds(r, spec));
         Ui.clipped(g, text, 8, layout.statusY, 160, fine ? Theme.LABEL : Theme.ALERT);
     }
 
@@ -298,16 +328,27 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
                 if (f == null) return;
                 int have = menu.amount(t);
                 Ui.block(g, Status.fluidTitle(f), wide ? of(have, spec.tank()) : number(have), b.x(), b.y(), b.w(), have / (float) spec.tank(), f.color());
-                if (hot) note = List.of(Status.fluidTitle(f), of(have, spec.tank()));
+                if (hot) fluidNote(g, f, have);
+                // The still's own product: what to do when there is more of it than anybody needs
+                Component spare = hot && spec.category() == Category.REFINE && t == 2 ? Words.spare(f) : null;
+                if (spare != null) note = List.of(Status.fluidTitle(f), of(have, spec.tank()), spare, Txt.of("still.burns", "What there is no room for is burnt off. That is loud"), Handbook.hint());
             }
-            case LOAD -> Ui.block(g, Txt.of("screen.load", "Load"), percent(menu.progress()), b.x(), b.y(), b.w(), menu.progress(), Theme.COPPER);
+            case LOAD -> {
+                Ui.block(g, Txt.of("screen.load", "Load"), percent(menu.progress()), b.x(), b.y(), b.w(), menu.progress(), Theme.COPPER);
+                if (hot) note = List.of(Txt.of("screen.load", "Load"), Txt.of("screen.load_note", "How much of its power is wanted. It burns steam only for that"));
+            }
             case MADE -> {
                 int now = Math.round(menu.progress() * (float) spec.powerMake());
                 Component made = of(now, (int) spec.powerMake());
                 if (font.width(made) > b.w() + 2) made = number(now);
                 Ui.block(g, Txt.of("screen.power", "Power"), menu.wired() ? made : Txt.of("screen.power_off", "Off"),
                         b.x(), b.y(), b.w(), menu.progress(), Theme.COPPER);
-                if (hot) power();
+                if (!hot) return;
+                power();
+                if (menu.wired()) {
+                    note = new ArrayList<>(note);
+                    note.add(0, Txt.of("power.makes", "Makes %s of %s", now, (int) spec.powerMake()));
+                }
             }
             case SUN -> {
                 boolean night = menu.progress() <= 0;
@@ -326,6 +367,8 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
                 // Once it is whole, the same block shows how far the tuning has come, which is what is happening
                 if (full) Ui.block(g, Txt.of("screen.tuning", "Tuning"), percent(menu.progress()), b.x(), b.y(), b.w(), menu.progress(), Theme.COPPER);
                 else Ui.block(g, Txt.of("screen.castings", "Castings"), of(menu.count(), MachineSpec.BELL_CASTS), b.x(), b.y(), b.w(), menu.progress(), Theme.COPPER);
+                if (hot) note = full ? List.of(Txt.of("screen.tuning", "Tuning"), Txt.of("screen.tuning_note", "Takes a lot of power for half a minute. Then it can be rung"))
+                        : List.of(Txt.of("screen.castings", "Castings"), Txt.of("screen.castings_note", "It is cast from %s bell castings", MachineSpec.BELL_CASTS));
             }
         }
     }
@@ -354,7 +397,8 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
             double wants = spec.powerUse() * menu.use() / 100;
             note = List.of(Txt.of("power.gets", "Gets %s of %s", Math.round(menu.power() * wants), Math.round(wants)), net, stored);
         } else {
-            note = List.of(net, stored);
+            note = spec.powerMake() <= 0 ? List.of(net, stored)
+                    : List.of(net, stored, Txt.of("power.order", "Turbines go first, then solar panels, then steam engines"));
         }
     }
 
@@ -367,7 +411,7 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
             int y = 108 + 10 * i;
             Ui.text(g, Status.fluidTitle(f.fluid()), 8, y, Theme.SOFT);
             Ui.gauge(g, 40, y, 40, 8, menu.amount(i) / (float) spec.tank(), f.fluid().color());
-            if (Ui.in(mx, my, 8, y, 72, 9)) note = List.of(Status.fluidTitle(f.fluid()), of(menu.amount(i), spec.tank()));
+            if (Ui.in(mx, my, 8, y, 72, 9)) fluidNote(g, f.fluid(), menu.amount(i));
         }
         FluidAmount out = r.fluidOut();
         if (out == null) return;
@@ -379,7 +423,13 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
             Ui.text(g, Status.fluidTitle(out.fluid()), 99, 107, Theme.SOFT);
             Ui.gauge(g, 99, 117, 30, 8, fill, out.fluid().color());
         }
-        if (Ui.in(mx, my, 99, r.out().isEmpty() ? 88 : 108, 30, 20)) note = List.of(Status.fluidTitle(out.fluid()), of(have, spec.tank()));
+        if (Ui.in(mx, my, 99, r.out().isEmpty() ? 88 : 108, 30, 20)) fluidNote(g, out.fluid(), have);
+    }
+
+    /** A tank under the pointer: what is in it, and the key to its page. */
+    private void fluidNote(GuiGraphics g, Fluid f, int have) {
+        note = List.of(Status.fluidTitle(f), of(have, spec.tank()), Handbook.hint());
+        Pointed.note(g, Ways.id(f));
     }
 
     /** The reckoner: what it is working on, at the right of the title. */
@@ -399,33 +449,48 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
     private void fillTray() {
         firstRow = 0;
         if (!layout.picker) return;
+        if (twins.isEmpty()) findTwins();
         List<Recipe> page = Recipes.in(spec.category());
         if (minecraftPage && minecraft.level != null) page = Crafts.all(minecraft.level).stream().map(Crafts.Craft::recipe).toList();
         String want = searching ? sought.trim().toLowerCase(Locale.ROOT) : "";
         tray = want.isEmpty() ? page : page.stream().filter(r -> Words.made(r).getString().toLowerCase(Locale.ROOT).contains(want)).toList();
     }
 
+    /** Where the plate is that opens the handbook; 0 on machines without recipes to choose from. */
+    private int askX() {
+        return switch (spec.category()) {
+            case CRAFT, CHEM -> ASK_X;
+            case REFINE -> CUT_ASK_X;
+            default -> 0;
+        };
+    }
+
+    private boolean onAsk() {
+        return askX() > 0 && Ui.in(mx, my, askX(), PAGE_Y, PAGE_W, 15);
+    }
+
     /** The small plates at the right of the title: search, our recipes, the crafting table's. */
     private void pages(GuiGraphics g) {
         for (int i = 0; i < 3; i++) {
-            int x = PAGE_X + 18 * i;
-            boolean on = i == 0 ? searching : minecraftPage == (i == 2), hot = Ui.in(mx, my, x, PAGE_Y, 17, 15);
-            Ui.raised(g, x, PAGE_Y, 17, 15, on ? Theme.COPPER : Theme.PLATE, on ? Theme.COPPER_LIGHT : Theme.PLATE_LIGHT, on ? Theme.COPPER_DARK : Theme.PLATE_DARK);
-            g.pose().pushPose();
-            g.pose().translate(x + 2.5f, PAGE_Y + 1.5f, 0);
-            g.pose().scale(0.75f, 0.75f, 0.75f);
-            g.renderItem(i == 0 ? SEARCH_ICON : i == 1 ? ModItems.stack("cog", 1) : TABLE_ICON, 0, 0);
-            g.pose().popPose();
-            if (!hot) continue;
+            int x = PAGE_X + PAGE_STEP * i;
+            Ui.tab(g, x, PAGE_Y, PAGE_W, i == 0 ? searching : minecraftPage == (i == 2));
+            if (i == 0) Ui.tabSign(g, Ui.LENS, x, PAGE_Y, PAGE_W);
+            else Ui.tabIcon(g, i == 1 ? ModItems.stack("cog", 1) : TABLE_ICON, x, PAGE_Y, PAGE_W);
+            if (!Ui.in(mx, my, x, PAGE_Y, PAGE_W, 15)) continue;
             note = List.of(i == 0 ? Txt.of("screen.search", "Search") : i == 1 ? Txt.of("screen.page_ours", "Factory recipes")
                     : Txt.of("screen.page_minecraft", "Minecraft recipes"));
         }
     }
 
     private boolean pageClicked() {
-        if (search == null || !Ui.in(mx, my, PAGE_X, PAGE_Y, 54, 15)) return false;
+        if (onAsk()) {
+            Recipe r = menu.recipe();
+            Handbook.open(this, r == null ? null : product(r));
+            return true;
+        }
+        if (search == null || !Ui.in(mx, my, PAGE_X, PAGE_Y, 3 * PAGE_STEP, 15)) return false;
         turned = true;
-        int i = (mx - PAGE_X) / 18;
+        int i = (mx - PAGE_X) / PAGE_STEP;
         if (i == 0) {
             searching = !searching;
             search.visible = searching;
@@ -467,17 +532,51 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
             } else {
                 Ui.raised(g, x - 1, y - 1, 18, 18, Theme.DIM, Theme.DIM_LIGHT, Theme.DIM_DARK);
             }
-            if (r.icon() == null && r.fluidOut() != null) Ui.drop(g, x, y, r.fluidOut().fluid().color());
+            if (r.icon() == null && r.fluidOut() != null) Ui.fluid(g, r.fluidOut().fluid(), x, y);
             else Ui.item(g, Words.icon(r), x, y);
+            if (twins.contains(r.id())) twin(g, r, x, y);
             if (!open) Ui.over(g, () -> Ui.fill(g, x, y, 16, 16, Theme.DIM_VEIL));
             if (n != hovered) continue;
             renderSlotHighlight(g, x, y, 0);
-            note = Words.recipe(r, spec, fits(r));
+            note = new ArrayList<>(Words.recipe(r, spec, fits(r)));
+            note.add(Handbook.hint());
         }
         int rows = Mth.positiveCeilDiv(tray.size(), MachineLayout.PICK_COLUMNS);
         if (rows <= MachineLayout.PICK_ROWS) return;
         Ui.fill(g, 171, MachineLayout.PICK_Y - 1, 2, 54, Theme.STONE_DARK);
         Ui.fill(g, 171, MachineLayout.PICK_Y - 1 + 54 * firstRow / rows, 2, 54 * MachineLayout.PICK_ROWS / rows, Theme.STONE_LIGHT);
+    }
+
+    /** What a recipe makes, as a page of the handbook: its first item, or its fluid. */
+    private static String product(Recipe r) {
+        return r.icon() != null ? r.icon() : Ways.id(r.fluidOut().fluid());
+    }
+
+    /** Recipes that make the same as another one here, and would look alike. */
+    private final Set<String> twins = new HashSet<>();
+
+    private void findTwins() {
+        Map<String, Recipe> first = new HashMap<>();
+        for (Recipe r : Recipes.in(spec.category())) {
+            Recipe other = first.putIfAbsent(product(r), r);
+            if (other == null) continue;
+            twins.add(other.id());
+            twins.add(r.id());
+        }
+    }
+
+    /** In the corner of a twin, small, what tells it apart: its first ingredient, or a fluid if it takes only those. */
+    private static void twin(GuiGraphics g, Recipe r, int x, int y) {
+        Ui.over(g, () -> {
+            Ui.fill(g, x - 1, y - 1, 10, 10, Theme.SLOT_DARK);
+            Ui.fill(g, x, y, 8, 8, Theme.SLOT);
+            g.pose().pushPose();
+            g.pose().translate(x, y, 0);
+            g.pose().scale(0.5f, 0.5f, 0.5f);
+            if (!r.in().isEmpty()) g.renderItem(ModItems.stack(r.in().get(0).item(), 1), 0, 0);
+            else if (!r.fluidIn().isEmpty()) Ui.drop(g, 0, 0, r.fluidIn().get(0).fluid().color());
+            g.pose().popPose();
+        });
     }
 
     /** The recipe under the pointer, or -1. */
@@ -554,7 +653,7 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
 
     /** How high the side panel is: as much as it holds, 0 if that is nothing. */
     private int sideHeight() {
-        int plates = plateRows();
+        int plates = plateRows() + totalRows();
         int line = condition == null || conditionLines().isEmpty() ? 0 : 10 * conditionLines().size() + 3;
         return plates + line == 0 ? 0 : plates + line + 13;
     }
@@ -565,34 +664,74 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
     }
 
     private int conditionY() {
-        return MachineLayout.SIDE_Y + 8 + plateRows();
+        return MachineLayout.SIDE_Y + 8 + plateRows() + totalRows();
     }
 
-    /** How high the plates are, with the bar under them. */
+    private int plateSlots() {
+        return layout.plates == null ? menu.plateCount() : 0;
+    }
+
+    /** How high the plates are, with the bar under them if they give something for nothing. */
     private int plateRows() {
-        int n = layout.plates == null ? menu.plateCount() : 0;
-        return n == 0 ? 0 : Mth.positiveCeilDiv(n, MachineLayout.PLATE_COLUMNS) * 18 + 10;
+        int n = plateSlots();
+        return n == 0 ? 0 : Mth.positiveCeilDiv(n, MachineLayout.PLATE_COLUMNS) * 18 + (menu.extra() > 0 ? 10 : 2);
     }
 
-    /** What the plates come to, and how close the next thing for nothing is. */
+    /** A line under the plates: what all of them, the masts nearby and research come to. */
+    private record Total(Component name, String value, int color) {}
+
+    private List<Total> totals() {
+        if (plateSlots() == 0) return List.of();
+        List<Total> out = new ArrayList<>(4);
+        total(out, Txt.of("total.speed", "Speed"), menu.pace(), true);
+        if (spec.powerUse() > 0 || spec.fuel()) total(out, spec.fuel() ? Txt.of("screen.fuel", "Fuel") : Txt.of("screen.power", "Power"), menu.use(), false);
+        total(out, Txt.of("screen.din", "Noise"), menu.noise(), false);
+        if (menu.extra() > 0) out.add(new Total(Txt.of("total.extra", "Extra"), menu.extra() + "%", GOOD));
+        return out;
+    }
+
+    private static void total(List<Total> out, Component name, int percent, boolean moreIsGood) {
+        if (percent != 100) out.add(new Total(name, percent + "%", percent > 100 == moreIsGood ? GOOD : Theme.ALERT));
+    }
+
+    private int totalRows() {
+        int n = totals().size();
+        return n == 0 ? 0 : 9 * n + 2;
+    }
+
+    /** The plates' bar (how close the next thing for nothing is) and what they come to, in numbers; more words when pointed at. */
     private void plates(GuiGraphics g) {
-        int n = layout.plates == null ? menu.plateCount() : 0, y = MachineLayout.SIDE_Y + 7 + plateRows() - 9;
+        int n = plateSlots(), y = MachineLayout.SIDE_Y + 8 + Mth.positiveCeilDiv(n, MachineLayout.PLATE_COLUMNS) * 18;
         if (n == 0) return;
-        Ui.gauge(g, MachineLayout.SIDE_X + 7, y, MachineLayout.SIDE_W - 14, 6, menu.bonus(), BONUS);
+        if (menu.extra() > 0) Ui.gauge(g, MachineLayout.SIDE_X + 7, y, MachineLayout.SIDE_W - 14, 6, menu.bonus(), BONUS);
+        int row = MachineLayout.SIDE_Y + 8 + plateRows();
+        for (Total t : totals()) {
+            Ui.text(g, t.name, MachineLayout.SIDE_X + 5, row, Theme.SOFT);
+            Ui.right(g, Component.literal(t.value), MachineLayout.SIDE_X + MachineLayout.SIDE_W - 4, row, t.color);
+            row += 9;
+        }
         boolean slot = false;
         for (int i = 0; i < n; i++) slot |= !menu.slots.get(menu.firstPlate() + i).hasItem() && Ui.in(mx, my, MachineLayout.plate(i)[0] - 1, MachineLayout.plate(i)[1] - 1, 18, 18);
-        if (!slot && !Ui.in(mx, my, MachineLayout.SIDE_X + 6, y - 1, MachineLayout.SIDE_W - 12, 8)) return;
+        if (!slot && !Ui.in(mx, my, MachineLayout.SIDE_X + 6, y - 1, MachineLayout.SIDE_W - 12, row - y)) return;
         List<Component> lines = new ArrayList<>();
         if (slot) lines.add(Txt.of("screen.plate_slot", "For a tuning plate"));
         lines.add(Txt.of("tuned.pace", "Speed %s%%", menu.pace()));
         if (spec.powerUse() > 0 || spec.fuel()) lines.add(spec.fuel() ? Txt.of("tuned.fuel", "Fuel %s%%", menu.use()) : Txt.of("tuned.power", "Power %s%%", menu.use()));
         lines.add(Txt.of("tuned.noise", "Noise %s%%", menu.noise()));
         lines.add(Txt.of("tuned.extra", "Extra output %s%%", menu.extra()));
+        double made = menu.pace() / 100.0 * (1 + menu.extra() / 100.0);
+        if (!slot && made > 0) {
+            lines.add(spec.powerUse() > 0 ? Txt.of("tuned.each", "Each thing it makes takes %s%% of the power and %s%% of the noise", Math.round(menu.use() / made), Math.round(menu.noise() / made))
+                    : Txt.of("tuned.each_fuel", "Each thing it makes takes %s%% of the fuel and %s%% of the noise", Math.round(menu.use() / made), Math.round(menu.noise() / made)));
+            lines.add(Txt.of("tuned.masts", "Tuning masts nearby are in this too"));
+        }
         if (!slot && menu.extra() > 0) lines.add(Txt.of("tuned.next", "Next one for nothing: %s%%", Math.round(menu.bonus() * 100)));
         note = lines;
     }
 
     private static final int BONUS = 0xFFF0C23C;
+    /** A number that is better than without plates. */
+    private static final int GOOD = 0xFF2F6B4A;
 
     private boolean onCondition() {
         return condition != null && editCondition != null

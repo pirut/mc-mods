@@ -14,10 +14,10 @@ public final class LogicBook implements Book {
         // The game's own redstone parts, taught to count past fifteen.
         r.craft("blue_cable", "bell_wire", 40, "3 wire_coil, 1 redstone, 1 lapis_lazuli", "6 blue_cable");
         r.craft("yellow_cable", "bell_wire", 40, "3 wire_coil, 1 redstone, 1 yellow_dye", "6 yellow_cable");
-        r.craft("sensor", "bell_wire", 90, "1 observer, 1 relay, 2 wire_coil, 1 glass", "1 sensor");
-        r.craft("comparer", "the_scales", 90, "1 comparator, 1 redstone_lamp, 2 relay, 2 wire_coil", "1 comparer");
+        r.craft("sensor", "bell_wire", 90, "1 redstone_torch, 1 relay, 2 wire_coil, 1 glass", "1 sensor");
+        r.craft("comparer", "the_scales", 90, "1 repeater, 1 redstone_torch, 2 relay, 2 wire_coil", "1 comparer");
         r.craft("constant_board", "slate_and_chalk", 60, "1 oak_sign, 2 redstone_torch, 1 relay", "1 constant_board");
-        r.craft("calculator", "quick_fingers", 110, "1 comparator, 2 relay, 3 stick, 2 cog", "1 calculator");
+        r.craft("calculator", "quick_fingers", 110, "1 repeater, 2 relay, 3 stick, 2 cog", "1 calculator");
         r.craft("fine_blue_cable", "fine_threads", 70, "1 gold_ingot, 2 resin, 3 redstone, 2 lapis_lazuli", "32 blue_cable");
         r.craft("fine_yellow_cable", "fine_threads", 70, "1 gold_ingot, 2 resin, 3 redstone, 2 yellow_dye", "32 yellow_cable");
     }

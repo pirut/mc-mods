@@ -35,6 +35,11 @@ final class Sides {
         return state.getBlock() instanceof BaseRailBlock rail && !rail.isStraight();
     }
 
+    /** Rails that trains may go fast on. */
+    static boolean fast(BlockState state) {
+        return state.getBlock() instanceof HighSpeedRailBlock;
+    }
+
     /** Whether a rail with this shape runs along a direction on at least one of its ends. */
     private static boolean runs(int shape, Direction d) {
         return switch (shape) {

@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.skarn;
 
+import io.github.pirut.clamorworks.world.Step;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -10,6 +11,7 @@ import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
@@ -86,6 +88,8 @@ public class GeodeBlockEntity extends BlockEntity {
             level.playSound(null, worldPosition, SoundEvents.DEEPSLATE_BREAK, SoundSource.HOSTILE, 2.5f, 0.5f);
             level.playSound(null, worldPosition, SoundEvents.STONE_BREAK, SoundSource.HOSTILE, 2, 0.5f);
             level.destroyBlock(worldPosition, true, by);
+            if (by instanceof ServerPlayer p) Step.NEST.to(p);
+            else Step.NEST.near(level, worldPosition);
         }
     }
 

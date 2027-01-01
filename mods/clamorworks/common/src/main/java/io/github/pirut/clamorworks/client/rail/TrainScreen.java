@@ -22,7 +22,7 @@ import net.minecraft.world.inventory.Slot;
 /** A train's route, stop by stop, with its name, what it is doing, its fuel and how full it is. */
 public final class TrainScreen extends AbstractContainerScreen<TrainMenu> {
     private static final int ROWS = 5, ROW_Y = 24, ROW_H = 20, LIST_W = 112, LIST_ROWS = 8, LINE = 12;
-    private static final int STEP = 5, BIG_STEP = 30;
+    private static final int STEP = 5, BIG_STEP = 30, NAME_X = 44, NAME_W = 64;
 
     /** What is being edited: the server's route, until something is changed here. */
     private final List<Stop> stops = new ArrayList<>();
@@ -34,9 +34,9 @@ public final class TrainScreen extends AbstractContainerScreen<TrainMenu> {
     /** The stop a station is being picked for, or -1. */
     private int picking = -1, firstName;
 
-    private record Row(Button index, Button station, Button rule, Button less, Button more, Button up, Button gone) {
+    private record Row(Button index, Button when, Button station, Button rule, Button less, Button more, Button up, Button gone) {
         List<Button> all() {
-            return List.of(index, station, rule, less, more, up, gone);
+            return List.of(index, when, station, rule, less, more, up, gone);
         }
     }
 
@@ -61,7 +61,8 @@ public final class TrainScreen extends AbstractContainerScreen<TrainMenu> {
             int y = ROW_Y + r * ROW_H, row = r;
             rows.add(new Row(
                     button(Component.empty(), 8, y, 16, 18, () -> send(t -> t.putInt("send", firstRow + row))),
-                    button(Component.empty(), 26, y, 82, 18, () -> pick(firstRow + row)),
+                    button(Component.empty(), 26, y, 16, 18, () -> nextWhen(at(row))),
+                    button(Component.empty(), NAME_X, y, NAME_W, 18, () -> pick(firstRow + row)),
                     button(Component.empty(), 110, y, 58, 18, () -> nextRule(at(row))),
                     button(Component.literal("-"), 170, y, 11, 18, () -> count(at(row), -1)),
                     button(Component.literal("+"), 208, y, 11, 18, () -> count(at(row), 1)),
@@ -105,6 +106,12 @@ public final class TrainScreen extends AbstractContainerScreen<TrainMenu> {
         Stop.Leave[] all = Stop.Leave.values();
         s.leave = all[(s.leave.ordinal() + (hasShiftDown() ? all.length - 1 : 1)) % all.length];
         if (timed(s) && s.seconds == 0) s.seconds = s.leave == Stop.Leave.TIME ? 20 : 5;
+        changed();
+    }
+
+    private void nextWhen(Stop s) {
+        Stop.When[] all = Stop.When.values();
+        s.when = all[(s.when.ordinal() + (hasShiftDown() ? all.length - 1 : 1)) % all.length];
         changed();
     }
 
@@ -170,7 +177,7 @@ public final class TrainScreen extends AbstractContainerScreen<TrainMenu> {
             boolean now = firstRow + r == menu.info.stop;
             row.index.setMessage(Component.literal(now ? ">" : String.valueOf(firstRow + r + 1)));
             row.index.active = !now || !menu.info.auto;
-            row.station.setMessage(Component.literal(font.plainSubstrByWidth(s.station, 76)));
+            row.station.setMessage(Component.literal(font.plainSubstrByWidth(s.station, NAME_W - 6)));
             row.rule.setMessage(rule(s.leave));
             row.up.active = firstRow + r > 0;
             boolean none = !timed(s) && s.atMost == 0;
@@ -185,6 +192,14 @@ public final class TrainScreen extends AbstractContainerScreen<TrainMenu> {
             case TIME -> Txt.of("stop.time", "for");
             case QUIET -> Txt.of("stop.quiet", "until quiet");
             case SIGNAL -> Txt.of("stop.signal", "on signal");
+        };
+    }
+
+    private static Component when(Stop s) {
+        return switch (s.when) {
+            case ALWAYS -> Txt.of("stop.always", "Goes here every time");
+            case LOW_FUEL -> Txt.of("stop.low_fuel", "Goes here only when its engines are low on fuel");
+            case SIGNAL -> Txt.of("stop.if_signal", "Goes here only while a post of this name gets redstone or a signal");
         };
     }
 
@@ -275,7 +290,7 @@ public final class TrainScreen extends AbstractContainerScreen<TrainMenu> {
 
     private int nameAt(double x, double y) {
         int row = (int) Math.floor((y - listTop() - 2) / LINE);
-        if (x < leftPos + 26 || x >= leftPos + 26 + LIST_W || row < 0 || row >= listRows()) return -1;
+        if (x < leftPos + NAME_X || x >= leftPos + NAME_X + LIST_W || row < 0 || row >= listRows()) return -1;
         int i = firstName + row;
         return i < menu.info.stations.size() ? i : -1;
     }
@@ -295,7 +310,8 @@ public final class TrainScreen extends AbstractContainerScreen<TrainMenu> {
             Stop s = at(row);
             int x = mx - leftPos;
             if (x >= 8 && x < 24) Ui.note(g, List.of(Txt.of("stop.send", "Send it there now")), mx, my);
-            else if (x >= 26 && x < 108 && font.width(s.station) > 76) Ui.note(g, List.of(Component.literal(s.station)), mx, my);
+            else if (x >= 26 && x < 42) Ui.note(g, List.of(when(s)), mx, my);
+            else if (x >= NAME_X && x < NAME_X + NAME_W && font.width(s.station) > NAME_W - 6) Ui.note(g, List.of(Component.literal(s.station)), mx, my);
             else if (x >= 110 && x < 168) Ui.note(g, List.of(explain(s)), mx, my);
             else if (x >= 170 && x < 219 && !timed(s)) Ui.note(g, List.of(s.atMost == 0 ? Txt.of("stop.no_most", "Waits as long as it takes")
                     : Txt.of("stop.most", "Leaves after %s seconds at the latest", s.atMost)), mx, my);
@@ -304,7 +320,7 @@ public final class TrainScreen extends AbstractContainerScreen<TrainMenu> {
     }
 
     private void list(GuiGraphics g, int mx, int my) {
-        int x = leftPos + 26, y = listTop(), h = listRows() * LINE + 4;
+        int x = leftPos + NAME_X, y = listTop(), h = listRows() * LINE + 4;
         Ui.fill(g, x, y, LIST_W, h, Theme.EDGE);
         Ui.fill(g, x + 1, y + 1, LIST_W - 2, h - 2, Theme.STONE);
         int on = nameAt(mx, my);
@@ -345,6 +361,23 @@ public final class TrainScreen extends AbstractContainerScreen<TrainMenu> {
         TrainMenu.Info i = menu.info;
         int y = ROW_Y + ROWS * ROW_H;
         Ui.clipped(g, i.status, 96, y + 4, 146, i.trouble ? Theme.ALERT : Theme.LABEL);
+        for (int r = 0; r < ROWS && firstRow + r < stops.size(); r++) {
+            int ix = 28, iy = ROW_Y + r * ROW_H + 3;
+            switch (at(r).when) {
+                case ALWAYS -> {
+                    // An arrow: on to here
+                    Ui.fill(g, ix + 2, iy + 5, 5, 2, Theme.WHITE);
+                    for (int k = 0; k < 4; k++) Ui.fill(g, ix + 6 + k, iy + 2 + k, 1, 8 - 2 * k, Theme.WHITE);
+                }
+                case LOW_FUEL -> Ui.flame(g, ix, iy - 1, 1);
+                case SIGNAL -> {
+                    Ui.fill(g, ix + 3, iy + 2, 6, 8, 0xFF5A1208);
+                    Ui.fill(g, ix + 2, iy + 3, 8, 6, 0xFF5A1208);
+                    Ui.fill(g, ix + 3, iy + 3, 6, 6, 0xFFE8301C);
+                    Ui.fill(g, ix + 4, iy + 4, 2, 2, 0xFFFFB0A0);
+                }
+            }
+        }
         if (stops.isEmpty()) {
             Component hint = i.stations.isEmpty() ? Txt.of("train.hint_post", "Put up a Station Post beside the track first") : Txt.of("train.hint_add", "Add the stations it should go to, in order");
             Ui.clipped(g, hint, 14, ROW_Y + 5, 220, Theme.SOFT);

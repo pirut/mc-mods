@@ -1,10 +1,13 @@
 package io.github.pirut.clamorworks.logic;
 
 import io.github.pirut.clamorworks.Clamorworks;
+import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.logic.Comparer;
 import io.github.pirut.clamorworks.core.logic.SignalGraph;
 import io.github.pirut.clamorworks.core.logic.Signals;
 import io.github.pirut.clamorworks.logistics.BeltBlockEntity;
+import io.github.pirut.clamorworks.machine.BigBlock;
+import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.SignalPort;
 import io.github.pirut.lib.Net;
 import java.util.ArrayList;
@@ -18,6 +21,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
 
@@ -29,7 +33,7 @@ public final class LogicNet {
             TILES = Clamorworks.id("map_tiles"), MARKS = Clamorworks.id("map_marks");
     /** To the server. */
     private static final ResourceLocation ASK = Clamorworks.id("logic_ask"), SET = Clamorworks.id("logic_set"), CUT = Clamorworks.id("logic_cut"), EDIT = Clamorworks.id("logic_edit"),
-            DIVIDER_SET = Clamorworks.id("divider_set"), ASK_PAGE = Clamorworks.id("ledger_ask"), ASK_MAP = Clamorworks.id("map_ask");
+            DIVIDER_SET = Clamorworks.id("divider_set"), ASK_PAGE = Clamorworks.id("ledger_ask"), ASK_MAP = Clamorworks.id("map_ask"), STAMP = Clamorworks.id("settings");
 
     /** What the client does with each; set at its start, so nothing here names a client class. */
     public static Consumer<CompoundTag> onCables = t -> {}, onHold = t -> {}, onOpen = t -> {}, onLive = t -> {}, onDivider = t -> {}, onPage = t -> {},
@@ -65,12 +69,8 @@ public final class LogicNet {
             SignalWorld w = SignalWorld.of(player.serverLevel());
             SignalWorld.Knot k = near(player, pos) ? w.make(pos) : null;
             if (k == null) return;
-            w.set(k, t.getString("set"));
+            w.change(k, t.getString("set"));
             w.tidy(k);
-            BlockState s = player.level().getBlockState(k.pos);
-            if (k.kind == KnotKind.CONSTANT && s.getBlock() instanceof LogicBlock) {
-                player.level().setBlock(k.pos, s.setValue(LogicBlock.ON, k.set.startsWith("1")), 2);
-            }
         });
         Net.toServer(CUT, (player, t) -> {
             SignalWorld.Knot k = knot(player, t);
@@ -91,6 +91,7 @@ public final class LogicNet {
         });
         Net.toServer(ASK_PAGE, (player, t) -> Net.send(player, PAGE, LedgerData.of(player.server).page(t)));
         Net.toServer(ASK_MAP, WorksMap::answer);
+        Net.toServer(STAMP, Stamp::asked);
     }
 
     // ------------------------------------------------------------------ from the server
@@ -160,6 +161,15 @@ public final class LogicNet {
         if (k.kind == KnotKind.TIE) t.putString("set", k.set);
         t.putBoolean("met", k.tie != null ? SignalWorld.met(k) : !(k.node.brain() instanceof Comparer c) || c.on());
         t.putInt("cables", k.node.cables());
+        BlockState own = level.getBlockState(k.pos);
+        if (k.kind == KnotKind.SENSOR && own.getBlock() instanceof SensorBlock) {
+            BlockPos at = k.pos.relative(own.getValue(SensorBlock.FACING));
+            BlockState seen = Chunks.there(level, at) ? Chunks.state(level, BigBlock.resolve(level, at)) : null;
+            if (seen != null && !seen.isAir()) {
+                t.putString("sees", Component.Serializer.toJson(seen.getBlock().getName(), RegistryAccess.EMPTY));
+                if (seen.getBlock().asItem() != Items.AIR) t.putString("picture", ModItems.id(seen.getBlock().asItem()));
+            }
+        }
         return t;
     }
 
@@ -173,7 +183,7 @@ public final class LogicNet {
     }
 
     private static boolean near(ServerPlayer player, BlockPos pos) {
-        return !player.isSpectator() && player.level().isLoaded(pos) && player.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5) < REACH * REACH
+        return !player.isSpectator() && Chunks.there(player.level(), pos) && player.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5) < REACH * REACH
                 && player.mayBuild() && player.level().mayInteract(player, pos);
     }
 
@@ -210,6 +220,13 @@ public final class LogicNet {
 
     public static void askPage(CompoundTag t) {
         Net.sendToServer(ASK_PAGE, t);
+    }
+
+    /** Copies the settings of a block, or puts the copied ones on it. */
+    public static void stamp(BlockPos pos, boolean paste) {
+        CompoundTag t = at(pos);
+        t.putBoolean("paste", paste);
+        Net.sendToServer(STAMP, t);
     }
 
     public static void askMap(CompoundTag t) {

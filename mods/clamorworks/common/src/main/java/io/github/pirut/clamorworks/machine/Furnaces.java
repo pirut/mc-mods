@@ -58,7 +58,7 @@ public final class Furnaces {
             if (max <= 0) return ItemStack.EMPTY;
             ItemStack got = take(RESULT, want, max, simulate);
             // And the empty bucket that lava leaves behind, or the fuel slot would be stuck for good
-            return got.isEmpty() && MachineBlockEntity.fuelTicks(box.getItem(FUEL)) <= 0 ? take(FUEL, want, max, simulate) : got;
+            return got.isEmpty() && Fuel.ticks(box.getItem(FUEL)) <= 0 ? take(FUEL, want, max, simulate) : got;
         }
 
         private ItemStack take(int slot, Predicate<ItemStack> want, int max, boolean simulate) {
@@ -76,7 +76,7 @@ public final class Furnaces {
         public ItemStack insert(ItemStack stack, int stepX, int stepZ, boolean simulate) {
             if (stack.isEmpty() || !(box.getLevel() instanceof ServerLevel level)) return stack;
             ItemStack left = stack;
-            if (MachineBlockEntity.fuelTicks(stack) > 0) left = put(FUEL, left, KEEP_FUEL, simulate);
+            if (Fuel.ticks(stack) > 0) left = put(FUEL, left, KEEP_FUEL, simulate);
             if (left.isEmpty() || box.getItem(INPUT).getCount() >= KEEP_ORE) return left;
             Optional<AbstractCookingRecipe> recipe = recipe(level, type(box), left);
             if (recipe.isEmpty()) return left;
@@ -107,8 +107,8 @@ public final class Furnaces {
         return box instanceof BlastFurnaceBlockEntity ? RecipeType.BLASTING : box instanceof SmokerBlockEntity ? RecipeType.SMOKING : RecipeType.SMELTING;
     }
 
-    /** What an item becomes in a kind of furnace. Server thread only. */
-    private static Optional<AbstractCookingRecipe> recipe(Level level, RecipeType<? extends AbstractCookingRecipe> type, ItemStack stack) {
+    /** What an item becomes in a kind of furnace, looked up once for each. Server thread only. */
+    static Optional<AbstractCookingRecipe> recipe(Level level, RecipeType<? extends AbstractCookingRecipe> type, ItemStack stack) {
         RecipeManager now = level.getRecipeManager();
         if (now != knownFrom) {
             KNOWN.clear();
@@ -156,7 +156,7 @@ public final class Furnaces {
         if (!room) return Look.todo(Txt.of("look.now.full", "Full. Take %s out", done.getHoverName()));
         // How far along it is, a furnace only tells its own screen and the save file
         CompoundTag saved = box.saveCustomOnly(level.registryAccess());
-        if (saved.getInt("BurnTime") <= 0 && MachineBlockEntity.fuelTicks(box.getItem(FUEL)) <= 0) {
+        if (saved.getInt("BurnTime") <= 0 && Fuel.ticks(box.getItem(FUEL)) <= 0) {
             return Look.todo(Txt.of("look.now.no_fuel", "Needs fuel, such as coal"));
         }
         int percent = 100 * saved.getInt("CookTime") / Math.max(1, saved.getInt("CookTimeTotal"));

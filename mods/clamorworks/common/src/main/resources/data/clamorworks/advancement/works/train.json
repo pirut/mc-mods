@@ -1,0 +1,20 @@
+{
+  "parent": "clamorworks:works/engine",
+  "display": {
+    "icon": {
+      "id": "clamorworks:station_post"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.train.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.train.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "code": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

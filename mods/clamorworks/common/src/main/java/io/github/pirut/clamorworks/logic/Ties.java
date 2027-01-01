@@ -80,7 +80,7 @@ public final class Ties {
         switch (sort) {
             case LAMP -> {
                 if (tie.set().when() != null && state.hasProperty(BlockStateProperties.LIT) && state.getValue(BlockStateProperties.LIT) != tie.met()) {
-                    level.setBlock(pos, state.setValue(BlockStateProperties.LIT, tie.met()), Block.UPDATE_CLIENTS);
+                    level.setBlock(pos, state.setValue(BlockStateProperties.LIT, tie.met()), SignalWorld.SHOW);
                 }
             }
             case NOTE -> {

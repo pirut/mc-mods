@@ -23,7 +23,6 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
@@ -37,6 +36,8 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 public final class GunPlay {
     /** Boxes are this much larger than life: what the player aimed at has moved on by the time the shot gets here. */
     private static final double KINDNESS = 0.2;
+    /** Ticks it takes to change a clip. Single shells need no changing. */
+    private static final int CHANGE = 14;
 
     /** What came of a shot. */
     record Result(int hits, int kills) {
@@ -67,6 +68,11 @@ public final class GunPlay {
         ServerLevel level = player.serverLevel();
         int shots = kit.trigger.tick(gun.every, GearDamage.pace(level));
         for (int i = 0; i < shots; i++) if (!fire(level, player, kit, gun)) return;
+        // In a quiet moment it loads itself, so that the first pull of the next fight is a shot
+        if (player.tickCount % 10 == 0 && !kit.trigger.wants() && kit.chamber(gun).left <= 0 && !player.hasInfiniteMaterials()) {
+            Gun.Load next = load(gun, next(player, gun));
+            if (next != null && next.shots() > 1) change(level, player, kit, gun);
+        }
         if (kit.hits > 0) {
             GearNet.hit(player, kit.hits, kit.kills);
             kit.hits = kit.kills = 0;
@@ -78,7 +84,8 @@ public final class GunPlay {
         boolean free = player.hasInfiniteMaterials();
         Gun.Load load = free ? any(player, gun) : c.left > 0 ? gun.load(c.item) : null;
         if (load == null) {
-            load = reload(player, gun, c);
+            ItemStack next = next(player, gun);
+            load = load(gun, next);
             if (load == null) {
                 kit.trigger.dry(16);
                 level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.DISPENSER_FAIL, SoundSource.PLAYERS, 0.6f, 1.4f);
@@ -86,13 +93,11 @@ public final class GunPlay {
                 GearNet.hud(player, kit, true);
                 return false;
             }
-            // Big clips take a moment to change
             if (load.shots() > 1) {
-                kit.trigger.dry(14);
-                level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.METAL_PLACE, SoundSource.PLAYERS, 0.7f, 1.6f);
-                GearNet.hud(player, kit, true);
+                change(level, player, kit, gun);
                 return false;
             }
+            take(player, next, load, c);
         }
         if (!free) c.left--;
         Vec3 from = player.getEyePosition(), dir = player.getLookAngle();
@@ -107,7 +112,7 @@ public final class GunPlay {
                 kit.kills += r.kills;
             }
             case LAUNCHER -> {
-                Shell s = new Shell(level, player, Shell.Kind.SHELL, load.damage() * power);
+                Shell s = new Shell(level, player, Shell.Kind.of(load.item(), false), load.damage() * power);
                 s.setPos(from.add(dir.scale(0.6)).add(0, -0.15, 0));
                 s.shoot(dir.x, dir.y, dir.z, 1.7f, (float) gun.spread);
                 level.addFreshEntity(s);
@@ -121,39 +126,42 @@ public final class GunPlay {
         return true;
     }
 
-    /** Opens the next clip: the first one that fits, the other hand first, then the bag from its first slot on. */
-    @Nullable
-    private static Gun.Load reload(ServerPlayer player, Gun gun, Kits.Chamber c) {
-        Inventory bag = player.getInventory();
-        if (take(player.getOffhandItem(), gun, c)) return gun.load(c.item);
-        for (ItemStack s : bag.items) {
-            if (!take(s, gun, c)) continue;
-            bag.setChanged();
-            return gun.load(c.item);
-        }
-        return null;
+    /** What goes into a gun next: the first thing that fits, the other hand first, then the bag from its first slot on. Empty if there is none. */
+    public static ItemStack next(Player player, Gun gun) {
+        if (load(gun, player.getOffhandItem()) != null) return player.getOffhandItem();
+        for (ItemStack s : player.getInventory().items) if (load(gun, s) != null) return s;
+        return ItemStack.EMPTY;
+    }
+
+    private static void take(ServerPlayer player, ItemStack s, Gun.Load load, Kits.Chamber c) {
+        c.item = load.item();
+        c.left = load.shots();
+        s.shrink(1);
+        player.getInventory().setChanged();
+    }
+
+    /** Puts the next clip in, which takes a moment. */
+    private static void change(ServerLevel level, ServerPlayer player, Kits.Kit kit, Gun gun) {
+        ItemStack next = next(player, gun);
+        Gun.Load load = load(gun, next);
+        if (load == null) return;
+        take(player, next, load, kit.chamber(gun));
+        kit.trigger.dry(CHANGE);
+        kit.opening = CHANGE;
+        level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.METAL_PLACE, SoundSource.PLAYERS, 0.7f, 1.6f);
+        GearNet.hud(player, kit, true);
     }
 
     /** In creative nothing is used up: it fires what would come next, or the plainest it takes. */
     private static Gun.Load any(ServerPlayer player, Gun gun) {
-        Gun.Load l = player.getOffhandItem().isEmpty() ? null : load(gun, player.getOffhandItem());
-        for (ItemStack s : player.getInventory().items) if (l == null && !s.isEmpty()) l = load(gun, s);
+        Gun.Load l = load(gun, next(player, gun));
         return l == null ? gun.loads.get(0) : l;
-    }
-
-    private static boolean take(ItemStack s, Gun gun, Kits.Chamber c) {
-        if (s.isEmpty()) return false;
-        Gun.Load l = load(gun, s);
-        if (l == null) return false;
-        c.item = l.item();
-        c.left = l.shots();
-        s.shrink(1);
-        return true;
     }
 
     /** What a stack is worth in a gun, or null. */
     @Nullable
     public static Gun.Load load(Gun gun, ItemStack s) {
+        if (s.isEmpty()) return null;
         for (Gun.Load l : gun.loads) if (s.is(ModItems.item("clamorworks:" + l.item()))) return l;
         return null;
     }
@@ -162,11 +170,11 @@ public final class GunPlay {
     static int carried(Player player, Gun gun) {
         long n = 0;
         for (ItemStack s : player.getInventory().items) {
-            Gun.Load l = s.isEmpty() ? null : load(gun, s);
+            Gun.Load l = load(gun, s);
             if (l != null) n += (long) l.shots() * s.getCount();
         }
         ItemStack off = player.getOffhandItem();
-        Gun.Load l = off.isEmpty() ? null : load(gun, off);
+        Gun.Load l = load(gun, off);
         if (l != null) n += (long) l.shots() * off.getCount();
         return (int) Math.min(99999, n);
     }

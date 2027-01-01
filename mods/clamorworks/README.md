@@ -38,12 +38,14 @@ It can be rung again, and some research never ends.
 - Right-click a belt with an item to put it on, with an empty hand to take one off. A higher tier of belt replaces a lower one in place.
 - Items dropped on a belt ride along. So do you, unless you sneak.
 - An arm puts items on the far lane of a belt.
-- **Spanner**: turns a block. Sneak and use to pick it up with its contents.
+- **Spanner**: turns a block. Sneak and use to pick it up with its contents: items go to you, and fluid, charge and a reactor's cell stay
+  in it until you put it down. (A machine that is mined drops its items, but its fluid and charge are lost.) On one power pole and then
+  another it cuts or joins the wire between them.
 - Use a **belt divider** to say which way goes first, and which item goes where. Use an item on a **quick arm** to move only that.
 - Power poles wire themselves. Use one to see how the network is doing.
 - Hoppers, chests, comparators and redstone work with the machines.
 
-Keys, all of which can be changed: **M** works map, **O** works ledger, **G** armour plug-ins. With a plan in hand **R** turns it,
+Keys, all of which can be changed: **H** how it's made: a page for the item under the pointer or in your hand, or a list of everything. **M** works map, **O** works ledger, **C** copies the settings of the block you look at, **X** puts them on another, **G** armour plug-ins. With a plan in hand **R** turns it,
 **V** mirrors it and **U** takes the last one back.
 
 ## Blocks
@@ -53,8 +55,9 @@ Keys, all of which can be changed: **M** works map, **O** works ledger, **G** ar
 | Stone, Iron, Diamond Belt | 10, 20, 40 items a second, two lanes |
 | Stone, Iron, Diamond Belt Tunnel | takes a belt underground, up to 4, 6, 8 blocks |
 | Stone, Iron, Diamond Belt Divider | one belt in, three out |
-| Burner, Swing, Long, Quick Arm | moves items. Burns fuel; runs on power; reaches two blocks; twice as fast, with a filter |
-| Power Pole, Tall Power Pole | power within 3 or 5 blocks, wires up to 8 or 20 |
+| Burner, Swing, Long, Quick Arm | moves items. Burns fuel; runs on power; reaches two blocks; twice as fast, with a filter. Research lets them carry two, then three |
+| Bulk Arm | moves 12 of one kind at a swing, 15 a second, with a filter. Research makes that 18, then 24. For trains, big chests and fast belts |
+| Power Pole, Tall Power Pole | power within 3 or 5 blocks, wires up to 8 or 20. Redstone or a signal cable switches one off |
 | Pipe, Pipe Tunnel, Tank | one fluid per connected run |
 | Burner Drill, Ore Drill | mines lodes and Minecraft's own ore below it: 3 by 3 and 4 deep on fuel, or 5 by 5 and 8 deep on power |
 | Furnace, Blast Furnace, Smoker | Minecraft's own: arms put ore and fuel in and take the result out, from any side |
@@ -74,12 +77,17 @@ Found in the world: iron, copper, coal and stone lodes, ember lodes far out, oil
 They run on Minecraft's rails. Put an **engine** on a rail, **cargo cars** and **tank cars** behind it, coal in the engine, and get in
 to drive. Minecraft's own minecarts can be hitched on too.
 
+- On plain rails a train does 18 blocks a second, on **high-speed rail** 40, and with research up to 24 and 60. It goes fast only while all
+  of it is on high-speed rail, and slower round sharp bends. Use a high-speed rail on a plain one to swap the two.
+
 - A **station post** beside the rail has a name. Give the train a route of stations and say when it may leave each: full, empty,
-  after a time, when nothing moves any more, or on a signal.
+  after a time, when nothing moves any more, or on a signal. A stop can also be one it only makes when it is low on fuel, or on a signal.
 - Arms and hoppers load and unload a train that stands at a station. Pipes at the post fill and empty tank cars.
 - A **rail signal** lets one train at a time into the track behind it. Put a **chain signal** before a crossing: a train only goes in if it
   can get out again.
-- A train finds its own way at junctions and turns them. It runs over Skarn.
+- A train finds its own way at junctions and turns them: the quickest, not the shortest. It runs over Skarn.
+- Better fuel pulls harder and runs a little faster: fuel bricks, blaze rods, and best of all lava.
+- A **gun car** carries a long gun. It loads with the steam of the engine and fires while the train stands.
 
 ## Plans and drones
 
@@ -89,6 +97,10 @@ to drive. Minecraft's own minecarts can be hitched on too.
 - **Carrier drones** work between chests with tags: *supply* gives, *request* keeps a stock of what you choose, *store* takes what is
   left over, *buffer* does a bit of both. With a **drone radio** they bring things to you.
 - **Builder drones** build plans, take down what is marked, and put back what the Skarn broke.
+- Drones pay **power for every block they fly**, more with a load, and they buzz: ten items a second over 30 blocks takes two steam
+  engines. The tower and the tags say what an item costs. Small drones from an armour dock pay from the armour's cells.
+- So use **belts** for a lot over short ways (they run for nothing), **trains** for a lot over long ways (a little coal), and **drones** for
+  a little of everything, to anywhere, and for building.
 
 ## Signal cable
 
@@ -148,18 +160,25 @@ In `config/clamorworks.properties`, written when the game first starts. Restart 
 
 ## Commands
 
-For operators.
+For operators, all but `/clamorworks lodes`.
 
 | Command | |
 | --- | --- |
 | `/clamorworks demo` | builds a working factory in front of you, about 100 by 80 blocks. **It clears everything in the way.** |
-| `/clamorworks demo <part>` | builds a small working piece of one system: `logic`, `heat`, `trains`, `drones` or `gear`. `factory` is the one above |
+| `/clamorworks demo <part>` | builds a small working piece of one system: `logic`, `heat`, `trains`, `express` (high-speed rail), `drones` or `gear`. `factory` is the one above |
 | `/clamorworks demo all` | all of them side by side, about 160 by 200 blocks |
+| `/clamorworks demo recipes` | a test: makes every recipe once, each in a machine of its own, and finishes the research they need |
+| `/clamorworks demo vault` | a test: a bit of everything that holds something. Close the game, open it, and `/clamorworks demo recount` from the same spot, looking the same way, says whether all is still there |
+| `/clamorworks demo crack` | a test: an ember reactor that cracks within seconds. Stand back |
 | `/clamorworks demo check [part]` | says how they are running |
 | `/clamorworks zoo` | every kind of Skarn in every grade, standing still |
 | `/clamorworks wave <count> [grade]` | sends Skarn to where you stand. Grade 0 to 3 |
 | `/clamorworks swarm <count> [distance]` | sends up to 1000, from all sides |
 | `/clamorworks tech all`, `none`, `<id>` | research: everything, nothing, or one with all it needs |
+| `/clamorworks lodes` | where the nearest lode of each kind is, as far as the land is known. This one is for every player |
+| `/clamorworks lodes check` | where the four lodes near the spawn should be, and whether they are whole |
+| `/clamorworks forecast` | what would attack works at the start of this world in the course of a game |
+| `/clamorworks forecast send` | the nearest nests send their attack now |
 | `/clamorworks din` | the Din here, how awake the Skarn are, the nearest nest, and what the swarm costs the server |
 
 ## Known gaps
@@ -182,5 +201,6 @@ For operators.
 - `python3 tools/gen/build_all.py` writes every generated asset and data file (Pillow and a JDK needed). Recipes come from
   `core/Recipes.java` and the books in `core/book`; names and tips from `tools/gen/data.py` and `tools/gen/names`.
 - The **Clamorworks screenshots** workflow (label `screenshots:clamorworks`, or by hand) builds every part of the demo in a real
-  client and on a dedicated server of each loader, checks that each does what it should, times a swarm of 800 and saves pictures of
-  everything. Each part is a class in the `demo` package.
+  client and on a dedicated server of each loader, checks that each does what it should and saves pictures of everything. The
+  servers also time a swarm of 800, make every recipe once, look for the lodes near the spawn, and count after a restart whether
+  anything was lost or doubled. Each part is a class in the `demo` package, the driver that takes the pictures is in `shots`.

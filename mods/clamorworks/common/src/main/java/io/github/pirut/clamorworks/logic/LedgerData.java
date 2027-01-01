@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.logic;
 import io.github.pirut.clamorworks.core.ledger.Ledger;
 import io.github.pirut.clamorworks.core.ledger.Span;
 import io.github.pirut.clamorworks.core.logic.Sig;
+import io.github.pirut.clamorworks.drone.DroneLevel;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
 import io.github.pirut.lib.Stores;
 import java.util.List;
@@ -18,7 +19,7 @@ import net.minecraft.world.level.saveddata.SavedData;
 final class LedgerData extends SavedData {
     private static final String NAME = "clamorworks_ledger";
     /** What a page can be about. */
-    static final int GOODS = 0, POWER = 1, TROUBLE = 2;
+    static final int GOODS = 0, POWER = 1, TROUBLE = 2, MACHINES = 3;
     /** Graphs on one page, and goods. */
     private static final int MOST_PICKS = 8, MOST_ROWS = 300;
     private static final String[] POWER_LINES = {Ledger.POWER_MADE, Ledger.POWER_WANTED, Ledger.POWER_USED, Ledger.POWER_STORED, Ledger.POWER_ROOM};
@@ -63,6 +64,8 @@ final class LedgerData extends SavedData {
             d.stat(Ledger.POWER_USED, p.used());
             d.stat(Ledger.POWER_STORED, p.stored());
             d.stat(Ledger.POWER_ROOM, p.capacity());
+            double drones = DroneLevel.draw();
+            if (drones > 0 || d.ledger.find(Ledger.POWER_DRONES) != null) d.stat(Ledger.POWER_DRONES, drones);
         }
         d.ledger.second();
     }
@@ -73,7 +76,7 @@ final class LedgerData extends SavedData {
     CompoundTag page(CompoundTag ask) {
         Span[] spans = Span.values();
         Span span = spans[Math.floorMod(ask.getByte("span"), spans.length)];
-        int tab = Math.floorMod(ask.getByte("tab"), 3);
+        int tab = Math.floorMod(ask.getByte("tab"), 4);
         CompoundTag out = new CompoundTag();
         out.putByte("span", (byte) span.ordinal());
         out.putByte("tab", (byte) tab);
@@ -109,7 +112,11 @@ final class LedgerData extends SavedData {
             }
             case POWER -> {
                 for (String s : POWER_LINES) graphs.putIntArray(s, bits(ledger.levels(s, span)));
+                if (ledger.find(Ledger.POWER_DRONES) != null) graphs.putIntArray(Ledger.POWER_DRONES, bits(ledger.levels(Ledger.POWER_DRONES, span)));
+                CompoundTag habit = DroneLevel.habits();
+                if (habit != null) out.put("habit", habit);
             }
+            case MACHINES -> out.put("machines", Roster.page());
             default -> {
                 for (String s : TROUBLE_LINES) {
                     // Per minute, as the goods are

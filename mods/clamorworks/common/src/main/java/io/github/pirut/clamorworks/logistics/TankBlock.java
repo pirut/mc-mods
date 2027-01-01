@@ -86,7 +86,9 @@ public final class TankBlock extends BaseEntityBlock implements BigBlock {
     /** A drum or a bucket is filled or emptied. */
     @Override
     public ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player, InteractionHand hand, BlockHitResult hit) {
-        if (!Drums.is(stack)) return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
+        if (stack.isEmpty()) return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
+        // Anything else does its own work here: a pipe is put against it, the spanner turns it
+        if (!Drums.is(stack)) return ItemInteractionResult.SKIP_DEFAULT_BLOCK_INTERACTION;
         if (level instanceof ServerLevel server) Drums.use(server, pos, player, hand);
         return ItemInteractionResult.sidedSuccess(level.isClientSide);
     }

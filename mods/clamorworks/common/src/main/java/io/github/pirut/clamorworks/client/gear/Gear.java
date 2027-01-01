@@ -21,8 +21,10 @@ public final class Gear {
         GearNet.onHit = Feel::hit;
         GearNet.onArcs = Fx::arcs;
         GearNet.onLong = Fx::longShot;
+        GearNet.onBoom = Fx::boom;
         GearNet.openPlugs = Gear::openPlugs;
         Vehicle.keys = Feel::drive;
+        Vehicle.hum = EngineSound::hear;
         WorldDraw.seeThrough(Fx::paint);
     }
 

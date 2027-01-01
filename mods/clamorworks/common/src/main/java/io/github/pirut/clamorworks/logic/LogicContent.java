@@ -44,6 +44,7 @@ public final class LogicContent {
         LogicNet.init();
         Cables.init();
         SignalPort.Hook.allowed = SignalWorld::allowed;
+        SignalPort.Hook.rule = SignalWorld::rule;
         // Plans take the cables along, and what every block on them is set to
         Builder.extra("cables", new Builder.Extra() {
             @Override
@@ -75,12 +76,20 @@ public final class LogicContent {
             public void alert(ServerLevel level, BlockPos at, Works.Alert kind, Component what) {
                 Alerts.raise(level, at, kind, what);
             }
+
+            @Override
+            public void runs(ServerLevel level, BlockPos at, Block block, int status, int arg, double rate) {
+                Roster.say(level, at, block, status, arg, rate);
+            }
         });
         ServerEvents.onTick(SignalWorld::tickAll);
         ServerEvents.onTick(Cables::tick);
+        ServerEvents.onTick(Stamp::tidy);
         ServerEvents.onTick(LedgerData::tick);
         ServerEvents.onTick(Alerts::tick);
         ServerEvents.onTick(WorksMap::tick);
+        ServerEvents.onTick(Roster::tick);
+        Works.mapLayer("still", Txt.of("map.still", "Standing still"), "minecraft:clock", Roster::marks);
         ServerEvents.onDeath((entity, source) -> {
             if (entity instanceof SkarnEntity && entity.level() instanceof ServerLevel level) LedgerData.of(level.getServer()).stat(Ledger.FELLED, 1);
         });
@@ -88,8 +97,10 @@ public final class LogicContent {
             SignalWorld.stopped(server);
             LedgerData.stopped(server);
             Cables.clear();
+            Stamp.clear();
             Alerts.clear();
             WorksMap.clear();
+            Roster.clear();
         });
     }
 

@@ -3,6 +3,9 @@
   "category": "misc",
   "ingredients": [
     {
+      "item": "minecraft:crafting_table"
+    },
+    {
       "item": "clamorworks:relay"
     },
     {
@@ -22,9 +25,6 @@
     },
     {
       "item": "minecraft:glass"
-    },
-    {
-      "item": "minecraft:repeater"
     }
   ],
   "result": {

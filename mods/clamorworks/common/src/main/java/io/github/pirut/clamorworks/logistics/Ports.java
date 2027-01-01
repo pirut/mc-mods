@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.logistics;
 
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.Furnaces;
+import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.EntityPorts;
 import io.github.pirut.clamorworks.world.ItemPort;
 import java.util.function.Predicate;
@@ -17,6 +18,7 @@ import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import org.jetbrains.annotations.Nullable;
 
 /** Finds what an arm (or a machine's output) can put items into or take them from at a position. */
@@ -35,11 +37,11 @@ public final class Ports {
      */
     @Nullable
     public static ItemPort at(Level level, BlockPos pos, @Nullable Direction side) {
-        if (!level.isLoaded(pos)) return null;
+        if (!Chunks.there(level, pos)) return null;
         BlockPos at = BigBlock.resolve(level, pos);
-        if (at != pos && !level.isLoaded(at)) return null;
-        BlockState state = level.getBlockState(at);
-        BlockEntity be = state.hasBlockEntity() ? level.getBlockEntity(at) : null;
+        BlockState state = Chunks.state(level, at);
+        if (state == null) return null;
+        BlockEntity be = state.hasBlockEntity() ? Chunks.entity(level, at) : null;
         if (be instanceof ItemPort port) return port;
         if (be instanceof AbstractFurnaceBlockEntity furnace) return Furnaces.port(furnace);
         if (state.getBlock() instanceof WorldlyContainerHolder holder) {
@@ -49,6 +51,8 @@ public final class Ports {
         // No block entity: perhaps a train car stands there
         if (!(be instanceof Container c)) return be == null ? EntityPorts.at(level, pos) : null;
         if (be instanceof ChestBlockEntity && state.getBlock() instanceof ChestBlock chest) {
+            // Not before its other half is there
+            if (state.getValue(ChestBlock.TYPE) != ChestType.SINGLE && !Chunks.there(level, at.relative(ChestBlock.getConnectedDirection(state)))) return null;
             c = ChestBlock.getContainer(chest, state, level, at, true);
             if (c == null) return null;
         }

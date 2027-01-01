@@ -80,6 +80,11 @@ public final class DiveBlock extends FlowBlock {
         return found != null && level.getBlockState(found).getValue(EXIT) == exit && !paired(level, found);
     }
 
+    /** Whether a belt goes in here and comes out nowhere, or the other way round. */
+    public boolean alone(BlockGetter level, BlockPos pos) {
+        return !paired(level, pos);
+    }
+
     private boolean paired(BlockGetter level, BlockPos pos) {
         BlockState s = level.getBlockState(pos);
         Direction facing = s.getValue(FACING);

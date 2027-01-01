@@ -190,7 +190,22 @@ final class PickScreen extends Screen {
     public void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
         super.render(g, mouseX, mouseY, partial);
         Term t = at(mouseX - left, mouseY - top);
-        if (t != null) Ui.note(g, List.of(Names.of(t)), mouseX, mouseY);
+        if (t == null) return;
+        Component more = explain(t);
+        Ui.note(g, more == null ? List.of(Names.of(t)) : List.of(Names.of(t), more), mouseX, mouseY);
+    }
+
+    /** What the signs for more than one signal mean. */
+    @Nullable
+    private Component explain(Term t) {
+        return switch (t.kind()) {
+            case EACH -> (allow & ALL) != 0 ? Txt.of("term.each_is", "It is enough if one of them is") : Txt.of("term.each_sum_is", "Does the sum for each signal by itself");
+            case ALL -> Txt.of("term.all_is", "Every one of them has to be");
+            case SUM -> Txt.of("term.sum_is", "All numbers on the cable added up");
+            case KINDS -> Txt.of("term.kinds_is", "How many different things there are on the cable");
+            case MOST, LEAST -> Txt.of("term.most_is", "Of all numbers on the cable");
+            default -> null;
+        };
     }
 
     @Nullable

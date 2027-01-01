@@ -1,6 +1,6 @@
 // The packed models and textures, and the pose maths of docs/SPEC.md section 3.
 const DATA = await (async () => {
-  const raw = Uint8Array.from(atob(document.getElementById('cw-data').textContent.trim()), c => c.charCodeAt(0));
+  const text = atob(document.getElementById('cw-data').textContent.trim()), raw = new Uint8Array(text.length); for (let i = 0; i < raw.length; i++) raw[i] = text.charCodeAt(i);
   return new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
 })();
 
@@ -67,6 +67,10 @@ function placeholder(id) {
   return { id, size: s, tex: ['missing'], missing: true, anims: {}, bones: [{ name: 'root', parent: null, pivot: [8, 0, 8], rot: [0, 0, 0], baked: true, quads }] };
 }
 
+// New things that have no model of their own in the game: rails lie flat, clips and shells are flat pictures a pixel thick. The list shows them too.
+if (LAYER_OF.has('high_speed_rail')) { ownModel('high_speed_rail', [[0, 1, 0, 16, 1, 16, { side: null, up: 'high_speed_rail' }], [0, 1, 16, 16, 1, 32, { side: null, up: 'high_speed_rail' }]]); DATA.models.high_speed_rail.own = false; for (const q of DATA.models.high_speed_rail.bones[0].quads) for (let k = 5; k < 25; k += 5) q[k + 4] = q[k + 2] > 16 || (q[k + 2] === 16 && q[7] > 16) ? q[k + 2] - 16 : q[k + 2]; }
+for (const id of ['bolt_clip', 'hard_clip', 'diamond_clip', 'ember_shell']) if (ITEM_PIC.has(id)) { const t = 'item/' + id; ownModel(id, [7.5, 8, 8.5].map(z => [0, 0, z, 16, 16, z, { side: null, front: t, back: t }])); DATA.models[id].own = false; }
+
 const MODELS = new Map();
 function model(id) {
   let m = MODELS.get(id); if (m) return m;
@@ -77,7 +81,7 @@ function model(id) {
   m.hang = m.bones.map((b, i) => b.quads.length || !/^(item|sign)\d*$/.test(b.name) ? null : [i, b.name.startsWith('item') ? 0 : 1]).filter(Boolean);
   m.charge = m.bones.map((b, i) => /^charge\d*$/.test(b.name) ? i : -1).filter(i => i >= 0);
   m.fluid = m.index.get('fluid') ?? m.index.get('window') ?? -1; m.dyed = new Set([m.fluid, m.index.get('flag') ?? -1]);
-  const touched = new Set([...m.hang.map(h => h[0]), ...m.charge, ...(m.fluid < 0 ? [] : [m.fluid]), ...['yaw', 'pitch', 'turret', 'cannon', 'gun_yaw', 'gun_pitch', 'thigh', 'shin', 'foot'].filter(n => idx.has(n)).map(n => idx.get(n))]);
+  const touched = new Set([...m.hang.map(h => h[0]), ...m.charge, ...(m.fluid < 0 ? [] : [m.fluid]), ...['yaw', 'pitch', 'glass', 'turret', 'cannon', 'gun_yaw', 'gun_pitch', 'thigh', 'shin', 'foot'].filter(n => idx.has(n)).map(n => idx.get(n))]);
   for (const a of Object.values(m.anims)) for (const c of a.channels) if (idx.has(c.bone)) touched.add(idx.get(c.bone));
   // parents first, whatever order the file has
   m.order = []; const seen = new Set();

@@ -12,8 +12,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.animal.AbstractGolem;
+import net.minecraft.world.entity.animal.horse.AbstractHorse;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.npc.AbstractVillager;
@@ -38,7 +40,8 @@ public final class Targets {
         if (!(e instanceof LivingEntity l) || !l.isAlive() || e.isSpectator() || e == shooter || e instanceof ArmorStand) return false;
         if (shooter != null && e.isPassengerOfSameVehicle(shooter)) return false;
         if (e instanceof Player p) return shooter instanceof Player s && s.canHarmPlayer(p);
-        return !(e instanceof AbstractVillager || e instanceof AbstractGolem || e instanceof TamableAnimal t && t.isTame());
+        return !(e instanceof AbstractVillager || e instanceof AbstractGolem || e instanceof TamableAnimal t && t.isTame()
+                || e instanceof AbstractHorse h && h.isTamed() || e instanceof OwnableEntity o && o.getOwnerUUID() != null);
     }
 
     static List<LivingEntity> foes(ServerLevel level, AABB box) {

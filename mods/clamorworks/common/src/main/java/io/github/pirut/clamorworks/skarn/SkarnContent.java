@@ -65,6 +65,10 @@ public final class SkarnContent {
     public static final Reg<EntityType<SkarnRam>> RAM = creature(SkarnKind.RAM, SkarnRam::new);
     public static final Reg<EntityType<SkarnLobber>> LOBBER = creature(SkarnKind.LOBBER, SkarnLobber::new);
     public static final Reg<EntityType<SkarnMonolith>> MONOLITH = creature(SkarnKind.MONOLITH, SkarnMonolith::new);
+    public static final Reg<EntityType<SkarnSpire>> SPIRE = creature(SkarnKind.SPIRE, SkarnSpire::new);
+    public static final Reg<EntityType<SpireShard>> SPIRE_SHARD = Reg.of(Registries.ENTITY_TYPE, "spire_shard",
+            () -> EntityType.Builder.<SpireShard>of(SpireShard::new, MobCategory.MISC).sized(0.4f, 0.4f).clientTrackingRange(6).updateInterval(3)
+                    .build("spire_shard"));
     public static final Reg<EntityType<SkarnShot>> SHOT = Reg.of(Registries.ENTITY_TYPE, "skarn_shot",
             () -> EntityType.Builder.<SkarnShot>of(SkarnShot::new, MobCategory.MISC).sized(0.5f, 0.5f).clientTrackingRange(6).updateInterval(4)
                     .build("skarn_shot"));
@@ -73,9 +77,11 @@ public final class SkarnContent {
     public static final Reg<Item> RAM_EGG = egg(SkarnKind.RAM);
     public static final Reg<Item> LOBBER_EGG = egg(SkarnKind.LOBBER);
     public static final Reg<Item> MONOLITH_EGG = egg(SkarnKind.MONOLITH);
+    public static final Reg<Item> SPIRE_EGG = egg(SkarnKind.SPIRE);
 
     // ------------------------------------------------------------------ worldgen
 
+    public static final Reg<HomeLodeFeature> HOME_LODE_FEATURE = Reg.of(Registries.FEATURE, "home_lodes", HomeLodeFeature::new);
     public static final Reg<LodeFeature> LODE_FEATURE = Reg.of(Registries.FEATURE, "lode", LodeFeature::new);
     public static final Reg<SeepFeature> SEEP_FEATURE = Reg.of(Registries.FEATURE, "seep", SeepFeature::new);
     public static final Reg<GeodeFeature> GEODE_FEATURE = Reg.of(Registries.FEATURE, "geode", GeodeFeature::new);
@@ -89,7 +95,7 @@ public final class SkarnContent {
      */
     public static List<Placed> placedFeatures() {
         List<Placed> out = new ArrayList<>();
-        for (String id : List.of("lode_iron", "lode_copper", "lode_coal", "lode_stone", "lode_ember", "seep", "geode")) {
+        for (String id : List.of("home_lodes", "lode_iron", "lode_copper", "lode_coal", "lode_stone", "lode_ember", "seep", "geode")) {
             out.add(new Placed(ResourceKey.create(Registries.PLACED_FEATURE, Clamorworks.id(id)), GenerationStep.Decoration.UNDERGROUND_ORES));
         }
         return out;
@@ -112,6 +118,7 @@ public final class SkarnContent {
         out.accept(RAM.get(), SkarnEntity.attributes(SkarnKind.RAM));
         out.accept(LOBBER.get(), SkarnEntity.attributes(SkarnKind.LOBBER));
         out.accept(MONOLITH.get(), SkarnEntity.attributes(SkarnKind.MONOLITH));
+        out.accept(SPIRE.get(), SkarnEntity.attributes(SkarnKind.SPIRE));
     }
 
     public static EntityType<? extends SkarnEntity> type(SkarnKind kind) {
@@ -120,6 +127,7 @@ public final class SkarnContent {
             case RAM -> RAM.get();
             case LOBBER -> LOBBER.get();
             case MONOLITH -> MONOLITH.get();
+            case SPIRE -> SPIRE.get();
         };
     }
 

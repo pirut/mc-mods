@@ -2,7 +2,10 @@ package io.github.pirut.clamorworks.client.logic;
 
 import io.github.pirut.clamorworks.client.screen.Theme;
 import io.github.pirut.clamorworks.client.screen.Ui;
+import io.github.pirut.clamorworks.core.logic.Condition;
+import io.github.pirut.clamorworks.core.logic.In;
 import io.github.pirut.clamorworks.core.logic.Op;
+import io.github.pirut.clamorworks.core.logic.Signals;
 import io.github.pirut.clamorworks.core.logic.Term;
 import io.github.pirut.clamorworks.logic.LogicNet;
 import io.github.pirut.clamorworks.logic.Names;
@@ -10,11 +13,12 @@ import io.github.pirut.clamorworks.logic.Num;
 import io.github.pirut.clamorworks.machine.Txt;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -24,17 +28,22 @@ import org.jetbrains.annotations.Nullable;
 
 /** What the screens of everything on a cable share: a small panel, slots for terms, and what is on the cable right now. */
 abstract class LogicScreen extends Screen {
-    static final int W = 176;
-    /** Signals in a row, and rows that are shown. */
-    private static final int ACROSS = 9;
+    static final int W = 198;
+    /** Signals in a row. */
+    private static final int ACROSS = 10;
+    /** Where the parts of a rule stand: what is looked at, how, by what it is measured, how that is right now, and a cross to take it away. */
+    private static final int RULE_A = 9, RULE_OP = 30, OP_W = 58, RULE_B = 93, RULE_NOW = 115, RULE_X = W - 24;
+    static final int GOOD = 0xFF2E7D32, BAD = 0xFF9C2F22, PALE = 0xFFEDECE7;
     private static final int ASK_EVERY = 8;
 
     /** A slot that holds a term: click to choose, turn the wheel for a number. */
-    private final class Spot {
+    final class Spot {
         final int x, y, allow;
         final Supplier<Term> get;
         final Consumer<Term> set;
         final Component hint;
+        /** A plus sign while it is empty. */
+        boolean plus = true;
 
         Spot(int x, int y, int allow, Supplier<Term> get, Consumer<Term> set, Component hint) {
             this.x = x;
@@ -57,6 +66,8 @@ abstract class LogicScreen extends Screen {
     int left, top;
     /** What is heard and said, as of the last answer. */
     CompoundTag in = new CompoundTag(), out = new CompoundTag();
+    /** The same as {@link #in}, to try rules and sums on. */
+    private In heard = In.of(Signals.NONE);
     boolean met;
     int cables;
     private final List<Spot> spots = new ArrayList<>();
@@ -76,6 +87,13 @@ abstract class LogicScreen extends Screen {
         out = tag.getCompound("out");
         met = tag.getBoolean("met");
         cables = tag.getInt("cables");
+        In.Pad pad = new In.Pad();
+        for (String s : in.getAllKeys()) pad.add(s, in.getInt(s));
+        heard = In.of(pad.done());
+    }
+
+    In heard() {
+        return heard;
     }
 
     /** The settings as they are on the screen now. */
@@ -112,25 +130,72 @@ abstract class LogicScreen extends Screen {
         return addRenderableWidget(Button.builder(label, b -> press.run()).bounds(left + x, top + y, w, 16).build());
     }
 
-    void spot(int x, int y, int allow, Supplier<Term> get, Consumer<Term> set, Component hint) {
-        spots.add(new Spot(x, y, allow, get, set, hint));
+    Spot spot(int x, int y, int allow, Supplier<Term> get, Consumer<Term> set, Component hint) {
+        Spot s = new Spot(x, y, allow, get, set, hint);
+        spots.add(s);
+        return s;
     }
 
-    /** A button that goes through the ways to compare. */
-    void op(int x, int y, Supplier<Op> get, Consumer<Op> set) {
+    static final int LEFT_TERMS = PickScreen.SIGNAL | PickScreen.EACH | PickScreen.ALL | PickScreen.TOTALS, RIGHT_TERMS = PickScreen.SIGNAL | PickScreen.NUMBER | PickScreen.TOTALS;
+
+    private static Component word(Op o) {
+        return switch (o) {
+            case LESS -> Txt.of("op.less", "less than");
+            case AT_MOST -> Txt.of("op.at_most", "at most");
+            case SAME -> Txt.of("op.same", "exactly");
+            case OTHER -> Txt.of("op.other", "not");
+            case AT_LEAST -> Txt.of("op.at_least", "at least");
+            case MORE -> Txt.of("op.more", "more than");
+        };
+    }
+
+    /** A rule in a row: "Iron Ingot", "at least", "12". {@code drop}: what the cross at its end does, and a hint for it; null for none. */
+    void rule(int y, Supplier<Condition> get, Consumer<Condition> set, @Nullable Runnable drop, @Nullable Component dropHint) {
+        spot(RULE_A, y, LEFT_TERMS, () -> get.get().a(), t -> set.accept(new Condition(t, get.get().op(), get.get().b())), Txt.of("logic.hint_left", "What to look at"));
+        spot(RULE_B, y, RIGHT_TERMS, () -> get.get().b(), t -> set.accept(new Condition(get.get().a(), get.get().op(), t)), Txt.of("logic.hint_right", "What to measure it by"));
         Button[] b = new Button[1];
-        b[0] = button(x, y, 20, Component.literal(get.get().sign), () -> {
+        b[0] = button(RULE_OP, y, OP_W, word(get.get().op()), () -> {
             Op[] all = Op.values();
-            set.accept(all[(get.get().ordinal() + (hasShiftDown() ? all.length - 1 : 1)) % all.length]);
-            b[0].setMessage(Component.literal(get.get().sign));
+            Op next = all[(get.get().op().ordinal() + (hasShiftDown() ? all.length - 1 : 1)) % all.length];
+            set.accept(new Condition(get.get().a(), next, get.get().b()));
+            b[0].setMessage(word(next));
             send();
         });
+        if (drop != null) button(RULE_X, y, 16, Component.literal("x"), () -> {
+            drop.run();
+            send();
+            rebuild();
+        }).setTooltip(Tooltip.create(dropHint));
     }
 
-    /** Signals with their numbers, the largest first. Returns the y below them. */
-    int grid(GuiGraphics g, CompoundTag signals, int x, int y, int rows, int mx, int my) {
+    /** Behind a rule: how much there is of it right now, green if that will do. */
+    void now(GuiGraphics g, Condition c, int y) {
+        boolean so = c.test(heard);
+        Component text = c.a().is(Term.Kind.EACH) || c.a().is(Term.Kind.ALL) ? so ? Txt.of("logic.so", "is so now") : Txt.of("logic.not_so", "not now")
+                : Txt.of("logic.now", "now %s", Num.brief(c.a().value(heard)));
+        Ui.clipped(g, text, RULE_NOW, y + 4, RULE_X - RULE_NOW - 2, so ? GOOD : BAD);
+    }
+
+    /** Signals with their numbers, the largest first: by name as long as there are few. {@code none} says why there are none. */
+    void grid(GuiGraphics g, CompoundTag signals, int x, int y, int rows, int mx, int my, Component none) {
         List<String> keys = LogicView.sorted(signals);
         Ui.sunken(g, x - 2, y - 2, ACROSS * 18 + 2, rows * 18 + 2, Theme.SLOT);
+        if (keys.isEmpty()) {
+            Ui.clipped(g, none, x + 2, y + 4, ACROSS * 18 - 6, PALE);
+            return;
+        }
+        int wide = ACROSS * 18 / 2;
+        if (keys.size() <= 2 * rows) {
+            for (int i = 0; i < keys.size(); i++) {
+                String s = keys.get(i);
+                int sx = x + i % 2 * wide, sy = y + i / 2 * 18, n = signals.getInt(s);
+                SignalIcon.draw(g, s, sx, sy);
+                Ui.clipped(g, Names.of(s), sx + 19, sy, wide - 21, PALE);
+                Ui.text(g, n > -100_000 && n < 100_000 ? String.valueOf(n) : Num.brief(n), sx + 19, sy + 9, n < 0 ? Theme.COPPER_LIGHT : Theme.WHITE);
+                if (Ui.in(mx, my, sx - 1, sy - 1, wide, 18)) note = List.of(Names.of(s), Component.literal(String.format(Locale.ROOT, "%,d", n)));
+            }
+            return;
+        }
         for (int i = 0; i < Math.min(keys.size(), ACROSS * rows); i++) {
             String s = keys.get(i);
             int sx = x + i % ACROSS * 18, sy = y + i / ACROSS * 18, n = signals.getInt(s);
@@ -141,9 +206,8 @@ abstract class LogicScreen extends Screen {
             }
             SignalIcon.draw(g, s, sx, sy);
             Ui.count(g, Num.brief(n), sx, sy, n < 0 ? Theme.COPPER_LIGHT : Theme.WHITE);
-            if (Ui.in(mx, my, sx - 1, sy - 1, 18, 18)) note = List.of(Names.of(s), Component.literal(String.format(java.util.Locale.ROOT, "%,d", n)));
+            if (Ui.in(mx, my, sx - 1, sy - 1, 18, 18)) note = List.of(Names.of(s), Component.literal(String.format(Locale.ROOT, "%,d", n)));
         }
-        return y + rows * 18;
     }
 
     // ------------------------------------------------------------------ drawing
@@ -164,6 +228,10 @@ abstract class LogicScreen extends Screen {
         for (Spot s : spots) {
             Ui.slot(g, s.x, s.y);
             SignalIcon.draw(g, s.get.get(), s.x, s.y);
+            if (s.plus && s.get.get() == null) {
+                Ui.fill(g, s.x + 4, s.y + 7, 8, 2, Theme.STONE);
+                Ui.fill(g, s.x + 7, s.y + 4, 2, 8, Theme.STONE);
+            }
             if (!s.at(mx, my)) continue;
             Ui.over(g, () -> Ui.fill(g, s.x, s.y, 16, 16, 0x50FFFFFF));
             Term t = s.get.get();
@@ -191,6 +259,7 @@ abstract class LogicScreen extends Screen {
             if (button == 1 && (s.allow & PickScreen.NOTHING) != 0) {
                 s.set.accept(null);
                 send();
+                rebuild();
             } else {
                 minecraft.setScreen(new PickScreen(this, s.hint, s.allow, s.get.get(), LogicView.sorted(in), t -> {
                     s.set.accept(t);
@@ -233,7 +302,8 @@ abstract class LogicScreen extends Screen {
         return false;
     }
 
-    static Component yes(boolean met) {
-        return met ? Txt.of("logic.yes", "Yes, right now").withStyle(ChatFormatting.DARK_GREEN) : Txt.of("logic.no", "Not right now").withStyle(ChatFormatting.DARK_RED);
+    /** In the title's row: whether it is so right now. */
+    void state(GuiGraphics g, boolean so, Component yes, Component no) {
+        Ui.right(g, so ? yes : no, W - 8, 7, so ? GOOD : BAD);
     }
 }

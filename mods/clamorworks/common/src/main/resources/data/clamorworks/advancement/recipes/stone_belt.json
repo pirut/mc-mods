@@ -21,12 +21,12 @@
         ]
       }
     },
-    "has_string": {
+    "has_copper_ingot": {
       "trigger": "minecraft:inventory_changed",
       "conditions": {
         "items": [
           {
-            "items": "minecraft:string"
+            "items": "minecraft:copper_ingot"
           }
         ]
       }
@@ -42,7 +42,7 @@
     [
       "has_cobblestone",
       "has_cog",
-      "has_string",
+      "has_copper_ingot",
       "has_the_recipe"
     ]
   ],

@@ -3,12 +3,15 @@ package io.github.pirut.clamorworks.heat;
 import com.mojang.serialization.MapCodec;
 import io.github.pirut.clamorworks.logistics.FluidGrid;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Chunks;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -79,8 +82,8 @@ public final class PipeDiveBlock extends BaseEntityBlock implements FluidGrid.Pi
     private static BlockPos partner(Level level, BlockPos pos, Direction open) {
         for (int i = 1; i <= REACH; i++) {
             BlockPos at = pos.relative(open, -i);
-            if (!level.isLoaded(at)) return null;
-            BlockState s = level.getBlockState(at);
+            BlockState s = Chunks.state(level, at);
+            if (s == null) return null;
             if (!(s.getBlock() instanceof PipeDiveBlock) || s.getValue(FACING).getAxis() != open.getAxis()) continue;
             return s.getValue(FACING) == open.getOpposite() ? at : null;
         }
@@ -105,7 +108,8 @@ public final class PipeDiveBlock extends BaseEntityBlock implements FluidGrid.Pi
         FluidGrid grid = FluidGrid.of(server);
         for (int i = -REACH; i <= REACH; i++) {
             BlockPos at = pos.relative(axis, i);
-            if (i != 0 && level.isLoaded(at) && level.getBlockState(at).getBlock() instanceof PipeDiveBlock) grid.changed(at);
+            BlockState s = i == 0 ? null : Chunks.state(level, at);
+            if (s != null && s.getBlock() instanceof PipeDiveBlock) grid.changed(at);
         }
     }
 
@@ -133,6 +137,12 @@ public final class PipeDiveBlock extends BaseEntityBlock implements FluidGrid.Pi
     @Override
     public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
         return new PipeDiveBlockEntity(pos, state);
+    }
+
+    /** Whatever is in the hand does its own work here: a pipe goes on, the spanner turns it. */
+    @Override
+    public ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player, InteractionHand hand, BlockHitResult hit) {
+        return stack.isEmpty() ? ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION : ItemInteractionResult.SKIP_DEFAULT_BLOCK_INTERACTION;
     }
 
     @Override

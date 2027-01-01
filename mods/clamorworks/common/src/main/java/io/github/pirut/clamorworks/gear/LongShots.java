@@ -32,13 +32,14 @@ final class LongShots {
     /** Ticks between two warnings about the same gun. */
     private static final int WARN_EVERY = 600;
 
-    private record Shot(BlockPos gun, Vec3 to, long due, double damage) {}
+    /** @param home where the gun stood when it fired */
+    private record Shot(LongGunCore gun, BlockPos home, Vec3 to, long due, double damage) {}
 
     private static final Map<ServerLevel, List<Shot>> ALL = new IdentityHashMap<>();
     private static final Map<BlockPos, Long> WARNED = new java.util.HashMap<>();
 
-    static void launch(ServerLevel level, BlockPos gun, Vec3 from, Vec3 to, int ticks, double damage) {
-        ALL.computeIfAbsent(level, k -> new ArrayList<>()).add(new Shot(gun, to, level.getGameTime() + ticks, damage));
+    static void launch(ServerLevel level, LongGunCore gun, BlockPos home, Vec3 from, Vec3 to, int ticks, double damage) {
+        ALL.computeIfAbsent(level, k -> new ArrayList<>()).add(new Shot(gun, home.immutable(), to, level.getGameTime() + ticks, damage));
         BlockPos at = BlockPos.containing(to);
         // The ticket of a portal: it lets go by itself after fifteen seconds
         level.getChunkSource().addRegionTicket(TicketType.PORTAL, new ChunkPos(at), 2, at);
@@ -76,20 +77,24 @@ final class LongShots {
         Vec3 to = hit ? s.to : new Vec3(s.to.x, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, at.getX(), at.getZ()), s.to.z);
         // The burst hurts nests in its circle by itself
         Bursts.burst(level, to.add(0, 0.6, 0), RADIUS, s.damage, null, null);
+        // Spires that nobody is near enough to see are only numbers
+        boolean spire = SkarnWorld.of(level).shelled(to, RADIUS, s.damage);
         level.playSound(null, to.x, to.y, to.z, SoundEvents.DEEPSLATE_BREAK, SoundSource.BLOCKS, 4, 0.5f);
-        if (level.isLoaded(s.gun) && level.getBlockEntity(s.gun) instanceof LongGunBlockEntity gun) gun.landed(level, at, hit);
-        if (hit) answer(level, at, s.gun);
+        s.gun.landed(level, at, hit || spire);
+        if (hit || spire) answer(level, at, s.home);
     }
 
     /** They come to see who that was: all who stand round the nest, and if those are few some that it wakes. */
     private static void answer(ServerLevel level, BlockPos nest, BlockPos gun) {
+        SkarnWorld world = SkarnWorld.of(level);
+        // While the great bell holds them, in peaceful, or with the Skarn switched off, nobody gets up
+        if (world.asleep()) return;
         int n = 0;
         for (SkarnEntity e : level.getEntitiesOfClass(SkarnEntity.class, new AABB(nest).inflate(44), SkarnEntity::isAlive)) {
             if (n >= 24) break;
             e.march(gun);
             n++;
         }
-        SkarnWorld world = SkarnWorld.of(level);
         long now = level.getGameTime();
         Long last = WARNED.get(gun);
         boolean tell = last == null || Math.abs(now - last) > WARN_EVERY;

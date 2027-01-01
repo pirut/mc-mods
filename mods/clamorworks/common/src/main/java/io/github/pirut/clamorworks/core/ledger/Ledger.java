@@ -12,7 +12,7 @@ import java.util.TreeMap;
 public final class Ledger {
     /** Averages over time, told once a second with {@link #level}. */
     public static final String POWER_MADE = "stat:power_made", POWER_WANTED = "stat:power_wanted", POWER_USED = "stat:power_used",
-            POWER_STORED = "stat:power_stored", POWER_ROOM = "stat:power_room";
+            POWER_STORED = "stat:power_stored", POWER_ROOM = "stat:power_room", POWER_DRONES = "stat:power_drones";
     /** Added up as it happens. */
     public static final String NOISE = "stat:noise", LOST = "stat:lost", FELLED = "stat:felled";
     private static final double FINE = 100;
