@@ -43,14 +43,15 @@ function dronesScene() {
   w.finish();
 
   const over = c => [c.x + .5, c.y + 1.03, c.z + .5], go = (d, to, then) => { d.leg = { a: [...d.pos], b: to, k: 0, n: Flight.ticks(to[0] - d.pos[0], to[1] - d.pos[1], to[2] - d.pos[2], d.id === 'builder_drone' ? .46 : .44), then }; d.state = 'fly'; };
+  const by = (c, d) => [c.at[0] + Math.cos(d.n * 2.4) * .42, c.at[1] + d.n % 3 * .3, c.at[2] + Math.sin(d.n * 2.4) * .42]; // several at one chest keep out of each other's blades
   const act = (d, name, n, then) => { d.state = 'act'; d.act = name; d.actT = 0; d.wait = n; d.then = then; }, grab = (d, then) => act(d, 'grab', 8, then), ends = d => { d.state = 'free'; d.tired++; };
   const wares = ['oak_planks', 'cobblestone', 'oak_planks', 'shingles', 'oak_log', 'glass']; let ware = 0, round = 0;
   const errand = d => { // a carrier's: what is there to fetch, and who asks for it
     const o = [[A, R, () => 'iron_ingot', 26], [S, E, () => wares[ware++ % wares.length], 40], [C, S, () => 'cog', 60]]; for (let k = 0; k < 3; k++) { const [a, b, id, cap] = o[round++ % 3]; if (stock.get(a) < 1 || stock.get(b) >= cap) continue; stock.set(a, stock.get(a) - 1);
-      go(d, a.at, () => grab(d, () => { d.held = itemLayer(id()); go(d, b.at, () => grab(d, () => { d.held = null; stock.set(b, stock.get(b) + 1); ends(d); })); })); return true; } return false; };
+      go(d, by(a, d), () => grab(d, () => { d.held = itemLayer(id()); go(d, by(b, d), () => grab(d, () => { d.held = null; stock.set(b, stock.get(b) + 1); ends(d); })); })); return true; } return false; };
   const build = d => {
-    if (mode === 'build') { const c = plan.find(c => !c.by && !c.want); if (!c) return false; c.by = d; go(d, E.at, () => grab(d, () => { d.held = itemLayer(c.id); stock.set(E, Math.max(4, stock.get(E) - 1)); go(d, over(c), () => act(d, 'build', 12, () => { c.want = 1; c.by = null; d.held = null; dust(c); ends(d); })); })); return true; }
-    if (mode === 'clear') { const c = plan.findLast(c => !c.by && c.want); if (!c) return false; c.by = d; go(d, over(c), () => act(d, 'build', 12, () => { c.want = 0; c.by = null; d.held = itemLayer(c.id); dust(c); go(d, S.at, () => grab(d, () => { d.held = null; stock.set(S, stock.get(S) + 1); ends(d); })); })); return true; }
+    if (mode === 'build') { const c = plan.find(c => !c.by && !c.want); if (!c) return false; c.by = d; go(d, by(E, d), () => grab(d, () => { d.held = itemLayer(c.id); stock.set(E, Math.max(4, stock.get(E) - 1)); go(d, over(c), () => act(d, 'build', 12, () => { c.want = 1; c.by = null; d.held = null; dust(c); ends(d); })); })); return true; }
+    if (mode === 'clear') { const c = plan.findLast(c => !c.by && c.want); if (!c) return false; c.by = d; go(d, over(c), () => act(d, 'build', 12, () => { c.want = 0; c.by = null; d.held = itemLayer(c.id); dust(c); go(d, by(S, d), () => grab(d, () => { d.held = null; stock.set(S, stock.get(S) + 1); ends(d); })); })); return true; }
     return false; };
   const dust = c => { for (let n = 0; n < 5; n++) fx.puff(c.x + rand(), c.y + rand(), c.z + rand(), { s: .14, grow: .2, life: .6, a: .6, c: [.86, .82, .74] }); };
   const all = () => {

@@ -89,19 +89,25 @@ One row: cells have items at y = 34, the arrow is at y = 42, blocks start at y =
 | pump, 176 x 166 | button (126, 4, 43, 14) "On" / "Off", dead while redstone holds it; block (8, w 44) the side of the world it takes from, "64%"; "480/s" centred over `arrow(56, 46, 28)` with drops running along it, a gate across it when shut; block (88, w 44) the side it pushes to; block (138) "Power" |
 | heat_exchanger, 176 x 166 | rows "Water" (8,28) and "Hot water" (8,42) with `gauge(60, y, 32, 8)`; standing glass `sunken(99, 20, 12, 42)`, 0 to 900 degrees, marks at 260 and 700; block (118, w 51) "Dry steam" |
 
-## 5. Loom board (research): W x H grows with the window
+## 5. Research (`LoomScreen`): W x H grows with the window
 
-`W = clamp(width - 16, 176, 400)`, `H = clamp(height - 16, 200, 260)`. The smallest window gives 304 x 224.
+`W = clamp(width - 16, 176, 520)`, `H = clamp(height - 16, 200, 340)`. The smallest window gives 304 x 224.
 
 | part | place |
 | --- | --- |
-| title | (8, 7) "Research" (`screen.loom`); right-aligned at W-8 the current tech, "Linked Up 42%" |
-| field | `sunken(7, 18, W-14, H-88)`; inside it, clipped 1 px in, deepslate tiles darkened by 78000000, moving with the drag. A click on a card picks it and eases it to the middle (0.25 of the gap a tick) |
-| name, blurb | (8, H-60) and (8, H-48), the blurb wrapped to W-16, two lines, 10 px apart, SOFT |
+| title | (8, 7) "Research" (`screen.loom`) |
+| systems | raised plates 17 x 15 at (62+18i, 3), COPPER for the one that is on, its icon at three quarters size at (+2.5, +1.5), its name as a tooltip: Everything (book), Factory (cog, rows 0-7), Trains (rail, 8-9), Drones (feather, 10-12), Logic (comparator, 13-14), Gear and defence (crossbow, 15-18), Heavy industry (blast furnace, 19+). A system shows its own techs and the ones they need; rows without any take no room |
+| search | text box (W-94, 3, 86, 14), hint "Search". Looks in names and in what a tech unlocks. What it didn't find gets a veil b0202024; nothing found turns the words ff6060. Enter goes to the next one found |
+| field | `sunken(7, 18, W-14, H-88)`; inside it, clipped 1 px in, deepslate tiles darkened by 78000000, moving with the drag. Mouse wheel zooms: 0.25, 0.35, 0.5, 0.7, 1; below 0.45 a card only shows its icon, 26 px wide. A click on a card picks it and eases it to the middle (0.25 of the gap a tick) |
+| name, percent | (8, H-60); right-aligned at W-8 in ALERT how far the current tech is, with its name when another one is picked |
+| blurb | (8, H-48), wrapped to W-16, two lines, 10 px apart, SOFT |
 | cost | items at (8+18i, H-24), then "x 40" at (12+18n, H-20) |
 | button | `(W-75, H-25, 67, 18)`: "Start", or off: "Working", "Done", "Locked" |
 
-**Tech card, 44 x 28**, at field (12 + 60*tech.x, 12 + 40*tech.y). A raised plate with a dark 1 px outline round it: icon slot `sunken(4, 5, 18, 18)`, item at (5, 6), then the punched holes.
+On the page a phone held upright is narrower than any game window. There the systems get a line of their own under the title, the field starts at y 41, and search and zoom also
+have controls under the picture.
+
+**Tech card, 44 x 28**, at field (12 + 60*tech.x, 12 + 40*row). A raised plate with a dark 1 px outline round it: icon slot `sunken(4, 5, 18, 18)`, item at (5, 6), then the punched holes.
 Holes: 6 columns x 5 rows, 2 x 3 each, pitch 3 x 4, first at (25, 5). Which holes a tech has: `((h >>> (col*5+row)) & 1) == 1` with `h = id.hashCode() * 0x9E3779B1`.
 Column c is punched (WELL) once progress >= (c+1)/6; until then a 2 x 1 mark in PLATE_DARK.
 
@@ -122,7 +128,7 @@ COPPER when both are done, PLATE_LIGHT when only the needed one is, else DIM_LIG
 | --- | --- |
 | title | (8, 7) "Noise" (`screen.din`) |
 | map | `sunken(7, 25, 138, 138)`; inside `(8,26,136,136)`: 17 x 17 chunks, 8 px each, player's chunk in the middle, north up |
-| ground | grass 7f9650, water 4b6ca8, chunk that soaks sound (woods, snow, felt) 55753d, each with three 2 px speckles in a lighter and a darker tone |
+| ground | grass 7f9650, water 4b6ca8, chunk that soaks sound (woods, snow, wool) 55753d, each with three 2 px speckles in a lighter and a darker tone |
 | loudness | a raised copper block centred in each cell: 1+ 2x2, 5+ 4x4, 15+ 6x6; 40+ the whole 8x8 in FIRE |
 | nest | 11x11 black, 9x9 raised stone in the grade's colour, two 2x2 eyes. Slate 5f6b7a/ffb347, Clay 8e4f3c/ffffff, Chalk d8d3c2/c4283c, Obsidian 232128/7dffa8 |
 | player | 6x6 white with a 2x2 stub on the side they face, 1 px black round both |
@@ -141,3 +147,18 @@ Place: 4 px from the right and bottom edges. Shown while a tuning fork is in eit
 | ring | the tines move 1 px apart and back every 2 ticks while din >= 15, every tick at 40+ |
 
 The fork eases towards its value by 0.15 of the gap per tick.
+
+## 8. Train route (`TrainScreen`): 248 x 234
+
+| part | place |
+| --- | --- |
+| name | text box (8, 5, 150, 14) |
+| go | button (178, 4, 62, 16): "Go" / "Stop" |
+| stops | five rows, y = 24 + 20r, 18 high; an empty one is `sunken(8, y, 233, 18, PLATE)`. Mouse wheel scrolls |
+| in a row | buttons: number, ">" for the stop it is going to (8, w 16); station (26, w 82); when it leaves (110, w 58) "until full", "until empty", "for", "until quiet", "on signal"; "-" (170, w 11); the number in `sunken(181, y, 27, 18, PLATE)`: "20s", "<60s" for the longest it waits, "-" for no end; "+" (208, w 11); "^" (220, w 10) moves it up; "x" (231, w 10) |
+| station list | hangs under its button: (26, y+18), 112 wide, lines 12 high, at most 8, COPPER under the pointer |
+| add | button (8, 124, 84, 16) "Add a stop" |
+| status | (96, 128), cut off at 146 wide: "On the way to Works", ALERT when something is wrong |
+| fuel | "Fuel" (182, 150), flame (222, 147), three slots (182+18i, 162) |
+| load | SOFT at x 182: "Cars: 3" (y 184), "Cargo: 61%", "Tanks: 40%", 11 px apart |
+| inventory | items (8, 151), hotbar (8, 209) |
