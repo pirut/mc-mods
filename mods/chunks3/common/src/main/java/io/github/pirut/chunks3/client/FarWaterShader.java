@@ -51,7 +51,7 @@ final class FarWaterShader {
             uniform int EarthPrecise;
             uniform sampler2D EarthBlocks;
             uniform vec4 EarthDepthLinear;
-            """;
+            """ + "#define EARTH_NEAR_HEIGHT " + Cubic.VERTICAL_RADIUS * 16 + ".0\n";
 
     private static ShaderInstance base, shader;
     private static boolean failed;
