@@ -177,6 +177,8 @@ Four kinds come: the small quick **chipper**, the **ram** that charges, the **lo
 
 - Fire and lava do nothing to them, and what they hit may burn. Beam turrets hurt them double.
 - They only hear what is loud in the Nether. Noise carries much farther there, so they come soon after a works goes up, and as a band from the first time.
+  You are told twenty minutes before the first attack, and once more when five are left.
+- Players who only pass through are left alone, as long as they keep away from the nests: Skarn gather for things that are built, not for guns, buggies or blasts.
 - They walk on every floor of a cave, climb cliffs and dig through walls. A roof or a ledge over lava is no protection.
 
 **Trains** are heard too. One that runs close past a nest, within some 30 blocks, now and then draws a party: it tears up rails, breaks signals and goes for the
@@ -189,7 +191,8 @@ To play without them, set `skarn=false`, or play on Peaceful. Those on their way
 
 - Once in every region of the far Nether, 420 blocks and more from where it begins, lies a **Mother Seam** in a hall of its own, with some hundred sleeping Skarn round it. You
   hear it beat. The tuning fork points to it, the listening post hears it 450 blocks off, and with *Something Larger* researched the works map shows the nearest one.
-- When it is hurt, by you or by a long gun, it shuts, and the **Colossus** stands up. Everything he does is announced. He lifts his foot: jump when the ring comes through the
+- It grows while you are still on your way, and only where nobody has built and no portal is near. Where somebody stays within 120 blocks it goes elsewhere in the region.
+- When it is hurt, by you, by an explosion or by a long gun, it shuts, and the **Colossus** stands up. Everything he does is announced. He lifts his foot: jump when the ring comes through the
   ground, or be far off. He draws back his long arm: step back, to his left side, or right under it. Seven pipes leave his back: get off the rings on the ground. Seven pipes light up one
   after the other: he roars, and every turret within 48 blocks is deaf for six seconds.
 - Hit him from the front, where his seam is: his back takes half. Twice he goes down on his knee, and then every hit counts double.
@@ -212,13 +215,13 @@ The world's settings are in `config/clamorworks.properties` on the server, and c
 | --- | --- | --- |
 | `skarn` | `true` | `false`: no new nests, and the ones there never wake |
 | `swarm` | `1` | how many Skarn come: 0.5 is half as many, 2 twice as many. 0 to 5 |
-| `swarm_cap` | `800` | the most that are out at any one time. Lower it if the server can't keep up. 0 to 3000 |
+| `swarm_cap` | `800` | the most that are out at any one time, in all worlds together. Lower it if the server can't keep up. 0 to 3000 |
 | `colossus` | `1` | how much the Colossus stands and how hard he hits. 0.25 to 4 |
 | `seam_days` | `20` | days until a region grows a new Mother Seam |
 | `stone_guards` | `12` | the most Stone Guards of one team. A Monolith counts as three |
 | `reactor_blast` | `false` | `true`: a reactor that cracks blows up what stands round it |
 | `train_chunks` | `stations` | which land trains keep loaded: `stations`, `always` or `never`. They run on either way |
-| `train_chunk_cap` | `200` | the most chunks kept loaded for trains in each dimension. 0 to 2000 |
+| `train_chunk_cap` | `400` | the most chunks kept loaded for trains in each dimension; a station takes 25 to 40. If that is not enough, trains take turns. 0 to 2000 |
 | `drone_chunk_cap` | `200` | the same for drones that build what was planned from the map; one tower takes 49. With 0 they only build where somebody is |
 
 Each player's own are on the same screen: which notes pop up in the corner, such as "under attack" or "out of fuel".
@@ -263,6 +266,7 @@ For operators, all but `/clamorworks lodes`.
 | `/clamorworks demo crack` | a test: an ember reactor that cracks within seconds. Stand back |
 | `/clamorworks demo gates_nether` | a test: sends a pig in a boat, with a cow on a lead, through an Echo Gate to one down in the Nether. Builds a small hall down there |
 | `/clamorworks demo trains_nether` | a test: a train that carries iron through a portal into the Nether and back. The same kind of hall |
+| `/clamorworks demo trains_between` | a test: the same, but the clock stops (`/tick unfreeze` starts it) when the train is half through. Close the game, open it, and `/clamorworks demo recount trains_between` says whether it has gone on with all it had |
 | `/clamorworks demo check [part]` | says how they are running |
 | `/clamorworks settings` | the screen of settings. From the console it lists them |
 | `/clamorworks settings preset <name>` | `peaceful`, `calm`, `normal`, `brutal` or `swarm` |

@@ -197,6 +197,8 @@ def tags():
     for name, ids in (('mineable/pickaxe', [i for i in BLOCKS if i not in other]), ('mineable/axe', [i for i in BLOCKS if i in AXE]),
                       ('mineable/shovel', [i for i in BLOCKS if i in SHOVEL]), ('needs_stone_tool', [i for i in BLOCKS if i in NEEDS_STONE])):
         write_data(f'minecraft/tags/block/{name}.json', {'replace': False, 'values': [f'{NS}:{i}' for i in ids]})
+    # What neither a Wither nor the dragon may break: with a Mother Seam its Colossus and the hearts would go
+    for name in ('wither_immune', 'dragon_immune'): write_data(f'minecraft/tags/block/{name}.json', {'replace': False, 'values': [f'{NS}:mother_seam']})
     # Rails, as the game knows them: minecarts run on them, other rails join on to them
     for kind in ('block', 'item'): write_data(f'minecraft/tags/{kind}/rails.json', {'replace': False, 'values': [f'{NS}:high_speed_rail']})
 

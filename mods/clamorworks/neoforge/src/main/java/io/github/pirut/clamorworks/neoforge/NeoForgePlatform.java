@@ -22,6 +22,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.util.BlockSnapshot;
 import net.neoforged.neoforge.common.util.FakePlayerFactory;
+import net.neoforged.neoforge.common.world.chunk.ForcedChunkManager;
 import net.neoforged.neoforge.event.level.BlockEvent;
 
 final class NeoForgePlatform implements Platform {
@@ -65,5 +66,16 @@ final class NeoForgePlatform implements Platform {
     @Override
     public ServerPlayer standIn(ServerLevel level, GameProfile player) {
         return FakePlayerFactory.get(level, player);
+    }
+
+    @Override
+    public void accessChanged(ServerLevel level, BlockPos pos) {
+        level.invalidateCapabilities(pos);
+    }
+
+    /** What the game itself asks here: its own list knows nothing of the land that mods keep loaded. */
+    @Override
+    public boolean keptRunning(ServerLevel level) {
+        return ForcedChunkManager.hasForcedChunks(level);
     }
 }

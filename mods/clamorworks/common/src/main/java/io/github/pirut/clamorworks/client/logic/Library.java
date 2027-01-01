@@ -93,8 +93,8 @@ final class Library {
                                 : new Shelf.Book(file, n.name().isBlank() ? file : n.name(), n.icon(), n.shape().size(), n.shape().sx, n.shape().sy, n.shape().sz, when));
                     }
                     out.put(file, before);
-                } catch (IOException e) {
-                    // Gone or not ours to read: as if it weren't there
+                } catch (IOException | RuntimeException e) {
+                    // Gone, not ours to read, or odd in a way nobody thought of: as if it weren't there, and the others still are
                 }
             }
         } catch (IOException | RuntimeException e) {

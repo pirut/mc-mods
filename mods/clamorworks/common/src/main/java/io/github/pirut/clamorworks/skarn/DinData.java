@@ -24,6 +24,7 @@ import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -54,6 +55,9 @@ final class DinData extends SavedData {
         BlockPos pos = BlockPos.ZERO;
         double loud, best;
         boolean nether;
+        /** Whether anything of ours stands there, and when that was last looked at. */
+        boolean built;
+        long looked = Long.MIN_VALUE / 2;
     }
 
     private final Long2ObjectOpenHashMap<Look> looks = new Long2ObjectOpenHashMap<>();
@@ -99,13 +103,39 @@ final class DinData extends SavedData {
     /** The loudest works near a place, nearer ones counting for more; null if all is quiet. Those of nether land, or the others. */
     @Nullable
     BlockPos loudest(BlockPos near, int blocks, boolean nether) {
+        return loudest(near, blocks, nether, null);
+    }
+
+    /** The same of those where somebody has built something: no guns, no buggies, no train out in the land. */
+    @Nullable
+    BlockPos works(ServerLevel level, BlockPos near, int blocks, boolean nether) {
+        return loudest(near, blocks, nether, level);
+    }
+
+    /** Whether a block entity of ours stands in the chunk of a noise or beside it; nests are none. */
+    private static boolean built(ServerLevel level, Source s) {
+        long now = level.getGameTime();
+        if (now - s.looked < 200) return s.built;
+        s.looked = now;
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) {
+                for (BlockEntity be : Chunks.things(level, (s.pos.getX() >> 4) + x, (s.pos.getZ() >> 4) + z, s.pos.getY(), 48)) {
+                    if (!(be instanceof GeodeBlockEntity) && Solid.of(be.getBlockState()).works) return s.built = true;
+                }
+            }
+        }
+        return s.built = false;
+    }
+
+    @Nullable
+    private BlockPos loudest(BlockPos near, int blocks, boolean nether, @Nullable ServerLevel built) {
         BlockPos best = null;
         double bestScore = 0.2;
         for (Source s : sources.values()) {
             if (s.nether != nether) continue;
             double d = Math.sqrt(near.distSqr(s.pos));
             double score = s.loud / (1 + d / 80);
-            if (d > blocks || score <= bestScore) continue;
+            if (d > blocks || score <= bestScore || built != null && !built(built, s)) continue;
             bestScore = score;
             best = s.pos;
         }

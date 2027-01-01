@@ -1,6 +1,8 @@
 package io.github.pirut.clamorworks.core;
 
+import io.github.pirut.clamorworks.core.plan.Hoard;
 import io.github.pirut.clamorworks.core.plan.PlanShape;
+import io.github.pirut.clamorworks.core.plan.PlanText;
 import io.github.pirut.clamorworks.core.plan.Shelf;
 import io.github.pirut.clamorworks.core.plan.TopView;
 import io.github.pirut.clamorworks.core.plan.Turn;
@@ -9,8 +11,10 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
+import java.util.UUID;
 
 /** Plans on the map, and the library of a player's own. */
 final class MapChecks {
@@ -88,4 +92,131 @@ final class MapChecks {
     }
 
     private MapChecks() {}
+
+    /** What a plan from a stranger is called and shown as: only what the game can show. */
+    static void named() {
+        PlanShape.Maker m = new PlanShape.Maker();
+        m.put(0, 0, 0, "minecraft:stone", null);
+        PlanShape shape = m.make();
+        for (String good : List.of("", "stone", "minecraft:stone", "some_mod.x:deep/er-thing.2", ":stone")) Check.equal(good, PlanText.icon(good), "a picture");
+        for (String bad : List.of("minecraft:Iron Ingot", "Stone", "a b", "a:b:c", "minecraft:", ":", "a/b:c", "\u00e4:b", "minecraft:\n", "x".repeat(120))) {
+            Check.equal("", PlanText.icon(bad), "no picture: " + bad);
+        }
+        Check.equal("a b", PlanText.name(" a\n \u00a7b\u007f "), "a name");
+        Check.equal(PlanText.LONGEST_NAME, PlanText.name("x".repeat(500)).length(), "a long name");
+        try {
+            // As somebody would write it who doesn't use our own writer: that is cleaned already
+            byte[] raw = odd("minecraft:Iron Ingot", "two\nlines", PlanText.pack(List.of(new PlanText.Named("", "", shape))));
+            PlanText.Named n = PlanText.unpack(raw).get(0);
+            Check.that(n.icon().isEmpty() && n.name().equals("twolines") && n.shape().equals(shape), "read: " + n.icon() + ", " + n.name());
+        } catch (PlanText.Bad | java.util.zip.DataFormatException e) {
+            throw new AssertionError("that was a plan", e);
+        }
+    }
+
+    /** A packed plan without name and picture, with these put in, and the sum at its end made right. */
+    private static byte[] odd(String icon, String name, byte[] packed) throws java.util.zip.DataFormatException {
+        java.util.zip.Inflater f = new java.util.zip.Inflater(true);
+        f.setInput(packed);
+        byte[] in = new byte[10_000];
+        int n = f.inflate(in);
+        f.end();
+        java.io.ByteArrayOutputStream raw = new java.io.ByteArrayOutputStream();
+        raw.write(in, 0, 2);
+        for (String s : List.of(name, icon)) {
+            raw.write(s.length());
+            raw.writeBytes(s.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        }
+        raw.write(in, 4, n - 8);
+        java.util.zip.CRC32 sum = new java.util.zip.CRC32();
+        sum.update(raw.toByteArray());
+        for (int i = 0; i < 4; i++) raw.write((int) (sum.getValue() >> 8 * i));
+        java.util.zip.Deflater d = new java.util.zip.Deflater(9, true);
+        d.setInput(raw.toByteArray());
+        d.finish();
+        byte[] out = new byte[10_000];
+        n = d.deflate(out);
+        d.end();
+        return java.util.Arrays.copyOf(out, n);
+    }
+
+    /** The store of plans against a slow one: never more than it may hold, and nobody loses anything because somebody else brings more than they have. */
+    static void hoard() {
+        Random r = new Random(21);
+        UUID[] who = {null, new UUID(0, 1), new UUID(0, 2), new UUID(0, 3), new UUID(0, 4)};
+        for (int round = 0; round < 60; round++) {
+            long most = 200_000 + r.nextInt(200_000), share = 60_000 + r.nextInt(100_000);
+            // Number, bytes, owner; the one used last at the end
+            List<Object[]> slow = new ArrayList<>();
+            Set<Long> gone = new HashSet<>();
+            Hoard h = new Hoard(most, share, gone::add);
+            for (int i = 0; i < 600; i++) {
+                long id = r.nextInt(300);
+                Object[] old = find(slow, id);
+                if (r.nextInt(3) == 0) {
+                    Check.that(h.get(id) == (old == null ? null : old[1]), "the same plan");
+                    if (old != null) again(slow, old);
+                    continue;
+                }
+                byte[] bytes = new byte[r.nextInt(4) == 0 ? r.nextInt(50_000) : r.nextInt(6_000)];
+                UUID by = who[r.nextInt(3) == 0 ? r.nextInt(who.length) : 1];
+                gone.clear();
+                Check.equal(old == null, h.put(id, bytes, by), "new");
+                if (old != null) {
+                    again(slow, old);
+                    Check.that(gone.isEmpty() && h.get(id) == old[1], "what is there stays as it is");
+                    continue;
+                }
+                long w = Math.max(Hoard.LEAST, bytes.length);
+                Set<Long> lost = new HashSet<>();
+                while (by != null && sum(slow, by) > 0 && sum(slow, by) + w > share) lost.add(first(slow, by));
+                while (!slow.isEmpty() && slow.stream().mapToLong(MapChecks::weight).sum() + w > most) {
+                    // Whoever goes short had the most, the newcomer's new one counted in
+                    long had = 0;
+                    for (UUID u : who) if (sum(slow, u) > 0) had = Math.max(had, sum(slow, u) + (Objects.equals(u, by) ? w : 0));
+                    long top = had;
+                    Object[] next = slow.stream().filter(o -> gone.contains((Long) o[0]) && !lost.contains((Long) o[0])
+                            && sum(slow, (UUID) o[2]) + (Objects.equals(o[2], by) ? w : 0) == top).findFirst().orElse(null);
+                    Check.that(next != null, "somebody lost a plan who doesn't have the most");
+                    lost.add(first(slow, (UUID) next[2]));
+                }
+                Check.equal(lost, gone, "those that had to go");
+                slow.add(new Object[] {id, bytes, by});
+                Check.equal(slow.size(), h.size(), "how many");
+                Check.equal(slow.stream().mapToLong(MapChecks::weight).sum(), h.weight(), "how much");
+                Check.that(h.weight() <= most && (by == null || sum(slow, by) <= share), "within bounds");
+            }
+            List<Long> order = new ArrayList<>();
+            h.each((id, bytes, by) -> order.add(id));
+            Check.equal(slow.stream().map(o -> (Long) o[0]).toList(), order, "the oldest first, for the save");
+        }
+    }
+
+    private static long weight(Object[] plan) {
+        return Math.max(Hoard.LEAST, ((byte[]) plan[1]).length);
+    }
+
+    private static long sum(List<Object[]> slow, UUID by) {
+        return slow.stream().filter(o -> Objects.equals(o[2], by)).mapToLong(MapChecks::weight).sum();
+    }
+
+    private static Object[] find(List<Object[]> slow, long id) {
+        for (Object[] o : slow) if ((Long) o[0] == id) return o;
+        return null;
+    }
+
+    private static void again(List<Object[]> slow, Object[] plan) {
+        slow.remove(plan);
+        slow.add(plan);
+    }
+
+    /** Takes out somebody's first. */
+    private static long first(List<Object[]> slow, UUID by) {
+        for (Object[] o : slow) {
+            if (!Objects.equals(o[2], by)) continue;
+            slow.remove(o);
+            return (Long) o[0];
+        }
+        throw new AssertionError("they have none");
+    }
 }

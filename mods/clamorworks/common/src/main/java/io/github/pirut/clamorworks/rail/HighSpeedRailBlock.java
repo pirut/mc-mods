@@ -42,6 +42,8 @@ public final class HighSpeedRailBlock extends RailBlock {
             if (!old.is(Blocks.RAIL) || player == null) return super.useOn(context);
             if (!RailWorld.may(player, pos)) return InteractionResult.FAIL;
             if (level.isClientSide) return InteractionResult.SUCCESS;
+            // One block goes and another comes
+            if (!RailWorld.mayTake(player, pos) || !RailWorld.mayPut(player, pos)) return InteractionResult.FAIL;
             if (!level.setBlock(pos, getBlock().withPropertiesOf(old), Block.UPDATE_ALL)) return InteractionResult.FAIL;
             SoundType sound = old.getSoundType();
             level.playSound(null, pos, sound.getPlaceSound(), SoundSource.BLOCKS, (sound.getVolume() + 1) / 2, sound.getPitch() * 0.8f);

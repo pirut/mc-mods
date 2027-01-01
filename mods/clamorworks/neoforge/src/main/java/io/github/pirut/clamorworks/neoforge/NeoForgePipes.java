@@ -18,6 +18,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.capabilities.BlockCapabilityCache;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 import net.neoforged.neoforge.energy.IEnergyStorage;
@@ -238,6 +239,30 @@ final class NeoForgePipes {
         public int drain(ServerLevel level, BlockPos pos, Direction side, Fluid f, int units, boolean simulate) {
             IFluidHandler h = level.getCapability(Capabilities.FluidHandler.BLOCK, pos, side);
             return h == null ? 0 : h.drain(new FluidStack(GameFluids.of(f), units * MB), simulate ? IFluidHandler.FluidAction.SIMULATE : IFluidHandler.FluidAction.EXECUTE).getAmount() / MB;
+        }
+
+        private record Cached(BlockCapabilityCache<IItemHandler, Direction> i, BlockCapabilityCache<IFluidHandler, Direction> f,
+                              BlockCapabilityCache<IEnergyStorage, Direction> e) implements Watch {
+            @Override
+            public boolean items() {
+                return i.getCapability() != null;
+            }
+
+            @Override
+            public boolean fluids() {
+                return f.getCapability() != null;
+            }
+
+            @Override
+            public boolean power() {
+                return e.getCapability() != null;
+            }
+        }
+
+        @Override
+        public Watch watch(ServerLevel level, BlockPos pos, Direction side) {
+            return new Cached(BlockCapabilityCache.create(Capabilities.ItemHandler.BLOCK, level, pos, side), BlockCapabilityCache.create(Capabilities.FluidHandler.BLOCK, level, pos, side),
+                    BlockCapabilityCache.create(Capabilities.EnergyStorage.BLOCK, level, pos, side));
         }
 
         @Override

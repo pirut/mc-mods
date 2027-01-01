@@ -6,6 +6,7 @@ import io.github.pirut.clamorworks.client.screen.Ui;
 import io.github.pirut.clamorworks.core.logic.Term;
 import io.github.pirut.clamorworks.logic.LogicNet;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Spot;
 import java.util.List;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -34,7 +35,7 @@ final class DividerScreen extends Screen {
 
     private void send() {
         CompoundTag t = new CompoundTag();
-        t.putLong("pos", tag.getLong("pos"));
+        Spot.put(t, "pos", Spot.get(tag, "pos"));
         if (!filter.isEmpty()) t.put("filter", filter.save(minecraft.level.registryAccess()));
         t.putByte("out", (byte) out);
         t.putByte("sort", (byte) sort);

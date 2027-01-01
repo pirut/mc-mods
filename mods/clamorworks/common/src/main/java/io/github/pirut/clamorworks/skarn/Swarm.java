@@ -8,8 +8,8 @@ import io.github.pirut.clamorworks.core.swarm.Crowd;
 import io.github.pirut.clamorworks.core.swarm.FlowField;
 import io.github.pirut.clamorworks.core.swarm.Front;
 import io.github.pirut.clamorworks.machine.BigBlock;
+import io.github.pirut.clamorworks.rail.CarEntity;
 import io.github.pirut.clamorworks.world.Chunks;
-import io.github.pirut.clamorworks.world.Hurtable;
 import io.github.pirut.clamorworks.world.Hurtable;
 import io.github.pirut.clamorworks.world.Lands;
 import io.github.pirut.clamorworks.world.Nether;
@@ -71,8 +71,8 @@ public final class Swarm {
     private static final int CAVE_WORK = 900, FLOORS = 120_000, SOON = 100, LATER = 1200;
     /** Blocks a tick up a cliff, for the quickest. */
     private static final float CLIMBS = 0.13f;
-    /** From how far a marcher goes for a car of a train, and throws at one; and how many hang on one at most (a ram counts twice) or gather round it. */
-    private static final double CARS = 14, THROWS = 24;
+    /** From how far a marcher goes for a car of a train, and throws at one, and how high up; and how many hang on one at most (a ram counts twice) or gather round it. */
+    private static final double CARS = 14, THROWS = 24, HIGH = 14;
     private static final int HANG = 4, ROUND = 16;
     /** One that hangs on a train saws at it every so many ticks, as hard as so much of a blow; and lets go of itself after about so many. */
     private static final int SAW = 16, TIRED = 400;
@@ -215,7 +215,7 @@ public final class Swarm {
         }
     }
 
-    /** Something that can be wrecked and may be on the move: see {@link Hurtable}. */
+    /** Something that can be wrecked and may be on the move: the cars of trains, and a Skyship that has landed or flies low. */
     static final class Craft {
         final Entity body;
         final Hurtable h;
@@ -291,6 +291,13 @@ public final class Swarm {
         int n = 0;
         for (int i = 0; i < count; i++) if (units[i].attack != null) n++;
         for (Far f : far) if (!f.attack.over) n += f.size();
+        return n;
+    }
+
+    /** Those of them that stand there as bodies. */
+    int bodies() {
+        int n = 0;
+        for (int i = 0; i < count; i++) if (units[i].attack != null) n++;
         return n;
     }
 
@@ -522,7 +529,7 @@ public final class Swarm {
     void tick() {
         long began = System.nanoTime(), now = level.getGameTime();
         land.fresh();
-        births = BIRTHS;
+        births = -1;
         players.clear();
         for (ServerPlayer p : level.players()) if (p.isAlive() && !p.isSpectator() && !p.isCreative()) players.add(p);
 
@@ -817,10 +824,11 @@ public final class Swarm {
         for (Craft c : craft) {
             if (c.body.isRemoved() || !c.h.intact()) continue;
             double dx = c.body.getX() - e.getX(), dz = c.body.getZ() - e.getZ(), rise = c.body.getY() - e.getY();
-            if (Math.abs(dx) > range || Math.abs(dz) > range || !throwsAt && (rise > e.kind().height + 1.5 || rise < -6)) continue;
+            if (Math.abs(dx) > range || Math.abs(dz) > range || rise < (throwsAt ? -THROWS : -6) || rise > (throwsAt ? HIGH : e.kind().height + 1.5)) continue;
             double d = Math.sqrt(dx * dx + dz * dz), pace = c.h.pace();
             if (pace >= Hurtable.CATCHABLE) {
-                if (d < 2.6 && Math.abs(rise) < 1.2 && pace < 1.1 && c.hang < HANG && !e.striking() && (e.kind() == SkarnKind.CHIPPER || e.kind() == SkarnKind.RAM && c.hang < HANG - 1)) {
+                // A car has sides to hang on to, and they know how wide it is
+                if (c.body instanceof CarEntity && d < 2.6 && Math.abs(rise) < 1.2 && pace < 1.1 && c.hang < HANG && !e.striking() && (e.kind() == SkarnKind.CHIPPER || e.kind() == SkarnKind.RAM && c.hang < HANG - 1)) {
                     c.hang += e.kind() == SkarnKind.CHIPPER ? 1 : 2;
                     e.craft = null;
                     e.hold(c.body, (level.random.nextDouble() - 0.5));
@@ -1485,6 +1493,7 @@ public final class Swarm {
 
     /** They come up, a few each tick. */
     private void rise(Far f) {
+        if (births < 0) births = Mth.clamp(world.berths(), 0, BIRTHS);
         for (int kind = 3; kind >= 0; kind--) {
             while (f.left[kind] > 0) {
                 if (births <= 0) return;

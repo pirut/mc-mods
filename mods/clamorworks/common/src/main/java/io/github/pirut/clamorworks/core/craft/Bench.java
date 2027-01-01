@@ -52,7 +52,7 @@ public final class Bench {
     /** One line of the queue. */
     public static final class Order {
         private final String item;
-        /** How many are still to be made; less than 0 once there are more than were asked for. */
+        /** How many are still to be made; less than 0 if it came to more, because another recipe had to do. */
         private int left;
         /** What is still to be done, or null if that has to be thought out again. */
         private Deque<Handiwork.Step> steps;
@@ -141,7 +141,8 @@ public final class Bench {
             last.steps = new ArrayDeque<>();
             orders.add(last);
         }
-        last.left += count;
+        // All of what was promised, not only what was asked for: a round may make more than one, and the next wish comes on top of that
+        last.left += plan.made();
         if (last.steps != null) last.steps.addAll(plan.steps());
         version++;
         return plan;

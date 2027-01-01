@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.choir;
 
+import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.GeodeBlockEntity;
 import io.github.pirut.clamorworks.world.Sounds;
@@ -74,6 +75,8 @@ public final class MotherSeamBlockEntity extends GeodeBlockEntity {
             return;
         }
         if (age % 10 != 0) return;
+        // An explosion, or whatever it was: it closes again, and that was a blow like any other
+        if (BigBlock.mend(server, worldPosition, MotherSeamBlock.RADIUS, MotherSeamBlock.HIGH) > 0) hurt(server, 20, null);
         SeamWorld.Stage stage = SeamWorld.of(server).stage(worldPosition);
         if (stage == SeamWorld.Stage.BROKEN) burst(server);
         else shut(server, stage == SeamWorld.Stage.AWAKE);

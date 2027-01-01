@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.core;
 
+import io.github.pirut.clamorworks.core.choir.Dig;
 import io.github.pirut.clamorworks.core.choir.Giant;
 import io.github.pirut.clamorworks.core.choir.Hide;
 import io.github.pirut.clamorworks.core.choir.Howl;
@@ -318,9 +319,72 @@ final class ChoirChecks {
             }
         }
         System.out.println("      a hall has " + opened + " open blocks");
+        // Nobody can stand in a hall while it is dug, and all of it, with its walls, is looked at before
+        for (long seed = 0; seed < 4; seed++) {
+            Seams hall = new Seams(seed);
+            for (int x = -Seams.REACH - 30; x <= Seams.REACH + 30; x++) {
+                for (int z = -Seams.REACH - 30; z <= Seams.REACH + 30; z++) {
+                    if (hall.roof(x, z, 2 + Dig.ROUND) < 0) continue;
+                    Check.that(Math.max(Math.abs(x), Math.abs(z)) <= Seams.REACH && Math.hypot(x, z) < Dig.GOES_ON, "what is looked at lies in the square, and nobody is near it");
+                }
+            }
+        }
+    }
+
+    /** How a hall is dug: nothing is touched before all of it is looked at, or while somebody is about. */
+    static void dig() {
+        double far = 1e9;
+        // Nobody there: looks at every column once, then digs every column once
+        Dig d = new Dig();
+        int[] looked = new int[Dig.ALL], dug = new int[Dig.ALL];
+        int ticks = 0;
+        for (Dig.Now now; (now = d.now(far)) != Dig.Now.FURNISH; ticks++) {
+            Check.that(now == Dig.Now.LOOK || now == Dig.Now.DIG, "goes on");
+            for (int n = d.columns(); n > 0; n--, d.done()) (now == Dig.Now.LOOK ? looked : dug)[(d.z() + Seams.REACH) * Dig.SIDE + d.x() + Seams.REACH]++;
+        }
+        for (int i = 0; i < Dig.ALL; i++) Check.that(looked[i] == 1 && dug[i] == 1, "each column once");
+        Check.that(ticks < 130, "done in time: " + ticks);
+        // From where it begins somebody has to run so fast to see it: five blocks and a half a second is a runner
+        double left = (Dig.COMES - Dig.BEGINS) / 5.6 * 20 - ticks - 60;
+        Check.that(left > 300, "a runner sees nothing of it, and the land has some time to load: " + left);
+        // Somebody's things in the last column of all: not one block has been touched
+        d = new Dig();
+        while (d.now(far) == Dig.Now.LOOK) {
+            for (int n = d.columns(); n > 0; n--, d.done()) if (d.x() == Seams.REACH && d.z() == Seams.REACH) d.sees(Dig.Sign.HOME);
+        }
+        Check.equal(Dig.Now.LEAVE, d.now(far), "a home in the last column");
+        Check.that(d.home(), "a home");
+        // A few stones are left of something; a row of them is a house
+        d = new Dig();
+        for (int i = 0; i < Dig.ENOUGH - 1; i++) d.sees(Dig.Sign.BUILT);
+        for (int i = 0; i < 9999; i++) d.sees(Dig.Sign.LAND);
+        Check.equal(Dig.Now.LOOK, d.now(far), "ruins");
+        d.sees(Dig.Sign.BUILT);
+        Check.equal(Dig.Now.LEAVE, d.now(far), "a house");
+        // Somebody comes while it digs: it stops at once, and when they have gone looks at all of it again before it goes on
+        d = new Dig();
+        while (d.now(far) != Dig.Now.DIG) for (int n = d.columns(); n > 0; n--) d.done();
+        for (int n = d.columns(); n > 0; n--) d.done();
+        Check.equal(Dig.Now.DIG, d.now(Dig.GOES_ON + 1), "on the way, not there");
+        Check.equal(Dig.Now.WAIT, d.now(Dig.GOES_ON - 1), "there");
+        Check.equal(Dig.Now.WAIT, d.now(Dig.BEGINS - 1), "still near");
+        Check.that(d.now(Dig.BEGINS + 1) == Dig.Now.LOOK && d.first(), "looks at all of it again");
+        for (int n = d.columns(); n > 0; n--, d.done()) if (n == 1) d.sees(Dig.Sign.HOME);
+        Check.equal(Dig.Now.LEAVE, d.now(far), "they have built there meanwhile");
+        // Somebody who stays
+        d = new Dig();
+        int waits = 0;
+        while (d.now(50) == Dig.Now.WAIT) waits++;
+        Check.equal(Dig.PATIENCE, waits, "their land, then");
     }
 
     // ------------------------------------------------------------------ the Stone Guard
+
+    private static String up(int[] teams, boolean[] monoliths, int most) {
+        StringBuilder out = new StringBuilder();
+        for (boolean b : Watch.up(teams, monoliths, most)) out.append(b ? '1' : '0');
+        return out.toString();
+    }
 
     static void guards() {
         Check.that(Watch.Order.STAY.next(false) == Watch.Order.FOLLOW && Watch.Order.FOLLOW.next(false) == Watch.Order.STAY
@@ -333,6 +397,19 @@ final class ChoirChecks {
             n++;
         }
         Check.that(n == 4 && !Watch.fits(have, false, 12) && Watch.fits(11, false, 12) && !Watch.fits(10, true, 12) && !Watch.fits(0, false, 0), "limit");
+        // Two teams that become one: those that were woken first stay up, the others rest, and come back when one falls
+        boolean[] kinds = {true, true, false, true, true, false, false, true};
+        int[] two = {1, 1, 1, 2, 2, 2, 1, 2}, one = new int[8];
+        Check.equal("11111111", up(two, kinds, 12), "each team within its limit");
+        Check.equal("11110100", up(one, kinds, 11), "together too many, and a small one still fits");
+        Check.equal("11110110", up(one, kinds, 12), "together too many");
+        Check.equal("00000000", up(two, kinds, 0), "none allowed");
+        for (int most = 0; most < 30; most++) {
+            boolean[] up = Watch.up(one, kinds, most);
+            int sum = 0;
+            for (int i = 0; i < up.length; i++) if (up[i]) sum += Watch.weight(kinds[i]);
+            Check.that(sum <= most && (most < 18 || sum == 18), "never more than it may: " + sum + " of " + most);
+        }
         // Whom it goes for, and that it lets go later than it begins
         Check.that(Watch.goes(20, 20, false) && !Watch.goes(20, 30, false) && Watch.goes(20, 30, true) && !Watch.goes(10, 40, true), "not led away from its post");
         Check.that(Watch.score(10, 5, true) < Watch.score(8, 5, false) && Watch.score(10, 5, true) > Watch.score(4, 5, false), "stays with the one it is at, unless somebody is much nearer");

@@ -27,6 +27,8 @@ import net.minecraft.world.level.storage.loot.LootParams;
 public final class MotherSeamBlock extends GeodeBlock {
     public static final MapCodec<MotherSeamBlock> CODEC = simpleCodec(MotherSeamBlock::new);
     public static final BooleanProperty SHUT = BooleanProperty.create("shut");
+    /** Its foot: see {@link #footRadius} and {@link #footHeight}. */
+    static final int RADIUS = 2, HIGH = 5;
 
     public MotherSeamBlock(BlockBehaviour.Properties properties) {
         super(properties);
@@ -46,12 +48,18 @@ public final class MotherSeamBlock extends GeodeBlock {
 
     @Override
     public int footRadius() {
-        return 2;
+        return RADIUS;
     }
 
     @Override
     public int footHeight() {
-        return 5;
+        return HIGH;
+    }
+
+    /** A hole blown into its side closes again. */
+    @Override
+    public boolean mends() {
+        return true;
     }
 
     @Nullable

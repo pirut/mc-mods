@@ -92,7 +92,7 @@ final class LongShots {
         // While the great bell holds them, in peaceful, or with the Skarn switched off, nobody gets up
         if (world.asleep()) return;
         int n = 0;
-        for (SkarnEntity e : level.getEntitiesOfClass(SkarnEntity.class, new AABB(nest).inflate(44), SkarnEntity::isAlive)) {
+        for (SkarnEntity e : level.getEntitiesOfClass(SkarnEntity.class, new AABB(nest).inflate(44), e -> e.isAlive() && !e.tuned())) {
             if (n >= 24) break;
             e.march(gun);
             n++;

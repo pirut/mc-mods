@@ -41,6 +41,12 @@ public interface Platform {
     /** Somebody to ask those mods about in place of a player who isn't here: the same id, and no one behind it. */
     ServerPlayer standIn(ServerLevel level, GameProfile player);
 
+    /** Pipes and cables of other mods may find something else at a place than before. Some loaders let them remember what they found until they are told. */
+    void accessChanged(ServerLevel level, BlockPos pos);
+
+    /** Whether the game goes on in a level with nobody in it, as land there is kept loaded on purpose: by command, or by another mod. */
+    boolean keptRunning(ServerLevel level);
+
     static Platform get() {
         return Holder.instance;
     }

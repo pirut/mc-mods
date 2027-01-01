@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.machine;
 
+import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.Lands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -26,6 +27,11 @@ public interface BigBlock {
     /** 1 to 6 blocks. */
     int footHeight();
 
+    /** Whether it stays when one of its cells is lost, and puts that back by itself ({@link #mend}): then only what removes the block itself takes it down. */
+    default boolean mends() {
+        return false;
+    }
+
     /** Puts fillers in every cell but the controller's. Server only; does nothing on a client. */
     static void fill(Level level, BlockPos controller, int radius, int height) {
         if (level.isClientSide) return;
@@ -40,6 +46,25 @@ public interface BigBlock {
                 }
             }
         }
+    }
+
+    /** Puts back fillers that are missing, whatever is there now. Returns how many. Server only. */
+    static int mend(Level level, BlockPos controller, int radius, int height) {
+        int n = 0;
+        BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+        for (int y = 0; y < height; y++) {
+            for (int x = -radius; x <= radius; x++) {
+                for (int z = -radius; z <= radius; z++) {
+                    if (x == 0 && y == 0 && z == 0) continue;
+                    at.set(controller.getX() + x, controller.getY() + y, controller.getZ() + z);
+                    BlockState s = Chunks.state(level, at);
+                    if (s == null || Lands.outside(level, at) || s.getBlock() instanceof FillerBlock && FillerBlock.controllerPos(s, at).equals(controller)) continue;
+                    if (!s.isAir()) level.destroyBlock(at, true);
+                    if (level.setBlock(at, FillerBlock.at(x, y, z), 3)) n++;
+                }
+            }
+        }
+        return n;
     }
 
     /** Takes the fillers of this controller away. Server only; does nothing on a client. */

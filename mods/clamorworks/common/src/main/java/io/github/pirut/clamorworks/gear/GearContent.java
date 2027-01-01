@@ -118,6 +118,7 @@ public final class GearContent {
             Orders.clear();
             Sights.clear();
             ListeningPostBlockEntity.clear();
+            Aboard.clear();
             softened = null;
         });
         // Fully swallowed blows are no hits at all: no red flash, no shove
@@ -139,6 +140,7 @@ public final class GearContent {
 
     private static void tick(MinecraftServer server) {
         if (!server.tickRateManager().runsNormally()) return;
+        Aboard.tick();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             Kits.Kit kit = Kits.of(p);
             SuitPlay.tick(p, kit);

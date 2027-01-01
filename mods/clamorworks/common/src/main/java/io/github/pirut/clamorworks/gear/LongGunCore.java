@@ -198,7 +198,7 @@ public final class LongGunCore {
         double[] bestD = {Double.MAX_VALUE};
         Targets.skarn(level, mount.home(), skarn -> skarn.forEachGeode((pos, fill) -> {
             double d = distance(Vec3.atCenterOf(pos));
-            if (d >= bestD[0] || !reaches(pos) || duds.getOrDefault(pos, 0L) > now) return;
+            if (d >= bestD[0] || !reaches(pos) || duds.getOrDefault(pos, 0L) > now || SeamWorld.shut(level, pos)) return;
             best[0] = pos;
             bestD[0] = d;
         }));

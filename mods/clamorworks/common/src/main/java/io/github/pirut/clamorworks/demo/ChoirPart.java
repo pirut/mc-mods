@@ -10,6 +10,7 @@ import io.github.pirut.clamorworks.core.Waking;
 import io.github.pirut.clamorworks.core.choir.Giant;
 import io.github.pirut.clamorworks.gear.GearDamage;
 import io.github.pirut.clamorworks.logistics.Ports;
+import io.github.pirut.clamorworks.machine.FillerBlock;
 import io.github.pirut.clamorworks.skarn.Din;
 import io.github.pirut.clamorworks.skarn.SkarnEntity;
 import io.github.pirut.clamorworks.skarn.SkarnKind;
@@ -26,6 +27,7 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.AABB;
@@ -43,7 +45,7 @@ final class ChoirPart extends Part {
 
     private BlockPos howler, seam;
     private int packed, howled, guarded, sent, age, shouts;
-    private boolean woken;
+    private boolean woken, closed;
     private double fullest;
     private final Set<Giant.Move> moves = EnumSet.noneOf(Giant.Move.class);
     private int phase, hearts;
@@ -118,11 +120,12 @@ final class ChoirPart extends Part {
         if (!woken && c == null) {
             woken = true;
             began = level.getGameTime();
-            // Anything does it: a shell, in this case
-            if (level.getBlockEntity(seam) instanceof io.github.pirut.clamorworks.skarn.GeodeBlockEntity nest) nest.hurt(level, 20, null);
+            // Anything does it: an explosion right beside it, in this case, that tears off some of its cells. It must neither take it away nor leave a hole
+            level.explode(null, seam.getX() + 4, seam.getY() + 4.5, seam.getZ() + 0.5, 4, Level.ExplosionInteraction.TNT);
             return;
         }
         if (c == null) return;
+        if (!closed && level.getBlockState(seam).is(ChoirContent.MOTHER_SEAM.get())) closed = cells() == 124;
         moves.add(c.shown());
         phase = Math.max(phase, c.phase());
         if (c.isDeadOrDying()) {
@@ -131,6 +134,15 @@ final class ChoirPart extends Part {
         }
         if (age % 100 == 0) battery();
         if (age % EVERY == 0) c.hurt(GearDamage.of(level, GearDamage.BLAST, null, null), BLOW);
+    }
+
+    /** The cells of the seam that are there. */
+    private int cells() {
+        int n = 0;
+        for (BlockPos p : BlockPos.betweenClosed(seam.offset(-2, 0, -2), seam.offset(2, 4, 2))) {
+            if (level.getBlockState(p).getBlock() instanceof FillerBlock && FillerBlock.controllerPos(level.getBlockState(p), p).equals(seam)) n++;
+        }
+        return n;
     }
 
     private Colossus colossus() {
@@ -163,7 +175,7 @@ final class ChoirPart extends Part {
                 .put("colossus", fell > 0 ? "fallen" : String.valueOf(SeamWorld.state(level, seam))).put("colossus_phase", phase).put("colossus_seconds", took / 20)
                 .put("colossus_did", moves.stream().map(m -> m.name().toLowerCase(java.util.Locale.ROOT)).collect(Collectors.joining(","))).put("seam_hearts", hearts)
                 .put("seam", level.getBlockState(seam).isAir() ? "broken" : "stands");
-        f.need("howler_shouts", shouts >= 1).need("howler_kills", howled >= PACK / 2).need("guards", guards[0] >= 2).need("guard_kills", guarded >= sent / 2)
+        f.need("blast_closed", closed).need("howler_shouts", shouts >= 1).need("howler_kills", howled >= PACK / 2).need("guards", guards[0] >= 2).need("guard_kills", guarded >= sent / 2)
                 .need("colossus_stood_up", moves.contains(Giant.Move.RISE)).need("colossus_phases", phase == 3)
                 .need("colossus_ways", moves.containsAll(EnumSet.of(Giant.Move.RAIN, Giant.Move.ROAR, Giant.Move.STAGGER)) && (moves.contains(Giant.Move.STOMP) || moves.contains(Giant.Move.SWEEP)))
                 .need("colossus_fell", fell > 0).need("seam_heart", hearts >= 1).need("seam_broken", level.getBlockState(seam).isAir());

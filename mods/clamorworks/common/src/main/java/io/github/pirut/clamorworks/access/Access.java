@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.access;
 
 import io.github.pirut.clamorworks.Clamorworks;
+import io.github.pirut.clamorworks.Platform;
 import io.github.pirut.clamorworks.Reg;
 import io.github.pirut.clamorworks.core.access.Cables;
 import io.github.pirut.clamorworks.core.access.Exchange;
@@ -18,8 +19,11 @@ import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.FluidPort;
 import io.github.pirut.clamorworks.world.ItemPort;
 import io.github.pirut.clamorworks.world.PowerNode;
+import io.github.pirut.lib.ServerEvents;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
@@ -38,7 +42,7 @@ import org.jetbrains.annotations.Nullable;
  * rules of our arms ({@link ItemPort}), fluids by those of our pipes, power through poles and batteries.
  *
  * <p>Each of these looks the block up anew whenever it is used, so one that is kept for long is never out of date: trains come and go, and
- * machines are replaced.
+ * machines are replaced. Only whether there is anything at all may be remembered by others: {@link Platform#accessChanged} tells them.
  */
 public final class Access {
     /** Kinds of things that can be had at one place at once; more are only seen when some of these are gone. */
@@ -54,7 +58,32 @@ public final class Access {
 
     @Nullable
     private static BlockEntity entity(Level level, BlockPos pos) {
-        return Chunks.there(level, pos) ? Chunks.entity(level, BigBlock.resolve(level, pos)) : null;
+        if (!Chunks.there(level, pos)) return null;
+        BlockPos at = BigBlock.resolve(level, pos);
+        if (!at.equals(pos) && level instanceof ServerLevel server && !Chunks.there(level, at)) LATE.computeIfAbsent(server, l -> new HashMap<>()).put(pos.immutable(), at);
+        return Chunks.entity(level, at);
+    }
+
+    // ------------------------------------------------------------------ machines on the edge of the land that is there
+
+    /** Parts of machines that were asked for while the land with the machine's middle wasn't there, and that middle. */
+    private static final Map<ServerLevel, Map<BlockPos, BlockPos>> LATE = new HashMap<>();
+
+    public static void init() {
+        ServerEvents.onTick(server -> LATE.forEach(Access::late));
+        ServerEvents.onStopped(server -> LATE.clear());
+    }
+
+    /** Whoever asked too early is told when there is something to be had. */
+    private static void late(ServerLevel level, Map<BlockPos, BlockPos> parts) {
+        List<BlockPos> come = new ArrayList<>();
+        parts.entrySet().removeIf(e -> {
+            boolean there = Chunks.there(level, e.getValue());
+            if (there) come.add(e.getKey());
+            return there || !Chunks.there(level, e.getKey());
+        });
+        // Not while going through them: they may ask again at once
+        for (BlockPos p : come) Platform.get().accessChanged(level, p);
     }
 
     // ------------------------------------------------------------------ items

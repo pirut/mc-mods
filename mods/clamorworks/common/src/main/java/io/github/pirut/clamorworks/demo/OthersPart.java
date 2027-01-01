@@ -10,6 +10,7 @@ import io.github.pirut.clamorworks.core.rail.Train;
 import io.github.pirut.clamorworks.logistics.PostBlockEntity;
 import io.github.pirut.clamorworks.rail.RailWorld;
 import io.github.pirut.clamorworks.rail.StationAccess;
+import io.github.pirut.clamorworks.world.Awake;
 import io.github.pirut.clamorworks.world.FluidPort;
 import io.github.pirut.clamorworks.world.PowerNode;
 import java.util.ArrayList;
@@ -17,6 +18,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.Container;
@@ -30,7 +33,7 @@ import net.minecraft.world.level.block.state.properties.RailShape;
 /**
  * For tests, and not among the parts of {@code demo all}: our blocks as pipes and cables of other mods find them. Somebody with a handful of
  * iron, oil and energy puts some in here and takes some out there, hundreds of times and at random, through nothing but what the loader
- * offers every mod. What is in hand and what is inside has to come to the same after every single move, and what was promised has to happen.
+ * offers every mod. Some of their pipes stood there before the machines did. What is in hand and what is inside has to come to the same after every single move, and what was promised has to happen.
  */
 final class OthersPart extends Tracks {
     private static final String DOCK = "Others' Dock";
@@ -55,6 +58,9 @@ final class OthersPart extends Tracks {
     private int items = IRON, oil = OIL, moves;
     private double energy = Cables.ours(ENERGY), powerAtFirst = -1;
     private String wrong;
+    /** What pipes see that were there before the machines. */
+    private final Map<String, BooleanSupplier> first = new LinkedHashMap<>();
+    private boolean spareCame, spareWent;
 
     OthersPart(Site site) {
         super(site);
@@ -69,6 +75,21 @@ final class OthersPart extends Tracks {
     protected void build() {
         clearTrains(site.at(0, 0, 16), 30);
         floor(-18, 18, -2, 22, 8);
+        // Somebody's pipes stood here before any of our machines
+        watch("kiln", -3, 1, 5, Outside.Watch::items);
+        watch("still", 2, 0, 5, Outside.Watch::fluids);
+        watch("tank", 9, 0, 4, Outside.Watch::fluids);
+        watch("battery", -11, 1, 12, Outside.Watch::power);
+        watch("pole", -6, 2, 11, Outside.Watch::power);
+        // One that is taken away again
+        watch("spare", 9, 1, 11, Outside.Watch::items);
+        put(8, 0, 10, "arc_kiln", BACK);
+        later(60, () -> {
+            spareCame = sees("spare");
+            level.removeBlock(site.at(8, 0, 10), false);
+            spareWent = !sees("spare");
+        });
+
         belt("iron", true, -15, 3, -9, 3, -9, 6, -15, 6, -15, 3);
         things.add(new Place("belt", site.at(-12, 0, 3)));
         things.add(new Place("belt_2", site.at(-15, 0, 5)));
@@ -96,6 +117,19 @@ final class OthersPart extends Tracks {
         pole = put(-6, 0, 11, "pylon", null);
         powers.add(new Place("battery", site.at(-11, 1, 12)));
         powers.add(new Place("pole", pole));
+    }
+
+    private void watch(String name, int x, int y, int z, Predicate<Outside.Watch> what) {
+        Outside pipe = Outside.Holder.instance;
+        if (pipe == null) return;
+        Outside.Watch w = pipe.watch(level, site.at(x, y, z), Direction.UP);
+        // Asked once, so that there is something to remember
+        if (what.test(w)) say("nothing stands there yet, but pipes find something for the " + name);
+        first.put(name, () -> what.test(w));
+    }
+
+    private boolean sees(String name) {
+        return first.containsKey(name) && first.get(name).getAsBoolean();
     }
 
     private Train standing() {
@@ -202,7 +236,11 @@ final class OthersPart extends Tracks {
     }
 
     private void say(Place p, String what) {
-        if (wrong == null) wrong = p.name + ": " + what;
+        say(p.name + ": " + what);
+    }
+
+    private void say(String what) {
+        if (wrong == null) wrong = what;
     }
 
     @Override
@@ -220,6 +258,12 @@ final class OthersPart extends Tracks {
             if (p.in == 0 || p.out == 0 && !p.name.equals("machine") && !p.name.equals("still")) never.add(what + "_" + p.name);
         }));
         f.put("never_reached", never.isEmpty() ? "none" : String.join(",", never));
+        List<String> blind = new ArrayList<>();
+        for (String name : first.keySet()) if (!name.equals("spare") && !sees(name) && (energy || !name.equals("battery") && !name.equals("pole"))) blind.add(name);
+        f.put("stood_first_and_blind", blind.isEmpty() ? "none" : String.join(",", blind));
+        f.need("first_ones_see", blind.isEmpty()).need("spare_came", spareCame).need("spare_went", spareWent);
+        // On a server without players it is the land kept loaded that keeps this running, and the loader has to know of it
+        f.need("kept_running", Awake.awake(level));
         f.need("done", moves >= MOVES).need("nothing_wrong", wrong == null).need("all_reached", never.isEmpty());
     }
 }

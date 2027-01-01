@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.core;
 
+import io.github.pirut.clamorworks.core.access.Beside;
 import io.github.pirut.clamorworks.core.access.Cables;
 import io.github.pirut.clamorworks.core.access.Exchange;
 import io.github.pirut.clamorworks.core.access.Pages;
@@ -184,6 +185,27 @@ final class AccessChecks {
         Check.that(!idle.idle() && idle.demand() > 0, "one that is asked does");
         for (int i = 0; i < 100; i++) idle.tick(0, 0);
         Check.that(idle.idle(), "until they stop asking");
+    }
+
+    /** Where a battery looks for others: every place that touches it, once, and no other. */
+    static void beside() {
+        for (int radius = 0; radius <= 2; radius++) {
+            for (int height = 1; height <= 4; height++) {
+                int r = radius, h = height, wide = 2 * r + 1;
+                List<Beside.Place> all = Beside.all(r, h);
+                Check.that(all.size() == 4 * wide * h + 2 * wide * wide, "as many as there are");
+                Check.that(all.stream().map(p -> List.of(p.x(), p.y(), p.z())).distinct().count() == all.size(), "each once");
+                for (Beside.Place p : all) {
+                    Check.that(Math.abs(p.toX()) + Math.abs(p.toY()) + Math.abs(p.toZ()) == 1, "one step");
+                    Check.that(!inside(p.x(), p.y(), p.z(), r, h) && inside(p.x() + p.toX(), p.y() + p.toY(), p.z() + p.toZ(), r, h), "from outside to inside: " + p);
+                }
+            }
+        }
+        Check.that(Beside.all(MachineSpec.FLYWHEEL.radius(), MachineSpec.FLYWHEEL.height()).size() <= 64, "a battery keeps a bit for each");
+    }
+
+    private static boolean inside(int x, int y, int z, int r, int h) {
+        return Math.abs(x) <= r && Math.abs(z) <= r && y >= 0 && y < h;
     }
 
     /** What recipe lists of other mods show of ours: everything once, and no more of it than there is room for. */

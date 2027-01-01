@@ -5,6 +5,7 @@ import io.github.pirut.clamorworks.core.PowerNet;
 import io.github.pirut.clamorworks.core.access.Cables;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.team.Teams;
+import io.github.pirut.clamorworks.world.Awake;
 import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.PowerNode;
 import io.github.pirut.clamorworks.world.Spot;
@@ -50,8 +51,6 @@ public final class PowerGrid {
     /** All networks of a team, in all levels together, as of the last tick. */
     public record Totals(double supply, double demand, double used, double stored, double capacity, int posts) {}
 
-    /** After this many ticks without players a dimension's block entities stand still. */
-    private static final int ALONE = 299;
     /** Ticks between two looks around by a post. */
     private static final int SCAN_EVERY = 20;
     /** Widest footprint radius there is (BigBlock). */
@@ -71,8 +70,6 @@ public final class PowerGrid {
     /** What the posts reach changed. */
     private boolean regroup;
     private long ticks;
-    /** Ticks without a player in this dimension. */
-    private int alone;
 
     private PowerGrid(ServerLevel level) {
         this.level = level;
@@ -202,9 +199,8 @@ public final class PowerGrid {
     private void tick() {
         ticks++;
         if (posts.isEmpty() && nets.isEmpty()) return;
-        // The game stops all machines of a dimension some time after the last player has left it: engines that stand still must not fill batteries
-        alone = level.players().isEmpty() && level.getForcedChunks().isEmpty() ? alone + 1 : 0;
-        if (alone > ALONE) return;
+        // Engines that stand still must not fill batteries, and machines that run must have their power: the grid runs when they do
+        if (!Awake.running(level)) return;
         for (PostBlockEntity p : posts.values()) if (p.checkSignal) p.feel();
         if (rewire) {
             rewire = false;

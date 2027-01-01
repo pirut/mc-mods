@@ -1,16 +1,14 @@
 package io.github.pirut.clamorworks.plan;
 
+import io.github.pirut.clamorworks.core.plan.Hoard;
 import io.github.pirut.clamorworks.core.plan.PlanShape;
 import io.github.pirut.clamorworks.core.plan.PlanText;
 import io.github.pirut.lib.Stores;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.HashMap;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -26,14 +24,11 @@ import org.jetbrains.annotations.Nullable;
  */
 final class PlanStore extends SavedData {
     private static final String NAME = "clamorworks_plan_store";
-    /** Past this many one goes: see {@link #forget}. */
-    private static final int MOST = 3000;
+    /** Bytes of all plans together, which are in memory and in every save; and of those that one player brought. */
+    private static final long MOST = 64L << 20, SHARE = 16L << 20;
     /** One plan, packed: has to fit into one message to a client. */
     static final int MAX_BYTES = 700_000;
 
-    private final LinkedHashMap<Long, byte[]> plans = new LinkedHashMap<>(64, 0.75f, true);
-    /** Who brought it. */
-    private final Map<Long, UUID> owners = new HashMap<>();
     private final Map<Long, PlanShape> open = new LinkedHashMap<>(16, 0.75f, true) {
         private static final long serialVersionUID = 1;
 
@@ -42,6 +37,7 @@ final class PlanStore extends SavedData {
             return size() > 24;
         }
     };
+    private final Hoard plans = new Hoard(MOST, SHARE, open::remove);
 
     static PlanStore get(MinecraftServer server) {
         return Stores.get(server, NAME, PlanStore::new, PlanStore::load);
@@ -64,33 +60,8 @@ final class PlanStore extends SavedData {
     }
 
     long put(Packed p, UUID owner) {
-        if (plans.put(p.id, p.bytes) == null) {
-            owners.put(p.id, owner);
-            if (plans.size() > MOST) forget();
-            setDirty();
-        }
+        if (plans.put(p.id, p.bytes, owner)) setDirty();
         return p.id;
-    }
-
-    /** Whoever keeps the most loses the one that wasn't used for the longest time: nobody can push out what belongs to others. */
-    private void forget() {
-        Map<UUID, Integer> has = new HashMap<>();
-        UUID most = null;
-        int n = 0;
-        for (long id : plans.keySet()) {
-            UUID who = owners.get(id);
-            int k = has.merge(who, 1, Integer::sum);
-            if (k <= n) continue;
-            n = k;
-            most = who;
-        }
-        for (Iterator<Long> i = plans.keySet().iterator(); i.hasNext(); ) {
-            long id = i.next();
-            if (!Objects.equals(owners.get(id), most)) continue;
-            i.remove();
-            owners.remove(id);
-            return;
-        }
     }
 
     private static long number(byte[] packed) {
@@ -111,15 +82,15 @@ final class PlanStore extends SavedData {
 
     @Nullable
     PlanShape shape(long id) {
-        PlanShape s = open.get(id);
-        byte[] packed = s == null ? plans.get(id) : null;
-        if (packed == null) return s;
+        // Asked every time, so that it counts as used however long it has been open
+        byte[] packed = plans.get(id);
+        PlanShape s = packed == null ? null : open.get(id);
+        if (packed == null || s != null) return s;
         try {
             open.put(id, s = PlanText.unpack(packed).get(0).shape());
             return s;
         } catch (PlanText.Bad e) {
             plans.remove(id);
-            owners.remove(id);
             return null;
         }
     }
@@ -127,14 +98,13 @@ final class PlanStore extends SavedData {
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         ListTag list = new ListTag();
-        for (Map.Entry<Long, byte[]> e : plans.entrySet()) {
+        plans.each((id, bytes, who) -> {
             CompoundTag c = new CompoundTag();
-            c.putLong("id", e.getKey());
-            c.putByteArray("plan", e.getValue());
-            UUID who = owners.get(e.getKey());
+            c.putLong("id", id);
+            c.putByteArray("plan", bytes);
             if (who != null) c.putUUID("who", who);
             list.add(c);
-        }
+        });
         tag.put("plans", list);
         return tag;
     }
@@ -144,8 +114,7 @@ final class PlanStore extends SavedData {
         ListTag list = tag.getList("plans", Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) {
             CompoundTag c = list.getCompound(i);
-            s.plans.put(c.getLong("id"), c.getByteArray("plan"));
-            if (c.hasUUID("who")) s.owners.put(c.getLong("id"), c.getUUID("who"));
+            s.plans.put(c.getLong("id"), c.getByteArray("plan"), c.hasUUID("who") ? c.getUUID("who") : null);
         }
         return s;
     }

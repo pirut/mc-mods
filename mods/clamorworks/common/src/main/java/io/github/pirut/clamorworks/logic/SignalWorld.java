@@ -516,7 +516,7 @@ public final class SignalWorld extends SavedData {
         for (SignalGraph.Node n : graph.nodes()) {
             Knot k = knots.get(n.id);
             CompoundTag t = new CompoundTag();
-            t.putLong("at", n.id);
+            Spot.put(t, "at", k.pos);
             t.putByte("kind", (byte) k.kind.ordinal());
             t.putString("set", k.set);
             if (!k.first.equals(k.set)) t.putString("first", k.first);

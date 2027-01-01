@@ -1,7 +1,7 @@
 package io.github.pirut.clamorworks.choir;
 
-import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.core.book.NetherBook;
+import io.github.pirut.clamorworks.core.choir.Dig;
 import io.github.pirut.clamorworks.core.choir.Giant;
 import io.github.pirut.clamorworks.core.choir.Hide;
 import io.github.pirut.clamorworks.core.choir.Seams;
@@ -12,6 +12,7 @@ import io.github.pirut.clamorworks.machine.TuningForkItem;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
 import io.github.pirut.clamorworks.team.Teams;
+import io.github.pirut.clamorworks.world.Awake;
 import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.Lands;
 import io.github.pirut.clamorworks.world.Nether;
@@ -29,8 +30,8 @@ import java.util.UUID;
 import javax.annotation.Nullable;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -47,6 +48,9 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
+import net.minecraft.world.level.levelgen.structure.StructureSet;
+import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.saveddata.SavedData;
@@ -59,8 +63,8 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class SeamWorld extends SavedData {
     private static final String NAME = "clamorworks_seams";
-    /** Blocks: from how near the land of a seam is made ready; within which somebody has to be for the Colossus to have a body. */
-    private static final int GROWS = 230, NEAR = 80;
+    /** Blocks: within which somebody has to be for the Colossus to have a body. */
+    private static final int NEAR = 80;
     private static final int DAY = 24_000;
 
     enum Stage {
@@ -106,7 +110,8 @@ public final class SeamWorld extends SavedData {
         Colossus body;
         @Nullable
         HallWork work;
-        private int tries;
+        /** Places that wouldn't do, and ticks for which somebody was too near to begin. */
+        private int tries, waits;
 
         void remember(Colossus c) {
             health = c.hide.health();
@@ -164,12 +169,37 @@ public final class SeamWorld extends SavedData {
         return s;
     }
 
-    /** Far from where the land begins for people: the start of the world, as far off as it is in this level. */
+    /**
+     * Far from where nether land begins for people, and not where the world has a fortress or a bastion, as far as that can be known from the seed. What is
+     * really there shows only once the land is: see {@link HallWork}.
+     */
     @Nullable
     private static Seams.Place place(ServerLevel level, int squareX, int squareZ, int turn) {
-        BlockPos home = SkarnWorld.start(level);
-        double scale = Math.max(1, level.dimensionType().coordinateScale());
-        return Seams.at(level.getSeed(), squareX, squareZ, turn, (int) (home.getX() / scale), (int) (home.getZ() / scale));
+        BlockPos begins = SkarnWorld.startBelow(level, new BlockPos(squareX * Seams.SQUARE + Seams.SQUARE / 2, 64, squareZ * Seams.SQUARE + Seams.SQUARE / 2));
+        Seams.Place first = null;
+        for (int i = 0; i < 14; i++) {
+            Seams.Place p = Seams.at(level.getSeed(), squareX, squareZ, turn + i, begins.getX(), begins.getZ());
+            if (p == null) continue;
+            if (!taken(level, p)) return p;
+            if (first == null) first = p;
+        }
+        return first;
+    }
+
+    /** Chunks from where a fortress begins to its farthest end, and from how far apart such things are no small ones. */
+    private static final int FORTRESS = 5, LARGE = 12;
+
+    private static boolean taken(ServerLevel level, Seams.Place p) {
+        ChunkGeneratorStructureState state = SkarnWorld.maker(level).getChunkSource().getGeneratorState();
+        int cx = p.x() >> 4, cz = p.z() >> 4, reach = Seams.REACH / 16 + FORTRESS;
+        for (Holder<StructureSet> set : state.possibleStructureSets()) {
+            if (!(set.value().placement() instanceof RandomSpreadStructurePlacement spread) || spread.spacing() < LARGE) continue;
+            for (int i = 0; i < 9; i++) {
+                ChunkPos at = spread.getPotentialStructureChunk(state.getLevelSeed(), cx + (i % 3 - 1) * spread.spacing(), cz + (i / 3 - 1) * spread.spacing());
+                if (Math.abs(at.x - cx) <= reach && Math.abs(at.z - cz) <= reach && spread.isStructureChunk(state, at.x, at.z)) return true;
+            }
+        }
+        return false;
     }
 
     /** The nearest one that stands or will stand, in nether land near somebody; null if there is none within two regions. */
@@ -212,21 +242,36 @@ public final class SeamWorld extends SavedData {
             SeamWorld w = of(level);
             // Whoever earned a heart may be somewhere else by now
             if (!w.owed.isEmpty() && level.getGameTime() % 20 == 11) w.pay(level);
-            if (!level.players().isEmpty() || !level.getForcedChunks().isEmpty()) w.tick(level);
+            w.bodies(level);
+            if (Awake.awake(level)) w.tick(level);
+        }
+    }
+
+    /**
+     * Also where nobody is any more: a Colossus that is gone, by command, or whose land has gone to sleep under him goes on as numbers. The game doesn't take
+     * away those it doesn't save; they would stand there unmoved, hurt as they are, until somebody came back.
+     */
+    private void bodies(ServerLevel level) {
+        for (Seam s : seams) {
+            Colossus c = s.body;
+            if (c == null || !c.isRemoved() && Terrain.lives(level, c.getX(), c.getY(), c.getZ())) continue;
+            s.body = null;
+            if (c.isRemoved()) continue;
+            if (s.stage == Stage.AWAKE && !c.isDeadOrDying()) s.remember(c);
+            c.discard();
+            setDirty();
         }
     }
 
     private void tick(ServerLevel level) {
         long now = level.getGameTime();
-        for (Seam s : seams) {
-            if (s.stage == Stage.DUG) dig(level, s);
-            // Gone with its chunk, or by command: it goes on as numbers
-            if (s.body != null && s.body.isRemoved()) s.body = null;
-        }
+        for (Seam s : seams) if (s.stage == Stage.DUG) dig(level, s);
         if (now % 20 != 7) return;
         boolean resting = !AllSettings.SKARN.on() || level.getDifficulty() == Difficulty.PEACEFUL;
         if (!resting) {
-            for (ServerPlayer p : level.players()) if (!p.isSpectator() && Nether.at(level, p.blockPosition())) approach(level, p);
+            Map<Seam, Double> wanted = new HashMap<>();
+            for (ServerPlayer p : level.players()) if (!p.isSpectator() && Nether.at(level, p.blockPosition())) approach(level, p, wanted);
+            wanted.forEach((s, y) -> ready(level, s, y));
         }
         for (Seam s : seams) {
             switch (s.stage) {
@@ -242,8 +287,8 @@ public final class SeamWorld extends SavedData {
         seams.removeIf(s -> s.place == null && s.stage == Stage.BROKEN && s.at != null && Chunks.state(level, s.at) != null && !(Chunks.state(level, s.at).getBlock() instanceof MotherSeamBlock));
     }
 
-    /** Somebody is on the way: makes the land of a seam ready before they see it. */
-    private void approach(ServerLevel level, ServerPlayer p) {
+    /** Somebody is on the way: the land of a seam has to be ready before they see it. {@code wanted}: those, and the height at which somebody comes. */
+    private void approach(ServerLevel level, ServerPlayer p, Map<Seam, Double> wanted) {
         Seam s = nearest(level, p.blockPosition());
         if (s == null || s.place == null) return;
         double d = s.flat(p.getX(), p.getZ());
@@ -253,11 +298,16 @@ public final class SeamWorld extends SavedData {
             p.displayClientMessage(Txt.of("seam.near", "Something beats in the rock to the %s. Slowly.", TuningForkItem.way(s.x() - p.getX(), s.z() - p.getZ())).withStyle(ChatFormatting.GOLD), false);
         }
         if (d > 300) told.remove(p.getUUID());
-        if (s.stage != Stage.PLANNED || d > GROWS) return;
-        ready(level, s, p.getY());
+        if (s.stage == Stage.PLANNED && d <= (finds(p) ? Dig.COMES_KNOWN : Dig.COMES)) wanted.putIfAbsent(s, p.getY());
     }
 
+    /** Once a second: has the land of a seam loaded and chooses the floor for it. */
     private void ready(ServerLevel level, Seam s, double near) {
+        if (nearest(level, s.place.x(), near, s.place.z()) < Dig.BEGINS) {
+            // Not before their eyes. If they stay, it is their land
+            if ((s.waits += 20) > Dig.PATIENCE) elsewhere(level, s);
+            return;
+        }
         // Where a level has several lands its floor is looked for all over the height of the lowest one: that has to be there, whatever height they are at
         int y = Mth.floor(near), around = Lands.cubic(level) ? Lands.height(level, Lands.at(level, y)) : y;
         BlockPos mid = new BlockPos(s.place.x(), around, s.place.z());
@@ -270,15 +320,8 @@ public final class SeamWorld extends SavedData {
             }
         }
         BlockPos at = floor(level, mid);
-        if (at == null || lived(level, at)) {
-            // No nether here, or somebody's home: somewhere else in the region. After some tries there is none
-            Seams.Place next = s.tries++ > 20 ? null : place(level, s.place.squareX(), s.place.squareZ(), s.place.turn() + 1);
-            if (next != null) s.place = next;
-            else {
-                s.stage = Stage.BROKEN;
-                s.since = level.getGameTime();
-            }
-            setDirty();
+        if (at == null) {
+            elsewhere(level, s);
             return;
         }
         s.at = at;
@@ -317,30 +360,49 @@ public final class SeamWorld extends SavedData {
         return best;
     }
 
-    /** Whether somebody has built there. */
-    private static boolean lived(ServerLevel level, BlockPos at) {
-        for (int cx = at.getX() - Seams.REACH >> 4; cx <= at.getX() + Seams.REACH >> 4; cx++) {
-            for (int cz = at.getZ() - Seams.REACH >> 4; cz <= at.getZ() + Seams.REACH >> 4; cz++) {
-                for (BlockEntity be : Chunks.things(level, cx, cz, at.getY(), 32)) {
-                    if (Math.abs(be.getBlockPos().getY() - at.getY()) > 32 || be instanceof io.github.pirut.clamorworks.skarn.GeodeBlockEntity) continue;
-                    if (BuiltInRegistries.BLOCK.getKey(be.getBlockState().getBlock()).getNamespace().equals(Clamorworks.MOD_ID)) return true;
-                }
-            }
-        }
-        return false;
+    /** Blocks, flat, from a place to whoever is nearest to it, in the same land. */
+    private static double nearest(ServerLevel level, double x, double y, double z) {
+        double best = Double.MAX_VALUE;
+        for (ServerPlayer p : level.players()) if (!p.isSpectator() && Math.abs(p.getY() - y) < 128) best = Math.min(best, Math.hypot(p.getX() - x, p.getZ() - z));
+        return best;
     }
 
     private void dig(ServerLevel level, Seam s) {
         if (s.at == null) return;
         if (s.work == null) s.work = new HallWork(s.at, hall(level, s.at));
-        if (level.getGameTime() % 100 == 0) {
-            level.getChunkSource().addRegionTicket(TicketType.PORTAL, new ChunkPos(s.at), Seams.REACH / 16 + 2, s.at);
-            Chunks.keep(level, "clamorworks:seam " + s.at.getX() + " " + s.at.getZ(), 300, s.at, Seams.REACH / 16 + 2);
+        HallWork.State now = s.work.work(level, nearest(level, s.at.getX(), s.at.getY(), s.at.getZ()));
+        switch (now) {
+            case LEAVES -> elsewhere(level, s);
+            case DONE -> {
+                s.work = null;
+                s.stage = Stage.ASLEEP;
+                s.forget();
+                setDirty();
+            }
+            case WORKS -> {
+                if (level.getGameTime() % 100 == 0) {
+                    level.getChunkSource().addRegionTicket(TicketType.PORTAL, new ChunkPos(s.at), Seams.REACH / 16 + 2, s.at);
+                    Chunks.keep(level, "clamorworks:seam " + s.at.getX() + " " + s.at.getZ(), 300, s.at, Seams.REACH / 16 + 2);
+                }
+            }
+            default -> {}
         }
-        if (!s.work.work(level)) return;
+    }
+
+    /** It can't grow there: no nether land, or somebody's home. Then somewhere else in the region; after some tries there is none for now. */
+    private void elsewhere(ServerLevel level, Seam s) {
+        Seams.Place next = s.place == null || s.tries++ > 20 ? null : place(level, s.place.squareX(), s.place.squareZ(), s.place.turn() + 1);
+        if (next != null) {
+            s.place = next;
+            s.stage = Stage.PLANNED;
+        } else {
+            s.stage = Stage.BROKEN;
+            s.since = level.getGameTime();
+        }
+        s.at = null;
         s.work = null;
-        s.stage = Stage.ASLEEP;
-        s.forget();
+        s.waits = 0;
+        s.heard = false;
         setDirty();
     }
 
@@ -480,7 +542,7 @@ public final class SeamWorld extends SavedData {
         if (next == null) return;
         s.place = next;
         s.at = null;
-        s.tries = 0;
+        s.tries = s.waits = 0;
         s.heard = false;
         s.stage = Stage.PLANNED;
         s.forget();
@@ -497,6 +559,12 @@ public final class SeamWorld extends SavedData {
             s.since = level.getGameTime();
             setDirty();
         }
+    }
+
+    /** Whether a nest is a Mother Seam that is shut: nothing that hits it does any harm until its Colossus has fallen. Also where its land isn't there. */
+    public static boolean shut(ServerLevel level, BlockPos nest) {
+        for (Seam s : of(level).seams) if (nest.equals(s.at)) return s.stage == Stage.AWAKE || s.stage == Stage.BROKEN;
+        return false;
     }
 
     /** What a long gun should fire at before anything else: a Colossus that is up, where he will be when the shell gets there. Null if none is in reach. */
@@ -579,6 +647,17 @@ public final class SeamWorld extends SavedData {
         if (s == null) return null;
         if (s.stage == Stage.PLANNED) w.ready(level, s, near.getY());
         return s.at != null ? s.at : new BlockPos(s.x(), 0, s.z());
+    }
+
+    /** Whether somebody lives where a hall is, or would be. Looks at all of it in one go: for tests. */
+    public static boolean lived(ServerLevel level, BlockPos at) {
+        return HallWork.lived(level, at, hall(level, at));
+    }
+
+    /** How many places the nearest seam has had: 0 for its first. */
+    public static int turn(ServerLevel level, BlockPos near) {
+        Seam s = of(level).nearest(level, near);
+        return s == null || s.place == null ? 0 : s.place.turn();
     }
 
     /**

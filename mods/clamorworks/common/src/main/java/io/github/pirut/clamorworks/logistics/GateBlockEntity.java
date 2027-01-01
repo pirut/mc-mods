@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.logistics;
 
+import io.github.pirut.clamorworks.core.gate.Foresight;
 import io.github.pirut.clamorworks.core.gate.GateRules;
 import io.github.pirut.clamorworks.core.logic.Sig;
 import io.github.pirut.clamorworks.machine.Txt;
@@ -54,6 +55,8 @@ public final class GateBlockEntity extends BlockEntity implements PowerNode, Bui
     final Map<UUID, Double> seen = new HashMap<>();
     final Map<UUID, Long> arrived = new HashMap<>();
     final Map<UUID, Integer> waiting = new HashMap<>();
+    /** For how long it may still load the land over there for somebody who only stands near. */
+    final Foresight foresight = new Foresight();
 
     // What clients are told
     private String name = "", goal = "";
@@ -124,6 +127,7 @@ public final class GateBlockEntity extends BlockEntity implements PowerNode, Bui
             seen.clear();
             arrived.clear();
             waiting.clear();
+            foresight.rest();
             if (open || level.getGameTime() % 20 == 0) look(level, false);
             return;
         }

@@ -26,9 +26,14 @@ import net.minecraft.world.level.block.state.properties.RailShape;
 /**
  * A line of rails from the Overworld through a nether portal into the Nether, and a train that carries the same iron there and back. For tests, and not
  * among the parts of {@code demo all}: it digs itself a hall down there.
+ *
+ * <p>The other kind, {@code trains_between}, stops the game's clock in the tick in which one car is on either side, so that the game can be closed
+ * right then. Opened again the train has to go on, with all it had.
  */
 final class CrossingPart extends Tracks {
     private static final String ABOVE = "Above", BELOW = "Below";
+    /** The train of {@code trains_between}: the vault, which stands in the same world, has to leave it out when it counts. */
+    static final String HALF = "Half Train";
     /** The rail right before the portal, and the blocks from a portal to the end of its line. */
     private static final int LAST = 18, LINE = 16, IRON = 10 * 64;
 
@@ -37,13 +42,25 @@ final class CrossingPart extends Tracks {
     private int down, back;
     private String last = "";
 
-    CrossingPart(Site site) {
+    private final boolean between;
+
+    CrossingPart(Site site, boolean between) {
         super(site);
+        this.between = between;
     }
 
     @Override
     public String id() {
-        return "trains_nether";
+        return between ? "trains_between" : "trains_nether";
+    }
+
+    @Override
+    protected boolean lasting() {
+        return between;
+    }
+
+    private String train() {
+        return between ? HALF : "Down Train";
     }
 
     @Override
@@ -78,7 +95,7 @@ final class CrossingPart extends Tracks {
         nether.setBlock(post, face(block("station_post"), BACK), Block.UPDATE_ALL);
         name(nether, post, BELOW, DyeColor.RED, 0);
         later(40, () -> {
-            Train t = train("Down Train", 0, LAST - 4, AHEAD, List.of(CarKind.ENGINE, CarKind.CARGO), new Stop(BELOW, Stop.Leave.TIME, 3, 0), new Stop(ABOVE, Stop.Leave.TIME, 3, 0));
+            Train t = train(train(), 0, LAST - 4, AHEAD, List.of(CarKind.ENGINE, CarKind.CARGO), new Stop(BELOW, Stop.Leave.TIME, 3, 0), new Stop(ABOVE, Stop.Leave.TIME, 3, 0));
             for (int i = 0; i < IRON / 64; i++) RailWorld.items(t.cars().get(1)).setItem(i, new ItemStack(Items.IRON_INGOT, 64));
         });
     }
@@ -91,6 +108,8 @@ final class CrossingPart extends Tracks {
     }
 
     private Train theTrain() {
+        // Found again after the game was closed, it only knows the train by its name
+        if (below == null) return net().trains().stream().filter(t -> t.name.equals(train())).findFirst().orElse(null);
         return trips.isEmpty() ? null : net().train(trips.get(0).id);
     }
 
@@ -106,7 +125,9 @@ final class CrossingPart extends Tracks {
         }
         seen |= there == t.cars().size();
         // One car on either side
-        through |= there == 1 && RailWorld.entity(t.cars().get(0)) != null && RailWorld.entity(t.cars().get(1)) != null;
+        boolean half = there == 1 && RailWorld.entity(t.cars().get(0)) != null && RailWorld.entity(t.cars().get(1)) != null;
+        if (between && half && !through) level.getServer().tickRateManager().setFrozen(true);
+        through |= half;
         String at = t.station() == null ? last : t.station().name;
         if (at.equals(last)) return;
         last = at;
@@ -121,6 +142,9 @@ final class CrossingPart extends Tracks {
         if (t != null) for (Car c : t.cars()) if (c.kind == CarKind.CARGO) for (int i = 0; i < RailWorld.items(c).getContainerSize(); i++) iron += RailWorld.items(c).getItem(i).getCount();
         f.put("train", t == null ? "gone" : t.mood().toString().toLowerCase(Locale.ROOT)).put("cars", t == null ? 0 : t.cars().size()).put("at", last.isEmpty() ? "nowhere_yet" : last)
                 .put("times_below", down).put("times_back", back).put("iron", iron).put("seen_below", seen).put("seen_on_both_sides", through);
-        f.need("went_below", down > 0).need("came_back", back > 0).need("train_whole", t != null && t.cars().size() == 2).need("cargo_whole", iron == IRON).need("seen_below", seen);
+        f.need("train_whole", t != null && t.cars().size() == 2).need("cargo_whole", iron == IRON);
+        if (!between) f.need("went_below", down > 0).need("came_back", back > 0).need("seen_below", seen);
+        else if (below != null) f.need("on_both_sides", through);
+        else f.need("went_on", t != null && t.station() != null);
     }
 }

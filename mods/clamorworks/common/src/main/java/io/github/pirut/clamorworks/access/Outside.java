@@ -30,6 +30,20 @@ public interface Outside {
 
     int discharge(ServerLevel level, BlockPos pos, Direction side, int amount, boolean simulate);
 
+    /**
+     * A place as pipes see it that stood there first: asked now, and again whenever they want to know, but by way of what the loader lets them
+     * remember.
+     */
+    Watch watch(ServerLevel level, BlockPos pos, Direction side);
+
+    interface Watch {
+        boolean items();
+
+        boolean fluids();
+
+        boolean power();
+    }
+
     final class Holder {
         public static Outside instance;
 

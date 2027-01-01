@@ -1,6 +1,8 @@
 package io.github.pirut.clamorworks.machine;
 
+import io.github.pirut.clamorworks.Platform;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.ItemInteractionResult;
@@ -122,14 +124,23 @@ public class FillerBlock extends Block implements WorldlyContainerHolder {
         level.levelEvent(player, 2001, pos, getId(c == null ? state : c));
     }
 
-    /** Blown up, or replaced by a command: the rest goes too. */
+    /** Pipes of other mods reach the machine through these, and some remember that there was nothing. */
+    @Override
+    public void onPlace(BlockState state, Level level, BlockPos pos, BlockState oldState, boolean movedByPiston) {
+        super.onPlace(state, level, pos, oldState, movedByPiston);
+        if (level instanceof ServerLevel server) Platform.get().accessChanged(server, pos);
+    }
+
+    /** Blown up, or replaced by a command: the rest goes too, unless it {@linkplain BigBlock#mends mends}. */
     @Override
     public void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
         if (!level.isClientSide && !clearing && !newState.is(this)) {
             BlockPos at = controllerPos(state, pos);
-            if (controller(level, state, at) != null) level.destroyBlock(at, true);
+            BlockState c = controller(level, state, at);
+            if (c != null && !((BigBlock) c.getBlock()).mends()) level.destroyBlock(at, true);
         }
         super.onRemove(state, level, pos, newState, movedByPiston);
+        if (level instanceof ServerLevel server) Platform.get().accessChanged(server, pos);
     }
 
     @Override

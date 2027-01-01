@@ -32,7 +32,7 @@ public final class CarItem extends TipItem {
             if (level.isClientSide && player != null) player.displayClientMessage(Txt.of("train.on_rail", "Put it on a rail"), true);
             return InteractionResult.FAIL;
         }
-        if (player != null && !RailWorld.may(player, pos)) return InteractionResult.FAIL;
+        if (player != null && !RailWorld.mayPut(player, pos)) return InteractionResult.FAIL;
         if (!(level instanceof ServerLevel server)) return InteractionResult.SUCCESS;
         RailWorld w = RailWorld.of(server);
         Car car = w.net.newCar(kind);

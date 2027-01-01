@@ -126,6 +126,8 @@ public final class Ghosts extends SavedData {
         /** In whose name. */
         @Nullable
         final UUID by;
+        /** If there is so much in it that it takes several ways. */
+        final Vigil.Emptying emptying = new Vigil.Emptying();
         Site<ItemKey> site;
         /** As in {@link Ghost}. */
         long denied, refused;
@@ -151,6 +153,9 @@ public final class Ghosts extends SavedData {
         final boolean far;
         /** Which of the level's lands it is in: see {@link Lands#at}. */
         int part;
+        /** As long as it can be taken back: where it is from. */
+        @Nullable
+        Ghosts in;
         int total, left;
         /** When something was last done for it, and when all was. */
         long moved = Long.MIN_VALUE, finished = Long.MIN_VALUE;
@@ -179,8 +184,8 @@ public final class Ghosts extends SavedData {
     final Map<BlockPos, Mark> marks = new LinkedHashMap<>();
     private final Map<BlockPos, Site<ItemKey>> repairs = new HashMap<>();
     final Map<Integer, Order> orders = new LinkedHashMap<>();
-    /** What somebody ordered, the last one first, as far as it can be taken back. */
-    private final Map<UUID, ArrayDeque<Order>> undo = new HashMap<>();
+    /** What somebody ordered, the last one first, as far as it can be taken back: one list for all levels, since orders from the map can be for any of them. */
+    private static final Map<UUID, ArrayDeque<Order>> UNDO = new HashMap<>();
     /** Marks whose block is gone, found while the builders' lists were being gone through. */
     private final List<BlockPos> stale = new ArrayList<>();
     final ChunkFeed ghostFeed = new ChunkFeed(PlanNet.GHOSTS), markFeed = new ChunkFeed(PlanNet.MARKS);
@@ -202,6 +207,7 @@ public final class Ghosts extends SavedData {
 
     static void clear() {
         ALL.clear();
+        UNDO.clear();
     }
 
     ServerLevel level() {
@@ -306,9 +312,10 @@ public final class Ghosts extends SavedData {
         Order o = new Order(nextPaste++, kind, name, by.getUUID(), a.getX(), a.getZ(), b.getX(), b.getZ(), far);
         o.part = Lands.at(level, a);
         orders.put(o.id, o);
-        ArrayDeque<Order> mine = undo.computeIfAbsent(by.getUUID(), k -> new ArrayDeque<>());
+        ArrayDeque<Order> mine = UNDO.computeIfAbsent(by.getUUID(), k -> new ArrayDeque<>());
+        o.in = this;
         mine.addFirst(o);
-        if (mine.size() > BACK) mine.removeLast();
+        if (mine.size() > BACK) mine.removeLast().in = null;
         return o;
     }
 
@@ -346,12 +353,16 @@ public final class Ghosts extends SavedData {
             CompoundTag settings = Settings.read(shape.settings(i));
             if (Parts.same(level.getBlockState(at), want)) {
                 there++;
-                drop(at);
+                if (!planned(by, at)) drop(at);
                 // It is wanted after all
-                unmark(at);
+                if (!marked(by, at)) unmark(at);
                 if (settings == null || !Land.mayBreak(level, at, me)) continue;
                 Settings.paste(level, at, settings, turn);
                 if (settings.contains(DroneLevel.TAG) && TagUse.at(level, at) == 0) all.add(new Ghost(at, want, settings, turn, paste, true, me));
+                continue;
+            }
+            if (planned(by, at) || marked(by, at)) {
+                blocked++;
                 continue;
             }
             // The same thing in another tier, lying just as it should: changed where it is
@@ -373,7 +384,7 @@ public final class Ghosts extends SavedData {
         }
         for (Ghost g : all) add(g);
         for (Mark m : swaps) add(m);
-        for (BlockPos p : inTheWay) if (may(by, p) && BlockWork.canTakeDown(level, p)) add(new Mark(p, level.getBlockState(p).getBlock(), null, paste, me));
+        for (BlockPos p : inTheWay) if (may(by, p) && !marked(by, p) && BlockWork.canTakeDown(level, p)) add(new Mark(p, level.getBlockState(p).getBlock(), null, paste, me));
         order.total = order.left;
         return new Count(done, there, blocked, outside);
     }
@@ -391,6 +402,23 @@ public final class Ghosts extends SavedData {
         if (s == null) return null;
         s = Parts.plain(s.mirror(Settings.mirror(turn)).rotate(Settings.rotation(turn)));
         return s == null || Parts.cost(s) == null ? null : s;
+    }
+
+    /** Whether something planned is none of a player's business: another team's. What nobody planned is everybody's. */
+    private boolean theirs(ServerPlayer p, @Nullable UUID who) {
+        return who != null && !who.equals(p.getUUID()) && Whose.team(p.server, who) != Whose.team(p.server, p.getUUID());
+    }
+
+    /** Whether another team has a plan for a block. */
+    boolean planned(ServerPlayer p, BlockPos at) {
+        Ghost g = ghosts.get(at);
+        return g != null && theirs(p, g.who());
+    }
+
+    /** Whether another team has marked a block. */
+    boolean marked(ServerPlayer p, BlockPos at) {
+        Mark m = marks.get(at);
+        return m != null && theirs(p, m.by);
     }
 
     /** Whether a player may have something done here. Never loads a chunk. */
@@ -424,11 +452,8 @@ public final class Ghosts extends SavedData {
         for (BlockPos p : BlockPos.betweenClosed(downA, downB)) add(new Mark(p, level.getBlockState(p).getBlock(), null, 0, null));
     }
 
-    /** Takes the player's last paste back: ghosts vanish, and what was built from it is marked to be taken down. */
-    int undo(ServerPlayer by) {
-        Order u = last(by);
-        if (u == null) return 0;
-        undo.get(by.getUUID()).removeFirst();
+    /** Nobody goes on with an order. Its land needn't be there. Returns how many blocks were still to come. */
+    int stop(Order u) {
         int n = 0;
         for (Ghost g : new ArrayList<>(ghosts.values())) {
             if (g.paste != u.id) continue;
@@ -440,18 +465,31 @@ public final class Ghosts extends SavedData {
             unmark(m.pos);
             if (u.kind != Remote.Kind.PASTE) n++;
         }
+        return n;
+    }
+
+    /**
+     * Marks what came of an order to be taken down or changed back, and it is off the list. Its land has to be there.
+     *
+     * @param far the player isn't near: see {@link Order#far}
+     */
+    int back(ServerPlayer by, Order u, boolean far) {
+        ArrayDeque<Order> mine = UNDO.get(by.getUUID());
+        if (mine != null) mine.remove(u);
+        u.in = null;
+        int n = 0;
         if (u.built.isEmpty() && u.changed.isEmpty()) return n;
         // What it takes to undo that is no order to be undone: that would go round and round
-        Order back = new Order(nextPaste++, Remote.Kind.TAKE_DOWN, u.name, u.by, u.x0, u.z0, u.x1, u.z1, u.far);
+        Order back = new Order(nextPaste++, Remote.Kind.TAKE_DOWN, u.name, u.by, u.x0, u.z0, u.x1, u.z1, far);
         back.part = u.part;
         orders.put(back.id, back);
         for (Map.Entry<BlockPos, BlockState> e : u.built.entrySet()) {
-            if (!may(by, e.getKey()) || !Parts.same(level.getBlockState(e.getKey()), e.getValue())) continue;
+            if (!may(by, e.getKey()) || marked(by, e.getKey()) || !Parts.same(level.getBlockState(e.getKey()), e.getValue())) continue;
             add(new Mark(e.getKey(), e.getValue().getBlock(), null, back.id, by.getUUID()));
             n++;
         }
         for (Map.Entry<BlockPos, Block> e : u.changed.entrySet()) {
-            if (!may(by, e.getKey()) || level.getBlockState(e.getKey()).is(e.getValue())) continue;
+            if (!may(by, e.getKey()) || marked(by, e.getKey()) || level.getBlockState(e.getKey()).is(e.getValue())) continue;
             add(new Mark(e.getKey(), level.getBlockState(e.getKey()).getBlock(), e.getValue(), back.id, by.getUUID()));
             n++;
         }
@@ -459,14 +497,14 @@ public final class Ghosts extends SavedData {
         return n;
     }
 
-    /** What {@link #undo} would take back; null for nothing. */
+    /** What a player ordered last, in whatever level ({@link Order#in}); null if there is nothing to take back. */
     @Nullable
-    Order last(ServerPlayer by) {
-        ArrayDeque<Order> mine = undo.get(by.getUUID());
+    static Order last(ServerPlayer by) {
+        ArrayDeque<Order> mine = UNDO.get(by.getUUID());
         while (mine != null && !mine.isEmpty()) {
             Order o = mine.peekFirst();
             if (o.left > 0 || !o.built.isEmpty() || !o.changed.isEmpty()) return o;
-            mine.removeFirst();
+            mine.removeFirst().in = null;
         }
         return null;
     }
@@ -535,6 +573,7 @@ public final class Ghosts extends SavedData {
         }, "", by, a, b, far);
         for (BlockPos p : all) {
             if (marks.size() >= MOST) break;
+            if (marked(by, p)) continue;
             Block to = how == Marker.TAKE_DOWN ? null : next(p, how);
             if (how != Marker.TAKE_DOWN && to == null) continue;
             add(new Mark(p, level.getBlockState(p).getBlock(), to, order.id, by.getUUID()));
@@ -542,20 +581,28 @@ public final class Ghosts extends SavedData {
         }
         order.total = order.left;
         // A plan for the same place would only put it back
-        if (how == Marker.TAKE_DOWN) for (BlockPos p : new ArrayList<>(ghosts.keySet())) if (inside(p, a, b) && may(by, p)) drop(p);
+        if (how == Marker.TAKE_DOWN) for (BlockPos p : new ArrayList<>(ghosts.keySet())) if (inside(p, a, b) && may(by, p) && !planned(by, p)) drop(p);
         return new Count(done, 0, 0, outside[0]);
     }
 
-    /** Forgets what is planned. */
+    /** How much {@link #erase} would forget. */
+    int count(ServerPlayer by, Predicate<BlockPos> where) {
+        int n = 0;
+        for (BlockPos p : ghosts.keySet()) if (where.test(p) && !planned(by, p)) n++;
+        for (BlockPos p : marks.keySet()) if (where.test(p) && !marked(by, p)) n++;
+        return n;
+    }
+
+    /** Forgets what is planned, but for other teams' plans. */
     int erase(ServerPlayer by, Predicate<BlockPos> where) {
         int done = 0;
         for (BlockPos p : new ArrayList<>(ghosts.keySet())) {
-            if (!where.test(p) || !may(by, p)) continue;
+            if (!where.test(p) || !may(by, p) || planned(by, p)) continue;
             drop(p);
             done++;
         }
         for (BlockPos p : new ArrayList<>(marks.keySet())) {
-            if (!where.test(p) || !may(by, p)) continue;
+            if (!where.test(p) || !may(by, p) || marked(by, p)) continue;
             unmark(p);
             done++;
         }
@@ -706,7 +753,19 @@ public final class Ghosts extends SavedData {
                 unmark(m.pos);
                 return Done.GONE;
             }
-            if (!BlockWork.takeDown(level, m.pos, room, out, BlockWork.carefully(level))) return Done.MORE;
+            int[] took = {0};
+            boolean down = BlockWork.takeDown(level, m.pos, room, (item, n) -> {
+                took[0] += n;
+                out.add(item, n);
+            }, BlockWork.carefully(level));
+            if (!down) {
+                Order o = orders.get(m.paste);
+                if (m.emptying.took(took[0], BlockWork.inside(level, m.pos)) && o != null) {
+                    o.moved = level.getGameTime();
+                    o.watch.step();
+                }
+                return Done.MORE;
+            }
             done(m);
             return Done.DONE;
         }
@@ -851,7 +910,7 @@ public final class Ghosts extends SavedData {
         if (now % 20 == 7) mend();
         if (now % 20 == 13 && !orders.isEmpty()) {
             for (Order o : orders.values()) if (o.left <= 0 && o.finished == Long.MIN_VALUE) o.finished = now;
-            orders.values().removeIf(o -> o.left <= 0 && now - o.finished > REMEMBERED && undo.values().stream().noneMatch(mine -> mine.contains(o)));
+            orders.values().removeIf(o -> o.left <= 0 && now - o.finished > REMEMBERED && o.in == null);
         }
     }
 

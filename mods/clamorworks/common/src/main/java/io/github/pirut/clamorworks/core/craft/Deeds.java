@@ -49,8 +49,15 @@ public final class Deeds {
         return making.getOrDefault(item, List.of());
     }
 
+    /** For how many things {@link #under} has an answer ready. */
+    public int remembered() {
+        return under.size();
+    }
+
     /** Every deed that can have a part in making it, however far down. */
     Set<Deed> under(String item) {
+        // Names come from clients too: what nobody can make isn't worth remembering
+        if (!making.containsKey(item)) return Set.of();
         return under.computeIfAbsent(item, k -> {
             Set<Deed> out = new HashSet<>();
             Set<String> seen = new HashSet<>();

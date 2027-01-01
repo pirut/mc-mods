@@ -11,6 +11,7 @@ import io.github.pirut.clamorworks.drone.DroneLevel;
 import io.github.pirut.clamorworks.drone.ItemKey;
 import io.github.pirut.clamorworks.drone.Whose;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Awake;
 import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.Lands;
 import io.github.pirut.clamorworks.world.Spot;
@@ -25,6 +26,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
@@ -307,9 +309,13 @@ final class RemoteWork implements Remote.Hands {
 
     private static Component erase(ServerPlayer by, Remote.Order o, int[] box) {
         if (!may(by)) return notYours();
+        return PlanNet.marked(Ghosts.Marker.ERASE, Ghosts.of(o.level()).erase(by, in(o, box)));
+    }
+
+    /** What lies in the box of an order, at any height of its land. */
+    private static Predicate<BlockPos> in(Remote.Order o, int[] box) {
         int part = part(o);
-        int n = Ghosts.of(o.level()).erase(by, p -> p.getX() >= box[0] && p.getX() <= box[2] && p.getZ() >= box[1] && p.getZ() <= box[3] && Lands.at(o.level(), p) == part);
-        return PlanNet.marked(Ghosts.Marker.ERASE, n);
+        return p -> p.getX() >= box[0] && p.getX() <= box[2] && p.getZ() >= box[1] && p.getZ() <= box[3] && Lands.at(o.level(), p) == part;
     }
 
     /** All its land is there. */
@@ -348,19 +354,32 @@ final class RemoteWork implements Remote.Hands {
     @Override
     public void undo(ServerPlayer by, Consumer<Component> then) {
         if (busy(by, then)) return;
-        ServerLevel level = by.serverLevel();
-        Ghosts all = Ghosts.of(level);
-        Ghosts.Order last = all.last(by);
-        List<BlockPos> land = new ArrayList<>();
-        if (last != null) {
-            LongOpenHashSet pieces = new LongOpenHashSet();
-            for (Set<BlockPos> some : List.of(last.built.keySet(), last.changed.keySet())) for (BlockPos p : some) if (pieces.add(Chunks.piece(level, p))) land.add(p);
+        if (!may(by)) {
+            then.accept(notYours());
+            return;
         }
+        Ghosts.Order last = Ghosts.last(by);
+        if (last == null) {
+            then.accept(PlanNet.undone(0));
+            return;
+        }
+        Ghosts all = last.in;
+        ServerLevel level = all.level();
+        List<BlockPos> land = new ArrayList<>();
+        LongOpenHashSet pieces = new LongOpenHashSet();
+        for (Set<BlockPos> some : List.of(last.built.keySet(), last.changed.keySet())) for (BlockPos p : some) if (pieces.add(Chunks.piece(level, p))) land.add(p);
         if (land.size() > MOST_BACK) {
             then.accept(warn(Txt.of("remote.too_far", "That is too spread out to take back from here")));
             return;
         }
-        when(new Job(by, level, () -> land, () -> then.accept(may(by) ? PlanNet.undone(all.undo(by)) : notYours()), then));
+        // From now on nobody builds on. What is there already can only be seen to once its land is
+        int stopped = all.stop(last);
+        when(new Job(by, level, () -> land, () -> then.accept(may(by) ? PlanNet.undone(stopped + all.back(by, last, last.far || !near(by, level, last))) : notYours()), then));
+    }
+
+    /** Whether a player is so close to an order that the towers there are awake because of them. */
+    private static boolean near(ServerPlayer by, ServerLevel level, Ghosts.Order o) {
+        return by.level() == level && by.getX() > o.x0 - 64 && by.getX() < o.x1 + 64 && by.getZ() > o.z0 - 64 && by.getZ() < o.z1 + 64;
     }
 
     // ------------------------------------------------------------------ what would come of it
@@ -388,11 +407,8 @@ final class RemoteWork implements Remote.Hands {
         ServerLevel level = o.level();
         Sum sum = new Sum(DroneLevel.of(level).grid(), DroneGrid.side(Whose.team(by.server, by.getUUID()), part(o)));
         if (o.kind() == Remote.Kind.ERASE) {
-            Ghosts all = Ghosts.of(level);
-            int[] n = {0};
-            all.ghostFeed.each(box[0], box[1], box[2], box[3], (x, z, v) -> n[0]++);
-            all.markFeed.each(box[0], box[1], box[2], box[3], (x, z, v) -> n[0]++);
-            return new Remote.Forecast(null, o.y(), n[0], n[0], -1, -1, List.of(), 0, 0, 0);
+            int n = Ghosts.of(level).count(by, in(o, box));
+            return new Remote.Forecast(null, o.y(), n, n, -1, -1, List.of(), 0, 0, 0);
         }
         List<BlockPos> ground = ground(level, box, o.under(), new boolean[] {true});
         boolean known = ground != null && there(level, ground);
@@ -418,6 +434,7 @@ final class RemoteWork implements Remote.Hands {
         ServerLevel level = o.level();
         PlanShape shape = Uploads.shape(by.server, o.plan());
         BlockState[] states = Ghosts.states(shape, o.turn());
+        Ghosts all = Ghosts.of(level);
         // How high it lies makes no difference to what it takes, and little to the power
         BlockPos corner = Ghosts.corner(shape, new BlockPos(o.x0(), y == Remote.AUTO ? Lands.height(level, part(o)) : y, o.z0()), o.turn());
         for (int i = 0; i < shape.size(); i++) {
@@ -431,7 +448,7 @@ final class RemoteWork implements Remote.Hands {
                     sum.there++;
                     continue;
                 }
-                if (Lands.outside(level, at) || !o.clear() && !Ghosts.swaps(there, want) && !BlockWork.fits(level, at, want)) {
+                if (Lands.outside(level, at) || all.planned(by, at) || all.marked(by, at) || !o.clear() && !Ghosts.swaps(there, want) && !BlockWork.fits(level, at, want)) {
                     sum.blocked++;
                     continue;
                 }
@@ -569,8 +586,8 @@ final class RemoteWork implements Remote.Hands {
             level.getChunkSource().addRegionTicket(WORK, c, Vigil.ROUND, c);
             Chunks.keep(level, List.of("clamorworks_drones", t.id), 100, Spot.of(t.id), Vigil.ROUND);
         }
-        // Without anybody in it a level stops its machines after a while, loaded or not
-        if (!awake.isEmpty() && level.players().isEmpty()) level.resetEmptyTime();
+        // Without anybody in it a level stops its machines after a while, loaded or not, and the power grid with them: no drone would charge
+        if (!awake.isEmpty()) Awake.keep(level, 3 * KEEP_EVERY);
     }
 
     private static Set<Tower<ItemKey>> towers(ServerLevel level, DroneGrid<ItemKey> grid, Ghosts.Order o) {

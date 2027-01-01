@@ -10,6 +10,8 @@ import io.github.pirut.clamorworks.core.rail.RailGraph;
 import io.github.pirut.clamorworks.core.rail.RailGraph.Cell;
 import io.github.pirut.clamorworks.core.rail.RailGraph.Station;
 import io.github.pirut.clamorworks.core.rail.RailNet;
+import io.github.pirut.clamorworks.core.rail.Ride;
+import io.github.pirut.clamorworks.core.rail.Squares;
 import io.github.pirut.clamorworks.core.rail.Stop;
 import io.github.pirut.clamorworks.core.rail.Train;
 import java.util.ArrayList;
@@ -1540,6 +1542,106 @@ final class RailChecks {
             "lUBToBlQPZjd1hmy6kTEXiv4NMWKFWogYBMkBIV3m+2W2vXBfXDeRiy1tHukw7p1c6wj38w2tdo/bHaXjQ6g7/4yqnlV4Dbq6nQ8Y/tDeKDly/nx86O87p6I9NIbRPdOcDEx4rOo+EAr" +
             "3h3Fx5nbN9Dfn1fOiPRGWl2U+KcRyYw0+4ub+yOrNRTd159Gal7U7zmU8wMy4aceB5lYI1evP/SYS4E=";
 
+    /**
+     * Somebody rides, and land is there only where somebody is or where the train asked for it, a while after that and not for long: every train gets through
+     * every portal, from wherever it starts and however long it has to wait, and never with its front on land that isn't there.
+     */
+    static void riders() {
+        int waited = 0;
+        for (int seed = 0; seed < 240; seed++) {
+            Random r = new Random(seed);
+            boolean all = seed % 3 > 0, hand = seed % 4 == 3;
+            int late = 1 + r.nextInt(90), from = seed % 8, hold = r.nextInt(3) * 200;
+            Yard y = new Yard();
+            // Out through one portal and back through another, with a bend between them
+            for (int k = 0; k <= 60; k++) y.net.graph.put(0, -k, 0, 0, RailGraph.EW, true, false);
+            for (int k = 0; k < 20; k++) y.net.graph.put(1, 200 + k, 0, 5, RailGraph.EW, true, false);
+            y.net.graph.put(1, 220, 0, 5, RailGraph.SW, true, false);
+            for (int k = 6; k <= 30; k++) y.net.graph.put(1, 220, 0, k, RailGraph.NS, true, false);
+            for (int k = 0; k <= 60; k++) y.net.graph.put(0, 900, 0, k, RailGraph.NS, true, false);
+            y.net.graph.join(0, 0, 0, 0, E, 1, 200, 0, 5, W);
+            y.net.graph.join(1, 220, 0, 30, S, 0, 900, 0, 0, N);
+            y.net.graph.station(0, -from, 0, 1, E).name = "Near";
+            y.net.graph.station(0, 899, 0, 55, S).name = "Far";
+            // Behind a portal the train has to wait, longer than land stays loaded
+            RailGraph.Signal s = y.net.graph.signal(1, 200 + 1 + r.nextInt(12), 0, 6, E, RailGraph.PLAIN);
+            y.net.settle();
+            Train t = null;
+            int cars = r.nextInt(4);
+            for (int c = 0; c <= cars; c++) {
+                Train n = y.net.place(y.net.graph.get(0, -14 - 2 * c, 0, 0), E, y.net.newCar(c == 0 ? CarKind.ENGINE : CarKind.CARGO));
+                t = t == null ? n : y.net.couple(t, false);
+            }
+            Train ride = t;
+            Car seat = t.cars().get(r.nextInt(t.cars().size()));
+            if (!hand) y.go(t, timed("Near", 2), timed("Far", 2));
+            Map<Place, int[]> asked = new HashMap<>();
+            int[] now = {0};
+            Ride.Land land = new Ride.Land() {
+                @Override
+                public boolean there(Cell c) {
+                    Course way = new Course.Of().on(ride);
+                    long at = ride.nose() - ride.offset(seat) - seat.kind.length / 2;
+                    Cell on = ride.stepCell(way.step(at));
+                    if (on.w == c.w && Math.abs(on.x - c.x) < 100 && Math.abs(on.z - c.z) < 100) return true;
+                    int[] a = asked.get(piece(c));
+                    return a != null && now[0] - a[1] < 120 && now[0] - a[0] >= late;
+                }
+
+                @Override
+                public void ask(Cell c) {
+                    int[] a = asked.get(piece(c));
+                    if (a == null || now[0] - a[1] >= 120) asked.put(piece(c), new int[] {now[0], now[0]});
+                    else a[1] = now[0];
+                }
+
+                private Place piece(Cell c) {
+                    return new Place(c.w, c.x >> 4, 0, c.z >> 4, 0);
+                }
+            };
+            int held = -1, end = -1;
+            for (; now[0] < 9000 && end < 0; now[0]++) {
+                if (hand) y.net.drive(t, 1, 0, 2);
+                // Shut until it has waited before it for a while
+                if (held < 0 && t.speed() == 0 && (t.mood() == Mood.HELD || hand && t.stepCell(t.noseStep()).w == 1)) held = now[0];
+                s.shut = hold > 0 && (held < 0 || now[0] < held + hold);
+                Ride.hold(y.net, t, land);
+                y.net.tick();
+                if (now[0] % 10 == 0) Ride.ask(y.net, t, land, all);
+                Cell nose = t.stepCell(t.noseStep());
+                Check.that(land.there(nose), "nobody rides onto land that isn't there: " + nose);
+                if (nose.w == 0 && nose.x == 900 && nose.z > 40) end = now[0];
+            }
+            if (held >= 0) waited++;
+            Check.that(end >= 0, "a ridden train gets through: seed " + seed + " start " + from + " " + y.moods());
+        }
+        Check.that(waited > 80, "some had to wait behind a portal: " + waited);
+    }
+
+    /** However many places are asked for, no more chunks than allowed are taken, and each is counted once. */
+    static void squares() {
+        Random r = new Random(3);
+        for (int round = 0; round < 300; round++) {
+            Squares s = new Squares();
+            int most = r.nextInt(400), refused = 0;
+            java.util.Set<Long> want = new java.util.HashSet<>();
+            for (int i = 0; i < 60; i++) {
+                int x = r.nextInt(40) - 20, z = r.nextInt(40) - 20;
+                boolean must = r.nextInt(20) == 0;
+                int before = s.size();
+                if (!s.take(x, z, most, must)) {
+                    refused++;
+                    Check.that(!must && s.size() == before, "refused, and nothing taken");
+                    continue;
+                }
+                for (int a = -2; a <= 2; a++) for (int b = -2; b <= 2; b++) want.add((x + a) * 1000L + z + b);
+                Check.equal(want.size(), s.size(), "every chunk once");
+                Check.that(must || s.size() <= most || s.size() == before, "no more than allowed");
+            }
+            Check.that(most >= 25 || refused > 0, "a small budget runs out");
+        }
+    }
+
     /** Railways that were kept for each world by itself become one: everything is where it was, every car is what it was, all numbers are its own. */
     static void merging() {
         byte[] old;
@@ -1609,6 +1711,19 @@ final class RailChecks {
         z.look();
         z.run(6000, 5);
         z.progress(1, "after loading");
+
+        // What a newer version has saved is not taken for nothing
+        for (int format : new int[] {0, -1, 4, 99}) {
+            byte[] other = kept.clone();
+            java.nio.ByteBuffer.wrap(other).putInt(0, format);
+            boolean thrown = false;
+            try {
+                new Yard().net.read(other);
+            } catch (RuntimeException e) {
+                thrown = true;
+            }
+            Check.that(thrown, "a railway of format " + format + " is refused, not read as empty");
+        }
     }
 
     static void benchmark() {

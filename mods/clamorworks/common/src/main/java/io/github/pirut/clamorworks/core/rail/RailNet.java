@@ -1367,12 +1367,14 @@ public final class RailNet {
      *
      * @param world the world that is meant where none is named
      * @param lost  gets the cars of trains that make no sense, with the numbers they have now
+     * @throws RuntimeException if it makes no sense as a whole, as one that a newer version has saved: the caller has to keep it
      */
     public Moved read(byte[] bytes, int world, java.util.function.Consumer<Car> lost) {
         Moved moved = new Moved();
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
             int format = in.readInt();
-            if (format < 1 || format > FORMAT) return moved;
+            // Read as nothing it would be saved as nothing
+            if (format < 1 || format > FORMAT) throw new IllegalStateException("a railway of format " + format + ", and this version knows 1 to " + FORMAT);
             // In an empty net everything keeps its number
             int trainsBefore = nextTrain - 1, carsBefore = nextCar - 1;
             nextTrain += in.readInt() - 1;

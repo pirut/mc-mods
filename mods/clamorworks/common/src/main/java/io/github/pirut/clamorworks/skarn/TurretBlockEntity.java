@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.skarn;
 
+import io.github.pirut.clamorworks.choir.SeamWorld;
 import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.clamorworks.gear.Sights;
 import io.github.pirut.clamorworks.team.Teams;
@@ -169,7 +170,8 @@ public abstract class TurretBlockEntity extends BlockEntity implements SignalPor
             target(best, null);
             return;
         }
-        BlockPos nest = SkarnWorld.at(level, worldPosition).nearestGeode(worldPosition);
+        // A Mother Seam that has shut only costs bolts
+        BlockPos nest = SkarnWorld.at(level, worldPosition).nearestGeode(worldPosition, g -> !SeamWorld.shut(level, g));
         boolean sees = nest != null && nest.closerToCenterThan(from, range()) && level.isLoaded(nest)
                 && level.getBlockState(nest).getBlock() instanceof GeodeBlock && Sights.clear(level, from, Vec3.atBottomCenterOf(nest).add(0, 1.1, 0), nest);
         target(null, sees ? nest : null);

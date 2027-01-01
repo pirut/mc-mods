@@ -605,6 +605,32 @@ final class DroneChecks {
         b.left--;
         Check.equal(Set.of(30), v.awake(all, 80, now), "somebody came by and did something");
 
+        // A full chest is carried off three pieces at a time before it can be taken down: no block less, and yet it gets on
+        for (boolean filled : new boolean[] {false, true}) {
+            Far chest = new Far(1, 4);
+            Vigil.Emptying in = new Vigil.Emptying();
+            int inside = 1728, trips = 0;
+            long t = 0;
+            for (; t < 2_000_000 && chest.left > 0 && !v.awake(List.of(chest), 200, t).isEmpty(); t += 20) {
+                if (t % 300 != 280) continue;
+                int took = Math.min(3, inside);
+                inside -= took;
+                // Somebody's belt may fill it up as fast as that
+                if (filled) inside += took;
+                trips++;
+                if (took >= 3 && inside > 0) {
+                    if (in.took(took, inside)) chest.watch.step();
+                } else {
+                    chest.left--;
+                }
+            }
+            Check.equal(filled ? 1 : 0, chest.left, filled ? "never empty, never done" : "empty and taken down");
+            Check.that(trips >= 576 && trips < 600, "as many ways as it was worth when it began: " + trips);
+            Check.that(t < 580 * 300 + Vigil.IDLE + 400, "and then the land is let go: " + t);
+        }
+        Vigil.Emptying none = new Vigil.Emptying();
+        Check.that(!none.took(0, 50) && !none.took(0, 50), "nothing carried off, nothing done");
+
         // Whatever is ordered, with nobody to do it: it ends
         Random r = new Random(5);
         for (int round = 0; round < 20; round++) {

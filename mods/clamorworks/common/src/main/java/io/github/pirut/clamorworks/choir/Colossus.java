@@ -158,6 +158,8 @@ public class Colossus extends SkarnLoner {
 
     private void second(ServerLevel level, long now) {
         int n = 0;
+        // Who went through a portal is no longer among the players here
+        for (ServerPlayer p : List.copyOf(bar.getPlayers())) if (p.level() != level || p.isRemoved()) bar.removePlayer(p);
         for (ServerPlayer p : level.players()) {
             double d = p.distanceToSqr(this);
             boolean fights = p.isAlive() && !p.isSpectator() && d < SEES * SEES;

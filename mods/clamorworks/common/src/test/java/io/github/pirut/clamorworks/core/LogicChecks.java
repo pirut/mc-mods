@@ -141,6 +141,36 @@ final class LogicChecks {
         Check.that(taken.size() > 50, "channels found: " + taken.size());
     }
 
+    /**
+     * Positions are saved and sent by world/Spot, which alone keeps heights above 2047 and below -2047 apart. A tag's entry that is a position
+     * anywhere must not be written or read as a bare number anywhere else. Needs the sources.
+     */
+    static void positions() {
+        Path root = null;
+        for (String s : List.of("../common/src/main/java", "src/main/java", "main/java", "common/src/main/java", "mods/clamorworks/common/src/main/java")) {
+            Path p = Path.of(s, "io/github/pirut/clamorworks");
+            if (root == null && Files.isDirectory(p.resolve("machine"))) root = p;
+        }
+        if (root == null) return;
+        Map<String, String> sources = new java.util.TreeMap<>();
+        try (Stream<Path> files = Files.walk(root)) {
+            for (Path f : files.filter(p -> p.toString().endsWith(".java") && !p.endsWith("world/Spot.java")).toList()) sources.put(root.relativize(f).toString(), Files.readString(f));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        Pattern spot = Pattern.compile("\\bSpot\\.(?:put|get)\\([^;\"]*?\"(\\w+)\""), bare = Pattern.compile("\\b(?:put|get)Long\\(\"(\\w+)\""),
+                raw = Pattern.compile("\\bputLong\\([^;]*?(?:asLong\\(\\)|Spots?\\.key\\()|\\bBlockPos\\.of\\([^;)]*\\bgetLong\\(");
+        Set<String> names = new HashSet<>();
+        for (String src : sources.values()) for (Matcher m = spot.matcher(src); m.find(); ) names.add(m.group(1));
+        Check.that(names.size() > 5 && names.contains("pos") && names.contains("at"), "entries that are positions: " + names);
+        sources.forEach((file, src) -> {
+            for (Matcher m = bare.matcher(src); m.find(); ) Check.that(!names.contains(m.group(1)), file + " has \"" + m.group(1) + "\" as a bare number, which is a position elsewhere: use Spot.put and Spot.get");
+            Matcher m = raw.matcher(src);
+            boolean found = m.find();
+            Check.that(!found, file + " saves or sends a position as a bare number: use Spot.put and Spot.get" + (found ? ": " + m.group() : ""));
+        });
+    }
+
     /** What a request tag asks for when a recipe is put on it. */
     static void rations() {
         Check.equal(3, Ration.rounds(2000, 0.5), "a slow recipe: a few rounds");

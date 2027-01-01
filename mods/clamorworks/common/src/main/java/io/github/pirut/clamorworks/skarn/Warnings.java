@@ -25,12 +25,33 @@ final class Warnings {
     /** Blocks round the works within which somebody is told. */
     private static final int NEAR = 200;
 
-    /** The first nest that is half full of a world's noise. Said once in a world. */
-    static void heard(ServerLevel level, BlockPos works, BlockPos nest) {
-        for (ServerPlayer p : near(level, works)) {
-            say(p, Txt.of("skarn.heard", "Something in the ground to the %s has heard your works. Skarn will come for whatever is loud.", way(works, nest)), ChatFormatting.GOLD);
+    /**
+     * The first nest that is half full of a world's noise. Said once in a world, and once in its Nether.
+     *
+     * @param minutes until the first attack, in the Nether; else 0
+     * @return whether there was anybody to hear it
+     */
+    static boolean heard(ServerLevel level, BlockPos works, BlockPos nest, int minutes) {
+        List<ServerPlayer> near = near(level, works);
+        for (ServerPlayer p : near) {
+            if (minutes > 0) {
+                say(p, Txt.of("skarn.heard_below", "Something in the rock to the %s has heard your works. In %s minutes the Cinder Skarn come, and not just a few.", way(works, nest), minutes), ChatFormatting.GOLD);
+                say(p, Txt.of("skarn.below", "Fire and lava do nothing to them. Beam turrets hurt them double. They climb, and come from every floor of the cave."), ChatFormatting.YELLOW);
+            } else {
+                say(p, Txt.of("skarn.heard", "Something in the ground to the %s has heard your works. Skarn will come for whatever is loud.", way(works, nest)), ChatFormatting.GOLD);
+            }
             if (!defended(level, works)) say(p, need(), ChatFormatting.YELLOW);
             hum(p, nest, Sounds.SKARN_HEARD, 1, 1);
+        }
+        return !near.isEmpty();
+    }
+
+    /** The first attack in the Nether, once more, a few minutes before it can come. */
+    static void soon(ServerLevel level, BlockPos works, int minutes) {
+        boolean bare = !defended(level, works);
+        for (ServerPlayer p : near(level, works)) {
+            say(p, Txt.of("skarn.soon", "The rock is stirring. %s minutes until the Cinder Skarn come for your works.", minutes), ChatFormatting.GOLD);
+            if (bare) say(p, need(), ChatFormatting.YELLOW);
         }
     }
 

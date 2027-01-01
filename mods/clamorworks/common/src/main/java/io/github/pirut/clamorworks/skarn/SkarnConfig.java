@@ -14,7 +14,7 @@ public final class SkarnConfig {
         return AllSettings.SWARM.number();
     }
 
-    /** The most marching at once, in each dimension. */
+    /** The most marching at once, in all worlds together. */
     public static int cap() {
         return AllSettings.SWARM_CAP.whole();
     }

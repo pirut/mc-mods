@@ -106,7 +106,10 @@ public final class PlanNet {
                 if (!tired(p)) mark(p, hand, Spot.get(tag, "a"), Spot.get(tag, "b"), tag.getInt("how"));
             }
             case "undo" -> {
-                if (!tired(p)) say(p, undone(Ghosts.of(p.serverLevel()).undo(p)));
+                // By way of the map, since what was ordered last may be far away, or in another world
+                if (!tired(p)) Remote.hands.undo(p, text -> {
+                    if (!p.hasDisconnected()) say(p, text);
+                });
             }
             case "name" -> {
                 PlanRef ref = PlanRef.of(hand);

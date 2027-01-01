@@ -26,6 +26,7 @@ class CoreTest {
     @Test void twoPipesAtOneTank() { AccessChecks.twoPipes(); }
     @Test void cablesAtAPole() { AccessChecks.cables(); }
     @Test void pagesOfRecipeLists() { AccessChecks.pages(); }
+    @Test void placesBesideABattery() { AccessChecks.beside(); }
     @Test void soundFiles() { SoundChecks.files(); }
     @Test void whoIsHeard() { SoundChecks.chorus(); }
     @Test void books() { DataChecks.books(); }
@@ -41,6 +42,7 @@ class CoreTest {
     @Test void teams() { TeamChecks.teams(); }
     @Test void teamsWhateverHappens() { TeamChecks.anything(); }
     @Test void whoseIsWhat() { TeamChecks.owners(); }
+    @Test void notTooOften() { TeamChecks.purse(); }
     @Test void plannerSums() { WorksChecks.sums(); }
     @Test void plannerOnPaper() { WorksChecks.paper(); }
     @Test void plannerInCircles() { WorksChecks.circles(); }
@@ -71,11 +73,14 @@ class CoreTest {
     @Test void signalTerms() { LogicChecks.terms(); }
     @Test void settingsKept() { LogicChecks.settings(); }
     @Test void channelsOnce() { LogicChecks.channels(); }
+    @Test void positionsWithTheirHeight() { LogicChecks.positions(); }
     @Test void signalRations() { LogicChecks.rations(); }
     @Test void signalTogether() { LogicChecks.together(); }
     @Test void signalConditions() { LogicChecks.sure(); }
     @Test void plansFromAbove() { MapChecks.topView(); }
     @Test void planLibrary() { MapChecks.shelf(); }
+    @Test void plansFromStrangers() { MapChecks.named(); }
+    @Test void roomForPlans() { MapChecks.hoard(); }
     @Test void signalCircuits() { LogicChecks.circuits(); }
     @Test void signalFuzz() { LogicChecks.fuzz(); }
     @Test void signalBenchmark() { LogicChecks.benchmark(); }
@@ -170,5 +175,7 @@ class CoreTest {
     @Test void railPortals() { RailChecks.portals(); }
     @Test void railPortalCity() { RailChecks.portalCity(); }
     @Test void railMerging() { RailChecks.merging(); }
+    @Test void railRiders() { RailChecks.riders(); }
+    @Test void railLand() { RailChecks.squares(); }
     @Test void railBenchmark() { RailChecks.benchmark(); }
 }

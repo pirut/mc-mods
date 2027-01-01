@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.logistics;
 
+import io.github.pirut.clamorworks.core.gate.Foresight;
 import io.github.pirut.clamorworks.core.gate.GateRules;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.rail.CarEntity;
@@ -35,12 +36,12 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Going through an Echo Gate. The land at the other end is loaded as soon as somebody steps up to an open gate; nobody is sent before it is there, and
+ * Going through an Echo Gate. The land at the other end is loaded when somebody steps up to an open gate, for a while; nobody is sent before it is there, and
  * nobody into a wall. What one rides and leads comes along. Riders are put down for a moment on the way: then it makes no difference to anything that
  * moves by its driver's word, such as a boat, whether it has been moved by somebody else.
  */
 final class GateTrip {
-    private static final TicketType<ChunkPos> TICKET = TicketType.create("clamorworks_gate", Comparator.comparingLong(ChunkPos::toLong), 100);
+    private static final TicketType<ChunkPos> TICKET = TicketType.create("clamorworks_gate", Comparator.comparingLong(ChunkPos::toLong), Foresight.KEEP);
     /** Chunks around the far gate that are loaded. */
     private static final int LAND = 3;
     /** Blocks around the far gate that have to be there before anybody goes: a little more than its platform. */
@@ -111,7 +112,7 @@ final class GateTrip {
         BlockPos pos = gate.getBlockPos();
         GateBook book = GateBook.of(level.getServer());
         GateBook.Gate me = gate.entry(level), to = book.get(me.goal);
-        if (prepare && to != null && level.getGameTime() % 20 == 0) load(level.getServer(), to);
+        if (prepare && to != null && level.getGameTime() % 20 == 0 && gate.foresight.use(level.getGameTime())) load(level.getServer(), to);
         Direction front = gate.front();
         Set<UUID> here = new HashSet<>();
         for (ServerPlayer p : new ArrayList<>(level.players())) {
@@ -147,7 +148,7 @@ final class GateTrip {
     /** What the step onto the platform tells: where to, and what it costs. */
     private static void greet(ServerLevel level, ServerPlayer p, GateBlockEntity gate, GateBook.Gate me, @Nullable GateBook.Gate to) {
         p.displayClientMessage(GateBook.mine(p, me) ? gate.describe(level) : foreign(), true);
-        if (to != null && gate.open()) load(level.getServer(), to);
+        if (to != null && gate.open() && gate.foresight.use(level.getGameTime())) load(level.getServer(), to);
     }
 
     private static MutableComponent foreign() {
@@ -159,7 +160,7 @@ final class GateTrip {
         if (far == null) return;
         ChunkPos c = new ChunkPos(to.pos);
         far.getChunkSource().addRegionTicket(TICKET, c, LAND, c);
-        Chunks.keep(far, "clamorworks_gate_" + to.id, 100, to.pos, LAND);
+        Chunks.keep(far, "clamorworks_gate_" + to.id, Foresight.KEEP, to.pos, LAND);
     }
 
     /**

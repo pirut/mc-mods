@@ -138,6 +138,15 @@ final class BlockWork {
         return true;
     }
 
+    /** Items in something that is being taken down. For what doesn't say, as much as fits into most such things. */
+    static long inside(ServerLevel level, BlockPos pos) {
+        BlockEntity be = level.getBlockEntity(pos);
+        if (!(be instanceof Container c)) return empty(level, pos, be) ? 0 : 1024;
+        long n = 0;
+        for (int i = 0; i < c.getContainerSize(); i++) n += c.getItem(i).getCount();
+        return n;
+    }
+
     /** A box that keeps its contents when it is broken is taken down as it is. */
     private static boolean keeps(BlockEntity be) {
         return be instanceof ShulkerBoxBlockEntity;

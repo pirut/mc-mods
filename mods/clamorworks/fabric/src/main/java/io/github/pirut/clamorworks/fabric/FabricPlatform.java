@@ -75,4 +75,13 @@ final class FabricPlatform implements Platform {
     public ServerPlayer standIn(ServerLevel level, GameProfile player) {
         return FakePlayer.get(level, player);
     }
+
+    /** Nobody has to be told: what is remembered here is only who to ask, and that is asked each time. */
+    @Override
+    public void accessChanged(ServerLevel level, BlockPos pos) {}
+
+    @Override
+    public boolean keptRunning(ServerLevel level) {
+        return !level.getForcedChunks().isEmpty();
+    }
 }

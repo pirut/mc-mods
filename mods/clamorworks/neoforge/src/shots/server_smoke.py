@@ -342,6 +342,8 @@ def works(rcon, proc, command, seconds):
 
 
 VAULT = 'execute positioned 0 200 0 rotated 180 0 run clamorworks demo'
+# Above the vault
+BETWEEN = 'execute positioned 0 225 0 rotated 180 0 run clamorworks demo'
 
 
 def seam(rcon, proc, problems):
@@ -353,7 +355,8 @@ def seam(rcon, proc, problems):
 
 
 def fill_vault(rcon, proc, problems, lines):
-    """Builds the vault and sees that all is there, twice. The server stops while drones, arms and belts are at it."""
+    """Builds the vault and sees that all is there, twice. The server stops while drones, arms and belts are at it, somebody is making things by
+    hand and a train is half through a portal."""
     lodes(rcon, VAULT_SEED, problems)
     growth(rcon, VAULT_SEED, problems)
     # Before the vault, which has to be stopped while it is busy
@@ -364,7 +367,11 @@ def fill_vault(rcon, proc, problems, lines):
     if BAD.search(answer) or 'could not be built' in answer: problems.append(f'demo vault: {answer}')
     time.sleep(10)
     works(rcon, proc, 'clamorworks demo check vault', VAULT_LIMIT_S)
-    time.sleep(10)
+    # A train on its way into the Nether: it stops the clock when it is half through, and so the game is closed
+    answer = rcon.cmd(f'{BETWEEN} trains_between')
+    if BAD.search(answer) or 'could not be built' in answer: problems.append(f'demo trains_between: {answer}')
+    answer = works(rcon, proc, 'clamorworks demo check trains_between', CROSSING_LIMIT_S)
+    if 'works=true' not in answer: problems.append(f'no train stands half in a portal: {answer}')
     answer = rcon.cmd('clamorworks demo check vault')
     if 'works=true' not in answer: problems.append(f'the vault is not as it was filled, before any restart: {answer}')
 
@@ -377,6 +384,8 @@ def count_vault(rcon, proc, problems, lines):
         time.sleep(20)
         answer = rcon.cmd(f'{VAULT} recount')
         if 'works=true' not in answer: problems.append(f'some time after a restart something is missing or doubled: {answer}')
+    answer = works(rcon, proc, f'{BETWEEN} recount trains_between', CROSSING_LIMIT_S)
+    if 'works=true' not in answer: problems.append(f'after a restart the train that was half through a portal is not whole, or does not go on: {answer}')
     answer = rcon.cmd('execute positioned 0 200 -60 rotated 180 0 run clamorworks demo crack')
     if BAD.search(answer) or 'could not be built' in answer: problems.append(f'demo crack: {answer}')
     answer = works(rcon, proc, 'clamorworks demo check crack', 60)

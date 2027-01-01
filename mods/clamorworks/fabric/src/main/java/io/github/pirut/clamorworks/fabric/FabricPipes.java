@@ -13,7 +13,9 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import net.fabricmc.fabric.api.lookup.v1.block.BlockApiCache;
 import net.fabricmc.fabric.api.transfer.v1.fluid.FluidConstants;
 import net.fabricmc.fabric.api.transfer.v1.fluid.FluidStorage;
 import net.fabricmc.fabric.api.transfer.v1.fluid.FluidVariant;
@@ -273,6 +275,29 @@ final class FabricPipes {
         public int drain(ServerLevel level, BlockPos pos, Direction side, Fluid f, int units, boolean simulate) {
             Storage<FluidVariant> s = FluidStorage.SIDED.find(level, pos, side);
             return s == null ? 0 : (int) (move(simulate, tx -> s.extract(FluidVariant.of(GameFluids.of(f)), units * DROPLETS, tx)) / DROPLETS);
+        }
+
+        private record Cached(BlockApiCache<Storage<ItemVariant>, Direction> i, BlockApiCache<Storage<FluidVariant>, Direction> f, BooleanSupplier e, Direction side) implements Watch {
+            @Override
+            public boolean items() {
+                return i.find(side) != null;
+            }
+
+            @Override
+            public boolean fluids() {
+                return f.find(side) != null;
+            }
+
+            @Override
+            public boolean power() {
+                return e.getAsBoolean();
+            }
+        }
+
+        @Override
+        public Watch watch(ServerLevel level, BlockPos pos, Direction side) {
+            return new Cached(BlockApiCache.create(ItemStorage.SIDED, level, pos), BlockApiCache.create(FluidStorage.SIDED, level, pos),
+                    cables == null ? () -> false : cables.watch(level, pos, side), side);
         }
 
         @Override

@@ -102,6 +102,8 @@ public final class Guards extends SavedData {
         private int noNearer;
         private double bonus;
         private boolean warned;
+        /** Its team has more than it may: it is only kept until there is room for it again. */
+        private boolean rests;
 
         SkarnKind kind() {
             return monolith ? SkarnKind.MONOLITH : SkarnKind.RAM;
@@ -129,12 +131,15 @@ public final class Guards extends SavedData {
             if (body != null && body.isRemoved()) body = null;
             if (body != null) {
                 if (body.isDeadOrDying()) return;
-                x = body.getX();
-                y = body.getY();
-                z = body.getZ();
-                yaw = body.getYRot();
-                health = Mth.clamp(body.getHealth() / body.getMaxHealth(), 0.001, 1);
-                name = body.getCustomName();
+                known();
+                // The game doesn't take away those it doesn't save: where its land has gone to sleep it would stand unmoved. It goes on as numbers
+                if (rests || !Terrain.lives(level, x, y, z)) {
+                    body.discard();
+                    body = null;
+                }
+            }
+            if (rests) return;
+            if (body != null) {
                 if (health < 0.35 && !warned) Works.alert(level, body.blockPosition(), Works.Alert.BADLY_HURT, title());
                 warned = health < 0.35;
             }
@@ -148,15 +153,28 @@ public final class Guards extends SavedData {
                 }
             }
             if (body == null) {
-                if (order == Watch.Order.PATROL && !Chunks.alive(level, x, y, z)) unseen(level);
-                if (Chunks.alive(level, x, y, z)) appear(level);
+                if (order == Watch.Order.PATROL && !Terrain.lives(level, x, y, z)) unseen(level);
+                if (Terrain.lives(level, x, y, z)) appear(level);
             }
+        }
+
+        /** Writes down how its body is doing. */
+        private void known() {
+            x = body.getX();
+            y = body.getY();
+            z = body.getZ();
+            yaw = body.getYRot();
+            health = Mth.clamp(body.getHealth() / body.getMaxHealth(), 0.001, 1);
+            name = body.getCustomName();
         }
 
         /** Puts it down somewhere else, body or not. */
         private void bring(ServerLevel to, double tx, double ty, double tz) {
             double[] off = Watch.place(rank + 1, monolith ? 4 : 2.5);
-            if (body != null) body.discard();
+            if (body != null) {
+                known();
+                body.discard();
+            }
             body = null;
             land = to.dimension();
             double floor = Terrain.floor(to, Mth.floor(tx + off[0]), Mth.floor(tz + off[1]), ty, 2, 6);
@@ -167,10 +185,11 @@ public final class Guards extends SavedData {
             nearest = Double.MAX_VALUE;
             noNearer = 0;
             setDirty();
-            if (Chunks.alive(to, x, y, z)) appear(to);
+            if (Terrain.lives(to, x, y, z)) appear(to);
         }
 
         private void appear(ServerLevel level) {
+            if (rests) return;
             // As wild ones have none on Peaceful, so these rest as numbers until they are needed
             if (level.getDifficulty() == Difficulty.PEACEFUL) return;
             SkarnEntity e = SkarnEntity.create(level, kind(), GRADE, x, y, z, yaw);
@@ -393,9 +412,28 @@ public final class Guards extends SavedData {
             Object with = o.order == Watch.Order.STAY ? o.post : o.order == Watch.Order.FOLLOW ? o.owner == null ? o.id : o.owner : o.route;
             o.rank = ranks.merge(with, 1, Integer::sum) - 1;
         }
+        g.limit();
         long now = server.overworld().getGameTime();
         for (Guard o : List.copyOf(g.all)) o.look(now);
         g.setDirty();
+    }
+
+    /** Two teams may have become one, or the setting has been lowered: those that were woken last rest for as long as there are too many. */
+    private void limit() {
+        int[] teams = new int[all.size()];
+        boolean[] monoliths = new boolean[all.size()];
+        for (int i = 0; i < teams.length; i++) {
+            teams[i] = all.get(i).team();
+            monoliths[i] = all.get(i).monolith;
+        }
+        boolean[] up = Watch.up(teams, monoliths, AllSettings.STONE_GUARDS.whole());
+        for (int i = 0; i < up.length; i++) {
+            Guard g = all.get(i);
+            if (g.rests == !up[i]) continue;
+            g.rests = !up[i];
+            ServerPlayer p = g.owner();
+            if (p != null && g.rests) p.displayClientMessage(Txt.of("guard.rests", "%s rests: your team has more Stone Guards than it may have awake", g.title()).withStyle(ChatFormatting.YELLOW), false);
+        }
     }
 
     /** What the guards of a team count together. */
@@ -426,7 +464,7 @@ public final class Guards extends SavedData {
         g.post = BlockPos.containing(x, y, z);
         all.add(g);
         setDirty();
-        if (Chunks.alive(level, x, y, z)) g.appear(level);
+        if (Terrain.lives(level, x, y, z)) g.appear(level);
         Sounds.GUARD_WAKE.at(level, x, y + 1, z);
         return g;
     }
@@ -437,7 +475,11 @@ public final class Guards extends SavedData {
         Guard near = null;
         int team = Teams.team(p);
         for (Guard g : all) {
-            if (g.order == Watch.Order.FOLLOW && p.getUUID().equals(g.owner)) out.add(g);
+            if (g.order == Watch.Order.FOLLOW && p.getUUID().equals(g.owner)) {
+                // Still in the world the player has come from: it has to be here before it can be sent anywhere here. Who flies has nothing for it to stand on yet
+                if (g.land != p.level().dimension() && p.onGround() && p.isAlive()) g.bring(p.serverLevel(), p.getX(), p.getY(), p.getZ());
+                if (g.land == p.level().dimension()) out.add(g);
+            }
             if (g.team() != team || g.land != p.level().dimension()) continue;
             if (near == null || Math.hypot(g.x - at.getX(), g.z - at.getZ()) < Math.hypot(near.x - at.getX(), near.z - at.getZ())) near = g;
         }
@@ -505,7 +547,8 @@ public final class Guards extends SavedData {
     private static void map(ServerLevel level, Works.MapSink out) {
         for (Guard g : of(level.getServer()).all) {
             if (g.land != level.dimension()) continue;
-            if (out.sees(g.x, g.z)) out.mark(g.x, g.z, g.yaw, 0xFF2FB5AB, Txt.of("guard.map", "%s: %s%% whole", g.title(), Math.round(g.health * 100)));
+            if (out.sees(g.x, g.z)) out.mark(g.x, g.z, g.yaw, g.rests ? 0xFF6F7F7D : 0xFF2FB5AB, g.rests ? Txt.of("guard.map_rests", "%s: rests, there are too many", g.title())
+                    : Txt.of("guard.map", "%s: %s%% whole", g.title(), Math.round(g.health * 100)));
             if (g.order != Watch.Order.PATROL) continue;
             for (int i = 0; i + 1 < g.route.size(); i++) line(out, g.route.get(i), g.route.get(i + 1));
             if (Watch.loops(flat(g.route))) line(out, g.route.get(g.route.size() - 1), g.route.get(0));
@@ -553,7 +596,7 @@ public final class Guards extends SavedData {
         o.post = at.immutable();
         g.all.add(o);
         g.setDirty();
-        if (Chunks.alive(level, o.x, o.y, o.z)) o.appear(level);
+        if (Terrain.lives(level, o.x, o.y, o.z)) o.appear(level);
     }
 
     /** Takes away all that are nobody's within so many blocks: before the demo is built again. */

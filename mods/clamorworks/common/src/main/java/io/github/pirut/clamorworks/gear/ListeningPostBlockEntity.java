@@ -160,7 +160,7 @@ public final class ListeningPostBlockEntity extends DefenceBlockEntity implement
             signal(level, 0);
             return;
         }
-        List<? extends SkarnEntity> all = level.getEntities(EntityTypeTest.forClass(SkarnEntity.class), e -> e.isAlive() && !(e instanceof SkarnSpire) && near(e.getX(), e.getZ())
+        List<? extends SkarnEntity> all = level.getEntities(EntityTypeTest.forClass(SkarnEntity.class), e -> e.isAlive() && !e.tuned() && !(e instanceof SkarnSpire) && near(e.getX(), e.getZ())
                 && Lands.same(level, e.blockPosition(), worldPosition));
         int[] count = {all.size()};
         double[][] dots = {new double[all.size() * 2 + 64]};

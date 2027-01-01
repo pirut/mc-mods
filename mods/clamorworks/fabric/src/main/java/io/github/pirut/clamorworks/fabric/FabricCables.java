@@ -2,6 +2,8 @@ package io.github.pirut.clamorworks.fabric;
 
 import io.github.pirut.clamorworks.access.Access;
 import io.github.pirut.clamorworks.fabric.FabricPipes.Deals;
+import java.util.function.BooleanSupplier;
+import net.fabricmc.fabric.api.lookup.v1.block.BlockApiCache;
 import net.fabricmc.fabric.api.transfer.v1.transaction.TransactionContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -51,6 +53,11 @@ final class FabricCables {
     int discharge(ServerLevel level, BlockPos pos, Direction side, int amount, boolean simulate) {
         EnergyStorage s = EnergyStorage.SIDED.find(level, pos, side);
         return s == null ? 0 : (int) FabricPipes.Pipe.move(simulate, tx -> s.extract(amount, tx));
+    }
+
+    BooleanSupplier watch(ServerLevel level, BlockPos pos, Direction side) {
+        BlockApiCache<EnergyStorage, Direction> cache = BlockApiCache.create(EnergyStorage.SIDED, level, pos);
+        return () -> cache.find(side) != null;
     }
 
     private FabricCables() {}

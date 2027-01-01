@@ -7,12 +7,11 @@ import io.github.pirut.clamorworks.core.Research;
 import io.github.pirut.clamorworks.core.Tech;
 import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.clamorworks.core.team.TeamBook;
+import io.github.pirut.clamorworks.team.PerTeam;
 import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.Sounds;
 import io.github.pirut.clamorworks.world.Step;
 import io.github.pirut.lib.Net;
-import io.github.pirut.lib.Stores;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -63,28 +62,17 @@ public final class TechState extends SavedData {
         this.team = team;
     }
 
-    /** The last answers, by the team's number: every machine with a recipe asks every tick. */
-    private static MinecraftServer cachedFor;
-    private static TechState[] cached = new TechState[4];
+    /** Every machine with a recipe asks every tick. */
+    private static final PerTeam<TechState> ALL = new PerTeam<>(NAME, TechState::new, TechState::load);
 
     /** Everyone's. Server thread only. */
     public static TechState get(MinecraftServer server) {
         return of(server, TeamBook.EVERYONE);
     }
 
-    /** That of a team. Server thread only. */
+    /** That of a team; Everyone's if there is no such team any more. Server thread only. */
     public static TechState of(MinecraftServer server, int team) {
-        if (cachedFor != server) {
-            cached = new TechState[4];
-            cachedFor = server;
-        }
-        if (team >= cached.length) cached = Arrays.copyOf(cached, team * 2);
-        TechState s = cached[team];
-        if (s == null) {
-            // Everyone's is the file that was there before there were teams
-            s = cached[team] = Stores.get(server, team == TeamBook.EVERYONE ? NAME : NAME + "_" + team, () -> new TechState(team), (tag, registries) -> load(tag, team));
-        }
-        return s;
+        return ALL.of(server, team);
     }
 
     /** The number of the team this is of. */
@@ -93,8 +81,7 @@ public final class TechState extends SavedData {
     }
 
     static void stopped(MinecraftServer server) {
-        cachedFor = null;
-        cached = new TechState[4];
+        ALL.stopped();
         SEEN.clear();
         Furnaces.stopped();
         Crafts.stopped();
@@ -232,7 +219,7 @@ public final class TechState extends SavedData {
                 if (s.research.rings > 0) Step.BELL.to(p);
             }
         }
-        if (again) for (TechState s : cached) if (s != null) s.progressed = false;
+        if (again) for (TechState s : ALL.known()) s.progressed = false;
     }
 
     // ------------------------------------------------------------------ saving

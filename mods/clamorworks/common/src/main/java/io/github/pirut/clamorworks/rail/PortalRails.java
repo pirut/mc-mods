@@ -8,13 +8,10 @@ import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.Lands;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -23,17 +20,17 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.entity.ai.village.poi.PoiRecord;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.NetherPortalBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.dimension.DimensionType;
 
 /**
  * Finds out which rails at nether portals go on at which on the other side, and tells the track. Two portals count as linked if each is the one a player
- * who walks into the other would come out of: the game's own rule, looked up the way the game does. What is found stays as it is while either side isn't
- * loaded, and is looked at again now and then while both are.
+ * who walks into the other would come out of: the game's own rule, looked up the way the game does, only bit by bit, as its notes may have to come from the
+ * disk. What is found stays as it is while either side isn't loaded, and is looked at again now and then while both are.
  *
  * <p>Everything starts from the side that is not the Nether: from a portal in the Nether the one above is looked for first. Where both are parts of one
  * level ({@link Lands#stacked}), the way goes on at another height of it.
@@ -43,19 +40,21 @@ final class PortalRails {
     private static final int REACH_NETHER = 16, REACH = 128;
     /** The largest portal there can be. */
     private static final int LARGEST = 21;
-    /** Ticks between two looks at a portal: if nothing was found, more each time; and if somebody asks because there is a rail without a way on. */
-    private static final int AGAIN = 200, LONGEST = 6000, ASKED = 100;
+    /** Ticks between two looks at a portal: if nothing was found, more each time; with a way through it; and if somebody asks because there is a rail without one. */
+    private static final int AGAIN = 200, LONGEST = 6000, SETTLED = 2400, ASKED = 100;
     /** How long the land on the other side is waited for. */
     private static final int WAIT = 300;
 
     private final Railway rails;
     private final Map<Id, Portal> known = new LinkedHashMap<>();
-    /** Portals above that belong to one in the Nether, whose land has to come first; and when each was last looked for. */
-    private final Map<Id, Long> waiting = new LinkedHashMap<>();
+    /** From portals in the Nether to those above they belong to, whose land then has to come first; and when each was last looked for. */
+    private final List<Way> ways = new ArrayList<>();
     private final Map<Id, Long> asked = new HashMap<>();
     private long time;
 
     private record Id(RailWorld world, BlockPos pos) {}
+
+    private record Way(RailWorld to, Search search, long until) {}
 
     /** The blocks inside the frame, counted from the lowest one in the north or west. */
     private record Shape(BlockPos corner, Direction.Axis axis, int width, int height) {
@@ -82,9 +81,12 @@ final class PortalRails {
 
     private static final class Portal {
         final RailWorld world;
-        Shape shape;
+        final Shape shape;
         long next, last = Long.MIN_VALUE / 2, waits = -1;
         int pause = AGAIN;
+        /** The look that is under way: for the portal on the other side, then, once that is found and there, for the one that leads back to. */
+        @Nullable
+        Search there, back;
 
         Portal(RailWorld world, Shape shape) {
             this.world = world;
@@ -108,26 +110,25 @@ final class PortalRails {
                 if (!w.level.getBlockState(p).is(Blocks.NETHER_PORTAL)) out(c);
                 else if (!under(w, p)) see(w, p);
             }
-            for (Iterator<Map.Entry<Id, Long>> it = waiting.entrySet().iterator(); it.hasNext(); ) {
-                Map.Entry<Id, Long> e = it.next();
-                Id id = e.getKey();
-                if (Chunks.there(id.world.level, id.pos)) {
-                    ask(id.world, id.pos, true);
-                    it.remove();
-                } else if (time > e.getValue()) {
-                    it.remove();
-                } else {
-                    Railway.load(id.world.level, id.pos);
-                }
-            }
+            ways.removeIf(w -> {
+                if (time > w.until) return true;
+                if (!w.search.done) return false;
+                BlockPos p = w.search.found;
+                if (p != null && Chunks.there(w.to.level, p)) ask(w.to, p, true);
+                else if (p != null) Railway.load(w.to.level, p);
+                return p == null || Chunks.there(w.to.level, p);
+            });
             if (time % 1200 == 0) asked.values().removeIf(t -> t < time - LONGEST);
         }
         // One at a time: looking for the other portal is work
-        for (Portal p : known.values()) {
-            if (p.next > time) continue;
-            look(p);
-            break;
+        for (Way w : ways) {
+            if (w.search.done) continue;
+            w.search.go();
+            return;
         }
+        Portal first = null;
+        for (Portal p : known.values()) if (p.next <= time && (first == null || p.next < first.next)) first = p;
+        if (first != null) look(first);
     }
 
     /** The portal a half of a way belongs to is out: nobody goes through any more, now. */
@@ -158,8 +159,7 @@ final class PortalRails {
         if (last != null && time < last + (news ? AGAIN : LONGEST)) return;
         asked.put(id, time);
         RailWorld to = rails.at(above);
-        BlockPos there = other(w, s, to);
-        if (there != null) waiting.put(new Id(to, there), time + WAIT);
+        ways.add(new Way(to, new Search(w, s, to), time + WAIT));
     }
 
     /** A portal outside of the Nether, known from now on. */
@@ -188,20 +188,30 @@ final class PortalRails {
         }
         ServerLevel nether = Lands.stacked(level) ? level : level.getServer().getLevel(Level.NETHER);
         if (nether == null || !open(p.world, now)) {
+            p.there = p.back = null;
             leave(p);
             p.next = time + AGAIN;
             return;
         }
         RailWorld far = rails.at(nether);
-        boolean has = joined(p);
-        BlockPos there = other(p.world, now, far);
+        List<RailGraph.Cell> has = gates(p);
+        // A way that is known is good until both sides can be seen
+        for (RailGraph.Cell c : has) if (!Chunks.there(nether, new BlockPos(c.twin().x, c.twin().y, c.twin().z))) return;
+        if (p.there == null) p.there = new Search(p.world, now, far);
+        if (!p.there.go()) {
+            p.next = time + 1;
+            return;
+        }
+        BlockPos there = p.there.found;
         if (there == null) {
             nothing(p);
             return;
         }
         if (!Chunks.there(nether, there, 8)) {
-            // A way that is known is good until both sides can be seen
-            if (has) return;
+            if (!has.isEmpty()) {
+                p.there = null;
+                return;
+            }
             if (p.waits < 0) p.waits = time + WAIT;
             if (time < p.waits) {
                 Railway.load(nether, there);
@@ -213,19 +223,29 @@ final class PortalRails {
         }
         p.waits = -1;
         Shape other = shape(nether, there);
-        BlockPos back = other == null ? null : other(far, other, p.world);
-        if (back == null || !now.has(back)) {
+        if (other != null && p.back == null) p.back = new Search(far, other, p.world);
+        if (p.back != null && !p.back.go()) {
+            p.next = time + 1;
+            return;
+        }
+        if (other == null || p.back.found == null || !now.has(p.back.found)) {
             nothing(p);
             return;
         }
+        p.there = p.back = null;
         if (there(nether, other)) join(p, far, other);
-        if (joined(p)) p.pause = AGAIN;
-        else later(p);
+        if (!joined(p)) {
+            later(p);
+            return;
+        }
+        p.pause = AGAIN;
+        p.next = time + SETTLED;
     }
 
     /** Linked to no portal that leads back here. */
     private void nothing(Portal p) {
         p.waits = -1;
+        p.there = p.back = null;
         leave(p);
         later(p);
     }
@@ -333,23 +353,52 @@ final class PortalRails {
     }
 
     /**
-     * A block of the portal somebody comes out of who walks into this one; null if there is none: as the game looks for it, from its notes of where portals are. Those
-     * are read from disk if they have to be, chunks are not.
+     * Looks for the portal somebody comes out of who walks into another one, as the game does: the nearest in its notes of where portals are. Those are read
+     * from disk if they have to be, so only for a few chunks a tick. The land itself is not.
      */
-    @Nullable
-    private static BlockPos other(RailWorld from, Shape s, RailWorld to) {
-        if (from == to) return Lands.linked(to.level, s.corner);
-        WorldBorder border = to.level.getWorldBorder();
-        double scale = DimensionType.getTeleportationScale(from.level.dimensionType(), to.level.dimensionType());
-        BlockPos middle = s.corner.relative(s.along(), s.width / 2);
-        BlockPos at = border.clampToBounds((middle.getX() + 0.5) * scale, middle.getY(), (middle.getZ() + 0.5) * scale);
-        int reach = to.level.dimension() == Level.NETHER ? REACH_NETHER : REACH;
-        if (Lands.cubic(to.level)) return Lands.portal(to.level, at, reach);
-        PoiManager notes = to.level.getPoiManager();
-        notes.ensureLoadedAndValid(to.level, at, reach);
-        Optional<BlockPos> found = notes.getInSquare(type -> type.is(PoiTypes.NETHER_PORTAL), at, reach, PoiManager.Occupancy.ANY).map(PoiRecord::getPos)
-                .filter(border::isWithinBounds).min(Comparator.<BlockPos>comparingDouble(p -> p.distSqr(at)).thenComparingInt(BlockPos::getY));
-        return found.orElse(null);
+    private static final class Search {
+        /** Chunks looked through in one go. */
+        private static final int AT_ONCE = 8;
+
+        private final ServerLevel level;
+        private final BlockPos at;
+        private final int reach, x, z, across;
+        private int next;
+        boolean done;
+        /** A block of it; null if there is none. */
+        @Nullable
+        BlockPos found;
+
+        Search(RailWorld from, Shape s, RailWorld to) {
+            level = to.level;
+            BlockPos middle = s.corner.relative(s.along(), s.width / 2);
+            double scale = DimensionType.getTeleportationScale(from.level.dimensionType(), level.dimensionType());
+            at = level.getWorldBorder().clampToBounds((middle.getX() + 0.5) * scale, middle.getY(), (middle.getZ() + 0.5) * scale);
+            reach = level.dimension() == Level.NETHER ? REACH_NETHER : REACH;
+            x = at.getX() - reach >> 4;
+            z = at.getZ() - reach >> 4;
+            // One more than fits, whichever way it lies over the chunks' edges
+            across = (2 * reach >> 4) + 2;
+            if (from == to) found = Lands.linked(level, s.corner);
+            else if (Lands.cubic(level)) found = Lands.portal(level, at, reach);
+            else return;
+            done = true;
+        }
+
+        /** One step further. True if there is no more to do. */
+        boolean go() {
+            for (int n = AT_ONCE; n > 0 && !done; n--) {
+                ChunkPos c = new ChunkPos(x + next % across, z + next / across);
+                level.getPoiManager().getInChunk(type -> type.is(PoiTypes.NETHER_PORTAL), c, PoiManager.Occupancy.ANY).map(PoiRecord::getPos).forEach(this::see);
+                done = ++next >= across * across;
+            }
+            return done;
+        }
+
+        private void see(BlockPos p) {
+            if (Math.abs(p.getX() - at.getX()) > reach || Math.abs(p.getZ() - at.getZ()) > reach || !level.getWorldBorder().isWithinBounds(p)) return;
+            if (found == null || p.distSqr(at) < found.distSqr(at) || p.distSqr(at) == found.distSqr(at) && p.getY() < found.getY()) found = p.immutable();
+        }
     }
 
     /** The rails that lead into a portal. */

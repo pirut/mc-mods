@@ -32,6 +32,7 @@ import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.Containers;
 import net.minecraft.world.entity.Entity;
@@ -40,7 +41,6 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.vehicle.DismountHelper;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
@@ -322,7 +322,8 @@ public final class Skyship extends Vehicle implements WagonGun.Seat, Hurtable {
     // ------------------------------------------------------------------ getting off
 
     /**
-     * Asked every tick in which a rider crouches: may they get off? Near the ground or a post, yes. High up only if they mean it, and crouch twice.
+     * Asked every tick in which a rider crouches: may they get off? Where there is safe ground or water near, or at the post, yes. High up and over lava
+     * only if they mean it, and crouch twice.
      * Server.
      */
     public boolean lets(Player rider) {
@@ -332,40 +333,46 @@ public final class Skyship extends Vehicle implements WagonGun.Seat, Hurtable {
         boolean fresh = now < asked[i] || now - asked[i] > 3;
         asked[i] = now;
         if (!fresh && now % 5 != 0) return false;
-        if (footing(rider) != null || getPassengers().size() == 1 && (moored() != null || post(level) != null)) return true;
+        // The last one to go ties it up first
+        BlockPos post = moored() != null || getPassengers().size() > 1 ? moored() : post(level);
+        if (footing(rider, post) != null) return true;
         if (!fresh) return false;
         if (now >= warned[i] && now - warned[i] < 60) return true;
         warned[i] = now;
-        rider.displayClientMessage(Txt.of("skyship.high", "It is a long way down. %s once more to jump off", Component.keybind("key.sneak")).withStyle(ChatFormatting.YELLOW), true);
+        Component key = Component.keybind("key.sneak");
+        rider.displayClientMessage((lavaBelow() ? Txt.of("skyship.lava", "There is lava below. %s once more to get off all the same", key)
+                : Txt.of("skyship.high", "It is a long way down. %s once more to jump off", key)).withStyle(ChatFormatting.YELLOW), true);
         return false;
     }
 
-    /** The nearest place to stand on beside the boat, not far below it; or at the foot of the post. */
+    private boolean lavaBelow() {
+        BlockPos.MutableBlockPos p = blockPosition().above().mutable();
+        for (int down = 0; down < 40 && Chunks.there(level(), p); down++, p.move(0, -1, 0)) {
+            if (level().getFluidState(p).is(FluidTags.LAVA)) return true;
+            if (!level().getBlockState(p).isAir()) return false;
+        }
+        return false;
+    }
+
+    /** The nearest safe place beside the boat, not far below it; or round the top of a post. */
     @Nullable
-    private Vec3 footing(LivingEntity who) {
+    private Vec3 footing(LivingEntity who, @Nullable BlockPos post) {
         Vec3 best = null;
         double near = 1e9;
-        BlockPos post = moored();
-        for (int i = post == null ? 0 : -8; i < 8; i++) {
-            Vec3 at = i < 0 ? Vec3.atBottomCenterOf(post.offset((i + 8) % 3 - 1, 1, (i + 8) / 3 - 1)) : position().add(turned(new Vec3(i % 2 == 0 ? -2.2 : 2.2, 1, i / 2 * 2 - 3)));
-            BlockPos.MutableBlockPos p = BlockPos.containing(at).mutable();
-            for (int down = 0; down < 6; down++, p.move(0, -1, 0)) {
-                Vec3 on = DismountHelper.findSafeDismountLocation(who.getType(), level(), p, false);
-                if (on == null) continue;
-                double d = on.distanceToSqr(who.position());
-                if (d < near) {
-                    near = d;
-                    best = on;
-                }
-                break;
-            }
+        for (int i = post == null ? 0 : -9; i < 8; i++) {
+            Vec3 at = i < 0 ? Vec3.atBottomCenterOf(post.offset((i + 9) % 3 - 1, 1, (i + 9) / 3 - 1)) : position().add(turned(new Vec3(i % 2 == 0 ? -2.2 : 2.2, 1, i / 2 * 2 - 3)));
+            Vec3 on = Aboard.stand(level(), who, BlockPos.containing(at), 6);
+            double d = on == null ? 1e9 : on.distanceToSqr(who.position());
+            if (d >= near) continue;
+            near = d;
+            best = on;
         }
         return best;
     }
 
     @Override
     public Vec3 getDismountLocationForPassenger(LivingEntity passenger) {
-        Vec3 on = footing(passenger);
+        Vec3 on = footing(passenger, moored());
         return on != null ? on : position().add(turned(new Vec3(passenger.getX() % 1 < 0.5 ? -2.3 : 2.3, 0.5, 0)));
     }
 

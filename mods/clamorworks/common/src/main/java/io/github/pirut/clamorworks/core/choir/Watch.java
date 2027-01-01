@@ -49,6 +49,21 @@ public final class Watch {
         return have + weight(monolith) <= most;
     }
 
+    /**
+     * Which of them are up, where a team has more than it may: because two teams have become one, or the setting was lowered. First come, first served; the
+     * others rest until there is room again. {@code teams} and {@code monoliths}: of each, in the order in which they were woken.
+     */
+    public static boolean[] up(int[] teams, boolean[] monoliths, int most) {
+        java.util.Map<Integer, Integer> have = new java.util.HashMap<>();
+        boolean[] out = new boolean[teams.length];
+        for (int i = 0; i < teams.length; i++) {
+            int n = have.getOrDefault(teams[i], 0);
+            out[i] = fits(n, monoliths[i], most);
+            if (out[i]) have.put(teams[i], n + weight(monoliths[i]));
+        }
+        return out;
+    }
+
     /** Whether it should go for somebody {@code away} blocks from it and {@code off} blocks from where it belongs; {@code having}: it is at them already. */
     public static boolean goes(double away, double off, boolean having) {
         return off <= (having ? LETS_GO : GUARDS) && away <= (having ? LETS_GO : GUARDS);

@@ -1,11 +1,13 @@
 package io.github.pirut.clamorworks.rail;
 
+import io.github.pirut.clamorworks.Platform;
 import io.github.pirut.clamorworks.core.Spots;
 import io.github.pirut.clamorworks.core.book.RailBook;
 import io.github.pirut.clamorworks.core.rail.Car;
 import io.github.pirut.clamorworks.core.rail.CarKind;
 import io.github.pirut.clamorworks.core.rail.RailGraph;
 import io.github.pirut.clamorworks.core.rail.RailNet;
+import io.github.pirut.clamorworks.core.rail.Squares;
 import io.github.pirut.clamorworks.core.rail.Train;
 import io.github.pirut.clamorworks.gear.WagonGun;
 import io.github.pirut.clamorworks.machine.Txt;
@@ -62,14 +64,16 @@ public final class RailWorld {
     // Looking at rails
     private long[] known = {};
     private int at;
+    private long listed;
     private final ArrayDeque<BlockPos> fresh = new ArrayDeque<>();
     private final LongOpenHashSet queued = new LongOpenHashSet();
     /** Detector rails that were held down when nobody could let go of them: their chunk was not loaded, or the world was closed. */
     final LongOpenHashSet stuck = new LongOpenHashSet();
     /** Junctions that were set while their chunk was not loaded. */
     private final LongOpenHashSet owed = new LongOpenHashSet();
-    /** Chunks that trains have asked for this time. */
+    /** Places that trains have asked for this time, and the land that takes. */
     final LongOpenHashSet asked = new LongOpenHashSet();
+    final Squares land = new Squares();
 
     private final double[] front = new double[3], back = new double[3];
 
@@ -105,7 +109,9 @@ public final class RailWorld {
 
     /** A few of the rails that are known, and all that are new. */
     void scan() {
-        if (at >= known.length && net.graph.size() > 0) {
+        // Listing them means going through those of all worlds: not every tick where there are only a few, or none
+        if (at >= known.length && level.getGameTime() >= listed + 20 && net.graph.size() > 0) {
+            listed = level.getGameTime();
             known = net.graph.cells().stream().filter(c -> c.w == w).mapToLong(c -> Spots.key(c.x, c.y, c.z)).toArray();
             at = 0;
         }
@@ -437,6 +443,16 @@ public final class RailWorld {
         return player.mayBuild() && !player.isSpectator() && level.mayInteract(player, at);
     }
 
+    /** The same for putting something on the track there; also asks the mods that guard land. Once for each time it is done. */
+    static boolean mayPut(Player player, BlockPos at) {
+        return may(player, at) && (!(player instanceof ServerPlayer p) || Platform.get().mayPlace(p.serverLevel(), at, p));
+    }
+
+    /** And for taking something away. */
+    static boolean mayTake(Player player, BlockPos at) {
+        return may(player, at) && (!(player instanceof ServerPlayer p) || Platform.get().mayBreak(p.serverLevel(), at, p));
+    }
+
     /** A car item used on a car: one more, at the end of the train that is nearer to that car. */
     void hitch(ServerPlayer player, CarEntity at, CarKind kind, ItemStack stack) {
         Train t = at.train();
@@ -446,6 +462,7 @@ public final class RailWorld {
             say(player, Txt.of("train.moving", "The train has to stand still"));
             return;
         }
+        if (!mayPut(player, at.blockPosition())) return;
         int i = t.cars().indexOf(car);
         boolean ahead = i < t.cars().size() - 1 - i;
         long step = ahead ? t.noseStep() : t.firstStep();
@@ -480,6 +497,7 @@ public final class RailWorld {
             return;
         }
         if (player.isSecondaryUseActive()) {
+            if (!mayTake(player, at.blockPosition())) return;
             CarBox box = CarBox.of(car);
             for (ItemStack s : box.spill()) player.getInventory().placeItemBackInInventory(s);
             if (!player.hasInfiniteMaterials()) player.getInventory().placeItemBackInInventory(CarEntity.item(car.kind));
@@ -502,7 +520,7 @@ public final class RailWorld {
             if (rest != null) free(rest);
         } else {
             Train one = net.couple(t, ahead);
-            if (one == null && takeCart(t, ahead, player)) one = net.couple(t, ahead);
+            if (one == null && mayPut(player, at.blockPosition()) && takeCart(t, ahead, player)) one = net.couple(t, ahead);
             done = one == null ? Txt.of("train.nothing", "Nothing to hitch on here. Push the other car closer") : Txt.of("train.hitched", "Hitched: %s cars now", one.cars().size());
             sound = one == null ? Sounds.TOOL_REFUSE : Sounds.TRAIN_COUPLE;
         }

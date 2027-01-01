@@ -30,11 +30,14 @@ public final class TeamNet {
             Component said = Component.Serializer.fromJson(t.getString("text"), RegistryAccess.EMPTY);
             if (said != null) onSaid.accept(said);
         });
-        Net.toServer(ASK, (player, t) -> page(player));
+        Net.toServer(ASK, (player, t) -> {
+            // The page asks again every second by itself
+            if (TeamWork.Limits.of(player).page.take(player.server.getTickCount())) page(player);
+        });
         Net.toServer(DO, (player, t) -> {
             TeamWork.Act[] all = TeamWork.Act.values();
             int act = t.getByte("act");
-            if (act < 0 || act >= all.length) return;
+            if (act < 0 || act >= all.length || !TeamWork.Limits.of(player).act.take(player.server.getTickCount())) return;
             String arg = t.getString("arg");
             TeamWork.Answer a = TeamWork.act(player, all[act], arg.length() > 64 ? arg.substring(0, 64) : arg);
             CompoundTag out = new CompoundTag();
@@ -47,6 +50,7 @@ public final class TeamNet {
         ServerEvents.onTick(Owners::tick);
         ServerEvents.onStopped(server -> {
             TeamData.stopped();
+            TeamWork.Limits.clear();
             Owners.stopped();
         });
     }
@@ -56,6 +60,7 @@ public final class TeamNet {
         TeamData data = TeamData.of(server);
         for (ServerPlayer p : server.getPlayerList().getPlayers()) data.meet(p);
         data.keep();
+        if (server.getTickCount() % 1200 == 0) TeamWork.Limits.tidy(server.getTickCount());
     }
 
     /** {teams: [{name, color, n, leader, invited, asked}], and of one's own team: name, color, leads, members, invited, asking; free: who could be invited}. */

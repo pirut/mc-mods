@@ -64,7 +64,8 @@ public final class DemoCommand {
                                 .then(Commands.argument("part", StringArgumentType.word())
                                         .suggests((c, b) -> SharedSuggestionProvider.suggest(Demos.ids(), b))
                                         .executes(c -> check(c.getSource(), StringArgumentType.getString(c, "part")))))
-                        .then(Commands.literal("recount").executes(c -> recount(c.getSource())))
+                        .then(Commands.literal("recount").executes(c -> recount(c.getSource(), "vault"))
+                                .then(Commands.argument("part", StringArgumentType.word()).executes(c -> recount(c.getSource(), StringArgumentType.getString(c, "part")))))
                         .then(Commands.argument("part", StringArgumentType.word())
                                 .suggests((c, b) -> SharedSuggestionProvider.suggest(Demos.ids(), b))
                                 .executes(c -> demo(c.getSource(), StringArgumentType.getString(c, "part")))))
@@ -151,9 +152,9 @@ public final class DemoCommand {
     }
 
     /** The same for a vault that was built from here before the game was last closed. */
-    private static int recount(CommandSourceStack source) {
-        Part part = Demos.find("vault", source.getLevel(), BlockPos.containing(source.getPosition()), look(source));
-        return part == null ? 0 : tell(source, "vault", Demos.check(part));
+    private static int recount(CommandSourceStack source, String id) {
+        Part part = Demos.find(id, source.getLevel(), BlockPos.containing(source.getPosition()), look(source));
+        return part == null ? 0 : tell(source, id, Demos.check(part));
     }
 
     private static int tell(CommandSourceStack source, String id, Facts facts) {

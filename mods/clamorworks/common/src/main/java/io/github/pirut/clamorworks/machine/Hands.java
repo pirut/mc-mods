@@ -192,13 +192,21 @@ public final class Hands {
         if (last != null && Math.abs(now - last) < ASK_EVERY) return;
         ASKED.put(player, now);
         int n = tag.getInt("n");
-        if (n <= 0 || n > Handiwork.MOST * 64) return;
+        if (n <= 0 || n > Handiwork.MOST * 64 || deeds(player.level()).making(item).isEmpty()) return;
         boolean full = bench.full();
         Handiwork.Plan plan = bench.add(new Bag(player), deeds(player.level()), known(player), item, n);
         if (plan.possible()) return;
         MutableComponent why = plan.missing().isEmpty() ? full ? Txt.of("hands.full", "Your hands have enough to do") : Txt.of("hands.cannot", "That can't be made by hand now")
                 : Txt.of("hands.missing", "Missing: %s", names(plan.missing()));
         player.displayClientMessage(why.withStyle(ChatFormatting.YELLOW), true);
+    }
+
+    /** For the demo's test, as its somebody has no screen and isn't on the list of players: a wish, and then so many ticks of work. False if it can't be made. */
+    public static boolean work(ServerPlayer player, String item, int n, int ticks) {
+        Bench bench = bench(player);
+        boolean can = bench.add(new Bag(player), deeds(player.level()), known(player), item, n).possible();
+        for (int i = 0; i < ticks; i++) bench.tick(new Bag(player), deeds(player.level()), known(player));
+        return can;
     }
 
     /** "3 Iron Ingot, 1 Coal" */

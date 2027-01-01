@@ -1,5 +1,7 @@
 package io.github.pirut.clamorworks.demo;
 
+import com.mojang.authlib.GameProfile;
+import io.github.pirut.clamorworks.Platform;
 import io.github.pirut.clamorworks.core.Category;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.FluidAmount;
@@ -13,12 +15,19 @@ import io.github.pirut.clamorworks.core.rail.Train;
 import io.github.pirut.clamorworks.drone.DroneLevel;
 import io.github.pirut.clamorworks.drone.ItemKey;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
+import io.github.pirut.clamorworks.machine.Hands;
 import io.github.pirut.clamorworks.rail.RailWorld;
 import io.github.pirut.clamorworks.world.Spot;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
@@ -27,6 +36,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.properties.RailShape;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 
 /**
@@ -106,6 +116,54 @@ final class VaultPart extends Tracks {
         chest(-4, 28, Blocks.CHEST, Role.REQUEST, Items.REDSTONE, REDSTONE);
 
         later(40, this::trains);
+        busyHands();
+    }
+
+    // ------------------------------------------------------------------ somebody at work when the game is closed
+
+    /** So many ticks into it: one part is made, the next one is in the making. */
+    private static final int AT_WORK = 130;
+
+    /** Starts anew, whoever it was before: twelve of each, and two relays to be made of that. */
+    private ServerPlayer hands(String name) {
+        ServerPlayer p = Platform.get().standIn(level, new GameProfile(UUID.nameUUIDFromBytes(("clamorworks " + name).getBytes(StandardCharsets.UTF_8)), name));
+        Hands.died(p);
+        p.getInventory().clearContent();
+        return p;
+    }
+
+    private void work(ServerPlayer p) {
+        for (Item i : List.of(Items.IRON_INGOT, Items.COPPER_INGOT, Items.COAL, Items.STONE)) p.getInventory().add(new ItemStack(i, 12));
+        if (!Hands.work(p, "clamorworks:relay", 2, AT_WORK)) throw new IllegalStateException("nobody can make relays by hand");
+    }
+
+    /** Writes their file as the game does when it closes, where it looks for it when they come back. */
+    private void busyHands() {
+        ServerPlayer p = hands("Busy");
+        work(p);
+        try {
+            NbtIo.writeCompressed(p.saveWithoutId(new CompoundTag()), level.getServer().getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(p.getStringUUID() + ".dat"));
+        } catch (IOException e) {
+            throw new IllegalStateException("can't write a player's file", e);
+        }
+    }
+
+    /** What they get back when they give up, against somebody who does the same without leaving in between. */
+    private void hands(Facts f) {
+        ServerPlayer back = hands("Busy"), stayed = hands("Stayed");
+        boolean known = level.getServer().getPlayerList().load(back).isPresent();
+        Map<String, Integer> pockets = Hands.pockets(back);
+        Hands.died(back);
+        Map<String, Integer> now = Hands.pockets(back);
+        work(stayed);
+        Map<String, Integer> busy = Hands.pockets(stayed);
+        Hands.died(stayed);
+        Map<String, Integer> should = Hands.pockets(stayed);
+        f.put("hands", now.values().stream().mapToInt(i -> i).sum() + "/" + should.values().stream().mapToInt(i -> i).sum());
+        // And something really was on the workbench all the while
+        f.need("hands", known && now.equals(should)).need("hands_were_busy", pockets.equals(busy) && !pockets.equals(now));
+        hands("Busy");
+        hands("Stayed");
     }
 
     private void burner(int x, int z) {
@@ -147,6 +205,7 @@ final class VaultPart extends Tracks {
         int[] on = beltItems(level, ring);
         belts = on[0];
         for (Train t : net().trains()) {
+            if (t.name.equals(CrossingPart.HALF)) continue;
             for (Car c : t.cars()) {
                 cars++;
                 if (c.kind != CarKind.CARGO) continue;
@@ -177,6 +236,7 @@ final class VaultPart extends Tracks {
         nearly(f, "water", amount(site.at(-30, 0, 2), Fluid.WATER), WATER);
         nearly(f, "water_other_end", amount(site.at(30, 0, 2), Fluid.WATER), WATER);
         nearly(f, "mixer_fluid", fluids(site.at(10, 0, 18), List.of(site.at(9, 0, 20))).getOrDefault(begun.fluid(), 0), BEGUN);
+        hands(f);
         nearly(f, "stored_power", PowerGrid.statsAt(level, site.at(25, 0, 26)).stored(), STORED);
     }
 

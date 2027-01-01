@@ -49,7 +49,7 @@ public final class AllSettings {
             new Choice("stations", "At stations", "where one is loading or about to arrive"),
             new Choice("always", "Always", "all along its way")));
     public static final Setting TRAIN_CHUNK_CAP = add(Setting.whole(Side.WORLD, Holds.AT_ONCE,
-            "train_chunk_cap", "Most land for trains", "The most chunks kept loaded for trains in each dimension", 200, 0, 2000, 10));
+            "train_chunk_cap", "Most land for trains", "The most chunks kept loaded for trains in each dimension. A station takes 25 to 40", 400, 0, 2000, 10));
 
     // ---- drones
 

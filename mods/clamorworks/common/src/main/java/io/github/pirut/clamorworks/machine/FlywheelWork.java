@@ -13,6 +13,7 @@ final class FlywheelWork extends Work {
     /** Research puts more into the same jars. */
     private double more;
     private int look;
+    private final Give give = new Give();
 
     FlywheelWork(MachineBlockEntity m) {
         super(m);
@@ -24,7 +25,7 @@ final class FlywheelWork extends Work {
             look = 40;
             more = Teams.research(m).bonus(TechTree.BATTERY);
         }
-        Give.around(level, m.getBlockPos(), m);
+        give.around(level, m.getBlockPos(), m);
         double full = stored / capacity();
         if (full < 0.005) m.halt(Status.IDLE, 0);
         else m.run(full);

@@ -282,10 +282,61 @@ final class HandChecks {
         for (int i = 0; i < 200; i++) b.tick(me, DEEDS, ALL);
         Check.that(b.orders().isEmpty(), "and goes on by itself");
 
+        clicks();
+        names();
+
         finished = rounds = 0;
         for (int seed = 0; seed < 300; seed++) life(new Random(seed));
         System.out.printf("      300 lives: %d orders done, %d rounds%n", finished, rounds);
         Check.that(finished > 300 && rounds > 3000, "hands that do something");
+    }
+
+    /** "Make 1", again and again, while the hands are at it: every click brings what it said it would, also where a round makes more than one. */
+    private static void clicks() {
+        Random r = new Random(5);
+        int several = 0;
+        for (boolean free : new boolean[] {false, true}) for (String goal : things()) {
+            if (DEEDS.making(goal).isEmpty()) continue;
+            Pockets me = new Pockets();
+            me.slots = 10_000;
+            me.free = free;
+            for (String k : parts(goal)) me.in.put(k, 2000);
+            Bench b = new Bench();
+            int promised = 0, clicked = 0;
+            for (int i = 0; i < 6; i++) {
+                int n = r.nextInt(3) == 0 ? 3 : 1;
+                Handiwork.Plan plan = b.add(me, DEEDS, ALL, goal, n);
+                Check.that(plan.possible() && plan.made() >= n, "enough for some " + goal);
+                promised += plan.made();
+                clicked += n;
+                for (int t = r.nextInt(60); t > 0; t--) b.tick(me, DEEDS, ALL);
+            }
+            if (promised > clicked) several++;
+            for (int t = 0; !b.orders().isEmpty(); t++) {
+                b.tick(me, DEEDS, ALL);
+                Check.that(t < 2_000_000, goal + " is done some time");
+            }
+            Check.equal(promised, me.in.getOrDefault(goal, 0), "as many " + goal + " as six clicks said");
+        }
+        Check.that(several > 20, "some make more than one at a time");
+    }
+
+    /** Names that somebody made up leave nothing behind: a client may send any number of them. */
+    private static void names() {
+        Deeds deeds = new Deeds(games());
+        Map<String, Integer> s = stock("64 iron_ingot, 64 coal");
+        Check.that(Handiwork.plan(deeds, ALL, s, NS + "cog", 1).possible(), "a cog");
+        int before = deeds.remembered();
+        Pockets me = new Pockets();
+        me.in.putAll(s);
+        Bench b = new Bench();
+        for (int i = 0; i < 1000; i++) {
+            Check.that(!b.add(me, deeds, ALL, "made:up_" + i, 1).possible(), "nobody can make that");
+            Check.equal(0, b.most(me, deeds, ALL, "made:up_" + i), "none of it");
+        }
+        Check.equal(before, deeds.remembered(), "nothing is remembered of made-up names");
+        for (String k : things()) Handiwork.plan(deeds, ALL, s, k, 1);
+        Check.that(deeds.remembered() <= things().size(), "and no more than there are things");
     }
 
     private static int finished, rounds;
@@ -313,8 +364,11 @@ final class HandChecks {
                 String goal = goals.get(r.nextInt(goals.size()));
                 int n = r.nextInt(4) == 0 ? Math.min(300, b.most(me, DEEDS, known, goal)) : 1 + r.nextInt(5);
                 boolean was = b.full();
-                int orders = b.orders().size();
-                boolean can = b.ask(me, DEEDS, known, goal, n).possible(), did = b.add(me, DEEDS, known, goal, n).possible();
+                int orders = b.orders().size(), owed = owed(b);
+                boolean can = b.ask(me, DEEDS, known, goal, n).possible();
+                Handiwork.Plan plan = b.add(me, DEEDS, known, goal, n);
+                boolean did = plan.possible();
+                Check.equal(owed + (did ? plan.made() : 0), owed(b), "the queue owes what was promised");
                 Check.that(did ? can : !can || was, "what can be asked for can be had");
                 Check.that(b.orders().size() <= Math.min(Bench.MOST, orders + 1), "a queue of some length");
             } else if (what == 5 && !b.orders().isEmpty()) {
@@ -355,6 +409,12 @@ final class HandChecks {
         }
         give(b.clear(), me, floor);
         same(sum, me, floor, b);
+    }
+
+    private static int owed(Bench b) {
+        int n = 0;
+        for (Bench.Order o : b.orders()) n += o.left();
+        return n;
     }
 
     private static void give(List<Ing> back, Pockets me, Map<String, Integer> floor) {

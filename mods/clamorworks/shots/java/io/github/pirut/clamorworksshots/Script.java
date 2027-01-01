@@ -37,6 +37,7 @@ import io.github.pirut.clamorworks.machine.MachineBlockEntity;
 import io.github.pirut.clamorworks.machine.MachineFill;
 import io.github.pirut.clamorworks.machine.MachineMenu;
 import io.github.pirut.clamorworks.machine.MachineNet;
+import io.github.pirut.clamorworks.plan.Ghosts;
 import io.github.pirut.clamorworks.plan.PlanNet;
 import io.github.pirut.clamorworks.rail.CarEntity;
 import io.github.pirut.clamorworks.rail.RailWorld;
@@ -898,7 +899,39 @@ final class Script implements Runnable {
             mod.shot("31-screen-plan", true);
             close();
         });
+        step("plan placed from the map", this::planFromMap);
         empty();
+    }
+
+    /** With the plan that is in hand now the map is there for building: one click on it, on free land beside the part and in reach of the tower. */
+    private void planFromMap() throws Exception {
+        look(20, 9, 15, 20, 0, 17);
+        Thread.sleep(2000);
+        BlockPos at = site.at(20, 0, 15);
+        int before = ask(q -> planned(q, at));
+        key(GLFW.GLFW_KEY_M);
+        waitFor("the map", 20_000, () -> client(() -> mc().screen != null));
+        // The map begins where the player is
+        middle();
+        Thread.sleep(3000);
+        mod.shot("42-works-map-with-a-plan", true);
+        client(() -> {
+            Screen map = mc().screen;
+            map.mouseClicked(map.width / 2.0, map.height / 2.0, 0);
+            map.mouseReleased(map.width / 2.0, map.height / 2.0, 0);
+            return null;
+        });
+        Thread.sleep(1500);
+        mod.shot("42-works-map-planned", true);
+        close();
+        waitFor("what was planned on the map", 30_000, () -> ask(q -> planned(q, at)) != before);
+    }
+
+    /** A number that changes with what is planned anywhere and what stands near a place. */
+    private static int planned(ServerPlayer p, BlockPos at) {
+        int n = Ghosts.of(p.serverLevel()).save(new CompoundTag(), p.registryAccess()).toString().length();
+        for (BlockPos b : BlockPos.betweenClosed(at.offset(-4, 0, -4), at.offset(4, 5, 4))) if (!p.serverLevel().getBlockState(b).isAir()) n++;
+        return n;
     }
 
     private Part gear() throws Exception {

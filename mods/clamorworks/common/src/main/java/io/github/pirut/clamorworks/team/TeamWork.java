@@ -1,10 +1,15 @@
 package io.github.pirut.clamorworks.team;
 
+import io.github.pirut.clamorworks.core.team.Purse;
 import io.github.pirut.clamorworks.core.team.TeamBook;
 import io.github.pirut.clamorworks.core.team.TeamBook.Said;
 import io.github.pirut.clamorworks.core.team.TeamBook.Team;
 import io.github.pirut.clamorworks.machine.Txt;
+import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import javax.annotation.Nullable;
 import net.minecraft.ChatFormatting;
@@ -19,6 +24,32 @@ import net.minecraft.server.level.ServerPlayer;
 final class TeamWork {
     /** All there is to do. {@code arg} is a name for a team or a person, a dye's number for PAINT. */
     enum Act { FOUND, RENAME, PAINT, INVITE, REFUSE, ADMIT, ASK, JOIN, DECLINE, LEAVE, DISMISS, LEAD, DISBAND }
+
+    /** Those that others get a line about. */
+    private static final Set<Act> TELLS = EnumSet.of(Act.FOUND, Act.RENAME, Act.INVITE, Act.REFUSE, Act.ADMIT, Act.ASK, Act.JOIN, Act.LEAVE, Act.DISMISS, Act.LEAD, Act.DISBAND);
+
+    /** How often one player may do what. Kept when they leave, or that would be the way round it. */
+    static final class Limits {
+        private static final Map<UUID, Limits> ALL = new HashMap<>();
+
+        /** Messages of their client: to do something, and to be shown the page. Nobody clicks that fast. */
+        final Purse act = new Purse(12, 8), page = new Purse(4, 10);
+        /** Things others are told: ten invitations in a row, then one every ten seconds. Teams founded, which everybody hears of: two, then one in five minutes. */
+        final Purse tell = new Purse(10, 200), found = new Purse(2, 6000);
+
+        static Limits of(ServerPlayer player) {
+            return ALL.computeIfAbsent(player.getUUID(), id -> new Limits());
+        }
+
+        /** Forgets those that haven't done anything for long enough. */
+        static void tidy(long now) {
+            ALL.values().removeIf(l -> l.act.full(now) && l.page.full(now) && l.tell.full(now) && l.found.full(now));
+        }
+
+        static void clear() {
+            ALL.clear();
+        }
+    }
 
     /** What came of it, for whoever did it. */
     record Answer(boolean ok, Component text) {}
@@ -39,6 +70,9 @@ final class TeamWork {
         Team team = other ? book.byName(arg) : mine;
         if (person && who == 0) return no(server, Said.NO_PLAYER, arg, null);
         if (other && team == null) return no(server, Said.NO_TEAM, arg, null);
+        // What others are told of can't be done without end, by the page or by command
+        long now = server.getTickCount(), wait = Math.max(act == Act.FOUND ? Limits.of(player).found.until(now) : 0, TELLS.contains(act) ? Limits.of(player).tell.until(now) : 0);
+        if (wait > 0) return new Answer(false, Txt.of("team.wait", "Not so fast. Again in %s seconds", (wait + 19) / 20));
         Said said = switch (act) {
             case FOUND -> book.found(me, arg, colour(book));
             case RENAME -> book.rename(me, arg);
@@ -55,6 +89,8 @@ final class TeamWork {
             case DISBAND -> book.disband(me);
         };
         if (said != Said.OK) return no(server, said, arg, team);
+        if (act == Act.FOUND) Limits.of(player).found.take(now);
+        if (TELLS.contains(act)) Limits.of(player).tell.take(now);
         data.keep();
         Component my = Component.literal(book.name(me)), them = Component.literal(book.name(who)), name = Teams.name(act == Act.FOUND ? book.team(book.teamOf(me)) : team);
         return new Answer(true, switch (act) {

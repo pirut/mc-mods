@@ -4,6 +4,7 @@
   "package": "io.github.pirut.clamorworks.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "AboardMixin",
     "BlockItemMixin",
     "EntityFireMixin",
     "GetOffMixin",

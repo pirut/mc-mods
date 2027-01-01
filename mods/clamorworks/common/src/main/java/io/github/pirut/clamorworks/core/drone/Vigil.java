@@ -23,7 +23,32 @@ public final class Vigil<W, T> {
     /** What has to be remembered of each piece of work. */
     public static final class Watch {
         private int seen = -1;
-        private long since;
+        private long steps, known, since;
+
+        /** Something was done for it, if only a part of a block's worth. */
+        public void step() {
+            steps++;
+        }
+    }
+
+    /**
+     * Something full that is carried off load by load before it can be taken down. That counts as getting on, but only for as much as was in it when it
+     * began: what is filled up again all the time would never end.
+     */
+    public static final class Emptying {
+        private long left = -1;
+
+        /**
+         * One load is gone.
+         *
+         * @param rest what is still in it
+         * @return whether that is a step further
+         */
+        public boolean took(int n, long rest) {
+            boolean on = n > 0 && left != 0;
+            left = left < 0 ? rest : Math.max(0, left - n);
+            return on;
+        }
     }
 
     private final Function<W, Watch> watch;
@@ -60,8 +85,9 @@ public final class Vigil<W, T> {
             Watch o = watch.apply(w);
             int n = left.apply(w);
             if (n <= 0) continue;
-            if (n != o.seen) {
+            if (n != o.seen || o.steps != o.known) {
                 o.seen = n;
+                o.known = o.steps;
                 o.since = now;
             }
             if (now - o.since > IDLE) continue;

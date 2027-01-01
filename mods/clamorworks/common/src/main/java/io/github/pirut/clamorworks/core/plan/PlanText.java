@@ -25,8 +25,33 @@ public final class PlanText {
     /** Tags in tags in a block's settings. What is really copied has a few; the game can't read a file back that has hundreds. */
     private static final int DEEPEST = 32;
 
-    /** A plan with the name and picture (an item id) it had. */
-    public record Named(String name, String icon, PlanShape shape) {}
+    public static final int LONGEST_NAME = 40;
+
+    /** A plan with the name and picture (an item id) it had. Both can be shown as they are, wherever the plan came from. */
+    public record Named(String name, String icon, PlanShape shape) {
+        public Named {
+            name = PlanText.name(name);
+            icon = PlanText.icon(icon);
+        }
+    }
+
+    /** A plan's name, cut to length and without anything that isn't a letter, sign or blank. */
+    public static String name(String s) {
+        StringBuilder b = new StringBuilder();
+        s.codePoints().filter(c -> c >= ' ' && c != 0x7F && c != 0xA7).limit(LONGEST_NAME).forEach(b::appendCodePoint);
+        return b.toString().strip();
+    }
+
+    /** An item id as the game writes them, "minecraft:stone" or "stone"; nothing in place of what can't be one, which the game would stumble over. */
+    public static String icon(String s) {
+        int colon = s.indexOf(':');
+        boolean good = s.length() < 120 && colon < s.length() - 1;
+        for (int i = 0; i < s.length() && good; i++) {
+            char c = s.charAt(i);
+            good = c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.' || c == '/' && i > colon || i == colon;
+        }
+        return good ? s : "";
+    }
 
     /** This isn't a plan, or not a whole one. */
     public static final class Bad extends Exception {

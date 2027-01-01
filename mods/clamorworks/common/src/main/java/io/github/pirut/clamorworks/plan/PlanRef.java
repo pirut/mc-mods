@@ -1,13 +1,13 @@
 package io.github.pirut.clamorworks.plan;
 
 import io.github.pirut.clamorworks.core.plan.PlanShape;
+import io.github.pirut.clamorworks.core.plan.PlanText;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 import org.jetbrains.annotations.Nullable;
@@ -19,21 +19,18 @@ import org.jetbrains.annotations.Nullable;
  * @param clear when pasted, what is in the way is taken down
  */
 public record PlanRef(long id, String name, String icon, int blocks, int sx, int sy, int sz, boolean clear) {
-    public static final int LONGEST_NAME = 40, BOOK_PAGES = 45;
+    public static final int LONGEST_NAME = PlanText.LONGEST_NAME, BOOK_PAGES = 45;
 
     static PlanRef of(long id, String name, String icon, PlanShape shape) {
         return new PlanRef(id, name(name), icon(icon), shape.size(), shape.sx, shape.sy, shape.sz, false);
     }
 
-    /** Cut to length and without anything that isn't a letter, sign or blank. */
     static String name(String s) {
-        StringBuilder b = new StringBuilder();
-        s.codePoints().filter(c -> c >= ' ' && c != 0x7F && c != 0xA7).limit(LONGEST_NAME).forEach(b::appendCodePoint);
-        return b.toString().strip();
+        return PlanText.name(s);
     }
 
     static String icon(String s) {
-        return s.length() < 120 && ResourceLocation.tryParse(s) != null ? s : "";
+        return PlanText.icon(s);
     }
 
     PlanRef named(String name, String icon) {

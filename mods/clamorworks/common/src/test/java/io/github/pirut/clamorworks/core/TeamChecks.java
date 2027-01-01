@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.core;
 
 import io.github.pirut.clamorworks.core.team.OwnerMap;
+import io.github.pirut.clamorworks.core.team.Purse;
 import io.github.pirut.clamorworks.core.team.TeamBook;
 import io.github.pirut.clamorworks.core.team.TeamBook.Said;
 import java.util.ArrayList;
@@ -186,6 +187,26 @@ final class TeamChecks {
         Check.equal(1, few.most(6, 6), "then the other has most");
         Check.equal(2, few.size(), "two things left");
         Check.that(few.tidy(6, 6, p -> OwnerMap.x(p) == 4 && OwnerMap.z(p) == 4) && few.most(6, 6) == 0, "and then none there");
+    }
+
+    /** So many in a row, then one at a time, whatever is tried in between. */
+    static void purse() {
+        Purse p = new Purse(3, 100);
+        Check.that(p.full(0) && p.until(0) == 0, "all there at first");
+        for (int i = 0; i < 3; i++) Check.that(p.take(10), "three in a row");
+        Check.that(!p.take(10) && !p.take(109), "not a fourth");
+        Check.equal(1L, p.until(109), "until there is one more");
+        Check.that(p.take(110) && !p.take(111), "and that is one, not two");
+        Check.that(!p.full(409) && p.full(410), "after a while it is as it was");
+        for (int i = 0; i < 3; i++) Check.that(p.take(100_000), "three again, however long nothing was done");
+        Check.that(!p.take(100_000), "but not more for having waited");
+        // Somebody who never stops trying
+        Purse q = new Purse(2, 6000);
+        int did = 0;
+        for (int t = 0; t < 72_000; t++) if (q.take(t)) did++;
+        Check.equal(13, did, "two at once and one every five minutes: in an hour");
+        Purse once = new Purse(1, 5);
+        Check.that(once.take(-7) && !once.take(-3) && once.take(-2), "one at a time");
     }
 
     private TeamChecks() {}

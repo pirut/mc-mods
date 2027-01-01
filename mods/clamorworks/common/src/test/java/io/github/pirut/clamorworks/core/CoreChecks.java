@@ -35,6 +35,7 @@ public final class CoreChecks {
         ALL.put("two pipes at one tank", AccessChecks::twoPipes);
         ALL.put("cables at a pole", AccessChecks::cables);
         ALL.put("pages of recipe lists", AccessChecks::pages);
+        ALL.put("places beside a battery", AccessChecks::beside);
         ALL.put("sound files", SoundChecks::files);
         ALL.put("who is heard", SoundChecks::chorus);
         ALL.put("books", DataChecks::books);
@@ -50,6 +51,7 @@ public final class CoreChecks {
         ALL.put("teams", TeamChecks::teams);
         ALL.put("teams, whatever happens", TeamChecks::anything);
         ALL.put("whose is what", TeamChecks::owners);
+        ALL.put("not too often", TeamChecks::purse);
         ALL.put("planner sums", WorksChecks::sums);
         ALL.put("planner on paper", WorksChecks::paper);
         ALL.put("planner in circles", WorksChecks::circles);
@@ -67,6 +69,7 @@ public final class CoreChecks {
         ALL.put("gate prices", GateChecks::prices);
         ALL.put("gate passing", GateChecks::through);
         ALL.put("gate coming out", GateChecks::comingOut);
+        ALL.put("gate foresight", GateChecks::foresight);
         ALL.put("din", NetChecks::din);
         ALL.put("waking", NetChecks::waking);
         ALL.put("how attacks grow", GrowthChecks::growth);
@@ -85,6 +88,7 @@ public final class CoreChecks {
         ALL.put("choir: how long the Colossus stands", ChoirChecks::fight);
         ALL.put("choir: what the Colossus does", ChoirChecks::giant);
         ALL.put("choir: where Mother Seams lie", ChoirChecks::seams);
+        ALL.put("choir: how their halls are dug", ChoirChecks::dig);
         ALL.put("choir: what Stone Guards do", ChoirChecks::guards);
         ALL.put("signal names", LogicChecks::names);
         ALL.put("signal terms", LogicChecks::terms);
@@ -94,6 +98,9 @@ public final class CoreChecks {
         ALL.put("signal conditions", LogicChecks::sure);
         ALL.put("plans from above", MapChecks::topView);
         ALL.put("plan library", MapChecks::shelf);
+        ALL.put("plans from strangers", MapChecks::named);
+        ALL.put("room for plans", MapChecks::hoard);
+        ALL.put("positions with their height", LogicChecks::positions);
         ALL.put("signal circuits", LogicChecks::circuits);
         ALL.put("signal fuzz", LogicChecks::fuzz);
         ALL.put("ledger series", LedgerChecks::series);
@@ -187,6 +194,8 @@ public final class CoreChecks {
         ALL.put("rail portals", RailChecks::portals);
         ALL.put("rail portal city", RailChecks::portalCity);
         ALL.put("rail merging", RailChecks::merging);
+        ALL.put("rail riders", RailChecks::riders);
+        ALL.put("rail land", RailChecks::squares);
     }
 
     public static void main(String[] args) {

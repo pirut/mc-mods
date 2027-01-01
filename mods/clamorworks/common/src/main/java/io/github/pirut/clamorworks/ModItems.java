@@ -67,14 +67,15 @@ public final class ModItems {
 
     /**
      * An item by id: a full id of any mod ("minecraft:iron_ingot", "clamorworks:cog"), or a bare name ("cog"), which
-     * is looked up here first and in vanilla second. AIR if there is none. Only after registration.
+     * is looked up here first and in vanilla second. AIR if there is none, or if that can't be an id at all. Only after registration.
      */
     public static Item item(String id) {
         Item known = BY_ID.get(id);
         if (known != null) return known;
-        ResourceLocation key = id.indexOf(':') >= 0 ? ResourceLocation.parse(id) : Clamorworks.id(id);
-        if (id.indexOf(':') < 0 && !BuiltInRegistries.ITEM.containsKey(key)) key = ResourceLocation.withDefaultNamespace(id);
-        Item item = BuiltInRegistries.ITEM.get(key);
+        boolean bare = id.indexOf(':') < 0;
+        ResourceLocation key = ResourceLocation.tryParse(bare ? Clamorworks.MOD_ID + ":" + id : id);
+        if (bare && key != null && !BuiltInRegistries.ITEM.containsKey(key)) key = ResourceLocation.tryParse(id);
+        Item item = key == null ? Items.AIR : BuiltInRegistries.ITEM.get(key);
         if (item == Items.AIR) Clamorworks.LOG.warn("No item called {}", id);
         BY_ID.put(id, item);
         return item;

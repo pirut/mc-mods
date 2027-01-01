@@ -22,7 +22,7 @@ public final class TeamPart extends Part {
     private static final int JOINS = 300, ENDS = 600;
 
     private int age, red, blue;
-    private boolean done, redMade, blueHeld, apart, blueMade, ledger, everyoneClean;
+    private boolean done, redMade, blueHeld, apart, blueMade, ledger, everyoneClean, forgotten;
     private long before;
 
     TeamPart(Site site) {
@@ -94,6 +94,8 @@ public final class TeamPart extends Part {
         everyoneClean = LogicContent.made(server, Teams.EVERYONE, MAKES) == before;
         TeamBook.Team t = book.team(red);
         if (t != null) book.disband(t);
+        // Nothing is kept of teams that are no more: whoever still asks for them gets Everyone's
+        forgotten = Teams.research(server, red).team() == Teams.EVERYONE && Teams.research(server, blue).team() == Teams.EVERYONE && LogicContent.made(server, red, MAKES) == before;
         for (BlockPos p : machines.values()) Owners.set(level, p, null);
         done = true;
     }
@@ -103,6 +105,6 @@ public final class TeamPart extends Part {
         usual(f);
         f.put("age", age).put("done", done).put("red_made", made("red")).put("blue_made", made("blue"))
                 .need("done", done).need("red_works", redMade).need("blue_lacks_research", blueHeld).need("teams_apart", apart).need("joining_brings_machines", blueMade)
-                .need("ledger_of_its_own", ledger).need("nothing_in_everyones_ledger", everyoneClean);
+                .need("ledger_of_its_own", ledger).need("nothing_in_everyones_ledger", everyoneClean).need("ended_teams_forgotten", forgotten);
     }
 }

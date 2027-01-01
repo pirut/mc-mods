@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.core;
 
+import io.github.pirut.clamorworks.core.gate.Foresight;
 import io.github.pirut.clamorworks.core.gate.GateRules;
 import java.util.Random;
 
@@ -62,6 +63,26 @@ final class GateChecks {
         for (double w = 0.3; w < 3.6; w += 0.1) Check.that(GateRules.clear(w) - w / 2 >= 0.3, "clear of the ring");
         Check.that(GateRules.fits(0.6, 1.8) && GateRules.fits(1.4, 3.2) && GateRules.fits(2.9, 2.4), "people, horses and a crawler fit");
         Check.that(!GateRules.fits(4, 2) && !GateRules.fits(1, 7), "a ship doesn't");
+    }
+
+    /** The land over there is ready for who walks up, and no farm for who stays. */
+    static void foresight() {
+        // {ticks near, ticks away}: stands there for hours; goes round and round past it; and people who use it
+        int[][] ways = {{1, 0}, {40, 40}, {20, 200}, {200, 20}, {1, 1}, {100, 1200}, {60, 2400}};
+        double[] most = {0.005, 0.25, 0.25, 0.25, 0.25, 1, 1};
+        for (int w = 0; w < ways.length; w++) {
+            Foresight f = new Foresight();
+            int near = ways[w][0], round = near + ways[w][1];
+            long until = 0, loaded = 0, hours = 72_000 * 2;
+            for (long t = 1; t <= hours; t++) {
+                boolean here = t % round < near;
+                if (!here) f.rest();
+                else if ((t % 20 == 0 || t % round == 0) && f.use(t)) until = t + Foresight.KEEP;
+                else if (w >= 5 && t % round == 0) Check.that(false, "not ready for somebody who was away for a minute");
+                if (t < until) loaded++;
+            }
+            Check.that(loaded <= most[w] * hours, "a free chunk loader: " + loaded + " of " + hours + " ticks, way " + w);
+        }
     }
 
     private GateChecks() {}

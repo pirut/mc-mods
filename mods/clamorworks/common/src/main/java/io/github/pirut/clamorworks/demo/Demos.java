@@ -43,7 +43,8 @@ public final class Demos {
         KINDS.put("nether", new Kind(NetherPart::new, 88, 100));
         KINDS.put("gates", new Kind(site -> new GatePart(site, false), 88, 140));
         KINDS.put("gates_nether", new Kind(site -> new GatePart(site, true), 0, 0, false));
-        KINDS.put("trains_nether", new Kind(CrossingPart::new, 0, 0, false));
+        KINDS.put("trains_nether", new Kind(site -> new CrossingPart(site, false), 0, 0, false));
+        KINDS.put("trains_between", new Kind(site -> new CrossingPart(site, true), 0, 0, false));
         KINDS.put("choir", new Kind(ChoirPart::new, 0, 0, false));
         KINDS.put("seam", new Kind(SeamPart::new, 0, 0, false));
         KINDS.put("recipes", new Kind(RecipePart::new, 0, 0, false));

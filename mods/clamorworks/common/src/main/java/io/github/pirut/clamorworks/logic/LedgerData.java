@@ -6,9 +6,8 @@ import io.github.pirut.clamorworks.core.logic.Sig;
 import io.github.pirut.clamorworks.core.team.TeamBook;
 import io.github.pirut.clamorworks.drone.DroneLevel;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
+import io.github.pirut.clamorworks.team.PerTeam;
 import io.github.pirut.clamorworks.team.Teams;
-import io.github.pirut.lib.Stores;
-import java.util.Arrays;
 import java.util.List;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -28,9 +27,7 @@ final class LedgerData extends SavedData {
     private static final String[] POWER_LINES = {Ledger.POWER_MADE, Ledger.POWER_WANTED, Ledger.POWER_USED, Ledger.POWER_STORED, Ledger.POWER_ROOM};
     private static final String[] TROUBLE_LINES = {Ledger.NOISE, Ledger.LOST, Ledger.FELLED};
 
-    private static MinecraftServer cachedFor;
-    /** By the team's number. */
-    private static LedgerData[] cached = {};
+    private static final PerTeam<LedgerData> ALL = new PerTeam<>(NAME, LedgerData::new, LedgerData::load);
 
     final Ledger ledger = new Ledger();
     private final int team;
@@ -40,21 +37,11 @@ final class LedgerData extends SavedData {
     }
 
     static LedgerData of(MinecraftServer server, int team) {
-        if (cachedFor != server) {
-            cached = new LedgerData[4];
-            cachedFor = server;
-        }
-        if (team >= cached.length) cached = Arrays.copyOf(cached, team * 2);
-        LedgerData d = cached[team];
-        if (d == null) {
-            d = cached[team] = Stores.get(server, team == Teams.EVERYONE ? NAME : NAME + "_" + team, () -> new LedgerData(team), (tag, registries) -> load(tag, team));
-        }
-        return d;
+        return ALL.of(server, team);
     }
 
     static void stopped(MinecraftServer server) {
-        cachedFor = null;
-        cached = new LedgerData[0];
+        ALL.stopped();
     }
 
     void count(String what, long n, boolean made) {

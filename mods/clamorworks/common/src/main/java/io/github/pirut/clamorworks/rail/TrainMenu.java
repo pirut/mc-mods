@@ -33,6 +33,10 @@ public final class TrainMenu extends AbstractContainerMenu {
     @Nullable
     private final RailWorld world;
     private final int trainId;
+    /** The engine whose fire box the slots are; null if the train has none, and the slots lead nowhere. Only while that is so the menu stays open. */
+    @Nullable
+    private final Car engine;
+    private final Player player;
     private int age;
     /** The last change from the client that was taken in. */
     private int heard;
@@ -56,13 +60,16 @@ public final class TrainMenu extends AbstractContainerMenu {
 
     /** Client. */
     public TrainMenu(int id, Inventory inventory) {
-        this(id, inventory, new SimpleContainer(FUEL), null, 0);
+        this(id, inventory, null, null, 0);
     }
 
-    private TrainMenu(int id, Inventory inventory, Container fuel, @Nullable RailWorld world, int train) {
+    private TrainMenu(int id, Inventory inventory, @Nullable Car engine, @Nullable RailWorld world, int train) {
         super(RailContent.TRAIN_MENU.get(), id);
         this.world = world;
         this.trainId = train;
+        this.engine = engine;
+        player = inventory.player;
+        Container fuel = engine == null ? new SimpleContainer(FUEL) : CarBox.of(engine).items;
         for (int i = 0; i < FUEL; i++) addSlot(new FuelSlot(fuel, i, FUEL_X + i * 18, FUEL_Y));
         for (int row = 0; row < 3; row++) for (int c = 0; c < 9; c++) addSlot(new Slot(inventory, 9 + row * 9 + c, 8 + c * 18, INVENTORY_Y + row * 18));
         for (int c = 0; c < 9; c++) addSlot(new Slot(inventory, c, 8 + c * 18, INVENTORY_Y + 58));
@@ -70,14 +77,8 @@ public final class TrainMenu extends AbstractContainerMenu {
 
     static void open(ServerPlayer player, Train t) {
         RailWorld w = RailWorld.of(player.serverLevel());
-        Container fuel = new SimpleContainer(FUEL);
-        for (Car c : t.cars()) {
-            if (c.kind != CarKind.ENGINE) continue;
-            fuel = CarBox.of(c).items;
-            break;
-        }
-        Container box = fuel;
-        player.openMenu(new SimpleMenuProvider((id, inventory, p) -> new TrainMenu(id, inventory, box, w, t.id), Component.literal(t.name)));
+        Car engine = t.cars().stream().filter(c -> c.kind == CarKind.ENGINE).findFirst().orElse(null);
+        player.openMenu(new SimpleMenuProvider((id, inventory, p) -> new TrainMenu(id, inventory, engine, w, t.id), Component.literal(t.name)));
         if (player.containerMenu instanceof TrainMenu m) m.tell(player);
     }
 
@@ -101,7 +102,9 @@ public final class TrainMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        return world == null || train() != null;
+        if (world == null) return true;
+        Train t = train();
+        return t != null && (engine == null ? !t.hasEngine() : t.cars().contains(engine));
     }
 
     // ------------------------------------------------------------------ messages
@@ -110,7 +113,8 @@ public final class TrainMenu extends AbstractContainerMenu {
     public void broadcastChanges() {
         super.broadcastChanges();
         if (world == null || ++age % 10 != 0) return;
-        for (ServerPlayer p : world.level.players()) if (p.containerMenu == this) tell(p);
+        // Wherever they are by now
+        if (player instanceof ServerPlayer p && p.containerMenu == this) tell(p);
     }
 
     private void tell(ServerPlayer player) {
