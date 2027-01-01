@@ -1341,6 +1341,8 @@ public final class FarServer {
             double scale = generator.mercatorMetresPerBlock();
             // Always: it also says whether zoomed views may ask for block-sized columns.
             Platform.INSTANCE.sendToPlayer(player, new CubePayloads.FarScale(Math.max(0, scale), previews, blocks));
+            java.util.List<Far.Sight> sights = generator.sights();
+            if (!sights.isEmpty() && Platform.INSTANCE.canSendToPlayer(player, CubePayloads.FarSights.TYPE)) Platform.INSTANCE.sendToPlayer(player, new CubePayloads.FarSights(sights));
         }
         return session;
     }
