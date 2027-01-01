@@ -18,12 +18,12 @@ Install it on the server and on every player's game.
 3. **Burner drill on a lode, coal in it.** It hands ore out of its front. Put a **stone belt** there.
 4. **Burner arm, stone kiln, burner arm, chest.** An arm takes from behind it and puts down in front of it. Now you
    have ingots without lifting a finger, except for coal: a belt with ore in one lane and coal in the other fixes that.
-5. **Steam.** An **intake pump** at water, a **boiler** with coal, a **steam engine**, pipes between them. One pump
-   feeds three boilers. **Line posts** carry the power.
+5. **Steam.** An **water pump** at water, a **boiler** with coal, a **steam engine**, pipes between them. One pump
+   feeds three boilers. **Power poles** carry the power.
 6. **Stone fabricator.** Pick *Brass Card* on its screen and feed it copper, iron and coal with **swing arms**.
-7. **Reckoner.** Bring it the cards, open the loom (the research board) and pick something. *Opening Bars* comes first.
-8. **Listen.** Hold a **tuning fork** to see the Din, sneak and use it for the map. There are no geodes near the world's
-   spawn. Further out, put **bolt turrets** and **bulwarks** between the nearest geode and your works, and keep clips in the turrets.
+7. **Research desk.** Bring it the cards, open research and pick something. *Opening Bars* comes first.
+8. **Listen.** Hold a **tuning fork** to see the Din, sneak and use it for the map. There are no Skarn nests near the world's
+   spawn. Further out, put **crossbow turrets** and **reinforced walls** between the nearest nest and your works, and keep clips in the turrets.
 
 The long goal is the **great bell**: sixty castings, a lot of power, one note, and the Skarn sleep for three days.
 
@@ -35,7 +35,7 @@ The long goal is the **great bell**: sixty castings, a lot of power, one note, a
 - Items dropped on a belt ride along. So do you, unless you sneak.
 - An arm puts items on the far lane of a belt.
 - **Spanner**: turns a block. Sneak and use to pick it up with its contents.
-- Use an item on a **divider** to send that item straight on and the rest to the sides. Use one on a **quick arm** to move only that.
+- Use an item on a **belt divider** to send that item straight on and the rest to the sides. Use one on a **quick arm** to move only that.
 - Power poles wire themselves. Use one to see how the network is doing.
 - Hoppers, chests and comparators work with the machines.
 
@@ -44,37 +44,37 @@ The long goal is the **great bell**: sixty castings, a lot of power, one note, a
 | Block | What it does |
 | --- | --- |
 | Stone, Iron, Diamond Belt | 10, 20, 40 items a second, two lanes |
-| Stone, Iron, Diamond Dive | takes a belt underground, up to 4, 6, 8 blocks |
-| Stone, Iron, Diamond Divider | one belt in, three out |
+| Stone, Iron, Diamond Belt Tunnel | takes a belt underground, up to 4, 6, 8 blocks |
+| Stone, Iron, Diamond Belt Divider | one belt in, three out |
 | Burner, Swing, Long, Quick Arm | moves items. Burns fuel; runs on power; reaches two blocks; twice as fast, with a filter |
-| Line Post, Pylon | power within 3 or 5 blocks, wires up to 8 or 20 |
+| Power Pole, Tall Power Pole | power within 3 or 5 blocks, wires up to 8 or 20 |
 | Pipe, Tank | one fluid per connected run |
-| Burner Drill, Bore | mines the lode below, 3 by 3 on fuel or 5 by 5 on power |
+| Burner Drill, Ore Drill | mines the lode below, 3 by 3 on fuel or 5 by 5 on power |
 | Stone Kiln, Arc Kiln | smelts, on fuel or on power and 2.5 times as fast |
 | Stone, Iron, Diamond Fabricator | makes one chosen recipe, at half, full, double speed |
-| Intake Pump, Boiler, Steam Engine | water, steam, 60 power |
-| Sunplate, Flywheel | 6 power by day; stores 2000 |
-| Seep Jack, Still, Mixer | crude from a seep, then tar and vapor, then resin, sulfur, acid |
-| Reckoner | eats punch cards, does research |
-| Bulwark, Felt Panel | wall; soaks up Din |
-| Bolt Turret, Lens Turret | shoots clips; burns with light, 20 power |
+| Water Pump, Boiler, Steam Engine | water, steam, 60 power |
+| Solar Panel, Battery | 6 power by day; stores 2000 |
+| Oil Pump, Oil Still, Chemical Mixer | oil from an oil seep, then tar and vapor, then resin, sulfur, acid |
+| Research Desk | eats punch cards, does research |
+| Reinforced Wall, Sound Panel | wall; soaks up noise |
+| Crossbow Turret, Beam Turret | shoots clips; burns with light, 20 power |
 | Great Bell | the end |
 
-Found in the world: iron, copper, coal and stone lodes, seeps, and geodes.
+Found in the world: iron, copper, coal and stone lodes, oil seeps, and Skarn nests.
 
 ## Din
 
-- Each machine makes Din while it works. Bores and seep jacks are the loudest, apart from the bell. Sunplates are silent.
+- Each machine makes Din while it works. Ore drills and oil pumps are the loudest, apart from the bell. Solar panels are silent.
 - Din belongs to a chunk. It spreads to the chunks around, and fades.
-- Leaves, snow, moss and wool soak it up. So do **felt panels**, which are made for it. A factory in a forest carries less far than one on a plain.
-- A **geode** in a chunk with 5 Din or more takes some in. When it is full, the ground beside it shakes for ten
+- Leaves, snow, moss and wool soak it up. So do **sound panels**, which are made for it. A factory in a forest carries less far than one on a plain.
+- A **Skarn nest** in a chunk with 5 Din or more takes some in. When it is full, the ground beside it shakes for ten
   seconds and a wave comes out. It heads for the loudest works near it.
-- The more Din geodes take in, the more awake the Skarn are, for good: **Slate**, **Clay**, **Chalk**, then **Obsidian**.
+- The more Din the nests take in, the more awake the Skarn are, for good: **Slate**, **Clay**, **Chalk**, then **Obsidian**.
   Later grades are tougher and come in larger groups.
-- Break a geode and it is gone, but the others sleep a little lighter.
+- Break a nest and it is gone, but the others sleep a little lighter.
 
 Four kinds come: the small quick **chipper**, the **ram** that charges, the **lobber** that throws shards from afar, and the
-**monolith**, a walking arch.
+**monolith**, a stone giant.
 
 To play without them, set `skarn=false` in `config/clamorworks.properties`, or play on Peaceful.
 
@@ -89,11 +89,18 @@ For operators.
 | `/clamorworks zoo` | every kind of Skarn in every grade, standing still |
 | `/clamorworks wave <count> [grade]` | sends Skarn to where you stand. Grade 0 to 3 |
 | `/clamorworks tech all`, `none`, `<id>` | research: everything, nothing, or one with all it needs |
-| `/clamorworks din` | the Din here, how awake the Skarn are, the nearest geode |
+| `/clamorworks din` | the Din here, how awake the Skarn are, the nearest nest |
 
 ## Known gaps
 
-<!-- For the lead to fill in before release. -->
+- Not in yet: trains, flying carriers, wired logic, blueprints, and a gun of your own. Redstone stops an arm, and that is all the logic there is.
+- Recipes and research are built in. Datapacks can't change them, and recipe viewers such as JEI don't show the fabricator's.
+- Hoppers and our arms reach into every machine. Other mods' item pipes and cables don't yet.
+- Nothing makes sure there is a lode near spawn. In a bad spot, walk a few hundred blocks.
+- Lodes, oil seeps and nests are added to normal Overworld terrain. They are untested in Earth Platform worlds and other cubic worlds.
+- The balance of research, waves and noise comes from calculation and short test runs, not from long play.
+- The Fabric client has been compiled but not played. NeoForge is the tested one.
+- An item that joins a belt from the side hops across in one step.
 
 ## For developers
 

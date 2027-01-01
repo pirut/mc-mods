@@ -85,7 +85,7 @@ jobs:
           path: ${{ runner.temp }}/clamorworks-shots/
           retention-days: 30
           if-no-files-found: warn
-      - name: Print the screenshots into the log (base64 JPEGs, 960 px wide), for tools that can read logs but not artifacts
+      - name: Print the screenshots into the log (base64 JPEGs, 720 px wide), for tools that can read logs but not artifacts
         if: always()
         run: |
           shopt -s nullglob
@@ -93,7 +93,7 @@ jobs:
           mkdir -p "$small"
           for f in "${{ runner.temp }}"/clamorworks-shots/screenshots/*.png; do
             name="$(basename "$f" .png).jpg"
-            convert "$f" -resize '960x960>' -strip -quality 80 "$small/$name" || continue
+            convert "$f" -resize '720x720>' -strip -quality 72 "$small/$name" || continue
             echo "BEGIN-SHOT $name"
             base64 -w 0 "$small/$name"; echo
             echo "END-SHOT"
@@ -104,8 +104,12 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (contains(github.event.pull_request.labels.*.name, 'screenshots:clamorworks') &&
        (github.event.action != 'labeled' || github.event.label.name == 'screenshots:clamorworks'))
+    strategy:
+      fail-fast: false
+      matrix:
+        loader: [neoforge, fabric]
     concurrency:
-      group: clamorworks-server-${{ github.ref }}
+      group: clamorworks-server-${{ matrix.loader }}-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -121,14 +125,16 @@ jobs:
       - name: Use a Maven Central mirror
         run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-central-mirror.gradle ~/.gradle/init.d/
       - name: Build
-        run: ./gradlew --console=plain :clamorworks:neoforge:classes
+        run: ./gradlew --console=plain :clamorworks:${{ matrix.loader }}:classes
       - name: Start a dedicated server, build the demo, stop
+        env:
+          CLAMORWORKS_LOADER: ${{ matrix.loader }}
         run: python3 mods/clamorworks/neoforge/src/shots/server_smoke.py "${{ runner.temp }}/clamorworks-server.log"
       - name: Upload the server log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: clamorworks-server-log
+          name: clamorworks-server-log-${{ matrix.loader }}
           path: ${{ runner.temp }}/clamorworks-server.log
           retention-days: 14
           if-no-files-found: warn

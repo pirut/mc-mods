@@ -24,7 +24,7 @@ public final class DinScreen extends Screen {
 
     /** @param back the screen to return to, or null */
     public DinScreen(Screen back) {
-        super(Txt.of("screen.din", "Din"));
+        super(Txt.of("screen.din", "Noise"));
         this.back = back;
     }
 

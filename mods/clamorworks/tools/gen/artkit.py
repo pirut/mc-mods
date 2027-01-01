@@ -330,17 +330,17 @@ def cells(w, h, ox, oy, r):
     return c
 
 
-def cushions(w, h, r):
-    """Grey-white wool, quilted into four fat cushions with a copper button in each, in a frame of planks."""
-    c, g = MATS['planks'](w, h, 0, 0, r), clusters(r, w, h, .5, 2, .8)
+def cushions(w, h, r, rim=2):
+    """Grey-white wool, quilted into four fat cushions, in a frame of planks rim px wide."""
+    c, g, n = MATS['planks'](w, h, 0, 0, r), clusters(r, w, h, .5, 2, .8), 8 - rim
     for k in range(16):
         for d, v in ((0, 1), (15, -1.2)): c.add(k, d, v); c.add(d, k, v * .8)
-    for y in range(2, 14):
-        for x in range(2, 14):
-            a, b = (x - 2) % 6, (y - 2) % 6                       # 0..5 in a cushion: lit top left, dark seam bottom right
-            t = 3.9 - .34 * (a + b - 3) + g[y][x] * .5
-            if 5 in (a, b): t = .9
-            elif (a, b) in ((0, 0), (4, 0), (0, 4), (4, 4)): t = 1.9
+    for y in range(rim, 16 - rim):
+        for x in range(rim, 16 - rim):
+            a, b, q = (x - rim) % n, (y - rim) % n, n - 2             # lit at the top left, a dark seam at the bottom right
+            t = 3.9 - .34 * (a + b - q + 1) + g[y][x] * .5
+            if n - 1 in (a, b): t = .9 if rim > 1 else 2
+            elif (a, b) in ((0, 0), (q, 0), (0, q), (q, q)): t = 1.9 if rim > 1 else 2.6
             c.put(x, y, t, 'wool')
     return c
 
@@ -350,22 +350,18 @@ def felt_top(w, h, ox, oy, r):
     """The quilt alone, buttoned."""
     c = cushions(w, h, r)
     for x in (4, 10):
-        for y in (4, 10): c.put(x, y, 4, 'copper'); c.put(x + 1, y, 2, 'copper'); c.put(x, y + 1, 2, 'copper'); c.put(x + 1, y + 1, 1, 'copper')
+        for y in (4, 10): c.put(x, y, 2.6, 'deep'); c.put(x + 1, y, 1, 'deep'); c.put(x, y + 1, 1, 'deep'); c.put(x + 1, y + 1, 0, 'deep')
     return c
 
 
 @mat(0, sized=True)
 def felt_panel(w, h, ox, oy, r):
-    """The quilt with two joined notes on it, crossed out in red: it swallows sound."""
-    c = cushions(w, h, r)
-    note = ['...XXXXXXX', '...XXXXXXX', '...XX...XX', '...XX...XX', '...XX...XX', '...XX...XX', '.XXXX.XXXX', 'XXXXXXXXXX', 'XXXX.XXXX.', '.XX...XX..']
-    for j, row in enumerate(note):
+    """The quilt with two joined notes round a red cross: it swallows sound."""
+    c = cushions(w, h, r, 1)
+    art = ['...NNNNNNNNNN', '...NNNNNNNNNN', '...N.XX..XX.N', '...N..XXXX..N', '...N...XX...N', '...N...XX...N', '...N..XXXX..N', '...N.XX..XX.N', '.NNN.....NNNN', 'NNNN....NNNNN', 'NNNN....NNNN.', '.NN......NN..']
+    for j, row in enumerate(art):        # N the notes, X the cross between their stems, so that both stay whole
         for i, ch in enumerate(row):
-            if ch == 'X': c.put(3 + i, 3 + j, .4 if j else 1.2, 'deep')
-    for k in range(14):
-        for x in (1 + k, 14 - k):
-            for q, t in ((0, 3), (1, 2.2)):
-                if 1 <= x + q <= 14: c.put(x + q, 1 + k, t, 'spark')
+            if ch != '.': c.put(1 + i, 2 + j, 0 if ch == 'N' else 3 if j < 6 else 2.4, 'deep' if ch == 'N' else 'spark')
     return c
 
 
@@ -417,7 +413,7 @@ PICTURES = {
 }
 SMALL_PICTURES = {  # the same in 6 x 6, for plates of 8
     'bolt': ['...zz.', '..zz..', '.zzzz.', '..zz..', '.zz...', 'zz....'], 'sun': ['z.zz.z', '.zzzz.', 'zzYYzz', 'zzyyzz', '.zzzz.', 'z.zz.z'],
-    'pick': ['.wwww.', '...bWw', '..bBWw', '.bB..w', 'bB...w', 'B.....'],
+    'pick': ['.wwww.', 'wWbbWw', 'w.bb.w', '..bb..', '..bb..', '..bb..'],
     'left': ['..p...', '.pp...', 'pppppp', 'pppppp', '.pp...', '..p...'], 'right': ['...p..', '...pp.', 'pppppp', 'pppppp', '...pp.', '...p..'],
 }
 INKS = {'w': ('metal', 5), 'W': ('metal', 3.6), 'd': ('metal', 2), 'b': ('planks', 5), 'B': ('planks', 3.2), 'o': ('glow', 1), 'r': ('glow', 2), 'y': ('glow', 3), 'Y': ('glow', 5),
@@ -629,7 +625,7 @@ def pointer(w, h, ox, oy, r):
     """Bright clean copper."""
     c = Tones(w, h, 'copper', 3.3)
     for y in range(h):
-        for x in range(w): c.put(x, y, 3.3 + r.choice((0, 0, 0, .7)))
+        for x in range(w): c.put(x, y, 3.2)
     return c
 
 
@@ -723,7 +719,7 @@ def block(m, small):
     return _blocks[m, small]
 
 
-LAID = {'flow_h', 'flow_v', 'deep_bricks', 'tuff_bricks', 'stone_bricks', 'cobble', 'planks', 'dark', 'bars'}  # courses must run on from box to box
+LAID = {'flow', 'deep_bricks', 'tuff_bricks', 'stone_bricks', 'cobble', 'planks', 'dark', 'bars'}  # courses must run on from box to box
 GRAIN = {'beam', 'belt', 'plate', 'felt', 'fluid', 'cells'}
 
 

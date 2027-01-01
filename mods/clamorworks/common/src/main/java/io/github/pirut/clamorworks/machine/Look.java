@@ -71,9 +71,9 @@ public final class Look {
             case "iron_fabricator" -> Txt.of("look.iron_fabricator", "Crafts the recipe you pick, at twice the pace of stone");
             case "diamond_fabricator" -> Txt.of("look.diamond_fabricator", "Crafts the recipe you pick, at four times the pace of stone");
             case "mixer" -> Txt.of("look.mixer", "Mixes items with fluids");
-            case "still" -> Txt.of("look.still", "Boils crude down into tar and vapor");
+            case "still" -> Txt.of("look.still", "Boils oil down into tar and vapor");
             case "intake_pump" -> Txt.of("look.intake_pump", "Pumps the water beside it into pipes");
-            case "seep_jack" -> Txt.of("look.seep_jack", "Pumps crude up from the seep below it");
+            case "seep_jack" -> Txt.of("look.seep_jack", "Pumps oil up from the oil seep below it");
             case "boiler" -> Txt.of("look.boiler", "Boils water into steam. Burns fuel");
             case "steam_engine" -> Txt.of("look.steam_engine", "Turns steam into power");
             case "sunplate" -> Txt.of("look.sunplate", "Makes power while the sun shines");
@@ -89,7 +89,7 @@ public final class Look {
             case "lode_copper" -> Txt.of("look.lode_copper", "Copper ore. Put a drill on top");
             case "lode_coal" -> Txt.of("look.lode_coal", "Coal. Put a drill on top");
             case "lode_stone" -> Txt.of("look.lode_stone", "Stone. Put a drill on top");
-            case "seep" -> Txt.of("look.seep", "Crude wells up here. Put a seep jack on top");
+            case "seep" -> Txt.of("look.seep", "Oil wells up here. Put an oil pump on top");
             default -> null;
         };
     }
@@ -154,7 +154,7 @@ public final class Look {
                 case FLYWHEEL -> working(level, m, 0);
                 default -> s.text(arg);
             };
-            case NO_WIRE -> todo(Txt.of("look.now.no_wire", "Needs power. Put a line post near it"));
+            case NO_WIRE -> todo(Txt.of("look.now.no_wire", "Needs power. Put a power pole near it"));
             case NO_POWER -> todo(Txt.of("look.now.no_power", "Needs power. Its wire has none"));
             case NEEDS_ITEM -> todo(Txt.of("look.now.needs_item", "Waiting for %s", Item.byId(arg).getDescription()));
             case NEEDS_FLUID -> todo(Txt.of("look.now.needs_fluid", "Needs %s from a pipe", Status.fluid(arg)));
@@ -178,7 +178,7 @@ public final class Look {
             case DRILL -> m.product().isEmpty() ? Txt.of("look.now.mining_any", "Mining: %s%%", percent)
                     : Txt.of("look.now.mining", "Mining %s: %s%%", m.product().getHoverName(), percent);
             case PUMP -> Txt.of("look.now.pump", "Pumping water");
-            case SEEP -> Txt.of("look.now.seep_jack", "Pumping crude");
+            case SEEP -> Txt.of("look.now.seep_jack", "Pumping oil");
             case BOIL -> Txt.of("look.now.boil", "Making steam");
             case ENGINE -> Txt.of("look.now.power", "Making %s of %s power", Math.round(m.used() * spec.powerMake()), Math.round(spec.powerMake()));
             case SUN -> Txt.of("look.now.power", "Making %s of %s power", Math.round(m.supply()), Math.round(spec.powerMake()));
@@ -209,7 +209,7 @@ public final class Look {
             if (saved.getInt("fuel") <= 0 && held.isEmpty()) return todo(Txt.of("look.now.no_fuel", "Needs fuel, such as coal"));
         } else {
             PowerGrid.Stats s = PowerGrid.statsAt(level, arm.getBlockPos());
-            if (!s.connected()) return todo(Txt.of("look.now.no_wire", "Needs power. Put a line post near it"));
+            if (!s.connected()) return todo(Txt.of("look.now.no_wire", "Needs power. Put a power pole near it"));
             if (s.satisfaction() < 0.1) return todo(Txt.of("look.now.no_power", "Needs power. Its wire has none"));
         }
         if (!held.isEmpty()) return Txt.of("look.now.arm_moving", "Moving %s", held.getHoverName());

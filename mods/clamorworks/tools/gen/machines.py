@@ -284,14 +284,14 @@ def still():
     # neck
     m.tall((X - 4, 31, Z - 4), (X + 4, 36, Z + 4), 'sheet', 'd'); m.box(u, (X - 3, 36, Z - 3), (X + 3, 52, Z + 3), 'sheet', 'ud', edge='lr'); m.box(u, (X - 4, 51, Z - 4), (X + 4, 60, Z + 4), 'sheet')
     m.box(u, (B + 3, 53, Z - 3), (X - 4, 59, Z + 3), 'sheet', 'we'); m.box(u, (B - 4, 51, Z - 4), (B + 4, 60, Z + 4), 'sheet')
-    m.tall((B - 3, 20, Z - 3), (B + 3, 51, Z + 3), 'sheet', 'u', 'dlr')
+    m.tall((B - 3, 21, Z - 3), (B + 3, 51, Z + 3), 'sheet', 'u', 'dlr')
     for y in (40, 46): m.box(u, (B - 4, y, Z - 4), (B + 4, y + 2, Z + 4), 'iron')
     m.box(b, (B - 4, 20, Z - 4), (B + 4, 22, Z + 4), 'iron'); m.box(b, (B - 2, 18, Z - 2), (B + 2, 20, Z + 2), 'sheet', 'u')      # the spout
     # barrel
     m.round(b, (B, 8, Z), 'y', 7, 16, 'planks', 1); m.round(b, (B, 16.1, Z), 'y', 5, .2, {}, 1, cap='oil', skip='f')
     for y in (2, 11): m.round(b, (B, y + 1, Z), 'y', 7, 2, 'iron', 1, grow=.6)
     dr = m.bone('drip', 'root', (B, 18, Z))                       # a drop swells under the spout, hangs, and goes into the barrel
-    m.box(dr, (B - 1, 15, Z - 1), (B + 1, 18, Z + 1), 'oil'); m.box(dr, (B - 1.5, 14, Z - 1.5), (B + 1.5, 16, Z + 1.5), 'oil')
+    m.box(dr, (B - 1, 15, Z - 1), (B + 1, 18, Z + 1), 'oil'); m.box(dr, (B - 1.5, 14, Z - 1.5), (B + 1.5, 16.6, Z + 1.5), 'oil')
     m.anim('work', 1.5, [(dr, 'scale', [(0, .7, .5, .7), (.7, 1.2, 1, 1.2), (.9, .8, 1.5, .8), (.95, .7, .2, .7), (1.5, .7, .5, .7)], 'linear'),
                          (f, 'scale', [(0, 1, 1, 1), (.35, 1, .78, 1), (.7, 1, 1.1, 1), (1.1, 1, .85, 1), (1.5, 1, 1, 1)], 'smooth')])
     m.done(particle='sheet')

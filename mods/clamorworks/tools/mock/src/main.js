@@ -57,8 +57,10 @@ function makeTags() { tags = (scene.labels ?? []).map(l => { const e = make('spa
 function placeTags() { // where two would touch, the one further down the list steps aside
   if (!named || !tags.length) return; const W = gl.clientWidth, H = gl.clientHeight, key = [W, H, cam.yaw, cam.pitch, cam.zoom, cam.tx, cam.ty, cam.tz].map(v => v.toFixed(3)).join(); if (key === tagKey) return; tagKey = key;
   const tools = document.querySelector('.tools'), taken = [[tools.offsetLeft - 4, 0, W, tools.offsetTop + tools.offsetHeight + 4]], v = new THREE.Vector3();
-  for (const t of tags) { v.set(...t.at).project(camera); const x = Math.round((v.x / 2 + .5) * W - t.w / 2), y = Math.round((.5 - v.y / 2) * H - t.h), r = [x - 3, y - 2, x + t.w + 3, y + t.h + 2], ok = v.z < 1 && x > 2 && y > 2 && x + t.w < W - 2 && y + t.h < H - 2 && !taken.some(q => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1]);
-    if (ok) { taken.push(r); t.e.style.transform = `translate(${x}px,${y}px)`; } t.e.classList.toggle('on', ok); }
+  for (const t of tags) { let ok = false;
+    for (const at of t.at) { v.set(...at).project(camera); const x = Math.round((v.x / 2 + .5) * W - t.w / 2), y = Math.round((.5 - v.y / 2) * H - t.h), r = [x - 3, y - 2, x + t.w + 3, y + t.h + 2];
+      ok = v.z < 1 && x > 2 && y > 2 && x + t.w < W - 2 && y + t.h < H - 2 && !taken.some(q => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1]); if (ok) { taken.push(r); t.e.style.transform = `translate(${x}px,${y}px)`; break; } }
+    t.e.classList.toggle('on', ok); }
 }
 $('names').addEventListener('click', () => { named = !named; $('names').setAttribute('aria-pressed', named); $('labels').hidden = !named; if (named) { $('labels').replaceChildren(); makeTags(); } wake(); });
 

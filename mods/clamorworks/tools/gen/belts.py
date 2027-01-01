@@ -166,7 +166,7 @@ def dive(t, out, shown=False):
     side, top = RAIL[t], CAP[t]
     body, arch = {'side': side, 'u': top, 'd': side}, {'all': top, 'd': 'dark'}
     for x in (0, 14): m.put((x, 0, 9), (x + 2, 6, 16), body, 'n')
-    m.put((2, 0, 7), (14, LOW, 16), {'s': 'roller', 'd': 'belt', 'w': 'belt', 'e': 'belt'}, 'un'); m.run(2, 14, 6, 16)
+    m.put((2, 0, 9), (14, LOW, 16), {'s': 'roller', 'd': 'belt', 'w': 'belt', 'e': 'belt'}, 'un'); m.put((3, 0, 0), (13, 0, 9), {'d': side}, 'unswe'); m.run(2, 14, 6, 16)
     for z, y in ((4, 2.6), (2, 1.2), (0, .2)): m.run(2, 14, z, z + 2, y)
     # the hood, black inside
     for x, i, o in ((1, 'e', 'w'), (13, 'w', 'e')): m.put((x, 0, 0), (x + 2, 10, 7), {'n': side, o: side, 'u': side, 'd': side, i: 'dark'}, 's')
@@ -364,34 +364,25 @@ def pylon():
     m.save(particle='iron'); facing_state('pylon')
 
 
-def _flow(c, along):
-    """Four pixels of running water behind glass, in the middle of a 16 px tile, streaks along the pipe."""
-    r = rng('flow')
+@mat(0)
+def flow(w, h, ox, oy, r):
+    """Four pixels of water behind glass, in the middle of a 16 px tile, with streaks along the pipe."""
+    c, q = MATS['sheet'](w, h, 0, 0, r), rng('flow')
     for j in range(4):
-        x = r.randrange(16)
-        for k in range(16):
-            t = (3.6, 2.7, 2.3, 1.5)[j] + (1.3 if (k + 5 * j) % 16 in (x % 16, (x + 1) % 16, (x + 2) % 16, (x + 3) % 16) and j < 3 else 0)
-            c.put(*((k, 6 + j) if along else (6 + j, k)), t, 'water')
+        x0 = q.randrange(16)
+        for x in range(16): c.put(x, 6 + j, (1.4, 2.4, 2.8, 3.6)[j] + (1.5 if (x - x0) % 16 < 5 and 0 < j < 3 else 0), 'water')
     return c
 
 
-@mat(0)
-def flow_h(w, h, ox, oy, r): return _flow(MATS['sheet'](w, h, 0, 0, r), True)
-
-
-@mat(0)
-def flow_v(w, h, ox, oy, r): return _flow(MATS['sheet'](w, h, 0, 0, r), False)
-
-
 def pipes():
-    """A round copper tube with a long strip of glass along it that shows the flow. A straight run has no seams at all; iron
+    """A round copper tube with one long strip of glass down each flank that shows the flow. A straight run has no seams at all; iron
     rings sit only where a pipe bends, branches or ends. Models: pipe_straight (north to south), and for everything else
     pipe_core, a knuckle, with one pipe_arm_north for every open side."""
     def tube(m, b, z0, z1):
         ends = {'n': 'dark', 's': 'dark'}
-        m.box(b, (4, 6, z0), (12, 10, z1), {'w': 'flow_h', 'e': 'flow_h', 'u': 'sheet', 'd': 'sheet', **ends}, edge='', flat='lr')
-        for y0, y1, x0, x1, tex_, hide in ((10, 11, 5, 11, 'sheet', 'd'), (11, 12, 6, 10, 'flow_v', 'd'), (5, 6, 5, 11, 'sheet', 'u'), (4, 5, 6, 10, 'flow_v', 'u')):
-            m.box(b, (x0, y0, z0), (x1, y1, z1), {'w': 'sheet', 'e': 'sheet', 'u': tex_, 'd': tex_, **ends}, hide, edge='ud', flat='lr' if tex_ == 'sheet' else '')
+        m.box(b, (4, 6, z0), (12, 10, z1), {'w': 'flow', 'e': 'flow', 'u': 'sheet', 'd': 'sheet', **ends}, edge='', flat='lr')
+        for y0, y1, x0, x1, hide in ((10, 11, 5, 11, 'd'), (11, 12, 6, 10, 'd'), (5, 6, 5, 11, 'u'), (4, 5, 6, 10, 'u')):
+            m.box(b, (x0, y0, z0), (x1, y1, z1), {'all': 'sheet', **ends}, hide, edge='ud', flat='lr')
 
     def knuckle(m, b):
         m.box(b, (4, 5, 5), (12, 11, 11), 'sheet')

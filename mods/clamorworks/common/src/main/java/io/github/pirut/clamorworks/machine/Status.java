@@ -35,7 +35,7 @@ public enum Status {
             case LOCKED -> Txt.of("status.locked", "Not researched");
             case NO_LODE -> Txt.of("status.no_lode", "No lode below");
             case NO_WATER -> Txt.of("status.no_water", "No water beside it");
-            case NO_SEEP -> Txt.of("status.no_seep", "No seep below");
+            case NO_SEEP -> Txt.of("status.no_seep", "No oil seep below");
             case NO_TECH -> Txt.of("status.no_tech", "Nothing to research");
             case DARK -> Txt.of("status.dark", "No sun");
             case BELL_CASTS -> Txt.of("status.bell_casts", "Needs %s castings", arg);
@@ -55,7 +55,7 @@ public enum Status {
         return switch (f) {
             case WATER -> Txt.of("fluid.water", "water");
             case STEAM -> Txt.of("fluid.steam", "steam");
-            case CRUDE -> Txt.of("fluid.crude", "crude");
+            case CRUDE -> Txt.of("fluid.crude", "oil");
             case VAPOR -> Txt.of("fluid.vapor", "vapor");
             case ACID -> Txt.of("fluid.acid", "acid");
         };
@@ -66,7 +66,7 @@ public enum Status {
         return switch (f) {
             case WATER -> Txt.of("fluid.water.title", "Water");
             case STEAM -> Txt.of("fluid.steam.title", "Steam");
-            case CRUDE -> Txt.of("fluid.crude.title", "Crude");
+            case CRUDE -> Txt.of("fluid.crude.title", "Oil");
             case VAPOR -> Txt.of("fluid.vapor.title", "Vapor");
             case ACID -> Txt.of("fluid.acid.title", "Acid");
         };

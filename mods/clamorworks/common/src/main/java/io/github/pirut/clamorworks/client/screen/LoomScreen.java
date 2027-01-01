@@ -49,7 +49,7 @@ public final class LoomScreen extends Screen {
     private int ticks;
 
     LoomScreen(Screen back, MachineMenu menu) {
-        super(Txt.of("screen.loom", "Loom"));
+        super(Txt.of("screen.loom", "Research"));
         this.back = back;
         this.menu = menu;
         Research r = ClientTech.research();

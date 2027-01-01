@@ -33,15 +33,15 @@ public final class TuningForkItem extends TipItem {
         if (level instanceof ServerLevel server) {
             BlockPos at = player.blockPosition();
             double din = Din.at(server, at);
-            MutableComponent line = Txt.of("fork.din", "Din here: %s", Component.literal(String.valueOf(Mth.floor(din))).withStyle(ChatFormatting.GOLD));
+            MutableComponent line = Txt.of("fork.din", "Noise here: %s", Component.literal(String.valueOf(Mth.floor(din))).withStyle(ChatFormatting.GOLD));
             BlockPos geode = Din.nearestGeode(server, at);
             line.append("  ");
             if (geode == null) {
-                line.append(Txt.of("fork.quiet", "No geode answers"));
+                line.append(Txt.of("fork.quiet", "No nest answers"));
             } else {
                 double dx = geode.getX() + 0.5 - player.getX(), dz = geode.getZ() + 0.5 - player.getZ();
                 int away = Mth.floor(Math.sqrt(dx * dx + dz * dz));
-                line.append(away < 6 ? Txt.of("fork.close", "A geode is right here") : Txt.of("fork.geode", "A geode hums %s blocks %s", away, way(dx, dz)));
+                line.append(away < 6 ? Txt.of("fork.close", "A nest is right here") : Txt.of("fork.geode", "A nest hums %s blocks %s", away, way(dx, dz)));
             }
             player.displayClientMessage(line, true);
             // The louder the land, the lower it rings

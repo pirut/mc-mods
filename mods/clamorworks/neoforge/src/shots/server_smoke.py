@@ -18,7 +18,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 NEOFORGE = os.path.normpath(os.path.join(HERE, '../..'))
 ROOT = os.path.normpath(os.path.join(NEOFORGE, '../../..'))
-RUN = os.path.join(NEOFORGE, 'run')
+LOADER = os.environ.get('CLAMORWORKS_LOADER', 'neoforge')
+RUN = os.path.join(NEOFORGE, 'run') if LOADER == 'neoforge' else os.path.join(ROOT, 'mods/clamorworks/fabric/run-server')
 PORT, RCON_PORT = 25599, 25598
 START_LIMIT_S, STOP_LIMIT_S, WORKS_LIMIT_S = 900, 120, 300
 
@@ -90,7 +91,7 @@ def main():
     password = prepare()
     lines, done, problems = [], threading.Event(), []
     # A session of its own, so a kill also ends the game Gradle started.
-    proc = subprocess.Popen(['./gradlew', '--no-daemon', '--console=plain', ':clamorworks:neoforge:runServer'], cwd=ROOT,
+    proc = subprocess.Popen(['./gradlew', '--no-daemon', '--console=plain', f':clamorworks:{LOADER}:runServer'], cwd=ROOT,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             errors='replace', start_new_session=True)
 

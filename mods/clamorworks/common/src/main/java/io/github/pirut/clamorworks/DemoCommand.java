@@ -187,10 +187,10 @@ public final class DemoCommand {
         BlockPos pos = BlockPos.containing(source.getPosition());
         SkarnWorld skarn = SkarnWorld.of(level);
         BlockPos geode = skarn.nearestGeode(pos);
-        source.sendSuccess(() -> Txt.of("demo.din", "Din here: %s. Geodes stir at %s. Skarn %s%% awake, grade %s of 4.",
+        source.sendSuccess(() -> Txt.of("demo.din", "Noise here: %s. Geodes stir at %s. Skarn %s%% awake, grade %s of 4.",
                 number(Din.at(level, pos)), number(SkarnWorld.WAKES_AT), Math.round(skarn.waking() * 100), skarn.grade() + 1), false);
-        source.sendSuccess(() -> geode == null ? Txt.of("demo.no_geode", "No geode found yet")
-                : Txt.of("demo.geode", "Nearest geode: %s %s %s, %s blocks away", geode.getX(), geode.getY(), geode.getZ(),
+        source.sendSuccess(() -> geode == null ? Txt.of("demo.no_geode", "No nest found yet")
+                : Txt.of("demo.geode", "Nearest nest: %s %s %s, %s blocks away", geode.getX(), geode.getY(), geode.getZ(),
                 Math.round(Math.sqrt(geode.distSqr(pos)))), false);
         return (int) Din.at(level, pos);
     }

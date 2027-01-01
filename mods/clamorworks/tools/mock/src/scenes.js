@@ -3,11 +3,11 @@ const tall = () => { const c = document.getElementById('gl'); return c.clientWid
 const easeTo = (a, b, k) => a + (b - a) * k;
 const rand = (() => { let s = 1234567; return () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; }; })();
 
-/** Where names go: over every machine that matches, then over one of each of the other kinds (the one nearest the middle of its run). The first have right of way. */
+/** Where names go: over every machine that matches, then over one of each of the other kinds, wherever along its run there is room. The first have right of way. */
 function labelsFor(w, every, one) {
   const top = i => { const m = i.m, p = mulPoint(i.base, (m.lo[0] + m.hi[0]) / 2, 0, (m.lo[2] + m.hi[2]) / 2); return [p[0], i.y + Math.min(m.hi[1] / 16, /_arm$/.test(i.id) ? 1.5 : 9) + .25, p[2]]; }, out = [];
-  for (const i of w.insts) if (every.some(r => r.test(i.id))) out.push({ text: title(i.id), at: top(i) });
-  for (const k of one) { const all = w.insts.filter(i => blockOf(i.id) === k); if (all.length) out.push({ text: title(k), at: top(all[Math.floor(all.length / 2)]) }); }
+  for (const i of w.insts) if (every.some(r => r.test(i.id))) out.push({ text: title(i.id), at: [top(i)] });
+  for (const k of one) { const all = w.insts.filter(i => blockOf(i.id) === k); const mid = (all.length - 1) / 2; if (all.length) out.push({ text: title(k), at: all.map((i, n) => [Math.abs(n - mid), top(i)]).sort((a, b) => a[0] - b[0]).map(a => a[1]) }); }
   return out;
 }
 /** Smoke, sparks, tracers. */
@@ -171,7 +171,7 @@ function chimney(i) { let y = -1e9, n = 0, x = 0, z = 0; i.m.bones.forEach((b, j
 function worksScene() {
   const w = new World({ ...DAY }), B = new Belts(), jobs = [], arms = [], mach = [], fx = new Fx(), F = tall() ? 3 : 2; // fronts look at the camera
   const pond = (x, z) => x < 3 && z > 15 && z < 19 && x > -4, onLode = (x, z) => x < 5 && x >= 0 && ((z > 0 && z < 6) || (z > 6 && z < 12) || (z > 12 && z < 16 && x < 3));
-  island(w, 0, 0, 24, 18, 4, (x, z) => x < 5 || z > 17 ? null : works(x, z), { hole: (x, z) => pond(x, z) || onLode(x, z), bare: (x, z) => (x >= 0 && x < 6 && z >= 0) || z > 15 }); tree(w, 26, 3, 5); tree(w, 26, 11, 4); tree(w, 7, -3, 4); tree(w, 20, -3, 5); const sky = clouds(w, 12, 9, 25, 11);
+  island(w, 0, 0, 24, 18, 4, (x, z) => x < 5 || z > 17 ? null : works(x, z), { hole: (x, z) => pond(x, z) || onLode(x, z), bare: (x, z) => (x >= 0 && x < 6 && z >= 0) || z > 15 }); tree(w, 26, 3, 5); tree(w, 26, 11, 4); tree(w, 21, -3, 5); const sky = clouds(w, 12, 9, 25, 11);
   // the ground the bores stand on
   const patch = (x0, z0, x1, z1, id) => { for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const n = id + '_' + [3, 2, 3, 1, 2, 0][(x * 5 + z * 3) % 6]; if (DATA.models[n]) w.place(n, x, -1, z, (x * 7 + z) % 4, { anim: 'idle' }); } };
   patch(0, 1, 4, 5, 'lode_iron'); patch(0, 7, 4, 11, 'lode_copper'); patch(0, 13, 2, 15, 'lode_coal');
@@ -213,7 +213,7 @@ function worksScene() {
   const puffs = boil.m.bones.some(b => b.name.startsWith('puff'));
   const step = makeTicker(() => { all(); if (!puffs && w.ticks % 8 === 0) fx.puff(top[0], top[1] + .1, top[2], { c: [.95, .95, .95], a: .85, s: .22 });
     setCharge(wheel, w.ticks / 20); });
-  return { world: w, belts: B, mach, box: [-.4, -1.8, -.4, 24.4, 5, 18.4], view: { fit: [0, 0, 1, 17, 2.4, 12.5], yaw: -24, pitch: 40, r: 14, out: .34, tall: { yaw: -58, pitch: 42, fit: [.5, 0, 1.2, 16.6, 2.2, 6.4] } },
+  return { world: w, belts: B, mach, box: [-.4, -1.8, -.4, 24.4, 5, 18.4], view: { fit: [0, 0, 1, 17, 2.4, 12.5], yaw: -24, pitch: 40, r: 14, out: .34, tall: { yaw: -118, pitch: 46, fit: [1, 0, 1.4, 17.4, 2.6, 6.8] } },
     labels: labelsFor(w, [/_fabricator|_kiln|^bore|^boiler|engine|flywheel|reckoner|sunplate|burner_drill|pump/], ['swing_arm', 'stone_belt', 'iron_belt', 'burner_arm', 'diamond_belt', 'pylon', 'quick_arm', 'line_post', 'pipe']),
     step, frame(f, dt) { sky(dt); B.draw(w, f); for (const a of arms) a.frame(w, f, dt); fx.draw(w, dt); return f; } };
 }

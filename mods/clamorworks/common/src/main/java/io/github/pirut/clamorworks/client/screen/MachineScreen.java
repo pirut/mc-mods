@@ -77,8 +77,8 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
         ring = cut = null;
         switch (spec.category()) {
             case RESEARCH -> {
-                button(Txt.of("screen.open_loom", "Open the loom"), 7, BUTTON_Y, 109, 16, () -> minecraft.setScreen(new LoomScreen(this, menu)));
-                button(Txt.of("screen.din", "Din"), 122, BUTTON_Y, 47, 16, () -> minecraft.setScreen(new DinScreen(this)));
+                button(Txt.of("screen.open_loom", "Open research"), 7, BUTTON_Y, 109, 16, () -> minecraft.setScreen(new LoomScreen(this, menu)));
+                button(Txt.of("screen.din", "Noise"), 122, BUTTON_Y, 47, 16, () -> minecraft.setScreen(new DinScreen(this)));
             }
             case BELL -> ring = button(Txt.of("screen.ring", "Ring"), 7, BUTTON_Y, 162, 16, () -> MachineNet.ringBell(menu));
             case REFINE -> cut = button(Component.empty(), CUT_X, CUT_Y, CUT_W, CUT_H, this::nextCut);
