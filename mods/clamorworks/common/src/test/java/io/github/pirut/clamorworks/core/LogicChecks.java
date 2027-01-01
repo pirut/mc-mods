@@ -76,9 +76,10 @@ final class LogicChecks {
     /** So that a new block can't be forgotten: whoever adds one has to say here whether it keeps settings. Needs the sources. */
     static void settings() {
         Path root = null;
-        for (String s : List.of("src/main/java", "main/java", "common/src/main/java", "mods/clamorworks/common/src/main/java")) {
+        for (String s : List.of("../common/src/main/java", "src/main/java", "main/java", "common/src/main/java", "mods/clamorworks/common/src/main/java")) {
             Path p = Path.of(s, "io/github/pirut/clamorworks");
-            if (root == null && Files.isDirectory(p)) root = p;
+            // Each loader has a few classes of its own under the same name: only the common ones have machines
+            if (root == null && Files.isDirectory(p.resolve("machine"))) root = p;
         }
         if (root == null) {
             System.out.println("      no sources here: nothing compared");
