@@ -112,6 +112,35 @@ final class LogicChecks {
         System.out.printf("      %d kinds of block, %d keep settings%n", found.size(), KEEP.size());
     }
 
+    /** Two messages of one name stop the game from starting, and no compiler sees it. Needs the sources. */
+    static void channels() {
+        Path root = null;
+        for (String s : List.of("../common/src/main/java", "src/main/java", "main/java", "common/src/main/java", "mods/clamorworks/common/src/main/java")) {
+            Path p = Path.of(s, "io/github/pirut/clamorworks");
+            if (root == null && Files.isDirectory(p.resolve("machine"))) root = p;
+        }
+        if (root == null) return;
+        Pattern name = Pattern.compile("(\\w+)\\s*=\\s*Clamorworks\\.id\\(\"([^\"]+)\"\\)"), use = Pattern.compile("Net\\.to(?:Server|Client)\\(\\s*([^,]+?),");
+        Map<String, String> names = new java.util.HashMap<>(), taken = new java.util.HashMap<>();
+        List<String[]> uses = new java.util.ArrayList<>();
+        try (Stream<Path> files = Files.walk(root)) {
+            for (Path f : files.filter(p -> p.toString().endsWith(".java")).sorted().toList()) {
+                String file = f.getFileName().toString().replace(".java", ""), src = Files.readString(f);
+                for (Matcher m = name.matcher(src); m.find(); ) names.put(file + "." + m.group(1), m.group(2));
+                for (Matcher m = use.matcher(src); m.find(); ) uses.add(new String[] {file, m.group(1).trim()});
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        for (String[] u : uses) {
+            String id = u[1].startsWith("Clamorworks.id(\"") ? u[1].substring(16, u[1].length() - 2) : names.get(u[1].contains(".") ? u[1] : u[0] + "." + u[1]);
+            Check.that(id != null, u[0] + " opens a channel whose name can't be read here: " + u[1]);
+            String before = taken.putIfAbsent(id, u[0]);
+            Check.that(before == null, "channel \"" + id + "\" is taken twice: " + before + " and " + u[0]);
+        }
+        Check.that(taken.size() > 50, "channels found: " + taken.size());
+    }
+
     /** What a request tag asks for when a recipe is put on it. */
     static void rations() {
         Check.equal(3, Ration.rounds(2000, 0.5), "a slow recipe: a few rounds");

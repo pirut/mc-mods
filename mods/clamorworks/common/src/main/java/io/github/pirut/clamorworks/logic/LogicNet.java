@@ -36,7 +36,7 @@ public final class LogicNet {
             TILES = Clamorworks.id("map_tiles"), MARKS = Clamorworks.id("map_marks");
     /** To the server. */
     private static final ResourceLocation ASK = Clamorworks.id("logic_ask"), SET = Clamorworks.id("logic_set"), CUT = Clamorworks.id("logic_cut"), EDIT = Clamorworks.id("logic_edit"),
-            DIVIDER_SET = Clamorworks.id("divider_set"), ASK_PAGE = Clamorworks.id("ledger_ask"), ASK_MAP = Clamorworks.id("map_ask"), STAMP = Clamorworks.id("settings");
+            DIVIDER_SET = Clamorworks.id("divider_set"), ASK_PAGE = Clamorworks.id("ledger_ask"), ASK_MAP = Clamorworks.id("map_ask"), STAMP = Clamorworks.id("stamp");
 
     /** What the client does with each; set at its start, so nothing here names a client class. */
     public static Consumer<CompoundTag> onCables = t -> {}, onHold = t -> {}, onOpen = t -> {}, onLive = t -> {}, onDivider = t -> {}, onPage = t -> {},

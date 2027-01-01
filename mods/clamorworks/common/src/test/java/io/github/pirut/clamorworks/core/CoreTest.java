@@ -53,6 +53,8 @@ class CoreTest {
     @Test void din() { NetChecks.din(); }
     @Test void waking() { NetChecks.waking(); }
     @Test void growth() { GrowthChecks.growth(); }
+
+    @Test void growthBelow() { GrowthChecks.below(); }
     @Test void tallSpots() { TallChecks.spots(); }
     @Test void tallOre() { TallChecks.ore(); }
     @Test void tallMarks() { TallChecks.marks(); }
@@ -68,6 +70,7 @@ class CoreTest {
     @Test void signalNames() { LogicChecks.names(); }
     @Test void signalTerms() { LogicChecks.terms(); }
     @Test void settingsKept() { LogicChecks.settings(); }
+    @Test void channelsOnce() { LogicChecks.channels(); }
     @Test void signalRations() { LogicChecks.rations(); }
     @Test void signalTogether() { LogicChecks.together(); }
     @Test void signalConditions() { LogicChecks.sure(); }
