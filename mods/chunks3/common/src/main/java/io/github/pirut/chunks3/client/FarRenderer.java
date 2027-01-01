@@ -1943,11 +1943,11 @@ public final class FarRenderer {
                     // The edge a farther distance adds waits with the nearer rings, behind them (see standInOrder): each list
                     // is asked for after the one before it, whatever the ranks in them.
                     if (!held && level >= BACKDROP_LEVEL) (added.test(key) ? bareLater : bare).add(key);
-                    else if (!held && level > finest + 1 && !Far.refined(level, x, z, bx, bz, finest)) bareLater.add(key);
+                    else if (!held && level > finest + 1 && !Far.refined(level, x, z, bx, bz, finest, hole, outer)) bareLater.add(key);
                     // A stand-in is drawn as any column, and its real column is still to come.
                     else { Column column = columns.get(key); if (column != null && column.preview) missing.add(key); }
                 }
-                if (!Far.refined(level, x, z, bx, bz, finest)) {
+                if (!Far.refined(level, x, z, bx, bz, finest, hole, outer)) {
                     if (level <= finest + 1 && !added.test(key) && inView(key, bx, bz, lookX, lookZ)) { near[0]++; if (!held) near[1]++; }
                     // Settled is the real column meshed: a stand-in meshed counted too, and the share settled read 100%
                     // over a view still drawn in stand-ins.
@@ -2018,8 +2018,8 @@ public final class FarRenderer {
                     if (column != null && column.preview) missing.add(key);
                 }
             }
-            FarRequests.order(out.plan, zoomMissing, missing, key -> priority(key, bx, bz, lookX, lookZ, finest, previews, this::childrenReady));
-            FarRequests.sortByRank(out.again, key -> priority(key, bx, bz, lookX, lookZ, finest, previews, this::childrenReady));
+            FarRequests.order(out.plan, zoomMissing, missing, key -> priority(key, bx, bz, lookX, lookZ, finest, hole, outer, previews, this::childrenReady));
+            FarRequests.sortByRank(out.again, key -> priority(key, bx, bz, lookX, lookZ, finest, hole, outer, previews, this::childrenReady));
             if (previews) {
                 orderPreviews(zoomBare, added);
                 orderPreviews(bare, added);
@@ -2054,7 +2054,7 @@ public final class FarRenderer {
             for (int dz = 0; dz < 2; dz++) for (int dx = 0; dx < 2; dx++) {
                 int child = level - 1, cx = 2 * x + dx, cz = 2 * z + dz;
                 long key = Far.key(child, cx, cz);
-                if (!meshed.contains(key) && (!(Far.refined(child, cx, cz, bx, bz, finest) || walkSplit.contains(key))
+                if (!meshed.contains(key) && (!(Far.refined(child, cx, cz, bx, bz, finest, hole, outer) || walkSplit.contains(key))
                         || !childrenReady(child, cx, cz, bx, bz))) return false;
             }
             return true;
@@ -2062,7 +2062,7 @@ public final class FarRenderer {
 
         private void orderPreviews(LongArrayList keys, java.util.function.LongPredicate added) {
             keys.removeIf((long key) -> asked.containsKey(key) && tick - asked.get(key) <= RETRY_TICKS);
-            FarRequests.sortByRank(keys, key -> standInOrder(key, bx, bz, lookX, lookZ, finest, added));
+            FarRequests.sortByRank(keys, key -> standInOrder(key, bx, bz, lookX, lookZ, finest, hole, outer, added));
             out.previews.addAll(keys);
         }
 
@@ -2263,21 +2263,18 @@ public final class FarRenderer {
      * edge in view: ahead of it, the edge a player looks at came about half as late again. The server makes the
      * edge's stand-ins on threads of their own, so what is near never waits on them there.
      */
-    private long standInOrder(long key, int bx, int bz) {
-        return standInOrder(key, bx, bz, lookX, lookZ, finest);
-    }
-
     static long standInOrder(long key, int bx, int bz, double lookX, double lookZ, int finest) {
-        return standInOrder(key, bx, bz, lookX, lookZ, finest, Far.added(bx, bz, finest, Far.hole(), Far.outer()));
+        int hole = Far.hole(), outer = Far.outer();
+        return standInOrder(key, bx, bz, lookX, lookZ, finest, hole, outer, Far.added(bx, bz, finest, hole, outer));
     }
 
     /** The same, with what the distance adds ({@link Far#added}) already worked out, for a whole list of keys. */
-    private static long standInOrder(long key, int bx, int bz, double lookX, double lookZ, int finest,
+    private static long standInOrder(long key, int bx, int bz, double lookX, double lookZ, int finest, int hole, int outer,
             java.util.function.LongPredicate added) {
         int level = Far.level(key), width = Far.width(level);
         long x0 = (long) Far.x(key) * width, z0 = (long) Far.z(key) * width;
         long dx = Math.max(0, Math.max(x0 - bx, bx - (x0 + width))), dz = Math.max(0, Math.max(z0 - bz, bz - (z0 + width)));
-        int tier = level >= BACKDROP_LEVEL ? added.test(key) ? 2 : 0 : Far.refined(level, Far.x(key), Far.z(key), bx, bz, finest) ? 3 : 1;
+        int tier = level >= BACKDROP_LEVEL ? added.test(key) ? 2 : 0 : Far.refined(level, Far.x(key), Far.z(key), bx, bz, finest, hole, outer) ? 3 : 1;
         return (inView(key, bx, bz, lookX, lookZ) ? 0 : 4L << 40) + ((long) tier << 40) + ((long) (Far.MAX_LEVEL - level) << 32) + Math.min(Math.max(dx, dz), (1L << 32) - 1);
     }
 
@@ -2450,6 +2447,11 @@ public final class FarRenderer {
     static final int ALL_ROUND = Integer.getInteger("chunks3.far.allRound", 512);
 
     static long priority(long key, int bx, int bz, double lookX, double lookZ, int finest, boolean standIns, Children ready) {
+        return priority(key, bx, bz, lookX, lookZ, finest, Far.hole(), Far.outer(), standIns, ready);
+    }
+
+    /** The same by a sharpness's middles and a distance read once, as a plan's worker has them. */
+    static long priority(long key, int bx, int bz, double lookX, double lookZ, int finest, int hole, int outer, boolean standIns, Children ready) {
         int level = Far.level(key), width = Far.width(level);
         long x0 = (long) Far.x(key) * width, z0 = (long) Far.z(key) * width;
         long dx = Math.max(0, Math.max(x0 - bx, bx - (x0 + width))), dz = Math.max(0, Math.max(z0 - bz, bz - (z0 + width)));
@@ -2490,8 +2492,8 @@ public final class FarRenderer {
             if (level == Far.FINEST_LEVEL && blocksAway(x0, z0, width, bx, bz) < Math.max(0.0, FarZoom.nearBlocks - 32.0)) {
                 drawn += 1L << 24;
             }
-            if (!Far.refined(level, x, z, bx, bz, finest)) return drawn;
-            if (Math.max(Math.abs(x - Far.column(bx, level)), Math.abs(z - Far.column(bz, level))) >= Far.hole(level) - 1) return drawn;
+            if (!Far.refined(level, x, z, bx, bz, finest, hole, outer)) return drawn;
+            if (Math.max(Math.abs(x - Far.column(bx, level)), Math.abs(z - Far.column(bz, level))) >= Far.hole(level, hole, outer) - 1) return drawn;
             // A middle, which finer columns will be drawn over: it is what stands there until its four children are
             // in, and what lets its own parent give way to it, so it comes just before them, coarsest first. One
             // whose children are all there is no longer needed, and waits behind everything drawn.
@@ -2503,9 +2505,9 @@ public final class FarRenderer {
         if (level == Far.FINEST_LEVEL && blocksAway(x0, z0, width, bx, bz) < Math.max(0.0, FarZoom.nearBlocks - 32.0)) {
             order += 1L << 24;
         }
-        if (!Far.refined(level, x, z, bx, bz, finest)) return order;
+        if (!Far.refined(level, x, z, bx, bz, finest, hole, outer)) return order;
         int rings = Math.max(Math.abs(x - Far.column(bx, level)), Math.abs(z - Far.column(bz, level)));
-        if (rings >= Far.hole(level) - 1) return order;
+        if (rings >= Far.hole(level, hole, outer) - 1) return order;
         return level <= STAND_IN_LEVELS && !ready.at(level, x, z, bx, bz) ? order : order + (1L << 32);
     }
 
@@ -3055,6 +3057,7 @@ public final class FarRenderer {
         int free = admission - meshing;
         if (dueColumns.isEmpty()) return;
         admissionBatch.begin(Math.min(free, dueColumns.size()));
+        var added = Far.added(bx, bz, finest, Far.hole(), outer);
         for (Column column : dueColumns) {
             if (!now && column.due > ticks) continue;
             if (column.building) {
@@ -3081,7 +3084,7 @@ public final class FarRenderer {
             // middles still come early, so no sky shows between the horizon and the near ground.
             boolean overGround = column.preview && Far.refined(column.level, Far.x(column.key), Far.z(column.key), bx, bz, finest)
                     && nearSquare(column, bx, bz);
-            if (FIRST_MESH_ORDER && !column.meshed && !overGround) order = column.preview ? standInOrder(column.key, bx, bz) - (4L << 40) : firstMeshOrder(column.key, bx, bz) - (5L << 40);
+            if (FIRST_MESH_ORDER && !column.meshed && !overGround) order = column.preview ? standInOrder(column.key, bx, bz, lookX, lookZ, finest, Far.hole(), outer, added) - (4L << 40) : firstMeshOrder(column.key, bx, bz) - (5L << 40);
             else if (FIRST_MESH_ORDER && column.drawnPick == pickSerial && column.level <= finest + 1) order = priority(column.key, bx, bz) - (5L << 40);
             else order = (column.drawnPick == pickSerial ? 0 : 1L << 40) + priority(column.key, bx, bz);
             admissionBatch.offer(order, column);
