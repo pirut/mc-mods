@@ -53,9 +53,43 @@ const beltPort = (belts, c) => ({
 function armOnBelt(belts, c, ax, az) { const p = beltPort(belts, c); p.arm = [ax + .5, az + .5]; return p; }
 const crate = ids => { let n = 0; return { take: () => { const id = ids[n++ % ids.length]; return { id, lay: itemLayer(id) }; }, give: () => true }; };
 
-/** One plain slab. */
-function floor(w, x0, z0, x1, z1) { w.box(x0, -1, z0, x1, 0, z1, { up: 'mock_ground', side: 'mock_slab', down: 'mock_slab' }, 'd'); }
-const DAY = { sky: [.5, .51, .54], sun: [.86, .84, .8], fog: [.765, .776, .788], sunDir: [-.62, .5, .36] };
+// ---- the land: a piece of Minecraft-like ground floating in the sky, drawn block by block
+const DAY = { sky: [.77, .78, .81], sun: [.25, .24, .2], fog: [.66, .82, .98], skyTop: [.4, .63, .95] };
+const NIGHT = { sky: [.2, .23, .35], sun: [.09, .1, .15], fog: [.075, .09, .17], skyTop: [.02, .025, .06] };
+const pickOf = (x, z, n) => ((x * 73856093 ^ z * 19349663) >>> 3) % n;
+/** Ground over x0..x1, z0..z1 (blocks) plus a ragged grass rim. floorAt(x, z) gives the top texture, or nothing for grass. */
+function island(w, x0, z0, x1, z1, rim, floorAt, o = {}) {
+  const inside = (x, z) => x >= x0 && x < x1 && z >= z0 && z < z1, out = (x, z) => Math.max(x0 - x, x - x1 + 1, z0 - z, z - z1 + 1, 0), deep = new Map(), K = (x, z) => x * 1000 + z;
+  for (let x = x0 - rim - 1; x <= x1 + rim; x++) for (let z = z0 - rim - 1; z <= z1 + rim; z++) { const d = out(x, z); if (d > rim || (d === rim && pickOf(x, z, 5) < 2)) continue; const e = Math.min(x - x0 + rim, x1 + rim - 1 - x, z - z0 + rim, z1 + rim - 1 - z); deep.set(K(x, z), 2 + Math.min(3, Math.floor(e / 2)) + pickOf(x + 7, z, 2)); }
+  for (const [k, d] of deep) {
+    const x = Math.floor((k + 500) / 1000), z = k - x * 1000, top = (inside(x, z) && floorAt?.(x, z)) || null, holes = o.hole?.(x, z);
+    if (!holes) w.quad(top ?? (pickOf(x, z, 2) ? 'mock_grass_a' : 'mock_grass_b'), [[x, 0, z + 1, 0, 16], [x + 1, 0, z + 1, 16, 16], [x + 1, 0, z, 16, 0], [x, 0, z, 0, 0]], [0, 1, 0]);
+    for (const [dx, dz, n, c] of [[0, -1, [0, 0, -1], [1, 0, 0, 0]], [0, 1, [0, 0, 1], [0, 1, 1, 1]], [-1, 0, [-1, 0, 0], [0, 0, 0, 1]], [1, 0, [1, 0, 0], [1, 1, 1, 0]]]) {
+      const nd = deep.get(K(x + dx, z + dz)) ?? 0; for (let y = nd; y < d; y++) { const t = y === 0 ? (top ? 'mock_stone' : 'mock_grass_side') : y < 2 ? 'mock_dirt' : 'mock_stone'; w.quad(t, [[x + c[0], -y - 1, z + c[1], 0, 16], [x + c[2], -y - 1, z + c[3], 16, 16], [x + c[2], -y, z + c[3], 16, 0], [x + c[0], -y, z + c[1], 0, 0]], n); }
+    }
+    if (!top && !holes && !o.bare?.(x, z)) { const r = pickOf(x * 3 + 1, z * 5 + 2, 100); if (r < 34) plant(w, x, z, r < 27 ? 'mock_blades' : r < 31 ? 'mock_flower_a' : 'mock_flower_b'); }
+  }
+}
+function plant(w, x, z, t) { for (const [a, b, c, d] of [[.15, .15, .85, .85], [.85, .15, .15, .85]]) w.quad(t, [[x + a, 0, z + b, 0, 16], [x + c, 0, z + d, 16, 16], [x + c, 1, z + d, 16, 0], [x + a, 1, z + b, 0, 0]], [0, 1, 0]); }
+const cube = (w, x, y, z, t, skip = '') => w.box(x, y, z, x + 1, y + 1, z + 1, t, skip);
+function tree(w, x, z, h = 5) {
+  for (let y = 0; y < h; y++) cube(w, x, y, z, { side: 'mock_log', up: 'mock_log_top', down: 'mock_log_top' }, y ? 'ud' : 'd');
+  for (let y = h - 2; y <= h + 1; y++) { const r = y < h ? 2 : 1; for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) { if (!a && !b && y < h) continue; if (Math.abs(a) === r && Math.abs(b) === r && (y > h || pickOf(x + a + y * 3, z + b, 3) < 2)) continue; cube(w, x + a, y, z + b, 'mock_leaves'); } }
+}
+/** A lamp on a short post. */
+function lamp(w, x, z, r = 7, k = 1) { w.box(x + .4375, 0, z + .4375, x + .5625, 1, z + .5625, 'mock_log', 'd'); const g = .28; for (const [n, p] of [[[0, 0, -1], [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]]], [[0, 0, 1], [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]], [[-1, 0, 0], [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]]], [[1, 0, 0], [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]]], [[0, 1, 0], [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]]]])
+  w.quad('mock_lantern', p.map(([a, b, c], i) => [x + .5 + (a - .5) * 2 * g, 1 + b * .625, z + .5 + (c - .5) * 2 * g, i === 1 || i === 2 ? 16 : 0, i < 2 ? 16 : 0]), n, 0, 1); if (k) w.light(x + .5, 1.5, z + .5, r, [1.05 * k, .7 * k, .34 * k]); }
+/** Square clouds drifting below the island, each on a bone of its own. */
+function clouds(w, cx, cz, R, n = 9) {
+  const C = []; for (let i = 0; i < n; i++) {
+    const a = i / n * 6.283 + .4, d = R * (1.05 + rand() * .55), bone = w.nBones++, x = Math.cos(a) * d, z = Math.sin(a) * d, y = -9 - rand() * 7, S = 3, W = 3 + Math.floor(rand() * 3), D = 2 + Math.floor(rand() * 2), on = (p, q) => p >= 0 && q >= 0 && p < W && q < D && !((p === 0 || p === W - 1) && (q === 0 || q === D - 1) && (p + q + i) % 2);
+    for (let p = 0; p < W; p++) for (let q = 0; q < D; q++) if (on(p, q)) { const X = (p - W / 2) * S, Z = (q - D / 2) * S, f = (n, pts) => w.quad('mock_cloud', pts.map((v, j) => [X + v[0] * S, v[1] * 2, Z + v[2] * S, j === 1 || j === 2 ? 16 : 0, j < 2 ? 16 : 0]), n, bone);
+      f([0, 1, 0], [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]]); if (!on(p, q - 1)) f([0, 0, -1], [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]]); if (!on(p, q + 1)) f([0, 0, 1], [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]); if (!on(p - 1, q)) f([-1, 0, 0], [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]]); if (!on(p + 1, q)) f([1, 0, 0], [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]]); }
+    C.push({ bone, x: cx + x, y, z: cz + z });
+  }
+  const M = new Float64Array(IDENT); let t = 0; return dt => { t += dt * .35; for (const c of C) { const s = R * 1.7, x = ((c.x - cx + t + s) % (2 * s) + 2 * s) % (2 * s) - s + cx; M[3] = x; M[7] = c.y; M[11] = c.z; w.setBone(c.bone, M); } };
+}
+const works = (x, z) => ['mock_tile_a', 'mock_tile_b', 'mock_tile_c', 'mock_tile_c'][pickOf(x, z, 4)];
 
 function makeTicker(fn) { let acc = 0; return (dt) => { acc = Math.min(acc + dt * 20, 5); while (acc >= 1) { fn(); acc -= 1; } return acc; }; }
 function feeder(belts, c, ids, density = [1, 1]) {
@@ -68,7 +102,7 @@ const drain = (belts, c) => () => { for (const L of c.lanes) while (L.length && 
 // ------------------------------------------------------------------------------------------------ 1. belts
 function beltsScene() {
   const w = new World({ ...DAY }), B = new Belts(), jobs = [], arms = [];
-  floor(w, 0, 0, 14, 13);
+  island(w, 0, 0, 14, 13, 4, works, { bare: (x, z) => z > 13 && x > 2 && x < 9 }); tree(w, -3, 1, 5); tree(w, 16, 10, 4); tree(w, 5, -4, 4); const sky = clouds(w, 7, 6, 17);
   const src = (x, z, d, tier, ids, den) => { const c = B.put(x, 0, z, d, { tier, kind: 'out' }); jobs.push(feeder(B, c, ids, den)); return c; };
   const sink = (x, z, d, tier) => { const c = B.put(x, 0, z, d, { tier, kind: 'in' }); jobs.push(drain(B, c)); return c; };
   // glide: across the back half, ducking under the link trunk
@@ -95,7 +129,7 @@ function beltsScene() {
   const step = makeTicker(() => { for (const j of jobs) j(); B.tick(); for (const a of arms) a.tick(); w.ticks++; });
   for (let i = 0; i < 260; i++) { for (const j of jobs) j(); B.tick(); w.ticks++; }
   return { world: w, belts: B, box: [-.4, -1.8, -.4, 14.4, 2.6, 13.4], view: { fit: [0, 0, 0, 14, .4, 13], yaw: -28, pitch: 46, r: 9, tall: { yaw: -13, pitch: 56 } },
-    step, frame(f, dt) { B.draw(w, f); for (const a of arms) a.frame(w, f, dt); return f; } };
+    step, frame(f, dt) { sky(dt); B.draw(w, f); for (const a of arms) a.frame(w, f, dt); return f; } };
 }
 
 // ------------------------------------------------------------------------------------------------ 2. the works
@@ -116,7 +150,8 @@ function topOf(id, x, z, turns = 0) { // the highest point of a post, where its 
 }
 function worksScene() {
   const w = new World({ ...DAY }), B = new Belts(), jobs = [], arms = [], mach = [], fx = new Fx(), F = tall() ? 3 : 2; // fronts look at the camera
-  floor(w, -1, 0, 24, 19);
+  const pond = (x, z) => x < 3 && z > 15 && z < 19 && x > -4, onLode = (x, z) => x < 5 && x >= 0 && ((z > 0 && z < 6) || (z > 6 && z < 12) || (z > 12 && z < 16 && x < 3));
+  island(w, 0, 0, 24, 18, 4, (x, z) => x < 5 || z > 17 ? null : works(x, z), { hole: pond, bare: (x, z) => onLode(x, z) || z > 15 }); tree(w, -3, 6, 5); tree(w, 26, 9, 5); tree(w, 7, -3, 4); tree(w, 20, -3, 5); const sky = clouds(w, 12, 9, 25, 11);
   // the ground the bores stand on
   const patch = (x0, z0, x1, z1, id) => { for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const n = id + '_' + [3, 2, 3, 1, 2, 0][(x * 5 + z * 3) % 6]; if (DATA.models[n]) w.place(n, x, -.98, z, (x * 7 + z) % 4, { anim: 'idle' }); } };
   patch(0, 1, 4, 5, 'lode_iron'); patch(0, 7, 4, 11, 'lode_copper'); patch(0, 13, 2, 15, 'lode_coal');
@@ -147,7 +182,7 @@ function worksScene() {
   const fire = new Works({ coal: 1 }, null, 70, { start: 3 }); put('boiler', 7, 15, F, fire); arm('burner_arm', 5, 14, 1, at(4, 14, 5, 14), fire, only(fire));
   put('steam_engine', 16, 15, F, null); put('flywheel', 21, 15, F, null, { rate: 1.4 }); put('sunplate', 21, 2, F, null);
   // water in, steam across
-  for (let z = 16; z < 19; z++) for (let x = -1; x < 3; x++) w.quad('mock_water', [[x, .012, z + 1, 0, 16], [x + 1, .012, z + 1, 16, 16], [x + 1, .012, z, 16, 0], [x, .012, z, 0, 0]], [0, 1, 0]);
+  for (let z = 16; z < 19; z++) for (let x = -3; x < 3; x++) { w.quad('mock_water', [[x, -.13, z + 1, 0, 16], [x + 1, -.13, z + 1, 16, 16], [x + 1, -.13, z, 16, 0], [x, -.13, z, 0, 0]], [0, 1, 0]); for (const [dx, dz, c, n] of [[0, -1, [0, 0, 1, 0], [0, 0, 1]], [0, 1, [1, 1, 0, 1], [0, 0, -1]], [-1, 0, [0, 1, 0, 0], [1, 0, 0]], [1, 0, [1, 0, 1, 1], [-1, 0, 0]]]) if (!pond(x + dx, z + dz)) w.quad('mock_dirt', [[x + c[0], -1, z + c[1], 0, 16], [x + c[2], -1, z + c[3], 16, 16], [x + c[2], 0, z + c[3], 16, 0], [x + c[0], 0, z + c[1], 0, 0]], n); }
   w.place('intake_pump', 3, 0, 17, 1, { anim: 'work' });
   pipes(w, [[4, 17], [5, 17], [6, 17], [7, 17]], [[3, 17], [7, 16]]); pipes(w, [[9, 15], [10, 15], [11, 15]], [[8, 15], [12, 15]]); pipes(w, [[13, 15], [14, 15]], [[12, 15], [15, 15]]);
   const posts = [[6, 6, 'line_post'], [11, 6, 'line_post'], [13, 13, 'line_post'], [18, 16, 'line_post'], [19, 9, 'line_post'], [19, 3, 'line_post'], [6, 12, 'pylon']];
@@ -156,9 +191,9 @@ function worksScene() {
   w.finish();
   const all = () => { for (const j of jobs) j(); B.tick(); for (const a of arms) a.tick(); for (const m of mach) m.tick(); w.ticks++; };
   for (let i = 0; i < 900; i++) all();
-  const step = makeTicker(() => { all(); if (w.ticks % 8 === 0) fx.puff(7.5, 2.1, 15.5, { c: [.96, .96, .96], a: .8 }); });
-  return { world: w, belts: B, mach, box: [-.4, -1.8, -.4, 24.4, 5, 18.4], view: { fit: [-1, 0, 0, 24, 1.4, 19], yaw: -24, pitch: 46, r: 14, tall: { yaw: -76, pitch: 50 } },
-    step, frame(f, dt) { B.draw(w, f); for (const a of arms) a.frame(w, f, dt); fx.draw(w, dt); return f; } };
+  const step = makeTicker(() => { all(); if (w.ticks % 8 === 0) fx.puff(7.5, 2.2, 15.5, { c: [.95, .95, .95], a: .85, s: .22 }); });
+  return { world: w, belts: B, mach, box: [-.4, -1.8, -.4, 24.4, 5, 18.4], view: { fit: [0, 0, 0, 24, 2, 18], yaw: -24, pitch: 42, r: 14, tall: { yaw: -76, pitch: 46 } },
+    step, frame(f, dt) { sky(dt); B.draw(w, f); for (const a of arms) a.frame(w, f, dt); fx.draw(w, dt); return f; } };
 }
 /** A core in every cell and an arm towards each neighbour, as in blockstates/pipe.json. */
 function pipes(w, cells, ends) {
@@ -168,28 +203,29 @@ function pipes(w, cells, ends) {
 
 // ------------------------------------------------------------------------------------------------ 3. under attack
 const SKARN = { skarn_chipper: { hp: 3, v: 2.3, reach: .9, w: 1.1 }, skarn_ram: { hp: 9, v: 1.35, reach: 1.3, w: 2.1 }, skarn_lobber: { hp: 6, v: 1.1, reach: 6.5, w: 1.8 }, skarn_monolith: { hp: 30, v: .7, reach: 2.2, w: 3.6 } };
-const SEAM = [[1, .68, .26], [1, .97, .9], [1, .2, .3], [.3, 1, .6]];
+const SEAM = [[1, .7, .28], [1, .96, .88], [1, .22, .3], [.3, 1, .6]];
 function attackScene() {
-  const w = new World({ sky: [.075, .08, .1], sun: [.25, .265, .32], fog: [.012, .013, .016], sunDir: [-.7, .42, -.5] }), fx = new Fx();
-  floor(w, 0, 0, 26, 24);
-  const nests = [[6, 4, 1], [19, 3, 2]].map(([x, z, g]) => { w.light(x + .5, 1.3, z + .5, 6, SEAM[g].map(v => v * 1.05)); return w.place('geode', x, 0, z, 0, { anim: 'idle', grade: g, time: rand() * 2 }); });
+  const w = new World({ ...NIGHT }), fx = new Fx();
+  island(w, 0, 0, 26, 24, 2, (x, z) => z > 17 && x > 2 && x < 23 && !(pickOf(x, z, 7) === 0 && (z < 19 || z > 22)) ? works(x, z) : pickOf(x + 3, z, 11) === 0 && z < 15 ? 'mock_gravel' : null, { bare: (x, z) => (z > 14 && z < 19) || Math.hypot(x - 6, z - 4) < 3 || Math.hypot(x - 19, z - 3) < 3 }); tree(w, 1, 11, 5); tree(w, 24, 10, 4); tree(w, 12, 0, 4); const sky = clouds(w, 13, 12, 25, 8);
+  const nests = [[6, 4, 1], [19, 3, 2]].map(([x, z, g]) => { w.light(x + .5, 1.3, z + .5, 6, SEAM[g].map(v => v * .9)); return w.place('geode', x, 0, z, 0, { anim: 'idle', grade: g, time: rand() * 2 }); });
   for (let x = 1; x < 25; x++) if (x !== 12 && x !== 13) w.place('bulwark', x, 0, 16, 0);
   const T = [[4, 'bolt_turret'], [9, 'lens_turret'], [16, 'lens_turret'], [21, 'bolt_turret'], [12, 'bolt_turret']].map(([x, id], k) => {
     const z = k === 4 ? 19 : 18, i = w.place(id, x, 0, z, 0, { anim: null }); const m = i.m, yb = m.index.get('yaw'), pb = m.index.get('pitch') ?? yb; let tip = [8, 24, 0], best = 1e9;
     const under = b => { for (let q = b; q >= 0; q = m.parent[q]) if (q === pb) return true; return false; };
     if (pb !== undefined) m.bones.forEach((b, j) => { if (under(j)) for (const q of b.quads) { let sx = 0, sy = 0, sz = 0; for (let v = 5; v < 25; v += 5) { sx += q[v] / 4; sy += q[v + 1] / 4; sz += q[v + 2] / 4; } if (sz < best && q[4] < -.5) { best = sz; tip = [8, sy, sz]; } } });
-    return { i, x, z, yb, pb, tip, yaw: 0, pitch: 0, cool: k * 7, lens: id === 'lens_turret', flash: w.light(x + .5, 2, z - .3, 4, [1.1, 1.12, 1.2]), fire: 9, range: id === 'lens_turret' ? 12.5 : 15 };
+    return { i, x, z, yb, pb, tip, yaw: 0, pitch: 0, cool: k * 7, lens: id === 'lens_turret', flash: w.light(x + .5, 2, z - .3, 4, [1.3, .95, .5]), fire: 9, range: id === 'lens_turret' ? 12.5 : 15 };
   }); T.forEach(t => t.flash.k = 0);
   w.place('line_fabricator', 7, 0, 21, 2, { anim: 'work' }); w.place('steam_engine', 18, 0, 21, 2, { anim: 'work' });
   for (const [x, z] of [[12, 21], [3, 20], [22, 20]]) w.place('line_post', x, 0, z, 0);
   const ps = [[3, 20], [12, 21], [22, 20]].map(([x, z]) => topOf('line_post', x, z)); w.wire(ps[0], ps[1], .7); w.wire(ps[1], ps[2], .7);
-  for (const [x, z, r] of [[7.5, 23.2, 6.5], [18.5, 23.2, 6.5], [7.5, 19, 5], [18.5, 19, 5]]) w.light(x, 1, z, r, [.6, .62, .68]); // the slits of the running machines
+  for (const [x, z] of [[2, 17], [11, 17], [14, 17], [23, 17], [12, 23], [3, 23], [22, 23]]) lamp(w, x, z, 7.5);
+  for (const [x, z] of [[7.5, 23], [18.5, 23]]) w.light(x, 1, z, 5, [.8, .5, .22]); // light from the machines' windows
   // the walkers: the same few instances come back from the nest again and again
   const roster = [['skarn_chipper', 0], ['skarn_chipper', 1], ['skarn_ram', 1], ['skarn_chipper', 2], ['skarn_lobber', 2], ['skarn_chipper', 0], ['skarn_ram', 0], ['skarn_lobber', 1], ['skarn_chipper', 3], ['skarn_ram', 2], ['skarn_monolith', 3], ['skarn_chipper', 1]];
   const foes = roster.map(([id, g], n) => ({ id, g, n, s: SKARN[id], i: w.place(id, 0, 0, 0, 0, { free: true, grade: g, anim: 'walk' }), wait: n * 26, state: 'nest', shake: 0 }));
   const shot = foes.filter(f => f.id === 'skarn_lobber').map(f => ({ i: w.place('skarn_shot', 0, 0, 0, 0, { free: true, grade: f.g, anim: 'idle' }), t: -1 })); shot.forEach(s => s.i.hidden = true); foes.filter(f => f.id === 'skarn_lobber').forEach((f, k) => f.shot = shot[k]);
   foes.forEach(f => f.i.hidden = true); w.finish();
-  foes.forEach(f => { f.glow = w.light(0, 0, 0, { skarn_monolith: 6, skarn_ram: 3.4 }[f.id] ?? 2.6, SEAM[f.g].map(v => v * .85)); f.glow.k = 0; });
+  foes.forEach(f => { f.glow = w.light(0, 0, 0, { skarn_monolith: 6, skarn_ram: 3.4 }[f.id] ?? 2.6, SEAM[f.g].map(v => v * .6)); f.glow.k = 0; });
   const play = (f, a, rate = 1) => { if (f.i.anim !== a) { f.i.anim = a; f.i.time = 0; } f.i.rate = rate; };
   const spawn = f => { const nest = f.n % 2 ? [19, 3] : [6, 4]; f.nest = nests[f.n % 2]; f.x = nest[0] + (rand() - .5); f.z = nest[1] + 1.2; f.hp = f.s.hp; f.goal = f.id === 'skarn_monolith' ? 12.5 : 2 + rand() * 21; f.yaw = 180; f.state = 'walk'; f.px = f.x; f.pz = f.z; f.pyaw = 180; f.rise = 0; f.i.hidden = false; f.i.time = rand(); f.hit = 0; f.atk = 0; if (f.nest) { f.nest.anim = 'hurt'; f.nest.time = 0; f.nest.back = 12; } };
   const centre = f => [f.x + .5, f.i.m.hi[1] / 16 * .55, f.z + .5];
@@ -232,13 +268,13 @@ function attackScene() {
   const step = makeTicker(all);
   return { world: w, foes, turrets: T, box: [-.4, -1.8, -.4, 26.4, 5, 24.4], view: { fit: [1, 0, 1.5, 25, 2, 24], yaw: 16, pitch: 36, r: 15, tall: { yaw: 9, pitch: 40, fit: [4.5, 0, 2, 21.5, 2, 23.5] } }, night: true,
     step, frame(f, dt) {
-      for (const e of foes) { e.glow.k = e.i.hidden ? 0 : e.rise ?? 1; if (e.i.hidden) continue; e.glow.p = [easeTo(e.px, e.x, f) + .5, e.i.m.hi[1] / 16 * .5, easeTo(e.pz, e.z, f) + .5]; let dy = e.yaw - e.pyaw; dy -= Math.round(dy / 360) * 360; const sink = e.state === 'dead' && e.wait < 20 ? (20 - e.wait) / 20 : 0, size = .35 + .65 * (e.rise ?? 1);
+      sky(dt); for (const e of foes) { e.glow.k = e.i.hidden ? 0 : e.rise ?? 1; if (e.i.hidden) continue; e.glow.p = [easeTo(e.px, e.x, f) + .5, e.i.m.hi[1] / 16 * .5, easeTo(e.pz, e.z, f) + .5]; let dy = e.yaw - e.pyaw; dy -= Math.round(dy / 360) * 360; const sink = e.state === 'dead' && e.wait < 20 ? (20 - e.wait) / 20 : 0, size = .35 + .65 * (e.rise ?? 1);
         e.i.base = placement(easeTo(e.px, e.x, f) + (e.hit ? (rand() - .5) * .06 : 0), -sink * .5, easeTo(e.pz, e.z, f), (e.pyaw + dy * f) / 90, size * (1 - sink * .6)); }
       for (const t of T) { const yaw = t.pyaw + (t.yaw - t.pyaw) * f, pitch = t.ppitch + (t.pitch - t.ppitch) * f; if (t.yb !== undefined) t.i.pose.extra[t.yb * 3 + 1] = -yaw; if (t.pb !== undefined) t.i.pose.extra[t.pb * 3] = pitch;
         if (t.pb !== undefined) { const M = t.i.pose.mats[t.pb]; t.tipW = mulPoint(M, ...t.tip); } const m = t.tipW ?? [t.x + .5, 1.6, t.z]; t.flash.p = [m[0], m[1], m[2]];
-        if (t.beam && t.beam.f.state !== 'nest') { const c = centre(t.beam.f), a = Math.min(1, t.beam.n / 5); w.fx(m, c, .09, [.96, .97, 1], a); w.fx(c, c, .8, [.96, .97, 1], -.8 * a); }
-        if (!t.lens && t.fire < 2) w.fx(m, m, .8, [.96, .97, 1], -1); }
-      for (const b of bolts) { const c = centre(b.f), k = Math.min(1, (b.k + f) / b.n), k0 = Math.max(0, k - .9 / Math.max(1, b.n)), P = q => [b.a[0] + (c[0] - b.a[0]) * q, b.a[1] + (c[1] - b.a[1]) * q, b.a[2] + (c[2] - b.a[2]) * q]; w.fx(P(k0), P(k), .07, [.96, .97, 1], 1); }
+        if (t.beam && t.beam.f.state !== 'nest') { const c = centre(t.beam.f), a = Math.min(1, t.beam.n / 5); w.fx(m, c, .2, [1, .72, .3], .45 * a); w.fx(m, c, .08, [1, .95, .76], a); w.fx(c, c, .9, [1, .8, .45], -.9 * a); }
+        if (!t.lens && t.fire < 2) w.fx(m, m, .9, [1, .82, .44], -1); }
+      for (const b of bolts) { const c = centre(b.f), k = Math.min(1, (b.k + f) / b.n), k0 = Math.max(0, k - .9 / Math.max(1, b.n)), P = q => [b.a[0] + (c[0] - b.a[0]) * q, b.a[1] + (c[1] - b.a[1]) * q, b.a[2] + (c[2] - b.a[2]) * q]; w.fx(P(k0), P(k), .1, [1, .82, .44], 1); }
       for (const s of shot) if (s.t >= 0 && s.a) { const k = Math.min(1, s.t + f / 22), y = s.a[1] + (s.b[1] - s.a[1]) * k + 4 * 2.6 * k * (1 - k); s.i.hidden = false; s.i.base = placement(easeTo(s.a[0], s.b[0], k) - .5, y - .5, easeTo(s.a[2], s.b[2], k) - .5, k * 5); }
       for (const n of nests) { const c = [n.x + .5, 1.1, n.z + .5]; w.fx(c, c, 3.2, SEAM[n === nests[0] ? 1 : 2], -.22); }
       fx.draw(w, dt); return f;
@@ -254,10 +290,10 @@ function groupOf(id) {
 const NAMES = { geode: 'Geode', great_bell: 'Great bell', lode_iron_3: 'Iron lode', lode_copper_3: 'Copper lode', lode_coal_3: 'Coal lode', lode_stone_3: 'Stone lode', pipe_core: 'Pipe', seep: 'Crude seep' };
 const nameOf = id => NAMES[id] ?? (s => s[0].toUpperCase() + s.slice(1))(id.replace(/^skarn_/, '').replace(/_/g, ' '));
 function standWorld(id, grade, o = {}) {
-  const w = new World({ ...DAY, sunDir: [.5, .52, -.66], maxItems: 8, maxFx: 16, ...o }), m = model(id), lo = m.lo, hi = m.hi;
+  const w = new World({ ...DAY, sunDir: [.5, .78, -.5], maxItems: 8, maxFx: 16, ...o }), m = model(id), lo = m.lo, hi = m.hi;
   const span = Math.max(hi[0] - 8, 8 - lo[0], hi[2] - 8, 8 - lo[2]) / 16, R = Math.min(3, Math.max(.5, Math.ceil(span * 2 - .2) / 2)) + .25, y0 = Math.min(0, lo[1] / 16);
-  const gy = Math.max(-1, y0);
-  if (!o.bare) { w.box(.5 - R, gy - .25, .5 - R, .5 + R, gy - .001, .5 + R, { up: 'mock_ground', side: 'mock_slab', down: 'mock_slab' }); }
+  const gy = 0;
+  if (!o.bare) { const r = Math.ceil(R - .76); for (let x = -r; x <= r; x++) for (let z = -r; z <= r; z++) w.box(x, gy - 1, z, x + 1, gy, z + 1, { up: pickOf(x + 9, z + 9, 2) ? 'mock_grass_a' : 'mock_grass_b', side: 'mock_grass_side' }, (x > -r ? 'w' : '') + (x < r ? 'e' : '') + (z > -r ? 'n' : '') + (z < r ? 's' : '') + 'd'); }
   const inst = w.place(id, 0, 0, 0, 0, { grade, free: false });
   const t = /^(canvas|link|glide)_(belt_(straight|left|right|up|down)|dive.*|divider.*)$/.exec(id);
   if (t) { const k = t[3] ?? (t[2].startsWith('divider') ? 'straight' : /exit|out/.test(t[2]) ? 'out' : 'in'); const c = { x: 0, y: 0, z: 0, dir: 0, tier: t[1], speed: SPEED[t[1]], kind: k === 'in' || k === 'out' ? k : 'belt', slope: k === 'up' ? 1 : k === 'down' ? -1 : 0, shape: k === 'left' || k === 'right' ? k : 'straight' }; beltSurface(w, c, k, t[2].startsWith('divider') ? .02 : 0); }

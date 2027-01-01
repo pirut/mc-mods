@@ -10,10 +10,20 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.pathfinder.PathComputationType;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import org.jetbrains.annotations.Nullable;
 
 /** One end of an underground stretch of belt. Both ends face the way the belt runs. */
 public final class DiveBlock extends FlowBlock {
     public static final BooleanProperty EXIT = BooleanProperty.create("exit");
+
+    /** The belt, and the hood over the half that goes underground. Index: {@link #dir} of the way from the belt to the hood. */
+    private static final VoxelShape[] HOODED = {
+            Shapes.or(FLAT, box(0, 0, 0, 16, 13, 9)), Shapes.or(FLAT, box(7, 0, 0, 16, 13, 16)),
+            Shapes.or(FLAT, box(0, 0, 7, 16, 13, 16)), Shapes.or(FLAT, box(0, 0, 0, 9, 13, 16))};
 
     private final MapCodec<DiveBlock> codec;
 
@@ -78,6 +88,18 @@ public final class DiveBlock extends FlowBlock {
         return other != null && level.getBlockState(other).getValue(EXIT) != exit;
     }
 
+    @Override
+    public VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+        Direction facing = state.getValue(FACING);
+        return HOODED[dir(state.getValue(EXIT) ? facing.getOpposite() : facing)];
+    }
+
+    @Override
+    public boolean isPathfindable(BlockState state, PathComputationType type) {
+        return false;
+    }
+
+    @Nullable
     private BlockPos nearest(BlockGetter level, BlockPos pos, Direction way, Direction facing) {
         for (int i = 1; i <= tier.reach + 1; i++) {
             BlockPos p = pos.relative(way, i);

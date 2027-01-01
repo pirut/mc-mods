@@ -2,17 +2,17 @@
 let THREE = null, renderer = null, texArray = null, shadowRT = null;
 /** uv 0..16 inside tile n of the shared atlas. */
 const TILE = `vec3 tile(vec2 t, float n){ float c = mod(n,16.); return vec3((vec2(mod(c,4.),floor(c/4.)) + clamp(t/16.,.004,.996))/4., floor(n/16.)); }`;
-const SHADOW = 2048, MAX_LIGHTS = 28;
+const SHADOW = 2048, MAX_LIGHTS = 30;
 const QUAD_CORNERS = [0, 1, 2, 0, 2, 3];
 
 const VERT_COMMON = `
 uniform mat4 uSun; uniform vec3 uSunDir; uniform vec4 uLights[${MAX_LIGHTS}]; uniform vec3 uLightCol[${MAX_LIGHTS}]; uniform int uLightN;
-out vec3 vSun; out vec3 vLamp; out float vShade; out float vFace;
+out vec3 vSun; out vec3 vLamp; out float vShade;
 void lightAt(vec3 p, vec3 n){
   // the face shading of Minecraft blocks, carried over to any angle
   vShade = min(n.x*n.x*.6 + n.y*n.y*((3.+n.y)/4.) + n.z*n.z*.8, 1.);
   vec3 sp = p + n*.045; vec4 s = uSun*vec4(sp,1.); vSun = s.xyz*.5+.5;
-  vFace = max(0., dot(n,uSunDir)); if (vFace < .02) vSun.z = -9.;
+  if (dot(n,uSunDir) < .02) vSun.z = -9.;
   vLamp = vec3(0.);
   for (int i=0;i<uLightN;i++){ vec3 d = uLights[i].xyz-p; float r = length(d); float f = max(0.,1.-r/uLights[i].w);
     vLamp += uLightCol[i]*f*f*(.55+.45*max(0.,dot(n,d/max(r,.001)))); }
@@ -20,15 +20,15 @@ void lightAt(vec3 p, vec3 n){
 const FRAG_COMMON = `
 ${TILE}
 uniform highp sampler2DArray uTex; uniform highp sampler2DShadow uShadow; uniform vec3 uSky; uniform vec3 uSunCol; uniform vec3 uFog; uniform vec2 uFogR;
-in vec3 vSun; in vec3 vLamp; in float vShade; in float vFace; in float vDist;
+in vec3 vSun; in vec3 vLamp; in float vShade; in float vDist;
 float sunlight(){
   if (vSun.z < -5.) return 0.;
   if (vSun.x<0.||vSun.y<0.||vSun.x>1.||vSun.y>1.||vSun.z>1.) return 1.;
-  float e = .55/${SHADOW}.;
+  float e = 1.7/${SHADOW}.;
   return (texture(uShadow,vec3(vSun.xy+vec2(-e,-e*.4),vSun.z))+texture(uShadow,vec3(vSun.xy+vec2(e*.4,-e),vSun.z))
         +texture(uShadow,vec3(vSun.xy+vec2(e,e*.4),vSun.z))+texture(uShadow,vec3(vSun.xy+vec2(-e*.4,e),vSun.z)))*.25;
 }
-vec3 lit(vec3 c, float glow){ vec3 l = uSky*vShade + uSunCol*(sunlight()*vFace) + vLamp*(.55+.45*vShade); return c*mix(min(l,vec3(1.25)),vec3(1.06),glow); }
+vec3 lit(vec3 c, float glow){ vec3 l = (uSky + uSunCol*sunlight() + vLamp)*vShade; return c*mix(min(l,vec3(1.25)),vec3(1.06),glow); }
 vec3 fog(vec3 c){ return mix(c,uFog,smoothstep(uFogR.x,uFogR.y,vDist)); }`;
 
 const WORLD_VERT = `
@@ -116,7 +116,7 @@ const QN = [[0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0], [0, 1, 0], [0, -1, 0]]
 class World {
   constructor(opts = {}) {
     this.P = []; this.U = []; this.I = []; this.N = []; this.nBones = 1; this.insts = []; this.lights = []; this.opts = opts;
-    this.sky = opts.sky ?? [.5, .51, .54]; this.sun = opts.sun ?? [1, .98, .94]; this.fogCol = opts.fog ?? [.765, .776, .788]; this.sunDir = opts.sunDir ?? [-.62, .5, .36];
+    this.sky = opts.sky ?? [.76, .77, .8]; this.sun = opts.sun ?? [.26, .25, .21]; this.fogCol = opts.fog ?? [.62, .78, .96]; this.sunDir = opts.sunDir ?? [-.5, .82, .3];
     this.maxItems = opts.maxItems ?? 1200; this.maxFx = opts.maxFx ?? 500; this.nItems = 0; this.nFx = 0; this.ticks = 0; this.bones = null;
   }
   quad(tex, pts, n, bone = 0, glow = 0, scroll = 0) { // pts: 4 x [x,y,z,u,v]
@@ -162,7 +162,7 @@ class World {
     const n = Math.max(8, Math.ceil(Math.hypot(a[0] - b[0], a[2] - b[2]) * 2)), w = .5 / 16;
     const at = t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t - sag * 4 * t * (1 - t), a[2] + (b[2] - a[2]) * t];
     let dx = b[0] - a[0], dz = b[2] - a[2]; const l = Math.hypot(dx, dz) || 1; const sx = -dz / l * w, sz = dx / l * w;
-    const T = LAYER_OF.has(tex) ? tex : 'mock_slab';
+    const T = LAYER_OF.has(tex) ? tex : 'missing';
     for (let i = 0; i < n; i++) {
       const p = at(i / n), q = at((i + 1) / n);
       this.quad(T, [[p[0] + sx, p[1], p[2] + sz, 0, 2], [p[0] - sx, p[1], p[2] - sz, 2, 2], [q[0] - sx, q[1], q[2] - sz, 2, 0], [q[0] + sx, q[1], q[2] + sz, 0, 0]], [0, 1, 0]);
@@ -193,6 +193,11 @@ class World {
     const mkDepth = vs => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: depthU, vertexShader: vs, fragmentShader: DEPTH_FRAG, defines: { DEPTH: 1 }, side: THREE.DoubleSide, colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 2 });
     this.scene = new THREE.Scene(); this.depthScene = new THREE.Scene();
     const add = (geo, mat, dep, order = 0) => { const a = new THREE.Mesh(geo, mat); a.frustumCulled = false; a.renderOrder = order; this.scene.add(a); if (dep) { const b = new THREE.Mesh(geo, dep); b.frustumCulled = false; this.depthScene.add(b); } return a; };
+    if (this.opts.skyTop) { // a plain two-tone sky behind everything
+      const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+      add(sg, new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { a: { value: new THREE.Vector3(...this.opts.skyTop) }, b: { value: new THREE.Vector3(...this.fogCol) } }, depthTest: false, depthWrite: false,
+        vertexShader: 'out float h; void main(){ h = position.y*.5+.5; gl_Position = vec4(position.xy,1.,1.); }', fragmentShader: 'precision highp float; in float h; uniform vec3 a; uniform vec3 b; out vec4 o; void main(){ o = vec4(mix(b,a,clamp(h,0.,1.)),1.); }' }), null, -5);
+    }
     add(g, mk(WORLD_VERT, WORLD_FRAG), mkDepth(WORLD_VERT));
 
     const ig = new THREE.InstancedBufferGeometry(), ip = [], iu = [], ii = [];

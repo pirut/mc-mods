@@ -13,38 +13,32 @@ designs, item icons, machine silhouettes, UI layout, colour coding, recipes, rat
 and Felt Panels, and wakes the **Skarn**: dormant living rock. They are stone, never insects or worms, and never
 spit, burrow or bite.
 
-**The look is brutalist and minimalist** (JR's call; it replaces the earlier brass-and-enamel look everywhere).
+**The look: Minecraft first, brutalist second.** (JR's call. The brass version was too ornate; the bare concrete version went too far and
+stopped looking like Minecraft.) The test for every asset: put it next to a furnace, a piston, a blast furnace, a crafter and a golem. It must look as if
+it shipped with the game, just heavier and plainer than its neighbours.
 
-- Poured concrete masses, blackened steel, one line of light. Each machine is a still monolith with a deep void cut into it, and
-  exactly one thing that moves inside that void. If a detail does not explain what the machine does, it goes.
-- Form: big plain slabs, portals, cantilevers, fins, stepped overhangs, square columns. Blunt right angles. 6 to 25 boxes
-  a machine, not 100. No rivets, trim, gauges, pipes-as-decoration, filigree, wood, brass, rust or hazard stripes.
-- Surface: near-flat concrete, two or three close tones, faint horizontal board-form lines and a rare tie hole. Edges one tone
-  lighter on top, one darker underneath. Calm: no busy noise or dither.
-- **Light means working.** A thin white slit glows when a machine runs (in the model: on the moving or non-baked part). Nothing else glows.
-- **One accent, ultramarine**, used only as a small mark on the front (input/output side) and for the live item in a screen.
-- Tiers are read by count, never by colour: Canvas / Link / Glide and Bench / Line / Prime carry one / two / three
-  fine white inlaid lines, and get heavier in form.
-- Belts: thin concrete kerbs, a matte black surface with the tier's fine white lines and small cross ticks so the motion reads.
-- Skarn stay living rock, now as few large, blunt, fractured stones with one clean seam of light: nature's answer to the concrete.
-  Smooth calm planes, little texture noise. Grades: Slate (blue-grey, amber seam) -> Clay (muted red-brown, white seam) -> Chalk
-  (bone white, crimson seam) -> Obsidian (near black, green seam).
-- Screens: flat concrete-white panels, black type, 1px black rules, strict grid, square corners, no bevels, gradients or
-  textures. Empty space does the work. Ultramarine marks the one active thing.
+- **Pixels.** 16x16 textures with real Minecraft pixel craft: every face has visible pixel clusters, 4-6 hue-shifted tones, a lit top/left edge and a
+  dark bottom/right edge, a frame round panels, seams between stones. Never a flat fill, smooth gradient, thin line or large blank plane. Texel
+  density is always 16 px a block: never stretch a texture. Draw our own pixels; do not copy Mojang's textures.
+- **Blocks.** Everything snaps to whole pixels, mostly to multiples of 2. Parts are chunky cuboids (2 px thinnest). A 3x3 machine still reads as blocks
+  put together: corner posts, a plinth, a cap, a clear front face with a mouth. Rotated parts only where something moves. No smooth cylinders, thin
+  slivers, sloped planes or low-poly facets; a wheel is a chunky stepped octagon.
+- **Materials, in this order:** dark slab stone (deepslate-like, bricks and polished), lighter smooth stone and tuff-like bricks, iron, copper
+  (fresh, with a little green), spruce-like planks for decks, handles and belts' sides. Warm and a bit worn, not white and grey.
+- **Still brutalist:** big simple masses, one strong void, one main moving part, little ornament. 15 to 45 boxes a 3x3 machine.
+- **Light means working:** a warm furnace/lamp glow (2-4 px wide windows, not hairlines) on a part that is off when idle. Front mark: a small copper plate.
+- **Tiers** by material and count, as Minecraft does: Canvas/Bench = planks and stone, one stud; Link/Line = iron, two studs;
+  Glide/Prime = copper and deep stone, three studs.
+- **Belts:** chunky side rails (planks / iron / copper), a dark woven surface with bold 2-3 px chevron-free bars that read as motion, visible roller ends.
+- **Skarn:** built like Minecraft mobs: a few axis-aligned cuboids per limb, pixel stone textures, and a face: two glowing eye slots plus the seam. Body parts stay
+  boxes; no shards or facets. Grades: Slate (blue-grey, amber) -> Clay (red-brown, white) -> Chalk (bone white, crimson) -> Obsidian (near black, green).
+- **Items:** 16x16 icons with the shading, outline and hue-shift of Minecraft items, readable at inventory size.
+- **Screens:** Minecraft container screens: the familiar raised panel and sunken 18 px slots in a stone tone, the game's font with its usual label colour,
+  pixel progress arrows and flames of our own, buttons drawn with the game's own button widget. Keep the clean layouts and empty space.
 
-Palette: concrete 5f5e5a/86847e/a8a59e/c9c6bf/dedbd4, void 1a1a1a, steel 232425/36383a/55585b, light f4f6ff, signal 2438e0,
-paper f2f1ed, ink 111111.
-
-Silhouettes: bore = a tall slab portal, steel shaft dropping through a square hole; burner_drill = one thick column with a slot and a
-falling steel weight; stone_kiln = tapered block with one glowing slit; arc_kiln = low wide bunker with a long slit, light
-travelling along it; fabricators = heavy roof slab floating over a base on inset columns, a steel block pressing in the gap;
-mixer = plain octagonal silo with one tall window, blade turning; still = three square towers of falling height, lids lifting;
-intake_pump = cube with a square mouth, one paddle; seep_jack = two fins with a concrete weight sliding between them; boiler = long low
-vault of repeated fins, a lid breathing; steam_engine = cantilevered slab over one thick steel disc wheel; sunplate = black slab hinged on
-a wedge; flywheel = heavy disc lying between two piers; reckoner = inverted stepped pyramid (wider at the top) with a grid of
-slots, one shutter row moving; great_bell = a concrete tower with a tall rectangular void and a plain square steel bell; bolt_turret =
-wedge-topped block with five square bores; lens_turret = square column with one eye of light; arms = a flat steel bar in two
-segments on a concrete cube, square suction pad; line_post = a thin fin with a notch; pylon = a T-shaped mast.
+Palette guide (ramps, use in-between tones): deep stone 2b2b31/3a3a42/4b4b54/5e5f68/73747d, stone 6b6b6b/7f7f7f/929292/a6a6a4, tuff 4f5148/62655a/787b6e/8f9283,
+iron 7e7e80/a8a8a8/c9c9c9/e6e6e6, copper 7a3b28/a3543a/c56f4e/e08f68 with green 4f8f78/6fb093, planks 3d2a18/553b22/6f4f2f/86643d,
+belt 1e1c1d/2b292a/3a3738, glow c8641e/f09a32/ffd070/fff2c0.
 
 ## 2. Content ids (namespace `clamorworks`)
 
@@ -106,7 +100,7 @@ Each model is `cw_models/<id>.json`:
 ```
 {"id":"bore","size":[3,3,3],
  "bones":[{"name":"root","parent":null,"pivot":[8,0,8],"rot":[0,0,0],"baked":true,
-           "quads":[{"t":"concrete","n":[0,1,0],"g":0,"v":[x,y,z,u,v, x,y,z,u,v, x,y,z,u,v, x,y,z,u,v]}]}],
+           "quads":[{"t":"deep_bricks","n":[0,1,0],"g":0,"v":[x,y,z,u,v, x,y,z,u,v, x,y,z,u,v, x,y,z,u,v]}]}],
  "anims":{"work":{"length":2.0,"loop":true,"channels":[
            {"bone":"bit","prop":"rot","ease":"linear","keys":[[0,0,0,0],[2,0,360,0]]}]}}}
 ```

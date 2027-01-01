@@ -10,10 +10,14 @@ import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 
-/** The Din map: 17 x 17 chunks round the player, loudness as black squares that grow until they touch. */
+/** The Din map: 17 x 17 chunks round the player, loudness as blocks that grow until they touch, on ground as a map shows it. */
 public final class DinScreen extends Screen {
     private static final int W = 176, H = 200, CELLS = 17, HALF = CELLS / 2, CELL = 8, MAP_X = 8, MAP_Y = 26;
     private static final int[] KEY = {0, 1, 5, 15, 40};
+    /** Ground: its main tone and two for the speckles. */
+    private static final int[] LAND = {0xFF7F9650, 0xFF758B49, 0xFF8AA25A}, SOFT = {0xFF55753D, 0xFF4B6936, 0xFF618347}, WATER = {0xFF4B6CA8, 0xFF43629B, 0xFF587AB6};
+    /** Each grade's stone and its eyes. */
+    private static final int[][] GRADES = {{0xFF5F6B7A, 0xFFFFB347}, {0xFF8E4F3C, 0xFFFFFFFF}, {0xFFD8D3C2, 0xFFC4283C}, {0xFF232128, 0xFF7DFFA8}};
 
     private final Screen back;
     private int left, top;
@@ -52,12 +56,12 @@ public final class DinScreen extends Screen {
         if (player == null) return;
         g.pose().pushPose();
         g.pose().translate(left, top, 0);
-        Ui.text(g, title, 8, 7, Theme.INK);
-        Ui.outline(g, MAP_X - 1, MAP_Y - 1, CELLS * CELL + 2, CELLS * CELL + 2, Theme.INK);
+        Ui.text(g, title, 8, 7, Theme.LABEL);
+        Ui.sunken(g, MAP_X - 1, MAP_Y - 1, CELLS * CELL + 2, CELLS * CELL + 2, LAND[0]);
         for (int i = 0; i < KEY.length; i++) {
-            Ui.fill(g, 149, 26 + 16 * i, 8, 8, i == 0 ? Theme.PALE : Theme.PAPER);
+            Ui.sunken(g, 148, 25 + 16 * i, 10, 10, LAND[0]);
             mark(g, 149, 26 + 16 * i, KEY[i]);
-            Ui.text(g, String.valueOf(KEY[i]), 160, 27 + 16 * i, Theme.MID);
+            Ui.text(g, String.valueOf(KEY[i]), 161, 27 + 16 * i, Theme.LABEL);
         }
         DinMap map = SkarnClient.dinMap();
         if (map != null) map(g, map, player);
@@ -67,14 +71,16 @@ public final class DinScreen extends Screen {
     private void map(GuiGraphics g, DinMap map, LocalPlayer player) {
         // The answer is about the chunk the player was in then: shift it if they have walked on
         int px = player.chunkPosition().x - map.centreX(), pz = player.chunkPosition().z - map.centreZ();
-        for (int z = 0; z < CELLS; z++) {
-            for (int x = 0; x < CELLS; x++) {
-                int dx = x - HALF + px, dz = z - HALF + pz, sx = MAP_X + CELL * x, sy = MAP_Y + CELL * z;
-                if (map.is(dx, dz, DinMap.WATER)) Ui.fill(g, sx, sy, CELL, CELL, Theme.GREY);
-                else if (map.is(dx, dz, DinMap.SOFT)) Ui.fill(g, sx, sy, CELL, CELL, Theme.PALE);
-                mark(g, sx, sy, map.at(dx, dz));
+        // All in one go: this is well over a thousand little rectangles
+        g.drawManaged(() -> {
+            for (int z = 0; z < CELLS; z++) {
+                for (int x = 0; x < CELLS; x++) {
+                    int dx = x - HALF + px, dz = z - HALF + pz, sx = MAP_X + CELL * x, sy = MAP_Y + CELL * z;
+                    ground(g, sx, sy, map.is(dx, dz, DinMap.WATER) ? WATER : map.is(dx, dz, DinMap.SOFT) ? SOFT : LAND, map.centreX() + dx, map.centreZ() + dz);
+                    mark(g, sx, sy, map.at(dx, dz));
+                }
             }
-        }
+        });
         DinMap.Nest nearest = null;
         double best = Double.MAX_VALUE;
         g.enableScissor(left + MAP_X, top + MAP_Y, left + MAP_X + CELLS * CELL, top + MAP_Y + CELLS * CELL);
@@ -90,44 +96,58 @@ public final class DinScreen extends Screen {
         g.disableScissor();
         you(g, MAP_X + CELL * HALF + 1, MAP_Y + CELL * HALF + 1, player.getDirection());
 
+        float here = map.at(px, pz);
         g.pose().pushPose();
         g.pose().translate(8, 172, 0);
         g.pose().scale(2, 2, 1);
-        Ui.text(g, String.valueOf(Mth.floor(map.at(px, pz))), 0, 0, Theme.INK);
+        Ui.text(g, String.valueOf(Mth.floor(here)), 0, 0, here >= map.wakesAt() ? Theme.ALERT : Theme.LABEL);
         g.pose().popPose();
         if (map.hush() > 0) {
-            Ui.right(g, Txt.of("din.hush", "The land rests"), 169, 172, Theme.INK);
+            Ui.right(g, Txt.of("din.hush", "The land rests"), 168, 172, Theme.LABEL);
         } else if (nearest != null) {
             int chunks = (int) Math.round(Math.sqrt(best) / 16);
             Component way = way(nearest.pos().getX() + 0.5 - player.getX(), nearest.pos().getZ() + 0.5 - player.getZ());
-            Ui.right(g, Txt.of("din.nest", "%s nest %s %s", grade(nearest.grade()), chunks, way), 169, 172, Theme.INK);
-            Ui.right(g, Txt.of("din.wakes", "wakes at %s", Mth.ceil(map.wakesAt())), 169, 182, Theme.MID);
+            Ui.right(g, Txt.of("din.nest", "%s nest %s %s", grade(nearest.grade()), chunks, way), 168, 172, Theme.LABEL);
+            Ui.right(g, Txt.of("din.wakes", "wakes at %s", Mth.ceil(map.wakesAt())), 168, 182, Theme.SOFT);
         } else {
-            Ui.right(g, Txt.of("din.no_nest", "No nest known"), 169, 172, Theme.MID);
+            Ui.right(g, Txt.of("din.no_nest", "No nest known"), 168, 172, Theme.SOFT);
         }
     }
 
-    /** One square in the middle of an 8 x 8 cell. */
+    /** One chunk of ground, speckled the same way every time. */
+    private static void ground(GuiGraphics g, int x, int y, int[] tones, int chunkX, int chunkZ) {
+        Ui.fill(g, x, y, CELL, CELL, tones[0]);
+        int h = (chunkX * 73428767 ^ chunkZ * 912931) * 0x9E3779B1;
+        for (int i = 0; i < 3; i++) {
+            int sx = h >>> i * 6 & 3, sy = h >>> i * 6 + 2 & 3;
+            Ui.fill(g, x + sx * 2, y + sy * 2, i == 0 ? Math.min(4, CELL - sx * 2) : 2, 2, tones[1 + i % 2]);
+        }
+    }
+
+    /** One block in the middle of an 8 x 8 cell, hot where the Skarn wake. */
     private static void mark(GuiGraphics g, int x, int y, double din) {
-        int size = din >= 40 ? 8 : din >= 15 ? 6 : din >= 5 ? 4 : din >= 1 ? 2 : 0;
-        Ui.fill(g, x + 4 - size / 2, y + 4 - size / 2, size, size, Theme.INK);
+        if (din >= 40) Ui.raised(g, x, y, 8, 8, Theme.FIRE, Theme.FIRE_CORE, Theme.FIRE_RIM);
+        else if (din >= 15) Ui.raised(g, x + 1, y + 1, 6, 6, Theme.COPPER, Theme.COPPER_LIGHT, Theme.COPPER_DARK);
+        else if (din >= 5) Ui.raised(g, x + 2, y + 2, 4, 4, Theme.COPPER, Theme.COPPER_LIGHT, Theme.COPPER_DARK);
+        else if (din >= 1) Ui.fill(g, x + 3, y + 3, 2, 2, Theme.COPPER_DARK);
     }
 
+    /** A stone with two eyes, in the grade's colours. */
     private static void nest(GuiGraphics g, int cx, int cy, int grade) {
-        Ui.fill(g, cx - 5, cy - 5, 11, 11, Theme.PAPER);
-        Ui.outline(g, cx - 4, cy - 4, 9, 9, Theme.INK);
-        int bars = Mth.clamp(grade, 0, 3) + 1;
-        // 1, 3, 5 or 7 wide: bars with a gap of one between them
-        for (int i = 0; i < bars; i++) Ui.fill(g, cx - bars + 1 + 2 * i, cy - 2, 1, 5, Theme.INK);
+        int[] c = GRADES[Mth.clamp(grade, 0, 3)];
+        Ui.fill(g, cx - 5, cy - 5, 11, 11, Theme.EDGE);
+        Ui.raised(g, cx - 4, cy - 4, 9, 9, c[0], Theme.shade(c[0], 0.3f), Theme.shade(c[0], -0.4f));
+        Ui.fill(g, cx - 2, cy - 1, 2, 2, c[1]);
+        Ui.fill(g, cx + 1, cy - 1, 2, 2, c[1]);
     }
 
-    /** A 6 x 6 square with a stub on the side it faces. */
+    /** A 6 x 6 square with a stub on the side it faces, white as on the game's maps. */
     private static void you(GuiGraphics g, int x, int y, Direction facing) {
         int sx = x + 2 + facing.getStepX() * 4, sy = y + 2 + facing.getStepZ() * 4;
-        Ui.fill(g, x - 1, y - 1, 8, 8, Theme.PAPER);
-        Ui.fill(g, sx - 1, sy - 1, 4, 4, Theme.PAPER);
-        Ui.fill(g, x, y, 6, 6, Theme.SIGNAL);
-        Ui.fill(g, sx, sy, 2, 2, Theme.SIGNAL);
+        Ui.fill(g, x - 1, y - 1, 8, 8, Theme.EDGE);
+        Ui.fill(g, sx - 1, sy - 1, 4, 4, Theme.EDGE);
+        Ui.raised(g, x, y, 6, 6, Theme.WHITE, Theme.WHITE, Theme.PLATE);
+        Ui.fill(g, sx, sy, 2, 2, Theme.WHITE);
     }
 
     public static Component grade(int grade) {

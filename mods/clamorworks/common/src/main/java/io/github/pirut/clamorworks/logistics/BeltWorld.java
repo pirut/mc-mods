@@ -28,9 +28,9 @@ import org.jetbrains.annotations.Nullable;
  * <p>Server and client run the same simulation. It is exact and only depends on what lies on the belts, so a client that
  * starts from the same contents at the same tick needs no more messages until something other than the belts themselves
  * (an arm, a player, a new belt) changes them. So every message says at which tick of the server's simulation it was
- * true, and the client runs its own a couple of ticks behind and applies each one at exactly that tick. Cells that had
- * something changed are sent whole; moving ones are sent again every few seconds in case a client missed something, such
- * as items that came in from belts it doesn't have.
+ * true, and the client runs its own a few ticks behind and applies each one at exactly that tick. Cells that had something
+ * changed are sent whole; moving ones are sent again every few seconds in case a client missed something, such as items
+ * that came in from belts it doesn't have.
  */
 public final class BeltWorld {
     /** Ticks between two messages about changes to one cell, in the long run; this many may come at once. */
@@ -224,6 +224,11 @@ public final class BeltWorld {
         level.updateNeighbourForOutputSignal(be.getBlockPos(), be.getBlockState().getBlock());
     }
 
+    /** Building reaches clients a little sooner or later than it happened to the belts here: tells them what lay around it. */
+    private static void resend(ServerLevel level, BlockPos pos) {
+        if (level.isLoaded(pos) && level.getBlockEntity(pos) instanceof BeltBlockEntity be) be.sentVersion = -1;
+    }
+
     private void reshape(ServerLevel level) {
         LongOpenHashSet todo = reshape;
         reshape = new LongOpenHashSet();
@@ -231,6 +236,11 @@ public final class BeltWorld {
             BlockPos pos = BlockPos.of(key);
             if (!level.isLoaded(pos)) continue;
             BlockState state = level.getBlockState(pos);
+            if (state.getBlock() instanceof FlowBlock) resend(level, pos);
+            if (state.getBlock() instanceof DiveBlock dive) {
+                Direction facing = state.getValue(FlowBlock.FACING);
+                for (int i = -dive.tier.reach - 1; i <= dive.tier.reach + 1; i++) resend(level, pos.relative(facing, i));
+            }
             if (!(state.getBlock() instanceof BeltBlock)) continue;
             BeltShape now = state.getValue(BeltBlock.SHAPE), want = FlowBlock.slope(level, pos, state.getValue(FlowBlock.FACING), now);
             if (want == BeltShape.STRAIGHT) {
@@ -295,10 +305,11 @@ public final class BeltWorld {
         if (held) {
             hold--;
         } else {
-            apply(ticks);
             step();
-            if (++marginAge > 100) {
-                if (margin != Long.MAX_VALUE && margin > BEHIND + 1) step();
+            boolean early = margin != Long.MAX_VALUE && margin > BEHIND + 1;
+            // A game that stood still for a moment comes back far behind, and shouldn't show old news for long
+            if (++marginAge > (early && margin > BEHIND + 5 ? 10 : 100)) {
+                if (early) for (long i = margin - BEHIND; i > 0; i--) step();
                 margin = Long.MAX_VALUE;
                 marginAge = 0;
             }
@@ -306,6 +317,7 @@ public final class BeltWorld {
     }
 
     private void step() {
+        apply(ticks);
         graph.tick();
         ticks++;
     }

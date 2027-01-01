@@ -7,56 +7,163 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 from cwlib import rgb
 
 
-def _noise(name, cols, weights=None, size=16):
-    r = random.Random(zlib.crc32(name.encode()))
-    im = Image.new('RGBA', (size, size))
-    for y in range(size):
-        for x in range(size):
-            im.putpixel((x, y), rgb(r.choices(cols, weights)[0]))
-    return im, r
+def _rng(name): return random.Random(zlib.crc32(name.encode()))
 
 
-def tone(name, base, edge, d=3):
-    """A calm surface: one tone, two close shades in flat patches, and a joint one shade off along two sides of the block."""
-    r = random.Random(zlib.crc32(name.encode())); b = rgb(base); im = Image.new('RGBA', (16, 16), b)
-    for _ in range(3):
-        x, y, w, h, k = r.randrange(12), r.randrange(12), r.randint(3, 9), r.randint(2, 5), r.choice([-d, d])
-        for i in range(x, min(16, x + w)):
-            for j in range(y, min(16, y + h)): im.putpixel((i, j), tuple(c + k for c in b[:3]) + (255,))
-    for i in range(16): im.putpixel((i, 15), rgb(edge)); im.putpixel((15, i), rgb(edge))
+def grain(name, ramp, weights, w=16, h=16, stretch=(2, 1), rough=.35):
+    """Pixel clusters: two blocky lattices added up, ranked, and given the ramp's tones by weight. Tiles on every side."""
+    r = _rng(name); sx, sy = stretch
+    A = [[r.random() for _ in range(w // (2 * sx))] for _ in range(h // (2 * sy))]; B = [[r.random() for _ in range(w // sx)] for _ in range(h // sy)]
+    v = {(x, y): A[y // (2 * sy) % len(A)][(x + (y // 2 % 2)) // (2 * sx) % len(A[0])] + .8 * B[y // sy % len(B)][(x + y % 2) // sx % len(B[0])] + rough * r.random() for x in range(w) for y in range(h)}
+    order = sorted(v, key=v.get); im = Image.new('RGBA', (w, h)); tot = sum(weights); i = 0; acc = 0
+    for c, k in zip(ramp, weights):
+        acc += k
+        while i < len(order) and i < round(len(order) * acc / tot): im.putpixel(order[i], rgb(c)); i += 1
     return im
 
 
-def slab():
-    """The cut side of the ground."""
-    im = Image.new('RGBA', (16, 16), rgb('a8a59e'))
+GREEN = ['587a3b', '658a43', '72994c', '81a957', '91b866']
+DIRT = ['5b3f2b', '6b4a32', '7a563a', '886344', '977252']
+STONE = ['5f6062', '6d6e6f', '7b7c7c', '8a8b8a', '999a98']
+BARK = ['33241a', '453020', '573e29', '6a4d33', '7b5c3e']
+PLANK = ['3d2a18', '553b22', '6f4f2f', '86643d', '9a774b']
+WARM = ['6f6e69', '83817b', '95938c', 'a6a49c', 'b7b5ac']
+
+
+def grass_top(n=''): return grain('grass_top' + n, GREEN, [2, 5, 7, 5, 2], stretch=(1, 1), rough=.6)
+
+
+def dirt():
+    im = grain('dirt', DIRT, [2, 5, 7, 4, 1]); r = _rng('dirt stones')
+    for _ in range(4):
+        x, y = r.randrange(14), r.randrange(14); im.putpixel((x, y), rgb('a98d6e')); im.putpixel((x + 1, y), rgb('977b5e')); im.putpixel((x + 1, y + 1), rgb('5b3f2b'))
+    return im
+
+
+def grass_side():
+    im = dirt(); t = grass_top('side'); r = _rng('grass side'); depth = [r.choice([3, 3, 4, 4, 5, 6]) for _ in range(16)]
     for x in range(16):
-        im.putpixel((x, 0), rgb('c9c6bf'))
-        for y in (5, 10): im.putpixel((x, y), rgb('a19e97'))
+        d = max(3, min(depth[x], depth[x - 1] + 2))
+        for y in range(d): im.putpixel((x, y), t.getpixel((x, y)))
+        im.putpixel((x, d - 1), rgb(GREEN[0])); im.putpixel((x, d), rgb('4b3423'))
+        if r.random() < .6: im.putpixel((x, 0), rgb(GREEN[4]))
+    return im
+
+
+def stone(): return grain('stone', STONE, [2, 5, 8, 5, 2], stretch=(2, 1), rough=.25)
+
+
+def tile(n):
+    """Floor slab of the works: two big stones a block, each with a lit and a dark edge and its own grain."""
+    im = grain('tile' + n, WARM[1:], [3, 7, 6, 1], stretch=(2, 1), rough=.3)
+    cuts = {'a': [(0, 0, 16, 8), (0, 8, 8, 16), (8, 8, 16, 16)], 'b': [(0, 0, 8, 8), (8, 0, 16, 8), (0, 8, 16, 16)], 'c': [(0, 0, 16, 16)]}[n]
+    for x0, y0, x1, y1 in cuts:
+        for x in range(x0, x1): im.putpixel((x, y0), rgb(WARM[4])); im.putpixel((x, y1 - 1), rgb(WARM[0]))
+        for y in range(y0, y1): im.putpixel((x0, y), rgb(WARM[4] if y < y1 - 1 else WARM[0])); im.putpixel((x1 - 1, y), rgb(WARM[0]))
+        im.putpixel((x1 - 1, y0), rgb(WARM[2])); im.putpixel((x0, y1 - 1), rgb(WARM[2]))
+    return im
+
+
+def gravel():
+    im = grain('gravel', WARM[:4], [4, 5, 5, 3], stretch=(1, 1), rough=.5); r = _rng('gravel stones')
+    for _ in range(9):
+        x, y = r.randrange(14), r.randrange(14)
+        for a, b, c in ((0, 0, 4), (1, 0, 3), (0, 1, 3), (1, 1, 2), (2, 1, 0), (1, 2, 0)): im.putpixel((x + a, min(15, y + b)), rgb(WARM[c]))
+    return im
+
+
+def log():
+    im = Image.new('RGBA', (16, 16)); r = _rng('log'); col = []
+    while len(col) < 16: col += [r.randrange(4)] * r.choice([1, 2, 2, 3])
+    for x in range(16):
+        k = col[x]
+        for y in range(16):
+            j = k + (1 if r.random() < .16 else 0) - (1 if r.random() < .14 else 0); im.putpixel((x, y), rgb(BARK[max(0, min(4, j))]))
+    for _ in range(5):
+        x, y = r.randrange(15), r.randrange(13)
+        for q in range(3): im.putpixel((x, y + q), rgb(BARK[0]))
+    return im
+
+
+def log_top():
+    im = Image.new('RGBA', (16, 16)); r = _rng('log top')
+    for x in range(16):
+        for y in range(16):
+            d = max(abs(x - 7.5), abs(y - 7.5)); c = BARK[1] if d > 7 else ['b08a57', '9a774b', 'b08a57', '8a683f', 'a5804f', '9a774b', '8a683f', 'b08a57'][int(d)]
+            if d <= 7 and r.random() < .15: c = '9a774b'
+            im.putpixel((x, y), rgb(c))
+    return im
+
+
+def leaves():
+    im = grain('leaves', ['2f4a24', '3b5c2c', '486f35', '57823f', '69964b'], [4, 6, 6, 4, 2], stretch=(1, 1), rough=.5); r = _rng('leaf holes')
+    for _ in range(13):
+        x, y = r.randrange(16), r.randrange(16)
+        for a, b in ((0, 0), (1, 0)) if r.random() < .6 else ((0, 0),): im.putpixel(((x + a) % 16, y), (47, 74, 36, 0))
+    return im
+
+
+def blades():
+    im = Image.new('RGBA', (16, 16), (88, 122, 59, 0)); r = _rng('blades')
+    for x in (1, 3, 4, 6, 8, 9, 11, 13, 14):
+        h, lean, X = r.randint(5, 12), r.choice([-1, 0, 1]), x
+        for i in range(h):
+            if i and i % 4 == 0: X = max(0, min(15, X + lean))
+            im.putpixel((X, 15 - i), rgb(GREEN[min(4, 1 + i * 4 // h)]))
+    return im
+
+
+def flower(petal, mid):
+    im = Image.new('RGBA', (16, 16), (88, 122, 59, 0))
+    for y in range(8, 16): im.putpixel((7, y), rgb(GREEN[1]))
+    for x, y in ((6, 12), (5, 11), (8, 13), (9, 12)): im.putpixel((x, y), rgb(GREEN[3]))
+    for x, y in ((6, 4), (7, 4), (8, 4), (5, 5), (9, 5), (5, 6), (9, 6), (5, 7), (9, 7), (6, 8), (7, 8), (8, 8), (6, 5), (8, 5), (6, 7), (8, 7)): im.putpixel((x, y), rgb(petal[(x + y) % 2]))
+    for x, y in ((7, 5), (6, 6), (7, 6), (8, 6), (7, 7)): im.putpixel((x, y), rgb(mid))
     return im
 
 
 def water():
-    im, r = _noise('water', ['2b2f33', '2e3236', '292d31'], [5, 2, 2])
-    for _ in range(5):
-        x, y = r.randrange(12), r.randrange(16)
-        for k in range(4): im.putpixel((x + k, y), rgb('4a5056'))
+    im = grain('water', ['2f5a94', '3767a5', '4073b3', '4a7fbf', '6b9bd2'], [3, 7, 7, 4, 1], stretch=(4, 1), rough=.15); return im
+
+
+def cloud(): return grain('cloud', ['f1f5fa', 'f8fafd', 'ffffff'], [2, 4, 9], stretch=(4, 2), rough=.1)
+
+
+def planks():
+    im = grain('planks', PLANK[1:], [3, 8, 7, 2], stretch=(4, 1), rough=.15); r = _rng('planks')
+    for k in range(4):
+        y = k * 4 + 3; j = r.randrange(2, 14)
+        for x in range(16): im.putpixel((x, y), rgb(PLANK[0])); im.putpixel((x, y - 3), rgb(PLANK[4] if r.random() < .7 else PLANK[3]))
+        for q in range(3): im.putpixel((j, y - q - 1), rgb(PLANK[1]))
     return im
 
 
 def crate(top=False):
-    """Plain store for the dioramas: a steel box, open at the top."""
-    im = Image.new('RGBA', (16, 16), rgb('36383a'))
+    """Loading box of the dioramas: planks in an iron frame. The top is open."""
+    im = planks(); I = ['5f6062', '7e7e80', 'a8a8a8', 'c9c9c9']
     for i in range(16):
-        im.putpixel((i, 0), rgb('55585b'))
-        if not top: im.putpixel((i, 15), rgb('232425'))
+        for k, c in ((0, 3), (1, 1), (14, 2), (15, 0)):
+            im.putpixel((i, k), rgb(I[c])); im.putpixel((k, i), rgb(I[c]))
+    for a in (0, 14):
+        for b in (0, 14):
+            for q, c in (((0, 0), 3), ((1, 0), 2), ((0, 1), 2), ((1, 1), 0)): im.putpixel((a + q[0], b + q[1]), rgb(I[c]))
     if top:
-        for y in range(16):
-            for x in range(16): im.putpixel((x, y), rgb('1a1a1a' if 1 < x < 14 and 1 < y < 14 else '55585b'))
+        for y in range(2, 14):
+            for x in range(2, 14): im.putpixel((x, y), rgb('1e1c1d' if y > 4 and x > 3 else '2b292a'))
     return im
 
 
-def flat(c, d): return _noise(c, [c, d], [3, 1])[0]
+def lantern():
+    im = Image.new('RGBA', (16, 16), rgb('2b292a'))
+    for y in range(16):
+        for x in range(16):
+            d = max(abs(x - 7.5), abs(y - 7.5)); c = '4b4b54' if d > 7 and (x == 0 or y == 0) else '2b2b31' if d > 5.6 else 'c8641e' if d > 5 else 'f09a32' if d > 3.6 else 'ffd070' if d > 1.6 else 'fff2c0'
+            im.putpixel((x, y), rgb(c))
+    for i in range(16): im.putpixel((i, 7), rgb('3a3a42' if i % 15 else '2b2b31'))
+    return im
+
+
+def flat(c, d): return grain(c, [c, d], [3, 1])
 
 
 def _paint(rows, key):
@@ -101,4 +208,6 @@ def items():
 
 
 def blocks():
-    return {'mock_ground': tone('ground', 'd3d1cb', 'cbc9c2', 2), 'mock_slab': slab(), 'mock_water': water(), 'mock_crate': crate(), 'mock_crate_top': crate(True), 'mock_wire': flat('1a1a1a', '232425')}
+    return {'mock_grass_a': grass_top('a'), 'mock_grass_b': grass_top('b'), 'mock_grass_side': grass_side(), 'mock_dirt': dirt(), 'mock_stone': stone(), 'mock_tile_a': tile('a'), 'mock_tile_b': tile('b'), 'mock_tile_c': tile('c'),
+            'mock_gravel': gravel(), 'mock_log': log(), 'mock_log_top': log_top(), 'mock_leaves': leaves(), 'mock_blades': blades(), 'mock_flower_a': flower(['e6e6e6', 'ffffff'], 'f0c040'), 'mock_flower_b': flower(['d0563c', 'e27052'], '2b2b31'),
+            'mock_water': water(), 'mock_cloud': cloud(), 'mock_planks': planks(), 'mock_crate': crate(), 'mock_crate_top': crate(True), 'mock_lantern': lantern(), 'mock_wire': flat('2b292a', '3a3738')}

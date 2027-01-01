@@ -36,13 +36,12 @@ public final class Ports {
         BlockPos at = BigBlock.resolve(level, pos);
         if (at != pos && !level.isLoaded(at)) return null;
         BlockState state = level.getBlockState(at);
+        BlockEntity be = state.hasBlockEntity() ? level.getBlockEntity(at) : null;
+        if (be instanceof ItemPort port) return port;
         if (state.getBlock() instanceof WorldlyContainerHolder holder) {
             WorldlyContainer c = holder.getContainer(state, level, at);
             return c == null ? null : new ContainerPort(c, side);
         }
-        if (!state.hasBlockEntity()) return null;
-        BlockEntity be = level.getBlockEntity(at);
-        if (be instanceof ItemPort port) return port;
         if (!(be instanceof Container c)) return null;
         if (be instanceof ChestBlockEntity && state.getBlock() instanceof ChestBlock chest) {
             c = ChestBlock.getContainer(chest, state, level, at, true);

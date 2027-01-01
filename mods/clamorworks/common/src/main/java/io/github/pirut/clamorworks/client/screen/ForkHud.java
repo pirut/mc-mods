@@ -10,7 +10,7 @@ import net.minecraft.util.Mth;
 
 /** The loudness strip in the corner of the view, while a tuning fork is in hand or a wave has just woken. */
 public final class ForkHud {
-    private static final int W = 82, H = 15;
+    private static final int W = 82, H = 15, HOT_END = 0xFF5A2A1C, IRON = 0xFFE6E6E6;
     private static float din, lastDin;
     private static int ticks;
     private static boolean shown;
@@ -35,14 +35,19 @@ public final class ForkHud {
         float v = Mth.lerp(partial, lastDin, din);
         g.pose().pushPose();
         g.pose().translate(g.guiWidth() - W - 4, g.guiHeight() - H - 4, 0);
-        Ui.fill(g, 0, 3, W, 9, Theme.INK);
-        Ui.fill(g, 1, 4, W - 2, 7, Theme.PAPER);
-        Ui.fill(g, 61, 4, 1, 7, Theme.INK);
-        Ui.fill(g, 62, 4, 19, 7, Theme.GREY);
         int fx = Math.round(1 + 60 * Math.min(1.3f, v / 40));
         int apart = v >= 40 ? ticks % 2 : v >= 15 ? ticks / 2 % 2 : 0;
-        fork(g, fx, apart, 1, Theme.PAPER);
-        fork(g, fx, apart, 0, Theme.SIGNAL);
+        // A gauge with a hot end, where the Skarn wake, and the fork riding on it
+        Ui.fill(g, 0, 3, W, 9, Theme.EDGE);
+        Ui.fill(g, 1, 4, W - 2, 7, Theme.WELL);
+        Ui.fill(g, 62, 4, 19, 7, HOT_END);
+        int lit = Math.min(fx, W - 2), color = v >= 40 ? Theme.FIRE : Theme.COPPER;
+        Ui.fill(g, 1, 4, lit, 7, color);
+        Ui.fill(g, 1, 4, lit, 1, Theme.shade(color, 0.35f));
+        Ui.fill(g, 1, 10, lit, 1, Theme.shade(color, -0.35f));
+        Ui.fill(g, 61, 4, 1, 7, Theme.FIRE_CORE);
+        fork(g, fx, apart, 1, Theme.EDGE);
+        fork(g, fx, apart, 0, IRON);
         g.pose().popPose();
     }
 

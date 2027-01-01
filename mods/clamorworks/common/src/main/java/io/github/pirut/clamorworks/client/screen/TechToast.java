@@ -7,10 +7,13 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.toasts.Toast;
 import net.minecraft.client.gui.components.toasts.ToastComponent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 
 /** A finished tech, in the corner for five seconds. */
 public final class TechToast implements Toast {
+    /** The game's own. */
+    private static final ResourceLocation BACKGROUND = ResourceLocation.withDefaultNamespace("toast/advancement");
     private static final long SHOWN_FOR = 5000;
 
     private final Tech tech;
@@ -23,11 +26,10 @@ public final class TechToast implements Toast {
 
     @Override
     public Visibility render(GuiGraphics g, ToastComponent toasts, long shown) {
-        Ui.outline(g, 0, 0, width(), height(), Theme.INK);
-        Ui.fill(g, 1, 1, width() - 2, height() - 2, Theme.PAPER);
+        g.blitSprite(BACKGROUND, 0, 0, width(), height());
         Ui.item(g, icon, 8, 8);
-        Ui.text(g, Txt.of("toast.researched", "Researched"), 32, 7, Theme.MID);
-        Ui.clipped(g, Component.literal(tech.name()), 32, 18, width() - 36, Theme.INK);
+        Ui.text(g, Txt.of("toast.researched", "Researched"), 30, 7, Theme.COPPER_LIGHT);
+        Ui.clipped(g, Component.literal(tech.name()), 30, 18, width() - 36, Theme.WHITE);
         return shown < SHOWN_FOR * toasts.getNotificationDisplayTimeMultiplier() ? Visibility.SHOW : Visibility.HIDE;
     }
 }

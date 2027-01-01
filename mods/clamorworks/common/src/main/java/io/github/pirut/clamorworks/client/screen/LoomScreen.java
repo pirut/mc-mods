@@ -14,16 +14,23 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
 
-/** The loom: every tech as a punch card, tied to the ones it needs by thread. Opened from a reckoner, whose menu stays open behind it. */
+/** The loom: every tech as a small plate that turns to copper as it is worked out, tied to the ones it needs by thread. Opened from a reckoner, whose menu stays open behind it. */
 public final class LoomScreen extends Screen {
+    /** The game's own deepslate tiles, darkened, behind the plates. */
+    private static final ResourceLocation GROUND = ResourceLocation.withDefaultNamespace("textures/block/deepslate_tiles.png");
+    private static final int GROUND_SHADE = 0x78000000, THREAD_EDGE = 0xFF17171A;
+    /** The board's corner in the panel. */
+    private static final int FIELD_X = 8, FIELD_Y = 19;
     private static final int CARD_W = 44, CARD_H = 28, STEP_X = 60, STEP_Y = 40, MARGIN = 12;
 
     private final Screen back;
@@ -38,6 +45,8 @@ public final class LoomScreen extends Screen {
     private boolean dragging;
     private double dragged;
     private Tech picked;
+    private Button start;
+    private int ticks;
 
     LoomScreen(Screen back, MachineMenu menu) {
         super(Txt.of("screen.loom", "Loom"));
@@ -61,6 +70,10 @@ public final class LoomScreen extends Screen {
         h = Mth.clamp(height - 16, 200, 260);
         left = (width - w) / 2;
         top = (height - h) / 2;
+        start = addRenderableWidget(Button.builder(Component.empty(), b -> {
+            if (ready(ClientTech.research())) MachineNet.startTech(menu, picked.id());
+        }).bounds(left + w - 75, top + h - 25, 67, 18).build());
+        refresh();
         if (!placed) {
             placed = true;
             centre(picked);
@@ -71,12 +84,24 @@ public final class LoomScreen extends Screen {
         hold();
     }
 
+    /** Whether the picked tech can be started now. */
+    private boolean ready(Research r) {
+        return r.canStart(picked.id()) && !picked.id().equals(r.current);
+    }
+
+    private void refresh() {
+        Research r = ClientTech.research();
+        start.active = ready(r);
+        start.setMessage(r.has(picked.id()) ? Txt.of("loom.done", "Done") : picked.id().equals(r.current) ? Txt.of("loom.working", "Working")
+                : start.active ? Txt.of("loom.start", "Start") : Txt.of("loom.locked", "Locked"));
+    }
+
     private int fieldW() {
-        return w - 2;
+        return w - 16;
     }
 
     private int fieldH() {
-        return h - 88;
+        return h - 90;
     }
 
     private static int cardX(Tech t) {
@@ -107,6 +132,8 @@ public final class LoomScreen extends Screen {
 
     @Override
     public void tick() {
+        ticks++;
+        refresh();
         if (!easing) return;
         double x = camX, y = camY;
         camX += (goalX - camX) * 0.25;
@@ -123,7 +150,7 @@ public final class LoomScreen extends Screen {
         g.pose().pushPose();
         g.pose().translate(left, top, 0);
         Ui.panel(g, w, h);
-        Ui.fill(g, 0, h - 69, w, 1, Theme.INK);
+        Ui.sunken(g, FIELD_X - 1, FIELD_Y - 1, fieldW() + 2, fieldH() + 2, Theme.WELL);
         g.pose().popPose();
     }
 
@@ -134,48 +161,46 @@ public final class LoomScreen extends Screen {
         int mx = mouseX - left, my = mouseY - top;
         g.pose().pushPose();
         g.pose().translate(left, top, 0);
-        Ui.text(g, title, 8, 7, Theme.INK);
+        Ui.text(g, title, 8, 7, Theme.LABEL);
         Tech now = r.current == null ? null : TechTree.byId(r.current);
-        if (now != null) Ui.right(g, Component.literal(now.name() + " " + Mth.floor(r.fraction() * 100) + "%"), w - 8, 7, Theme.INK);
-        footer(g, r, mx, my);
+        if (now != null) Ui.right(g, Component.literal(now.name() + " " + Mth.floor(r.fraction() * 100) + "%"), w - 8, 7, Theme.LABEL);
+        List<Component> note = footer(g, r, mx, my);
 
-        g.enableScissor(left + 1, top + 19, left + 1 + fieldW(), top + 19 + fieldH());
-        g.pose().translate(1 - Mth.floor(camX), 19 - Mth.floor(camY), 0);
+        g.enableScissor(left + FIELD_X, top + FIELD_Y, left + FIELD_X + fieldW(), top + FIELD_Y + fieldH());
+        int cx = Mth.floor(camX), cy = Mth.floor(camY);
+        for (int x = -Math.floorMod(cx, 16); x < fieldW(); x += 16) {
+            for (int y = -Math.floorMod(cy, 16); y < fieldH(); y += 16) g.blit(GROUND, FIELD_X + x, FIELD_Y + y, 0, 0, 16, 16, 16, 16);
+        }
+        Ui.fill(g, FIELD_X, FIELD_Y, fieldW(), fieldH(), GROUND_SHADE);
+        g.pose().translate(FIELD_X - cx, FIELD_Y - cy, 0);
         threads(g, r);
         for (Tech t : TechTree.all()) card(g, r, t);
         g.disableScissor();
         g.pose().popPose();
 
+        if (note != null) Ui.note(g, note, mouseX, mouseY);
         Tech hot = at(mouseX, mouseY);
         if (hot != null && hot != picked && !dragging) Ui.note(g, List.of(Component.literal(hot.name())), mouseX, mouseY);
     }
 
-    private void footer(GuiGraphics g, Research r, int mx, int my) {
-        Ui.text(g, picked.name(), 8, h - 60, Theme.INK);
+    /** The picked tech in words, and what the pointer should say about it (or null). */
+    private List<Component> footer(GuiGraphics g, Research r, int mx, int my) {
+        Ui.text(g, picked.name(), 8, h - 60, Theme.LABEL);
         List<FormattedCharSequence> blurb = font.split(FormattedText.of(picked.blurb()), w - 16);
-        for (int i = 0; i < Math.min(2, blurb.size()); i++) g.drawString(font, blurb.get(i), 8, h - 48 + 10 * i, Theme.MID, false);
+        for (int i = 0; i < Math.min(2, blurb.size()); i++) g.drawString(font, blurb.get(i), 8, h - 48 + 10 * i, Theme.SOFT, false);
         int x = 8;
         List<Component> note = null;
         for (Map.Entry<String, Integer> e : picked.cards().entrySet()) {
             ItemStack card = ModItems.stack(e.getKey(), 1);
             Ui.item(g, card, x, h - 24);
-            if (e.getValue() > 1) Ui.count(g, String.valueOf(e.getValue()), x, h - 24, Theme.INK);
+            if (e.getValue() > 1) Ui.count(g, String.valueOf(e.getValue()), x, h - 24, Theme.WHITE);
             if (Ui.in(mx, my, x, h - 24, 18, 18)) note = List.of(card.getHoverName());
             x += 18;
         }
-        Ui.text(g, "x " + picked.units(), x + 4, h - 20, Theme.INK);
+        Ui.text(g, "x " + picked.units(), x + 4, h - 20, Theme.LABEL);
         if (note == null && Ui.in(mx, my, 8, h - 62, w - 92, 36)) note = unlocks();
-        boolean on = r.canStart(picked.id()) && !picked.id().equals(r.current);
-        Component label = r.has(picked.id()) ? Txt.of("loom.done", "Done") : picked.id().equals(r.current) ? Txt.of("loom.working", "Working")
-                : on ? Txt.of("loom.start", "Start") : Txt.of("loom.locked", "Locked");
-        Ui.button(g, label, w - 75, h - 24, 67, on, onButton(mx, my));
-        if (note == null && !on && !r.has(picked.id()) && onButton(mx, my)) note = missing(r);
-        if (note == null) return;
-        // The note wants screen coordinates
-        g.pose().pushPose();
-        g.pose().translate(-left, -top, 0);
-        Ui.note(g, note, mx + left, my + top);
-        g.pose().popPose();
+        if (note == null && !r.has(picked.id()) && !ready(r) && Ui.in(mx, my, w - 75, h - 25, 67, 18)) note = missing(r);
+        return note == null || note.isEmpty() ? null : note;
     }
 
     /** What the picked tech brings. */
@@ -206,57 +231,71 @@ public final class LoomScreen extends Screen {
     }
 
     /**
-     * Ink where the needed card is done, grey where not. Uprights pass over the level runs with a gap on both sides, and
-     * those of different rows keep to tracks of their own.
+     * Copper where both ends are done, light stone where only the needed one is, dark where neither. Uprights pass over
+     * the level runs, and those of different rows keep to tracks of their own.
      */
     private void threads(GuiGraphics g, Research r) {
-        for (int pass = 0; pass < 4; pass++) {
-            boolean ink = pass % 2 == 1, upright = pass >= 2;
+        for (int pass = 0; pass < 6; pass++) {
+            int kind = pass % 3;
+            boolean upright = pass >= 3;
             for (Tech t : TechTree.all()) {
                 for (String id : t.needs()) {
                     Tech from = TechTree.byId(id);
-                    if (from == null || r.has(id) != ink) continue;
-                    int color = ink ? Theme.INK : Theme.GREY, thick = r.has(t.id()) && ink ? 2 : 1;
-                    int x0 = cardX(from) + CARD_W, y0 = cardY(from) + CARD_H / 2, x1 = cardX(t), y1 = cardY(t) + CARD_H / 2;
-                    int mid = x1 - 4 - 3 * (t.y() % 4);
+                    if (from == null || (r.has(t.id()) ? 2 : r.has(id) ? 1 : 0) != kind) continue;
+                    int color = kind == 2 ? Theme.COPPER : kind == 1 ? Theme.PLATE_LIGHT : Theme.DIM_LIGHT;
+                    int x0 = cardX(from) + CARD_W, y0 = cardY(from) + CARD_H / 2 - 1, x1 = cardX(t), y1 = cardY(t) + CARD_H / 2 - 1;
+                    int mid = x1 - 5 - 3 * (t.y() % 4);
                     if (!upright) {
-                        Ui.fill(g, x0, y0, mid - x0 + thick, thick, color);
-                        Ui.fill(g, mid, y1, x1 - mid, thick, color);
+                        run(g, x0, y0, mid + 2 - x0, 2, color);
+                        run(g, mid, y1, x1 - mid, 2, color);
                     } else if (y0 != y1) {
-                        int high = Math.min(y0, y1), tall = Math.abs(y1 - y0) + thick;
-                        Ui.fill(g, mid - 1, high, thick + 2, tall, Theme.PAPER);
-                        Ui.fill(g, mid, high, thick, tall, color);
-                        // Close the corners the gap has cut open
-                        Ui.fill(g, mid - 2, y0, 2, thick, color);
-                        Ui.fill(g, mid + thick, y1, 2, thick, color);
+                        int high = Math.min(y0, y1), tall = Math.abs(y1 - y0) + 2;
+                        run(g, mid, high, 2, tall, color);
+                        // Open the corners the edge has closed
+                        Ui.fill(g, mid - 1, y0, 1, 2, color);
+                        Ui.fill(g, mid + 2, y1, 1, 2, color);
                     }
                 }
             }
         }
     }
 
+    /** A stretch of thread with a dark edge. */
+    private static void run(GuiGraphics g, int x, int y, int w, int h, int color) {
+        Ui.fill(g, x - 1, y - 1, w + 2, h + 2, THREAD_EDGE);
+        Ui.fill(g, x, y, w, h, color);
+    }
+
     private void card(GuiGraphics g, Research r, Tech t) {
         int x = cardX(t), y = cardY(t);
         if (x + CARD_W + 4 < camX || x - 4 > camX + fieldW() || y + CARD_H + 4 < camY || y - 4 > camY + fieldH()) return;
         boolean done = r.has(t.id()), working = t.id().equals(r.current), ready = !done && !working && r.canStart(t.id());
-        if (t == picked) Ui.outline(g, x - 3, y - 3, CARD_W + 6, CARD_H + 6, Theme.INK);
-        Ui.fill(g, x, y, CARD_W, CARD_H, done ? Theme.INK : working ? Theme.SIGNAL : Theme.PAPER);
-        if (!done && !working) Ui.outline(g, x, y, CARD_W, CARD_H, ready ? Theme.INK : Theme.GREY);
-        if (done || working) Ui.fill(g, x + 4, y + 5, 18, 18, Theme.PAPER);
+        boolean open = done || working || ready;
+        Ui.outline(g, x - 1, y - 1, CARD_W + 2, CARD_H + 2, t == picked ? Theme.WHITE : THREAD_EDGE);
+        if (t == picked) Ui.outline(g, x - 2, y - 2, CARD_W + 4, CARD_H + 4, Theme.WHITE);
+        double progress = done ? 1 : working ? r.fraction() : 0;
+        if (done) Ui.raised(g, x, y, CARD_W, CARD_H, Theme.COPPER, Theme.COPPER_LIGHT, Theme.COPPER_DARK);
+        else if (open) Ui.raised(g, x, y, CARD_W, CARD_H, Theme.PLATE, Theme.PLATE_LIGHT, Theme.PLATE_DARK);
+        else Ui.raised(g, x, y, CARD_W, CARD_H, Theme.DIM, Theme.DIM_LIGHT, Theme.DIM_DARK);
+        if (working) {
+            // Copper creeps over the plate from the left, its front glowing now and then
+            int lit = Mth.clamp((int) Math.round(CARD_W * progress), 2, CARD_W - 2);
+            Ui.raised(g, x, y, lit, CARD_H, Theme.COPPER, Theme.COPPER_LIGHT, Theme.COPPER_DARK);
+            Ui.fill(g, x + lit - 1, y + 1, 1, CARD_H - 2, ticks / 10 % 2 == 0 ? Theme.FIRE_CORE : Theme.FIRE);
+        }
+        Ui.sunken(g, x + 4, y + 5, 18, 18, open ? Theme.SLOT : Theme.DIM_DARK);
         ItemStack icon = ModItems.stack(t.icon(), 1);
-        if (done || working || ready) Ui.item(g, icon, x + 5, y + 6);
-        else Ui.faint(g, icon, x + 5, y + 6, Theme.THIN_VEIL);
-        if (!done && !working && !ready) return;
+        if (open) Ui.item(g, icon, x + 5, y + 6);
+        else Ui.faint(g, icon, x + 5, y + 6, Theme.DIM_VEIL);
+        if (!open) return;
         // The holes: each tech has its own pattern, punched column by column as the work goes on
         int pattern = t.id().hashCode() * 0x9E3779B1;
-        double progress = done ? 1 : working ? r.fraction() : 0;
         for (int c = 0; c < 6; c++) {
             for (int row = 0; row < 5; row++) {
                 if ((pattern >>> c * 5 + row & 1) == 0) continue;
                 int hx = x + 25 + c * 3, hy = y + 5 + row * 4;
-                if (ready) Ui.fill(g, hx, hy + 1, 2, 1, Theme.GREY);
-                else if (progress >= (c + 1) / 6.0) Ui.fill(g, hx, hy, 2, 3, Theme.PAPER);
-                else Ui.fill(g, hx, hy + 1, 2, 1, Theme.PAPER);
+                if (progress >= (c + 1) / 6.0) Ui.fill(g, hx, hy, 2, 3, Theme.WELL);
+                else Ui.fill(g, hx, hy + 1, 2, 1, Theme.PLATE_DARK);
             }
         }
     }
@@ -264,37 +303,24 @@ public final class LoomScreen extends Screen {
     // ------------------------------------------------------------------ input
 
     private boolean inField(double mouseX, double mouseY) {
-        return Ui.in(mouseX - left, mouseY - top, 1, 19, fieldW(), fieldH());
-    }
-
-    private boolean onButton(double mx, double my) {
-        return Ui.in(mx, my, w - 75, h - 24, 67, 16);
+        return Ui.in(mouseX - left, mouseY - top, FIELD_X, FIELD_Y, fieldW(), fieldH());
     }
 
     /** The card at a point of the screen, or null. */
     private Tech at(double mouseX, double mouseY) {
         if (!inField(mouseX, mouseY)) return null;
-        double x = mouseX - left - 1 + Mth.floor(camX), y = mouseY - top - 19 + Mth.floor(camY);
+        double x = mouseX - left - FIELD_X + Mth.floor(camX), y = mouseY - top - FIELD_Y + Mth.floor(camY);
         for (Tech t : TechTree.all()) if (Ui.in(x, y, cardX(t) - 2, cardY(t) - 2, CARD_W + 4, CARD_H + 4)) return t;
         return null;
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (button != 0) return super.mouseClicked(mouseX, mouseY, button);
-        if (inField(mouseX, mouseY)) {
-            dragging = true;
-            dragged = 0;
-            easing = false;
-            return true;
-        }
-        Research r = ClientTech.research();
-        if (onButton(mouseX - left, mouseY - top) && r.canStart(picked.id()) && !picked.id().equals(r.current)) {
-            MachineNet.startTech(menu, picked.id());
-            Ui.click();
-            return true;
-        }
-        return super.mouseClicked(mouseX, mouseY, button);
+        if (button != 0 || !inField(mouseX, mouseY)) return super.mouseClicked(mouseX, mouseY, button);
+        dragging = true;
+        dragged = 0;
+        easing = false;
+        return true;
     }
 
     @Override
@@ -315,6 +341,7 @@ public final class LoomScreen extends Screen {
         if (t != null) {
             if (t != picked) Ui.click();
             picked = t;
+            refresh();
             centre(t);
         }
         return true;

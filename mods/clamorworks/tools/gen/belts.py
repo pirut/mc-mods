@@ -241,9 +241,9 @@ def swing_arm():
 
 def long_arm():
     """The same bars doubled, twice as long, on a square pier, with a slab of counterweight on each side. Reaches two blocks."""
-    m = Arm('long_arm', 18, 19, 20, 6, reach=32, lift=13, tuck=11, turn_y=14)
-    m.box(m.base, (1, 0, 1), (15, 3, 15), 'concrete', marks={'n': [(6, 1, 8, 2, 'signal')]}); m.box(m.base, (4, 3, 4), (12, 14, 12), 'pale', 'd')
-    m.box(m.turn, (6, 14, 5), (10, 20.5, 11), 'steel')
+    m = Arm('long_arm', 18, 19, 20, 6, reach=32, lift=13, tuck=11, turn_y=9)
+    m.box(m.base, (1, 0, 1), (15, 3, 15), 'concrete', marks={'n': [(6, 1, 8, 2, 'signal')]}); m.box(m.base, (3, 3, 3), (13, 9, 13), 'pale', 'd')
+    m.box(m.turn, (6, 9, 5), (10, 20.5, 11), 'steel')
     e, w = 37, 57
     for x in (4, 10): m.box(m.lower, (x, 15.5, 6), (x + 2, e + 2, 10), 'steel')
     for x in (1.5, 12): m.box(m.lower, (x, 10, 4), (x + 2.5, 19, 12), 'concrete')

@@ -12,14 +12,21 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.pathfinder.PathComputationType;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
 /** Takes a belt from behind and deals its items out to the front, left and right. An item set on it only goes to the front. */
 public final class DividerBlock extends FlowBlock {
+    /** Up to the lid. */
+    private static final VoxelShape SHAPE = box(0, 0, 0, 16, 12.5, 16);
+
     private final MapCodec<DividerBlock> codec;
 
     public DividerBlock(BeltTier tier, Properties properties) {
@@ -56,6 +63,16 @@ public final class DividerBlock extends FlowBlock {
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext ctx) {
         return defaultBlockState().setValue(FACING, flow(ctx.getLevel(), ctx.getClickedPos(), ctx.getHorizontalDirection()));
+    }
+
+    @Override
+    public VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+        return SHAPE;
+    }
+
+    @Override
+    public boolean isPathfindable(BlockState state, PathComputationType type) {
+        return false;
     }
 
     /** With an item in hand: sets what goes to the front. */

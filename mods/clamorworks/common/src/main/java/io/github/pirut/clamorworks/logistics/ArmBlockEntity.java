@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.logistics;
 
+import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.clamorworks.machine.TechState;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.Din;
@@ -144,7 +145,7 @@ public final class ArmBlockEntity extends BlockEntity implements PowerNode {
     }
 
     private void swing(ServerLevel level, ArmKind kind, Phase next) {
-        double bonus = Math.max(0, TechState.get(level.getServer()).research().bonus("arm_speed"));
+        double bonus = Math.max(0, TechState.get(level.getServer()).research().bonus(TechTree.ARM_SPEED));
         double speed = (1 + bonus) * (kind.burns() ? 1 : Mth.clamp(satisfaction, MIN_POWER, 1));
         phase = next;
         length = left = Math.max(1, (int) Math.round(kind.cycle / 2.0 / speed));

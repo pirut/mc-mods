@@ -247,6 +247,7 @@ public abstract class FlowBlock extends BaseEntityBlock {
         if (stack.getItem() instanceof BlockItem item) {
             if (item.getBlock() instanceof FlowBlock to) {
                 if (to.getClass() != getClass() || to.tier.ordinal() <= tier.ordinal()) return ItemInteractionResult.SKIP_DEFAULT_BLOCK_INTERACTION;
+                if (!player.mayBuild()) return ItemInteractionResult.FAIL;
                 if (!level.isClientSide) upgrade(stack, state, level, pos, player, to);
                 return ItemInteractionResult.sidedSuccess(level.isClientSide);
             }

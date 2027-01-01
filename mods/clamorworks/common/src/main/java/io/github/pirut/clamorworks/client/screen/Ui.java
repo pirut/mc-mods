@@ -3,17 +3,37 @@ package io.github.pirut.clamorworks.client.screen;
 import com.mojang.blaze3d.vertex.PoseStack;
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
-import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
 
-/** The few flat parts every screen is made of (tools/mock/SCREENS.md, section 2). Positions are {@code x, y, width, height}. */
+/** The parts every screen is made of, drawn in the manner of the game's own containers. Positions are {@code x, y, width, height}. */
 public final class Ui {
+    /** Our flame, 14 x 14: rim, fire, core, heart. */
+    private static final String[] FLAME = {
+            "......aa......",
+            "......aaa.....",
+            ".....aabaa....",
+            ".a...abba..a..",
+            ".aa.aabba.aa..",
+            ".abaabcbaaba..",
+            "aabbabccbabba.",
+            "abbbbccccbbbaa",
+            "abbcbccccbcbba",
+            "abbcccddcccbba",
+            "aabccddddccbaa",
+            ".abbcddddcbba.",
+            ".aabbcddcbbaa.",
+            "...aabbbbaa...",
+    };
+
+    // ------------------------------------------------------------------ plates and wells
+
     public static void fill(GuiGraphics g, int x, int y, int w, int h, int color) {
         if (w > 0 && h > 0) g.fill(x, y, x + w, y + h, color);
     }
@@ -26,11 +46,131 @@ public final class Ui {
         fill(g, x + w - 1, y + 1, 1, h - 2, color);
     }
 
+    /** A container's panel: black edge with the corners knocked off, lit from the top left. */
     public static void panel(GuiGraphics g, int w, int h) {
-        fill(g, 0, 0, w, h, Theme.INK);
-        fill(g, 1, 1, w - 2, h - 2, Theme.PAPER);
-        fill(g, 0, 18, w, 1, Theme.INK);
+        fill(g, 2, 0, w - 4, h, Theme.EDGE);
+        fill(g, 0, 2, w, h - 4, Theme.EDGE);
+        fill(g, 1, 1, w - 2, h - 2, Theme.EDGE);
+        fill(g, 2, 1, w - 4, h - 2, Theme.STONE);
+        fill(g, 1, 2, w - 2, h - 4, Theme.STONE);
+        fill(g, 2, 1, w - 5, 2, Theme.STONE_LIGHT);
+        fill(g, 1, 2, 2, h - 5, Theme.STONE_LIGHT);
+        fill(g, 3, 3, 1, 1, Theme.STONE_LIGHT);
+        fill(g, 3, h - 3, w - 5, 2, Theme.STONE_DARK);
+        fill(g, w - 3, 3, 2, h - 5, Theme.STONE_DARK);
+        fill(g, w - 4, h - 4, 1, 1, Theme.STONE_DARK);
     }
+
+    /** Something sunk into the panel: its frame is part of the rectangle. */
+    public static void sunken(GuiGraphics g, int x, int y, int w, int h, int inside) {
+        fill(g, x, y, w - 1, 1, Theme.SLOT_DARK);
+        fill(g, x, y + 1, 1, h - 2, Theme.SLOT_DARK);
+        fill(g, x + 1, y + h - 1, w - 1, 1, Theme.SLOT_LIGHT);
+        fill(g, x + w - 1, y + 1, 1, h - 2, Theme.SLOT_LIGHT);
+        fill(g, x + w - 1, y, 1, 1, inside);
+        fill(g, x, y + h - 1, 1, 1, inside);
+        fill(g, x + 1, y + 1, w - 2, h - 2, inside);
+    }
+
+    /** Something standing up from it. */
+    public static void raised(GuiGraphics g, int x, int y, int w, int h, int face, int light, int dark) {
+        fill(g, x, y, w, h, face);
+        fill(g, x, y, w - 1, 1, light);
+        fill(g, x, y + 1, 1, h - 2, light);
+        fill(g, x + 1, y + h - 1, w - 1, 1, dark);
+        fill(g, x + w - 1, y + 1, 1, h - 2, dark);
+    }
+
+    /** A line scored into the panel. */
+    public static void groove(GuiGraphics g, int x, int y, int w) {
+        fill(g, x, y, w, 1, Theme.SLOT);
+        fill(g, x, y + 1, w, 1, Theme.STONE_LIGHT);
+    }
+
+    /** The 18 x 18 slot of an item at {@code x, y}. */
+    public static void slot(GuiGraphics g, int x, int y) {
+        sunken(g, x - 1, y - 1, 18, 18, Theme.SLOT);
+    }
+
+    /** The 26 x 26 slot of a result at {@code x, y}. */
+    public static void bigSlot(GuiGraphics g, int x, int y) {
+        sunken(g, x - 5, y - 5, 26, 26, Theme.SLOT);
+    }
+
+    // ------------------------------------------------------------------ gauges
+
+    /** A name, a value, and a gauge under them. {@code fill} 0..1. */
+    public static void block(GuiGraphics g, Component name, Component value, int x, int y, int w, float fill, int color) {
+        clipped(g, name, x, y, w + 2, Theme.SOFT);
+        clipped(g, value, x, y + 10, w + 2, Theme.LABEL);
+        gauge(g, x, y + 20, w, 8, fill, color);
+    }
+
+    /** A framed, sunken bar, filled from the left and scored every few pixels. */
+    public static void gauge(GuiGraphics g, int x, int y, int w, int h, float fill, int color) {
+        sunken(g, x, y, w, h, Theme.WELL);
+        int in = Math.round((w - 2) * Math.max(0, Math.min(1, fill)));
+        if (fill > 0) in = Math.max(1, in);
+        fill(g, x + 1, y + 1, in, h - 2, color);
+        fill(g, x + 1, y + 1, in, 1, Theme.shade(color, 0.35f));
+        fill(g, x + 1, y + h - 2, in, 1, Theme.shade(color, -0.35f));
+        for (int i = 5; i < w - 2; i += 6) fill(g, x + 1 + i, y + 1, 1, h - 2, 0x40000000);
+    }
+
+    /** A fat arrow pointing right from {@code x} to {@code x + w}, its middle at {@code y}; the finished part is copper. */
+    public static void arrow(GuiGraphics g, int x, int y, int w, float done) {
+        int lit = Math.round(w * Math.max(0, Math.min(1, done)));
+        int shaft = Math.max(0, w - 8);
+        arrowPart(g, x, y, 0, shaft, 6, lit);
+        for (int i = 0; i < 4; i++) arrowPart(g, x, y, shaft + 2 * i, 2, 14 - 4 * i, lit);
+    }
+
+    private static void arrowPart(GuiGraphics g, int x, int y, int from, int w, int h, int lit) {
+        int top = y - h / 2;
+        fill(g, x + from, top, w, h, Theme.SLOT);
+        fill(g, x + from, top, w, 1, Theme.STONE_DARK);
+        int in = Math.min(w, lit - from);
+        fill(g, x + from, top, in, h, Theme.COPPER);
+        fill(g, x + from, top, in, 1, Theme.COPPER_LIGHT);
+        fill(g, x + from, top + h - 1, in, 1, Theme.COPPER_DARK);
+    }
+
+    /** A 14 x 14 flame that burns down from the top; what is out is a dent in the panel. */
+    public static void flame(GuiGraphics g, int x, int y, float left) {
+        int out = FLAME.length - (left <= 0 ? 0 : Math.max(1, Math.round(FLAME.length * Math.min(1, left))));
+        for (int row = 0; row < FLAME.length; row++) {
+            String s = FLAME[row];
+            for (int i = 0; i < s.length(); ) {
+                char c = s.charAt(i);
+                int n = i + 1;
+                while (n < s.length() && (row < out ? s.charAt(n) == '.' == (c == '.') : s.charAt(n) == c)) n++;
+                if (c != '.') {
+                    int color = row < out ? Theme.SLOT : switch (c) {
+                        case 'a' -> Theme.FIRE_RIM;
+                        case 'b' -> Theme.FIRE;
+                        case 'c' -> Theme.FIRE_CORE;
+                        default -> Theme.FIRE_HEART;
+                    };
+                    fill(g, x + i, y + row, n - i, 1, color);
+                }
+                i = n;
+            }
+        }
+    }
+
+    /** Our drop, 16 x 16 like an item: for what has no item. */
+    private static final int[][] DROP = {{2, 7, 2}, {3, 7, 2}, {4, 6, 4}, {5, 6, 4}, {6, 5, 6}, {7, 4, 8}, {8, 3, 10}, {9, 3, 10}, {10, 3, 10}, {11, 3, 10}, {12, 4, 8}, {13, 5, 6}};
+
+    public static void drop(GuiGraphics g, int x, int y, int color) {
+        int rim = Theme.shade(color, -0.55f), lit = Theme.shade(color, 0.4f);
+        for (int[] row : DROP) {
+            fill(g, x + row[1], y + row[0], row[2], 1, rim);
+            if (row[0] > 3 && row[0] < 13) fill(g, x + row[1] + 1, y + row[0], row[2] - 2, 1, color);
+        }
+        fill(g, x + 5, y + 8, 2, 3, lit);
+    }
+
+    // ------------------------------------------------------------------ text
 
     public static void text(GuiGraphics g, Component s, int x, int y, int color) {
         g.drawString(font(), s, x, y, color, false);
@@ -51,49 +191,22 @@ public final class Ui {
         else text(g, font().plainSubstrByWidth(s.getString(), width), x, y, color);
     }
 
-    /** The frame of a slot whose item goes at {@code x, y}. Neighbours 18 px apart share a line. */
-    public static void cell(GuiGraphics g, int x, int y) {
-        outline(g, x - 1, y - 1, 19, 19, Theme.INK);
-    }
-
-    /** A name, a value, and a bar on a rule. {@code fill} 0..1. */
-    public static void block(GuiGraphics g, Component name, Component value, int x, int y, int w, float fill, int color) {
-        clipped(g, name, x, y, w + 2, Theme.MID);
-        clipped(g, value, x, y + 10, w + 2, Theme.INK);
-        bar(g, x, y + 22, w, 5, fill, color);
-    }
-
-    /** A bar {@code h} high standing on a 1 px rule. */
-    public static void bar(GuiGraphics g, int x, int y, int w, int h, float fill, int color) {
-        fill(g, x, y, Math.round(w * Math.max(0, Math.min(1, fill))), h, color);
-        fill(g, x, y + h, w, 1, Theme.INK);
-    }
-
-    /** 16 px high. */
-    public static void button(GuiGraphics g, Component label, int x, int y, int w, boolean on, boolean hot) {
-        if (on) fill(g, x, y, w, 16, Theme.INK);
-        else outline(g, x, y, w, 16, Theme.GREY);
-        text(g, label, x + (w - font().width(label)) / 2, y + 4, on && !hot ? Theme.PAPER : Theme.GREY);
-    }
+    // ------------------------------------------------------------------ items
 
     /** An item without its count. */
     public static void item(GuiGraphics g, ItemStack stack, int x, int y) {
         if (!stack.isEmpty()) g.renderItem(stack, x, y);
     }
 
-    /** An item behind a sheet of paper. */
+    /** An item behind a veil: wanted, or not to be had yet. */
     public static void faint(GuiGraphics g, ItemStack stack, int x, int y, int veil) {
         item(g, stack, x, y);
         over(g, () -> fill(g, x, y, 16, 16, veil));
     }
 
-    /** A number in an item's corner, in black on a scrap of paper. */
+    /** A number in an item's corner, as the game writes counts. */
     public static void count(GuiGraphics g, String n, int x, int y, int color) {
-        int w = font().width(n);
-        over(g, () -> {
-            fill(g, x + 16 - w, y + 8, w + 1, 9, Theme.PAPER);
-            text(g, n, x + 17 - w, y + 9, color);
-        });
+        over(g, () -> g.drawString(font(), n, x + 17 - font().width(n), y + 9, color, true));
     }
 
     /** Draws above item pictures, which stand out from the screen by some way. */
@@ -105,28 +218,14 @@ public final class Ui {
         ps.popPose();
     }
 
-    /** A flat note beside the pointer, kept on the screen. Coordinates are the whole screen's. */
+    // ------------------------------------------------------------------ the pointer
+
+    /** The game's own tooltip, with every line but the first in grey. Coordinates are the whole screen's. */
     public static void note(GuiGraphics g, List<Component> lines, int mx, int my) {
         if (lines.isEmpty()) return;
-        List<FormattedCharSequence> rows = new ArrayList<>();
-        List<Integer> colors = new ArrayList<>();
-        int w = 0;
-        for (int i = 0; i < lines.size(); i++) {
-            for (FormattedCharSequence s : font().split(lines.get(i), 190)) {
-                rows.add(s);
-                colors.add(i == 0 ? Theme.INK : Theme.MID);
-                w = Math.max(w, font().width(s));
-            }
-        }
-        int h = rows.size() * 10 + 7, boxW = w + 9;
-        int x = mx + 10 + boxW > g.guiWidth() ? Math.max(0, mx - 10 - boxW) : mx + 10, y = Math.max(0, Math.min(my - 6, g.guiHeight() - h));
-        PoseStack ps = g.pose();
-        ps.pushPose();
-        ps.translate(0, 0, 400);
-        fill(g, x, y, boxW, h, Theme.INK);
-        fill(g, x + 1, y + 1, boxW - 2, h - 2, Theme.PAPER);
-        for (int i = 0; i < rows.size(); i++) g.drawString(font(), rows.get(i), x + 5, y + 4 + 10 * i, colors.get(i), false);
-        ps.popPose();
+        List<Component> out = new ArrayList<>(lines.size());
+        for (int i = 0; i < lines.size(); i++) out.add(i == 0 ? lines.get(i) : lines.get(i).copy().withStyle(ChatFormatting.GRAY));
+        g.renderComponentTooltip(font(), out, mx, my);
     }
 
     public static boolean in(double mx, double my, int x, int y, int w, int h) {
