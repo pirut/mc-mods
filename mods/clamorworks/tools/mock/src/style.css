@@ -19,8 +19,11 @@ h1 { font-size: 3rem; padding: max(14px, env(safe-area-inset-top)) var(--m) 10px
 .stage.full { position: fixed; inset: 0; height: auto; z-index: 10; }
 .stage.full canvas { touch-action: none; }
 .hint, .status { position: absolute; left: 12px; bottom: 12px; color: #fff; background: #1c1b1db8; padding: 6px 10px; font-size: .9375rem; line-height: 1.2; pointer-events: none; transition: opacity .5s; }
-.status { bottom: auto; top: 12px; max-width: calc(100% - 140px); }
+.status { bottom: auto; top: 12px; max-width: calc(100% - 200px); }
 .hint.off, .status.off { opacity: 0; }
+.labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.labels span { position: absolute; left: 0; top: 0; padding: 1px 5px 2px; background: #1c1b1da6; color: #fff; font: 400 1.0625rem/1 Jersey, sans-serif; white-space: nowrap; visibility: hidden; } .labels .on { visibility: visible; }
+.tools [aria-pressed="false"] svg { opacity: .4; }
 .about { position: absolute; left: 12px; bottom: 12px; max-width: min(27em, calc(100% - 24px)); background: #1c1b1de6; color: #fff; padding: 9px 13px 12px; line-height: 1.35; pointer-events: none; } .about:empty { display: none; }
 .about b { display: block; font: 400 1.625rem/1.1 Jersey, sans-serif; padding-bottom: 2px; }
 .stage.full .hint, .stage.full .about { bottom: max(12px, env(safe-area-inset-bottom)); }

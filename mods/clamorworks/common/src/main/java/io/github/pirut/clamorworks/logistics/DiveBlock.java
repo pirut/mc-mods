@@ -20,10 +20,10 @@ import org.jetbrains.annotations.Nullable;
 public final class DiveBlock extends FlowBlock {
     public static final BooleanProperty EXIT = BooleanProperty.create("exit");
 
-    /** The belt, and the hood over the half that goes underground. Index: {@link #dir} of the way from the belt to the hood. */
+    /** The belt, and the tunnel mouth at its far end. Index: {@link #dir} of the way from the belt to the mouth. */
     private static final VoxelShape[] HOODED = {
-            Shapes.or(FLAT, box(0, 0, 0, 16, 14, 9)), Shapes.or(FLAT, box(7, 0, 0, 16, 14, 16)),
-            Shapes.or(FLAT, box(0, 0, 7, 16, 14, 16)), Shapes.or(FLAT, box(0, 0, 0, 9, 14, 16))};
+            Shapes.or(FLAT, box(0, 0, 0, 16, 16, 4)), Shapes.or(FLAT, box(12, 0, 0, 16, 16, 16)),
+            Shapes.or(FLAT, box(0, 0, 12, 16, 16, 16)), Shapes.or(FLAT, box(0, 0, 0, 4, 16, 16))};
 
     private final MapCodec<DiveBlock> codec;
 

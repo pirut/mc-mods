@@ -51,58 +51,77 @@ def studs(n, width, y, s=4, gap=4, tex='iron'):
 
 
 # ------------------------------------------------------------------------------------------------------- drills
+def drill(m, d, c, y0, h, r0, r1, step, turns):
+    """A drill point: a stepped eight-sided cone of bright iron with one bold dark groove winding round it."""
+    x, z = c
+    n = round(h / step)
+    rad = lambda k: r0 + (r1 - r0) * max(0, min(n - 1, k)) / (n - 1)
+    for k in range(n):
+        r, y = rad(k), y0 + k * step
+        for j in range(4): m.box(d, (x - .414 * r, y + .06 * j, z - r), (x + .414 * r, y + step, z + r), {'all': 'plate', 'd': 'deep'}, 'weu', rot=('y', 45 * j))
+    N = round(turns * 14)
+    for q in range(N):
+        y = y0 + step + q * (h - step - 2) / N
+        r = rad((y + 1 - y0) / step - .5) + step * .22 + .6
+        half = r * math.tan(math.radians(13)) + .5
+        m.box(d, (x - half, y, z + r - 2), (x + half, y + 2, z + r + .01 * (q % 2)), 'dark', 'nwe', rot=('y', -360 / 14 * q), org=(x, y, z))
+
+
+def chips(m, c, y, far, n, length):
+    """Bits of ore that fly out of the hole, one after the other. Returns their channels."""
+    (x, z), out, K = c, [], 10
+    for i in range(n):
+        q, a = m.bone(f'chip{i}', 'root', (x, y, z)), 2.4 * i + .6
+        m.box(q, (x - 1, y - 1, z - 1), (x + 1, y + 1, z + 1), 'ore')
+        ts = [(round(k * length / K, 3), (k / K + i / n) % 1) for k in range(K + 1)]
+        at = lambda p: (far * (.35 + .65 * p) * math.sin(a), far * 1.5 * (1.2 * p - 1.5 * p * p), -far * (.35 + .65 * p) * abs(math.cos(a)))
+        out += [(q, 'pos', [(t, *[round(v, 2) for v in at(p)]) for t, p in ts], 'linear'), (q, 'rot', [(0, 0, 0, 0), (length, 360, 0, 360)], 'linear')]
+    return out
+
+
 def burner_drill():
-    """Four posts and a cap. An iron weight is hauled up between them on its chain and dropped; the fire burns at the back."""
+    """A squat iron drill: one fat point turns into the ground in front of a fire box; flames show on both flanks."""
     m = Machine('burner_drill', 0, 2)
     b = m.b
-    for a, c, s in (((0, 0, 0), (16, 2, 3), ''), ((0, 0, 13), (16, 2, 16), ''), ((0, 0, 3), (3, 2, 13), 'ns'), ((13, 0, 3), (16, 2, 13), 'ns')): m.box(b, a, c, 'deep', s)
-    m.box(b, (3, .25, 3), (13, .25, 13), {'u': 'dark'}, 'nswed')
-    m.posts(0, 0, 16, 16, 2, 24, 3, 'deep', edge='lr')
-    for x, f in ((1, 'e'), (13, 'w')): m.box(b, (x, 2, 3), (x + 2, 24, 13), 'tuff_bricks', 'udns', edge='')
-    m.box(b, (3, 2, 12), (13, 24, 15), {'s': 'tuff_bricks', 'n': 'dark'}, 'udwe', edge='', marks={'s': [(1, 2, 9, 9, 'hole')]})
-    m.box(b, (0, 24, 0), (16, 28, 16), 'stone', marks={'n': [(6, 0, 10, 4, 'copper')]}); m.box(b, (3, 28, 3), (13, 32, 13), 'deep_bricks', 'd', marks={'u': [(3, 3, 7, 7, 'hole')]})
-    m.box(m.glow(), (5, 5, 15), (11, 10, 16), {'s': 'fire', 'all': 'iron'}, 'n', 's'); m.box(m.glow(), (4, 18, 11), (12, 22, 12), {'n': 'fire'}, 'sudwe', 'n')
-    w = m.bone('weight', 'root')
-    m.box(w, (4, 1, 2), (12, 9, 10), 'iron', marks={'n': [(2, 2, 6, 6, 'deep')]}); m.box(w, (7, 9, 5), (9, 24, 7), 'beam', 'ud', edge='lr')
-    m.anim('work', 1.8, [(w, 'pos', [(0, 0, 0, 0), (1.2, 0, 7, 0), (1.35, 0, 7, 0), (1.47, 0, 0, 0), (1.8, 0, 0, 0)], 'smooth')])
-    m.done(particle='tuff_bricks')
+    m.box(b, (0, 0, 11), (16, 2, 16), 'stone'); m.box(b, (0, 2, 14), (16, 18, 16), 'cobble', 'ud', edge='lr')
+    for x in (0, 13): m.box(b, (x, 2, 11), (x + 3, 18, 14), 'cobble', 'uds', edge='lr')
+    m.box(b, (3, 2, 13), (13, 18, 14), {'n': 'dark'}, 'sudwe', edge='')
+    m.box(b, (0, 18, 0), (16, 30, 16), 'iron'); m.box(b, (2, 30, 2), (9, 32, 9), 'sheet', 'd')
+    m.box(b, (4, 20, -1), (12, 28, 0), {'n': 'sign_pick', 'all': 'iron'}, 's')
+    m.box(b, (10, 30, 10), (15, 32, 15), 'cobble', 'd', marks={'u': [(1, 1, 4, 4, 'hole')]})
+    for a, c in (((0, 0, 1), (4, 2, 7)), ((12, 0, 2), (16, 3, 8)), ((5, 0, 9), (11, 2, 11)), ((3, 0, 0), (6, 1, 2)), ((11, 0, 0), (14, 1, 2))): m.box(b, a, c, 'ore', 'd')
+    m.box(b, (4, .25, 1), (12, .25, 9), {'u': 'dark'}, 'nswed')
+    m.box(m.glow(), (3, 2, 11), (13, 4, 13), {'u': 'coals', 'n': 'coals'}, 'swed', 'un')
+    f = m.bone('fire', 'root', (8, 4, 12))
+    for x, h in ((3, 9), (6, 12), (9, 10), (11, 7)): m.box(f, (x, 4, 11.5), (x + 2 + (x < 9), 4 + h, 12.8), 'flame', 'd', 'a')
+    d = m.bone('weight', 'root', (8, 0, 6))
+    drill(m, d, (8, 6), 1, 15, 1, 6.5, 2.5, 1.5); m.round(d, (8, 17.5, 6), 'y', 4, 3, 'sheet', 1, skip='fb')
+    m.anim('work', 1.6, [(d, 'rot', [(0, 0, 0, 0), (1.6, 0, 720, 0)], 'linear'), (d, 'pos', [(0, 0, 0, 0), (.8, 0, -2, 0), (1.6, 0, 0, 0)], 'smooth'),
+                         (f, 'scale', [(0, 1, 1, 1), (.4, 1, .8, 1), (.8, 1, 1.1, 1), (1.2, 1, .86, 1), (1.6, 1, 1, 1)], 'smooth')] + chips(m, (8, 5), 2, 7, 3, .8 * 2) + puffs(m, (12.5, 32, 12.5), 2, 1.6, .5, 'steam'))
+    m.done(particle='iron')
 
 
 def bore():
-    """A three-legged rig with a drill point two blocks long that turns and plunges into the ore; a tray of ore in front."""
+    """The big drill: a point two blocks long and a block and a half wide turns in a hole in the ore between two fat posts."""
     m = Machine('bore', 1, 3)
     b = m.b
-    # broken ore round the hole
-    m.box(b, (0, .25, 0), (16, .25, 16), {'u': 'dark'}, 'nswed')
-    for a, c in (((-6, 0, -3), (0, 4, 7)), ((-4, 0, 7), (3, 6, 16)), ((3, 0, 14), (13, 4, 20)), ((13, 0, 9), (20, 6, 17)), ((15, 0, -2), (21, 4, 9)), ((-9, 0, 9), (-4, 3, 15)), ((20, 0, 4), (25, 3, 10))): m.box(b, a, c, 'ore', 'd')
-    # tray
-    m.box(b, (-6, 0, -16), (22, 7, -14), {'side': 'planks', 'u': 'beam'}); m.box(b, (-6, 0, -6), (22, 7, -4), {'side': 'planks', 'u': 'beam'})
-    for x in (-6, 20): m.box(b, (x, 0, -14), (x + 2, 7, -6), {'side': 'planks', 'u': 'beam'}, 'ns')
-    m.box(b, (-4, 0, -14), (20, 4, -6), {'u': 'ore'}, 'nswed')
-    for a, c in (((-3, 4, -13), (4, 8, -7)), ((12, 4, -12), (19, 9, -6.5)), ((5, 4, -9), (11, 7, -6.2))): m.box(b, a, c, 'ore', 'd')
-    m.bone('item', 'root', (8, 9, -11), (20, 0, 0))
-    # the motor on three legs: one to each side and one behind, so that nothing stands before the drill
-    u = m.up()
-    m.box(u, (-4, 36, -4), (20, 38, 20), 'iron'); m.box(u, (-2, 38, -2), (18, 48, 18), 'sheet', 'd')
-    for x in (-4, 16): m.box(u, (x, 38, -3), (x + 4, 46, 1), 'deep', 'd')
-    m.box(u, (2, 36, -6), (14, 48, -4), {'n': 'sign_pick', 'all': 'iron'}); m.box(u, (2, 48, 2), (14, 48.25, 14), {'u': 'sign_pick'}, 'dnswe')
+    for x in (-16, 22):
+        m.tall((x + 1, 4, 2), (x + 9, 38, 14), 'deep', 'ud', 'lr'); m.box(b, (x, 0, 0), (x + 10, 4, 16), 'iron')
+    m.tall((-16, 38, 1), (32, 46, 15), 'iron'); m.tall((-2, 36, -3), (18, 48, 19), 'sheet')
     g = m.glow()
-    for x in (-4, 16): m.box(g, (x, 40, -4), (x + 4, 44, -3), {'n': 'lamp', 'all': 'iron'}, 's', 'n')
-    for i, (yaw, fx, fz) in enumerate(((0, 8, 27), (90, 27, 8), (-90, -11, 8))):
-        leg = m.bone(f'leg{i}', 'root', (fx, 3, fz), (-22.5, yaw, 0))
-        m.box(leg, (fx - 3, 1, fz - 3), (fx + 3, 41, fz + 3), 'beam', 'ud', edge='lr'); m.box(leg, (fx - 4, 16, fz - 4), (fx + 4, 19, fz + 4), 'iron')
-        m.box(b, (fx - 5, 0, fz - 5), (fx + 5, 4, fz + 5), 'deep')
+    for x in (-12, 24): m.box(g, (x, 40, 0), (x + 4, 44, 1), {'n': 'lamp', 'all': 'sheet'}, 's', 'n')
+    m.box(b, (-16, 4, 0), (-4, 16, 2), {'n': 'sign_pick', 'all': 'iron'}); m.box(m.up(), (2, 48, 2), (14, 48.25, 14), {'u': 'sign_pick'}, 'dnswe')
+    # the ore and the hole in it
+    m.box(b, (1, .25, 1), (15, .25, 15), {'u': 'dark'}, 'nswed')
+    for a, c in (((-4, 0, 1), (1, 3, 9)), ((-3, 0, 9), (3, 6, 18)), ((3, 0, 15), (13, 7, 22)), ((13, 0, 8), (19, 5, 17)), ((15, 0, -1), (20, 3, 8)), ((1, 0, -3), (8, 2, 1)), ((9, 0, -5), (15, 3, 1)), ((-7, 0, -4), (-3, 2, 1))): m.box(b, a, c, 'ore', 'd')
+    # a bin of ore to the side
+    m.box(b, (14, 0, -16), (32, 7, -14), {'side': 'planks', 'u': 'beam'}); m.box(b, (14, 0, -6), (32, 7, -4), {'side': 'planks', 'u': 'beam'})
+    for x in (14, 30): m.box(b, (x, 0, -14), (x + 2, 7, -6), {'side': 'planks', 'u': 'beam'}, 'ns')
+    m.box(b, (16, 0, -14), (30, 5, -6), {'u': 'ore'}, 'nswed'); m.box(b, (17, 5, -13), (22, 8, -8), 'ore', 'd'); m.box(b, (24, 5, -11), (29, 9, -7), 'ore', 'd')
+    m.bone('item', 'root', (23, 10.5, -11.5), (20, 0, 0))
     d = m.bone('shaft', 'root', (8, 0, 8))
-    m.round(d, (8, 39, 8), 'y', 4, 14, 'iron', 2, skip='b'); m.round(d, (8, 33.5, 8), 'y', 9, 3, 'sheet', 3)
-    # the point: a dark core that widens in steps, and one bright iron thread winding up it
-    for k, r in enumerate((1, 2, 4, 5, 7, 8)): m.round(d, (8, 2.5 + 5 * k, 8), 'y', r, 5, 'deep', 1 if r < 4 else 2, skip='f' if k > 2 else '')
-    n, pitch = 11, 9
-    for k in range(int(30 / pitch * n)):
-        y, an = k * pitch / n, 360 / n * k
-        r = 2.6 + y * .34
-        half = max(1.2, (r + .3) * math.tan(math.pi / n))
-        m.box(d, (8 - half, y, 8 + max(0, r - 4)), (8 + half, y + 3, 8 + r), {'u': 'plate', 's': 'plate', 'w': 'plate', 'e': 'plate', 'd': 'deep'}, 'n', rot=('y', -an), org=(8, 0, 8))
-    m.anim('work', 2.0, [(d, 'rot', [(0, 0, 0, 0), (2, 0, 720, 0)], 'linear'), (d, 'pos', [(0, 0, 0, 0), (1, 0, -5, 0), (2, 0, 0, 0)], 'smooth')])
+    drill(m, d, (8, 8), 1, 30, 1, 12, 3, 2.6); m.round(d, (8, 34.5, 8), 'y', 6, 7, 'sheet', 2, skip='fb')
+    m.anim('work', 2.0, [(d, 'rot', [(0, 0, 0, 0), (2, 0, 720, 0)], 'linear'), (d, 'pos', [(0, 0, 0, 0), (1, 0, -4, 0), (2, 0, 0, 0)], 'smooth')] + chips(m, (8, 8), 4, 15, 6, 1.0 * 2))
     m.done(particle='deep')
 
 
@@ -127,39 +146,51 @@ def stone_kiln():
     for x in (0, 14): m.box(b, (x, 2, 0), (x + 2, 15, 16), 'cobble', 'ud', edge='lr')
     m.box(b, (2, 2, 11), (14, 15, 16), {'s': 'cobble', 'n': 'dark'}, 'udwe', edge='')
     # the arch: light cut stone stepping in
-    for a, c in (((2, 8, 0), (4, 15, 4)), ((12, 8, 0), (14, 15, 4)), ((4, 10, 0), (6, 15, 4)), ((10, 10, 0), (12, 15, 4)), ((6, 12, 0), (10, 15, 4))): m.box(b, a, c, {'n': 'stone', 'all': 'stone'}, 's', edge='d')
+    for a, c in (((2, 10, 0), (4, 15, 4)), ((12, 10, 0), (14, 15, 4)), ((4, 12, 0), (6, 15, 4)), ((10, 12, 0), (12, 15, 4)), ((6, 14, 0), (10, 15, 4))): m.box(b, a, c, {'n': 'stone', 'all': 'stone'}, 's', edge='d')
     m.box(b, (0, 15, 0), (16, 18, 16), 'stone')
-    m.box(b, (2, 18, 4), (14, 20, 16), 'cobble', 'd'); m.box(b, (4, 20, 6), (12, 30, 14), 'cobble', 'd', edge='lr'); m.box(b, (3, 30, 5), (13, 32, 15), 'stone', marks={'u': [(2, 2, 8, 8, 'hole')]})
-    m.box(b, (3, 18, 2), (13, 28, 6), {'n': 'sign_blank', 'all': 'stone'}, '')
-    m.bone('sign', 'root', (8, 23, 1.8))
+    m.box(b, (2, 18, 4), (14, 21, 16), 'cobble', 'd'); m.box(b, (4, 21, 6), (12, 30, 14), 'cobble', 'd', edge='lr'); m.box(b, (3, 30, 5), (13, 32, 15), 'stone', marks={'u': [(2, 2, 8, 8, 'hole')]})
+    m.box(b, (1, 17, 1), (15, 30, 4), {'n': 'sign_blank', 'all': 'beam'})
+    m.bone('sign', 'root', (8, 23.5, .8))
     g = m.glow()
     m.box(g, (2, 2, 1), (14, 3, 11), {'u': 'coals', 'n': 'coals'}, 'swed', 'un')
     f = m.bone('fire', 'root', (8, 3, 8))
-    for x, w, h, z in ((2, 4, 7, 9), (6, 4, 10, 9), (10, 4, 8, 9), (2, 3, 4, 5), (11, 3, 5, 5), (5, 3, 3, 4), (8, 3, 4, 5)): m.box(f, (x, 3, z), (x + w, 3 + h, z + 2), 'flame', 'd', 'a')
-    m.bone('item', 'root', (8, 8, 3))
+    for x, w, h, z in ((2, 4, 10, 9), (6, 4, 12, 9), (10, 4, 11, 9), (2, 3, 7, 6), (11, 3, 8, 6), (4, 3, 4, 3), (9, 3, 5, 3)): m.box(f, (x, 3, z), (x + w, 3 + h, z + 2), 'flame', 'd', 'a')
+    m.bone('item', 'root', (8, 8, 4))
     smoke = puffs(m, (8, 30, 10), 2, 1.8, .55, 'steam')
     m.anim('work', 1.8, [(f, 'scale', [(0, 1, 1, 1), (.3, 1, .78, 1), (.6, 1, 1.08, 1), (.9, 1, .84, 1), (1.3, 1, 1.05, 1), (1.8, 1, 1, 1)], 'smooth')] + smoke)
     m.done(particle='cobble')
 
 
 def arc_kiln():
-    """A bunker in two storeys, copper above and dark brick below; a white-hot block runs to and fro in the slot between."""
+    """An iron oven with a wide open mouth: lightning jumps between two fat copper electrodes over the item on its tray."""
     m = Machine('arc_kiln', 1, 2)
     b = m.b
-    m.box(b, (-16, 0, -16), (32, 2, 32), 'deep')
-    m.box(b, (-14, 2, -14), (30, 10, 30), 'deep_bricks', 'd', edge='', marks={'n': [(18, 2, 26, 7, 'copper')]})
-    m.posts(-16, -16, 32, 32, 2, 26, 6, 'deep')
-    m.box(b, (-8, 10, -8), (24, 18, 24), 'dark', 'ud', edge='')
-    m.box(b, (-15, 18, -15), (31, 26, 31), {'side': 'copper', 'd': 'dark'}, 'u', edge=''); m.box(b, (-16, 26, -16), (32, 30, 32), 'stone'); m.box(b, (-10, 30, -10), (26, 32, 26), 'copper', 'd')
-    l = m.bone('arc', 'root')
-    for z, s in ((-11, 'n'), (24, 's')): m.box(l, (-7, 11, z), (3, 17, z + 3), {s: 'lamp', 'all': 'iron'}, '', s)
-    m.anim('work', 3.0, [(l, 'pos', [(0, 0, 0, 0), (1.5, 20, 0, 0), (3, 0, 0, 0)], 'smooth')])
-    m.done(particle='deep_bricks')
+    m.box(b, (-16, 0, -16), (32, 4, 32), 'deep')
+    for x, f in ((-16, 'e'), (24, 'w')): m.box(b, (x, 4, -15), (x + 8, 26, 32), {'all': 'iron', f: 'dark'}, 'ud', edge='lr')
+    m.box(b, (-8, 4, 14), (24, 26, 32), {'s': 'iron', 'n': 'dark'}, 'udwe', edge=''); m.box(b, (-16, 26, -15), (32, 32, 32), {'all': 'iron', 'd': 'dark'})
+    m.box(b, (-8, 24, -15), (24, 26, -12), 'iron', 'uwe', edge='d')
+    m.box(b, (19, 20, -16), (32, 32, -15), {'n': 'sign_blank', 'all': 'beam'}, 's'); m.bone('sign', 'root', (25.5, 26, -16.2))
+    m.box(b, (-16, 20, -16), (-4, 32, -15), {'n': 'sign_bolt', 'all': 'iron'}, 's')
+    # electrodes: wound posts with round heads, one from each side
+    for x in (-3, 19): m.box(b, (x - 3, 4, -9), (x + 3, 6, -3), 'deep', 'd'); m.round(b, (x, 11, -6), 'y', 3, 10, {'all': 'winding_y'}, 1, skip='fb'); m.round(b, (x, 18, -6), 'y', 4, 4, 'sheet', 1)
+    # tray
+    m.box(b, (4, 4, -9), (12, 7, -3), 'deep', 'd'); m.box(b, (2, 7, -11), (14, 9, -1), 'iron')
+    m.bone('item', 'root', (8, 13.5, -6))
+    g = m.glow()
+    m.box(g, (-8, 4.25, -14), (24, 4.25, 14), {'u': 'coals'}, 'dnswe', 'u')
+    l = m.bone('arc', 'root', (8, 20, -6))
+    path = [(-1, 20), (3, 23), (5, 20), (8, 22.5), (11, 20), (13, 23), (17, 20)]
+    for i, ((x0, y0), (x1, y1)) in enumerate(zip(path, path[1:])):
+        n = math.hypot(x1 - x0, y1 - y0) / 2 + .5
+        m.box(l, ((x0 + x1) / 2 - n, (y0 + y1) / 2 - 1, -7 + .1 * i), ((x0 + x1) / 2 + n, (y0 + y1) / 2 + 1, -5 - .1 * i), 'arc', '', 'a', rot=('z', math.degrees(math.atan2(y1 - y0, x1 - x0))))
+    for x, y in ((3, 23), (13, 23)): m.box(l, (x - .8, y, -6.8), (x + .8, y + 2.5, -5.2), 'arc', 'd', 'a')
+    m.anim('work', 1.2, [(l, 'scale', [(0, 1, 1, 1), (.15, 1, -1, 1), (.3, 1, .6, 1), (.45, 1, -.8, 1), (.6, 1, 1.2, 1), (.62, 1, 1.2, 1), (.75, 1, -.6, 1), (.9, 1, 1, 1), (1.05, 1, -1.1, 1), (1.2, 1, 1, 1)], 'linear')])
+    m.done(particle='iron')
 
 
 # ------------------------------------------------------------------------------------------------------- fabricators
 WORKSHOP = {  # tier: corner posts, front and sides, hammer head, its bands, loop length
-    'stone': ('stone_bricks', 'cobble', 'cobble', 'stone', 2.4), 'iron': ('iron', 'iron', 'iron', 'deep', 1.8), 'diamond': ('deep', 'deep_bricks', 'diamond', 'deep', 1.2)}
+    'stone': ('stone_bricks', 'cobble', 'cobble', 'stone', 2.4), 'iron': ('iron', 'deep_bricks', 'iron', 'iron', 1.8), 'diamond': ('diamond', 'deep_bricks', 'diamond', 'diamond', 1.2)}
 
 
 def fabricator(tier):
@@ -175,24 +206,24 @@ def fabricator(tier):
     m.box(b, (-16, 9, -7), (32, 12, 24), top, 'u'); m.box(b, (-8, 9, -15), (24, 12, -7), top, 'us'); m.box(b, (-8, 9, 24), (24, 12, 32), top, 'un')
     m.box(b, (-11, 12, -11), (27, 12.25, 27), {'u': 'workbench'}, 'dnswe')
     m.box(b, (-16, 12, -7), (32, 12, 24), {'u': 'planks'}, 'dnswe'); m.box(b, (-8, 12, -15), (24, 12, -7), {'u': 'planks'}, 'dnswe'); m.box(b, (-8, 12, 24), (24, 12, 32), {'u': 'planks'}, 'dnswe')
-    m.box(b, (1, 0, -16), (15, 13, -14), {'n': 'sign_blank', 'all': post}); m.bone('sign', 'root', (8, 6.5, -16.2))
+    m.box(b, (1, 0, -16), (15, 14, -14), {'n': 'sign_blank', 'all': 'beam'}); m.bone('sign', 'root', (8, 7, -16.2))
     for x in (-7, 19): m.lamp(x, 3, -12)
     m.bone('item', 'root', (8, 12.8, 8), (90, 0, 0))
     # bracket and hammer
-    for z in (2, 10): m.box(b, (26, 12, z), (32, 24, z + 4), post, 'd')
-    h = m.bone('hammer', 'root', (29, 19, 8))
+    for z in (2, 10): m.box(b, (26, 12, z), (32, 24, z + 4), 'stone_bricks' if tier == 'stone' else 'iron' if tier == 'iron' else 'deep', 'd')
+    h = m.bone('hammer', 'root', (29, 19, 8), (0, 0, -22.5))      # at rest it is half raised
     m.box(h, (10, 17, 6), (31, 21, 10), 'beam')
-    m.box(h, (3, 15, 1), (13, 23, 15), head, 'ud', edge='lr'); m.box(h, (2, 13, 0), (14, 16, 16), band if tier != 'diamond' else 'diamond'); m.box(h, (2, 22, 0), (14, 25, 16), band if tier != 'diamond' else 'diamond')
+    m.box(h, (3, 15, 1), (13, 23, 15), head, 'ud', edge='lr'); m.box(h, (2, 13, 0), (14, 16, 16), band); m.box(h, (2, 22, 0), (14, 25, 16), band)
     # saw
-    m.box(b, (-15, 12, 17), (1, 12.3, 20), {'u': 'dark'}, 'dnswe')
-    w = m.bone('saw', 'root', (-7, 12, 18))
-    m.round(w, (-7, 12, 18), 'z', 9, 1, 'plate', 1); m.round(w, (-7, 12, 18), 'z', 3, 2, 'sheet', 1)
+    m.box(b, (-15, 12.3, 17), (4, 12.3, 19), {'u': 'dark'}, 'dnswe')
+    w = m.bone('saw', 'root', (-6, 12, 18))
+    m.round(w, (-6, 12, 18), 'z', 9, 1, 'plate', 1); m.round(w, (-6, 12, 18), 'z', 3, 2, 'sheet', 1)
     for k in range(12):                                            # teeth: little squares standing on a corner
-        x, y = -7 - 9 * math.sin(math.radians(30 * k)), 12 + 9 * math.cos(math.radians(30 * k))
+        x, y = -6 - 9 * math.sin(math.radians(30 * k)), 12 + 9 * math.cos(math.radians(30 * k))
         m.box(w, (x - 1.6, y - 1.6, 17.6), (x + 1.6, y + 1.6, 18.4), 'plate', rot=('z', 45 + 30 * k))
-    up = -32
+    up, hit = -9.5, 22.5                                           # on top of that
     m.anim('work', length, [(w, 'rot', [(0, 0, 0, 0), (length, 0, 0, -720)], 'linear'),
-                            (h, 'rot', [(0, 0, 0, up), (length * .3, 0, 0, up), (length * .42, 0, 0, 0), (length * .5, 0, 0, -4), (length * .56, 0, 0, 0), (length, 0, 0, up)], 'smooth')])
+                            (h, 'rot', [(0, 0, 0, up), (length * .3, 0, 0, up), (length * .42, 0, 0, hit), (length * .5, 0, 0, hit - 4), (length * .56, 0, 0, hit), (length, 0, 0, up)], 'smooth')])
     m.done(particle=wall)
 
 
@@ -206,86 +237,126 @@ def diamond_fabricator(): fabricator('diamond')
 
 
 # ------------------------------------------------------------------------------------------------------- fluids
+def loop(f, length, n):
+    """Samples f(share of the loop), a triple, into n + 1 keys."""
+    return [(round(k * length / n, 4), *[round(v, 3) for v in f(k / n)]) for k in range(n + 1)]
+
+
 def mixer():
-    """A copper vat with clipped corners and iron hoops. Behind its tall window wooden paddles turn on an iron post."""
+    """A giant copper cauldron full to the brim; a big wooden paddle hung from a beam goes round in it, and it bubbles."""
     m = Machine('mixer', 1, 3)
     b = m.b
-    m.box(b, (-16, 0, -16), (32, 4, 32), {'side': 'deep_bricks', 'u': 'deep', 'd': 'deep'}, marks={'n': [(21, 0, 27, 4, 'copper')]})
-    for x, s in ((-15, 'e'), (23, 'w')): m.tall((x, 4, -7), (x + 8, 40, 23), {'side': 'copper', s: 'dark'}, 'ud')
-    m.tall((-7, 4, 23), (23, 40, 31), {'side': 'copper', 'n': 'dark'}, 'ud')
-    for x in (-7, 16): m.tall((x, 4, -15), (x + 7, 40, -11), {'side': 'copper', 's': 'dark'}, 'ud', 'l' if x > 0 else 'r')
-    for x, s in ((-7, 'e'), (23, 'w')): m.tall((x, 4, -11), (x, 40, -7), {'w': 'copper', 'e': 'copper'}, 'nsud' + s, '') ; m.tall((x, 4, -11), (x, 40, -7), {s: 'dark'}, 'nsud', '')
-    m.tall((0, 4, -15), (16, 8, -11), 'copper', 'dwe', 'u'); m.tall((0, 36, -15), (16, 40, -11), 'copper', 'uwe', 'd')
-    m.box(b, (-7, 4, -11), (23, 4.25, 23), {'u': 'dark'}, 'dnswe')
-    for y in (12, 30):  # hoops, broken at the window
-        m.box(b, (-16, y, -8), (-14, y + 2, 24), 'iron'); m.box(b, (30, y, -8), (32, y + 2, 24), 'iron'); m.box(b, (-8, y, 30), (24, y + 2, 32), 'iron')
-        m.box(b, (-8, y, -16), (-1, y + 2, -14), 'iron'); m.box(b, (17, y, -16), (24, y + 2, -14), 'iron')
+    for x in (-9, 17):
+        for z in (-9, 17): m.box(b, (x, 0, z), (x + 8, 4, z + 8), 'deep', 'u')
+    m.round(b, (8, 4, 8), 'y', 18, 2, {'all': 'sheet'}, 3, skip='b'); m.round(b, (8, 11.75, 8), 'y', 21, 13.5, {'all': 'sheet'}, 3, skip='fb'); m.round(b, (8, 20, 8), 'y', 21, 3, 'iron', 3, hole=18, grow=2)
+    m.box(b, (2, 5, -15), (14, 17, -13), {'n': 'sign_flask', 'all': 'iron'}, 's')
+    br = m.bone('brew', 'root', (8, 20, 8))
+    m.round(br, (8, 20, 8), 'y', 20, 1, {}, 3, cap='brew', skip='f')
     u = m.up()
-    m.box(u, (-16, 40, -8), (32, 44, 24), {'side': 'stone', 'u': 'stone', 'd': 'dark'}); m.box(u, (-8, 40, -16), (24, 44, -8), {'side': 'stone', 'u': 'stone', 'd': 'dark'}, 's'); m.box(u, (-8, 40, 24), (24, 44, 32), {'side': 'stone', 'u': 'stone', 'd': 'dark'}, 'n')
-    m.box(u, (0, 44, 0), (16, 48, 16), 'iron', 'd')
-    for x in (-6, 18): m.lamp(x, 20, -15)
-    p = m.bone('blade', 'root', (8, 4, 8))
-    m.box(p, (6, 5, 6), (10, 40, 10), 'iron', 'ud', edge='lr')
-    for y, along in ((8, 'x'), (18, 'z'), (28, 'x')):
-        for s in (-1, 1):
-            lo, hi = (10, 21) if s > 0 else (-5, 6)
-            m.box(p, *(((lo, y, 7), (hi, y + 6, 9)) if along == 'x' else ((7, y, lo), (9, y + 6, hi))), 'planks')
-    m.anim('work', 3.0, [(p, 'rot', [(0, 0, 0, 0), (3, 0, 360, 0)], 'linear')])
-    m.done(particle='copper')
+    for x in (-16, 28): m.tall((x, 0, 6), (x + 4, 42, 10), 'beam', 'u', 'lr')
+    m.box(u, (-16, 42, 5), (32, 46, 11), 'beam'); m.box(u, (4, 40, 4), (12, 48, 12), 'iron')
+    p = m.bone('blade', 'root', (8, 44, 8))
+    m.box(p, (6.5, 16, 6.5), (9.5, 42, 9.5), 'beam', 'ud', edge='lr'); m.box(p, (1, 12, 7), (15, 26, 9), 'planks'); m.box(p, (.5, 25, 6), (15.5, 27, 10), 'iron')
+    bub, sway = [], lambda a: (17 * math.cos(a), 0, 17 * math.sin(a))
+    for i, (x, z, r) in enumerate(((-4, 2, 3), (18, 0, 2.5), (2, -5, 2), (14, 18, 3), (-2, 17, 2), (20, 9, 2))):
+        q = m.bone(f'bubble{i}', 'root', (x, 20.5, z)); m.box(q, (x - r, 20.5, z - r), (x + r, 20.5 + 1.6 * r, z + r), 'brew', 'd')
+        ts = [(round(.25 * k, 3), (k / 12 + i * .29) % 1) for k in range(13)]
+        bub.append((q, 'scale', [(t, *[round(max(.02, min(1, 3.2 * p) if p < .6 else .02), 2)] * 3) for t, p in ts], 'linear'))
+    m.anim('work', 3.0, [(p, 'rot', loop(lambda q: sway(q * math.tau), 3, 24), 'linear')] + bub)
+    m.done(particle='sheet')
 
 
 def still():
-    """Three square brick towers of falling height, joined by copper pipe; their copper lids lift in turn over the fire."""
+    """A pot still: a fat copper kettle over a fire, its long neck up, over and down into a barrel, dripping."""
     m = Machine('still', 1, 4)
-    b = m.b
-    m.box(b, (-16, 0, -16), (32, 4, 32), {'side': 'deep_bricks', 'u': 'deep', 'd': 'deep'}, marks={'n': [(21, 0, 27, 4, 'copper')]})
-    chans = []
-    for i, (x0, z0, w, top, wall) in enumerate(((-15, 7, 24, 54, 'tuff_bricks'), (13, 13, 18, 38, 'stone_bricks'), (13, -15, 18, 24, 'tuff_bricks'))):
-        x1, z1 = x0 + w, z0 + w
-        m.tall((x0 + 1, 4, z0 + 1), (x1 - 1, top, z1 - 1), wall, 'ud', ''); m.posts(x0, z0, x1, z1, 4, top, 4, 'deep')
-        m.tall((x0, top, z0), (x1, top + 2, z1), {'side': 'stone', 'u': 'dark', 'd': 'stone'})
-        l = m.bone(f'lid{i}', 'root')
-        m.box(l, (x0, top + 2, z0), (x1, top + 6, z1), 'copper'); m.box(l, (x0 + 6, top + 6, z0 + 6), (x1 - 6, top + 8, z1 - 6), 'iron', 'd')
-        m.box(l, (x0 + 2, top - 4, z0 + 2), (x1 - 2, top + 2, z1 - 2), 'fire', 'ud', 'a')
-        chans.append((l, 'pos', [(0, 0, 0, 0)] * (i > 0) + [(i * .8, 0, 0, 0), (i * .8 + .5, 0, 4, 0), (i * .8 + 1.1, 0, 4, 0), (i * .8 + 1.5, 0, 0, 0)] + [(3.6, 0, 0, 0)], 'smooth'))
-    m.box(b, (8, 24, 18), (14, 30, 24), 'copper', 'we'); m.box(b, (19, 14, 2), (25, 20, 14), 'copper', 'ns')
-    m.lamp(19, 8, -15, 6, 6)
-    m.anim('work', 3.6, chans)
-    m.done(particle='tuff_bricks')
+    b, u = m.b, m.up()
+    X, Z, B = 17, 8, -8
+    # hearth
+    for x in (4, 26): m.box(b, (x, 0, -5), (x + 4, 9, 21), 'stone_bricks', 'u', edge='dlr')
+    m.box(b, (8, 0, 14), (26, 9, 21), {'s': 'stone_bricks', 'n': 'dark'}, 'uwed', edge=''); m.box(b, (3, 9, -6), (31, 11, 22), 'stone')
+    g = m.glow(); m.box(g, (8, 0, -4), (26, 2, 14), {'u': 'coals', 'n': 'coals'}, 'swed', 'un')
+    f = m.bone('fire', 'root', (X, 2, 2))
+    for i, (x, h) in enumerate(((8, 5), (11, 7), (15, 6), (18, 7), (22, 6))): m.box(f, (x, 2, 1 + i % 2 * 2), (x + 4, 2 + h, 3 + i % 2 * 2), 'flame', 'd', 'a')
+    # kettle
+    for r, y0, y1 in ((10, 11, 13), (14, 13, 25), (12, 25, 28), (8, 28, 31)): m.round(b, (X, (y0 + y1) / 2, Z), 'y', r, y1 - y0, 'sheet', 2)
+    m.round(b, (X, 21, Z), 'y', 14, 2, 'iron', 2, grow=.6)
+    m.box(b, (11, 14, -8), (23, 26, -6), {'n': 'sign_flask', 'all': 'iron'})
+    # neck
+    m.tall((X - 4, 31, Z - 4), (X + 4, 36, Z + 4), 'sheet', 'd'); m.box(u, (X - 3, 36, Z - 3), (X + 3, 52, Z + 3), 'sheet', 'ud', edge='lr'); m.box(u, (X - 4, 51, Z - 4), (X + 4, 60, Z + 4), 'sheet')
+    m.box(u, (B + 3, 53, Z - 3), (X - 4, 59, Z + 3), 'sheet', 'we'); m.box(u, (B - 4, 51, Z - 4), (B + 4, 60, Z + 4), 'sheet')
+    m.tall((B - 3, 20, Z - 3), (B + 3, 51, Z + 3), 'sheet', 'u', 'dlr')
+    for y in (40, 46): m.box(u, (B - 4, y, Z - 4), (B + 4, y + 2, Z + 4), 'iron')
+    m.box(b, (B - 4, 20, Z - 4), (B + 4, 22, Z + 4), 'iron'); m.box(b, (B - 2, 18, Z - 2), (B + 2, 20, Z + 2), 'sheet', 'u')      # the spout
+    # barrel
+    m.round(b, (B, 8, Z), 'y', 7, 16, 'planks', 1); m.round(b, (B, 16.1, Z), 'y', 5, .2, {}, 1, cap='oil', skip='f')
+    for y in (2, 11): m.round(b, (B, y + 1, Z), 'y', 7, 2, 'iron', 1, grow=.6)
+    dr = m.bone('drip', 'root', (B, 18, Z))                       # a drop swells under the spout, hangs, and goes into the barrel
+    m.box(dr, (B - 1, 15, Z - 1), (B + 1, 18, Z + 1), 'oil'); m.box(dr, (B - 1.5, 14, Z - 1.5), (B + 1.5, 16, Z + 1.5), 'oil')
+    m.anim('work', 1.5, [(dr, 'scale', [(0, .7, .5, .7), (.7, 1.2, 1, 1.2), (.9, .8, 1.5, .8), (.95, .7, .2, .7), (1.5, .7, .5, .7)], 'linear'),
+                         (f, 'scale', [(0, 1, 1, 1), (.35, 1, .78, 1), (.7, 1, 1.1, 1), (1.1, 1, .85, 1), (1.5, 1, 1, 1)], 'smooth')])
+    m.done(particle='sheet')
 
 
 def intake_pump():
-    """A stone block with a square mouth and a wooden paddle wheel in it."""
+    """A village pump: the long handle goes up and down, water runs from the spout into a wooden trough."""
     m = Machine('intake_pump', 0, 1)
     b = m.b
-    for x in (0, 13): m.box(b, (x, 2, 0), (x + 3, 14, 16), 'stone_bricks', 'ud', edge='lr')
-    m.box(b, (0, 0, 0), (16, 2, 16), 'deep'); m.box(b, (0, 14, 1), (16, 16, 16), 'copper')
-    for x in (0, 10): m.box(b, (x, 14, 0), (x + 6, 16, 1), 'copper', 's')
-    m.box(m.glow(), (6, 14, 0), (10, 16, 1), {'n': 'lamp', 'all': 'copper'}, 'swe', 'n')
-    m.box(b, (3, 2, 12), (13, 14, 16), {'s': 'stone_bricks', 'n': 'dark'}, 'udwe', edge='', marks={'s': [(2, 3, 8, 9, 'copper')]})
-    p = m.bone('paddle', 'root', (8, 8, 6))
-    m.box(p, (4, 3, 5), (12, 13, 7), 'planks'); m.box(p, (4, 7, 1), (12, 9, 5), 'planks'); m.box(p, (4, 7, 7), (12, 9, 11), 'planks')
-    m.anim('work', 2.4, [(p, 'rot', [(0, 0, 0, 0), (2.4, -360, 0, 0)], 'linear')])
-    m.done(particle='stone_bricks')
+    m.box(b, (0, 0, 9), (16, 2, 16), 'cobble', 'n')
+    for a, c, k in (((0, 0, 0), (16, 6, 2), ''), ((0, 0, 7), (16, 6, 9), ''), ((0, 0, 2), (2, 6, 7), 'ns'), ((14, 0, 2), (16, 6, 7), 'ns')): m.box(b, a, c, {'side': 'planks', 'u': 'beam', 'd': 'planks'}, k)
+    m.box(b, (2, 4.5, 2), (14, 4.5, 7), {'u': 'water'}, 'dnswe')
+    m.box(b, (8, 2, 9), (14, 12, 15), 'iron', 'ud'); m.box(b, (7, 12, 8), (15, 14, 16), 'sheet'); m.box(b, (9, 14, 9.5), (13, 15.5, 14.5), 'iron', 'd')
+    m.box(b, (9, 9, 3), (13, 12, 9), 'sheet', 's'); m.box(b, (9, 8, 3), (13, 9, 5), 'sheet', 'u')
+    w = m.bone('stream', 'root', (11, 8, 4))
+    m.box(w, (10, 4.5, 3.2), (12, 8, 4.8), 'water', 'ud'); m.box(w, (9, 4.5, 2.5), (13, 5, 6), 'steam', 'd')
+    h = m.bone('paddle', 'root', (11, 15, 12))
+    m.box(h, (-1, 14, 11), (11, 16, 13), 'beam'); m.box(h, (-2, 13.5, 10.5), (1, 16.5, 13.5), 'iron'); m.box(h, (10, 13.5, 10.5), (12, 16.5, 13.5), 'iron')
+    m.anim('work', 1.6, [(h, 'rot', [(0, 0, 0, 24), (.8, 0, 0, -22), (1.6, 0, 0, 24)], 'smooth'), (w, 'scale', [(0, .7, 1, .7), (.4, .5, 1, .5), (.9, 1.15, 1, 1.15), (1.6, .7, 1, .7)], 'smooth')])
+    m.done(particle='planks')
 
 
 def seep_jack():
-    """Two walls of brick like a great vice; a cobbled weight bound in iron rides up between them and sinks on the seep."""
+    """A well over a black pool: a chain of buckets lifts the black stuff, tips it into a chute, and the chute fills a barrel."""
     m = Machine('seep_jack', 1, 3)
-    b = m.b
-    m.box(b, (-16, 0, -16), (32, 4, 32), {'side': 'deep_bricks', 'u': 'deep', 'd': 'deep'}, marks={'n': [(21, 0, 27, 4, 'copper')]})
-    for x in (-16, 22):
-        m.tall((x + 1, 4, -9), (x + 9, 44, 25), 'stone_bricks', 'ud', '')
-        for z in (-10, 22): m.tall((x, 4, z), (x + 10, 44, z + 4), 'deep', 'ud', 'lr')
-        m.tall((x, 44, -10), (x + 10, 48, 26), 'stone')
-    for x in (-6, 20): m.tall((x, 4, 6), (x + 2, 44, 10), 'iron', 'ud' + ('w' if x < 0 else 'e'), 'lr')  # guide rails
-    m.box(b, (4, 6, 24), (12, 14, 30), 'copper', 's'); m.box(b, (3, 5, 30), (13, 15, 32), 'iron')
-    for x in (-13, 25): m.lamp(x, 24, -10)
-    w = m.bone('weight', 'root')
-    m.box(w, (-4, 5, -4), (20, 21, 20), 'cobble'); m.box(w, (-5, 8, -5), (21, 11, 21), 'iron'); m.box(w, (-5, 15, -5), (21, 18, 21), 'iron')
-    m.box(w, (4, 21, 4), (12, 25, 12), 'deep', 'd')
-    m.anim('work', 3.6, [(w, 'pos', [(0, 0, 0, 0), (1.6, 0, 18, 0), (2.0, 0, 18, 0), (3.2, 0, 0, 0), (3.6, 0, 0, 0)], 'smooth')])
-    m.done(particle='stone_bricks')
+    b, u = m.b, m.up()
+    X, Z, top = 18, 8, 36
+    m.round(b, (X, 4, Z), 'y', 14, 8, 'cobble', 2, hole=10); m.round(b, (X, 2.5, Z), 'y', 12, 5, {}, 2, cap='oil', skip='f')
+    m.box(b, (12, 0, -8), (24, 12, -6), {'n': 'sign_oil', 'all': 'iron'})
+    # gallows behind, wheel in front of it
+    for x in (4, 28): m.tall((x, 0, 20), (x + 4, 42, 24), 'beam', 'u', 'lr')
+    m.box(u, (4, 42, 20), (32, 46, 24), 'beam'); m.box(u, (16, 34, 10), (20, 38, 24), 'iron'); m.box(u, (15, 38, 20), (21, 42, 24), 'beam', 'ud')
+    wh = m.bone('wheel', 'root', (X, top, Z)); m.round(wh, (X, top, Z), 'z', 4, 4, 'sheet', 1); m.box(wh, (X - 1, top - 4.5, Z - 2.5), (X + 1, top + 4.5, Z + 2.5), 'iron')
+    for x in (X - 4.5, X + 3.5): m.tall((x, 3, Z - .5), (x + 1, top, Z + .5), 'deep', 'ud', '')
+    # barrel and chute
+    m.round(b, (-8, 9, Z), 'y', 7, 18, 'planks', 1); m.round(b, (-8, 18.1, Z), 'y', 5, .2, {}, 1, cap='oil', skip='f')
+    for y in (3, 13): m.round(b, (-8, y + 1, Z), 'y', 7, 2, 'iron', 1, grow=.6)
+    for i in range(4):
+        x, y = 5 - 4 * i, 27 - 2 * i
+        m.box(b, (x, y, Z - 4), (x + 4, y + 2, Z + 4), 'planks', edge='ud')
+        for z in (Z - 4, Z + 3): m.box(b, (x, y + 2, z), (x + 4, y + 4, z + 1), 'beam', 'd')
+        m.box(b, (x, y + 2, Z - 3), (x + 4, y + 2.5, Z + 3), {'u': 'oil', 'w': 'oil'}, 'dnse')
+    m.box(b, (1, 0, 13), (4, 25, 16), 'beam', 'ud', edge='lr')
+    pour = m.bone('pour', 'root', (7, 30, Z)); m.box(pour, (6, 29, Z - 2), (9, 37, Z + 2), 'oil', 'd'); m.box(pour, (-9, 16, Z - 2), (-6, 24, Z + 2), 'oil', 'd')
+    out = [(pour, 'scale', [(0, 1, 1, 1), (.5, .8, 1, .7), (1, 1.1, 1, 1.1), (1.5, .8, 1, .8), (2, 1, 1, 1)], 'smooth'), (wh, 'rot', [(0, 0, 0, 0), (2, 0, 0, 180)], 'linear')]
+    # six buckets round a loop: up on the left, over the wheel, down empty on the right
+    rise, arc_, r = top - 2, math.pi * 7, 7
+    total, n = 2 * rise + 2 * arc_, 6
+
+    def at(p):
+        d = (p % 1) * total
+        if d < rise: return r, 2 + d, 0
+        if d < rise + arc_: a = (d - rise) / 7; return r * math.cos(a), top + r * math.sin(a), math.degrees(a)
+        if d < 2 * rise + arc_: return -r, top - (d - rise - arc_), 180
+        a = math.pi + (d - 2 * rise - arc_) / 7; return r * math.cos(a), 2 + r * math.sin(a), math.degrees(a)
+
+    K = 12
+    for i in range(n):   # in one loop of the animation every bucket moves on to the place of the next
+        q = m.bone(f'bucket{i}', 'root', (X, 0, Z))
+        m.box(q, (X - 3, -3, Z - 3), (X + 3, 3, Z + 3), {'all': 'deep'}, 'u'); m.box(q, (X - 3.5, 2, Z - 3.5), (X + 3.5, 4, Z + 3.5), {'all': 'iron', 'u': 'oil'}, 'd')
+        pts = [at((i + k / K) / n) for k in range(K + 1)]
+        out += [(q, 'pos', [(round(2 * k / K, 4), round(x, 2), round(y, 2), 0) for k, (x, y, _) in enumerate(pts)], 'linear'),
+                (q, 'rot', [(round(2 * k / K, 4), 0, 0, round(a if not (k and a < pts[k - 1][2] - 90) else a + 360, 1)) for k, (_, _, a) in enumerate(pts)], 'linear')]
+    m.anim('work', 2.0, out)
+    m.done(particle='cobble')
 
 
 # ------------------------------------------------------------------------------------------------------- power
@@ -305,85 +376,84 @@ def boiler():
     f = m.bone('fire', 'root', (8, 3, 0))
     for i, (x, h) in enumerate(((-9, 5), (-5, 7), (-1, 6), (3, 8), (7, 6), (11, 8), (15, 6), (19, 7), (22, 5))): m.box(f, (x, 3, -7 + i % 2 * 2), (x + 4, 3 + h, -5 + i % 2 * 2), 'flame', 'd', 'a')
     # the tank
-    m.round(b, (8, 19, 8), 'x', 10, 42, 'sheet', 2)
-    for x in (-12, 28): m.round(b, (x, 19, 8), 'x', 11, 4, 'iron', 1)
+    m.round(b, (8, 19, 8), 'x', 10, 40, 'sheet', 2)
+    for x in (-11, 27): m.round(b, (x, 19, 8), 'x', 10, 4, 'iron', 2, grow=1)
     m.box(b, (-7, 14, -4), (13, 24, -2), {'n': 'window', 'all': 'iron'}, 's')
     m.box(b, (15, 13, -4), (27, 25, -2), {'n': 'sign_drop', 'all': 'iron'}, 's')
     m.box(b, (-10, 29, 2), (2, 29.5, 14), {'u': 'sign_drop', 'side': 'iron'}, 'd')
     # steam pipe
-    m.round(b, (18, 29, 8), 'y', 5, 6, 'sheet', 1, skip='f', cap='dark'); m.round(b, (18, 31, 8), 'y', 6, 2, 'iron', 1, cap='dark')
+    m.round(b, (18, 29, 8.5), 'y', 5, 6, 'sheet', 1, skip='fb'); m.round(b, (18, 31, 8.5), 'y', 5, 2, 'iron', 1, cap='dark', grow=.8)
     m.anim('work', 2.1, [(f, 'scale', [(0, 1, 1, 1), (.35, 1, .78, 1), (.7, 1, 1.1, 1), (1.05, 1, .85, 1), (1.5, 1, 1.05, 1), (2.1, 1, 1, 1)], 'smooth')] + puffs(m, (18, 32, 8), 3, 2.1, 1, 'steam'))
     m.done(particle='sheet')
 
 
 def steam_engine():
-    """A piston pushes a crank on a spoked wheel as tall as the machine; on the same axle turns a copper coil that makes power."""
+    """A big cylinder whose rod goes in and out and turns a wheel as tall as the machine; on the wheel's axle sits a copper coil."""
     m = Machine('steam_engine', 1, 2)
     b = m.b
-    cx, cy, pz, crank, rod = -2, 17, -9, 7, 14
+    cx, cy, pz, crank, rod = -2, 17, -7, 7, 25
     m.box(b, (-16, 0, -16), (32, 2, 32), 'deep')
-    # cylinder on its block, mouth towards the wheel
-    m.box(b, (18, 2, -15), (32, 11, -3), 'stone_bricks', 'd')
-    m.round(b, (25, cy, pz + 1), 'x', 7, 14, 'sheet', 2)
-    for x in (18, 31): m.round(b, (x, cy, pz + 1), 'x', 8, 2, 'iron', 2)
-    # bearings and coil
-    for z in (4, 27): m.box(b, (cx - 4, 2, z), (cx + 4, cy + 4, z + 4), 'stone_bricks', 'd')
-    for z in (9, 24): m.round(b, (cx, cy, z + 1), 'z', 13, 2, 'iron', 2)
-    m.round(b, (cx, cy, 17), 'z', 11, 14, {'w': 'winding_x', 'e': 'winding_x', 'u': 'winding_y', 'd': 'winding_y'}, 2, skip='fb')
-    m.box(b, (-16, cy - 6, 11), (-14, cy + 6, 23), {'w': 'sign_bolt', 'all': 'iron'}); m.box(b, (-16, 2, 14), (-14, cy - 6, 20), 'iron', 'ud')
-    # wheel
+    m.box(b, (17, 2, -14), (31, 10, 0), 'stone_bricks', 'd'); m.round(b, (24, cy, pz), 'x', 8, 16, 'sheet', 2); m.round(b, (15.75, cy, pz), 'x', 4, .5, 'dark', 2, skip='b')
+    m.round(b, (cx, cy, 18), 'z', 12, 18, {'w': 'winding_x', 'e': 'winding_x', 'u': 'winding_y', 'd': 'winding_y'}, 2, cap='winding_y'); m.box(b, (-10, 2, 12), (6, 6, 24), 'stone_bricks', 'd')
+    m.box(b, (-16, 2, 12), (-14, 12, 24), 'iron', 'u'); m.box(b, (-16, 12, 12), (-14, 24, 24), {'w': 'sign_bolt', 'all': 'iron'})
     w = m.bone('wheel', 'root', (cx, cy, 0))
     for k in range(12):                                            # a round rim of twelve blocks, thick and thin in turn
         t = 2.5 - .2 * (k % 2)
         m.box(w, (cx - 4, cy + 10.5, -t), (cx + 4, cy + 14.5, t), 'plate', rot=('z', 30 * k), org=(cx, cy, 0))
-    for k in range(3): m.box(w, (cx - 1.5, cy - 11, -1.5 + .1 * k), (cx + 1.5, cy + 11, 1.5 - .1 * k), 'beam', 'ud', rot=('z', 60 * k), org=(cx, cy, 0))
-    m.round(w, (cx, cy, -1), 'z', 4, 8, 'sheet', 1); m.box(w, (cx - 2, cy - 2, 3), (cx + 2, cy + 2, 29), 'iron', 'ns')
-    m.box(w, (cx - 2, cy - 2, -7), (cx + 2, cy + crank + 2, -5), 'deep'); m.box(w, (cx - 1.5, cy + crank - 1.5, -12), (cx + 1.5, cy + crank + 1.5, -7), 'sheet')
+    for k in range(3): m.box(w, (cx - 1.5, cy - 11, -1.5 + .1 * k), (cx + 1.5, cy + 11, 1.5 - .1 * k), 'plate', 'ud', rot=('z', 60 * k), org=(cx, cy, 0))
+    m.box(w, (cx - 3, cy - 3, -3), (cx + 3, cy + 3, 9), 'plate', 's'); m.box(w, (cx - 2, cy + crank - 2, -5), (cx + 2, cy + crank + 2, -1), 'sheet', 's')
 
     def at(p):
-        """Crank pin, slider and tilt of the connecting rod when the wheel has made p turns."""
+        """Crank pin and tilt of the rod when the wheel has made p turns; the rod's far end stays on the cylinder's axis."""
         a = math.tau * p
         x, y = cx - crank * math.sin(a), cy + crank * math.cos(a)
-        return x, y, x + math.sqrt(rod * rod - (y - cy) ** 2), math.degrees(math.atan2(cy - y, math.sqrt(rod * rod - (y - cy) ** 2)))
+        return x, y, math.degrees(math.atan2(cy - y, math.sqrt(rod * rod - (y - cy) ** 2)))
 
-    x0, y0, s0, t0 = at(.25)                                       # drawn with the rod level
+    x0, y0, t0 = at(.25)                                           # drawn with the rod level
     r = m.bone('rod', 'root', (x0, y0, pz))
-    m.box(r, (x0 - 2, y0 - 2, pz - 1), (x0 + rod + 2, y0 + 2, pz + 1), 'beam')
-    q = m.bone('piston', 'root', (s0, cy, pz))
-    m.box(q, (s0 - 3, cy - 4, pz - 3), (s0 + 2, cy + 4, pz + 4), 'deep'); m.box(q, (s0 + 2, cy - 3, pz - 2), (s0 + 12.5, cy + 3, pz + 4), 'iron', 'we')
+    m.box(r, (x0 - 3, y0 - 3, pz - 2), (x0 + 3, y0 + 3, pz + 2), 'sheet'); m.box(r, (x0 + 3, y0 - 2, pz - 2), (x0 + rod, y0 + 2, pz + 2), 'iron', 'w')
     N = 24
     ks = [(round(2 * i / N, 4), *at(i / N)) for i in range(N + 1)]
-    m.anim('work', 2.0, [(w, 'rot', [(0, 0, 0, 0), (2, 0, 0, 360)], 'linear'), (r, 'pos', [(t, round(x - x0, 3), round(y - y0, 3), 0) for t, x, y, _, _ in ks], 'linear'),
-                         (r, 'rot', [(t, 0, 0, round(a - t0, 3)) for t, _, _, _, a in ks], 'linear'), (q, 'pos', [(t, round(v - s0, 3), 0, 0) for t, _, _, v, _ in ks], 'linear')])
+    m.anim('work', 2.0, [(w, 'rot', [(0, 0, 0, 0), (2, 0, 0, 360)], 'linear'), (r, 'pos', [(t, round(x - x0, 3), round(y - y0, 3), 0) for t, x, y, _ in ks], 'linear'),
+                         (r, 'rot', [(t, 0, 0, round(a - t0, 3)) for t, _, _, a in ks], 'linear')])
     m.done(particle='deep')
 
 
 def sunplate():
-    """A thick plate of night-blue sun glass in an iron rim, tipping on a stepped stone wedge after the sun."""
+    """A big blue panel on a post, tilted to the front; it turns from morning to evening after the sun."""
     m = Machine('sunplate', 1, 1)
     b = m.b
-    m.box(b, (-16, 0, -4), (32, 2, 20), 'deep'); m.box(b, (-12, 2, 0), (28, 6, 16), 'stone_bricks', 'd', marks={'n': [(17, 0, 23, 4, 'copper')]}); m.box(b, (-12, 6, 4), (28, 10, 12), 'stone', 'd')
-    p = m.bone('plate', 'root', (8, 10, 8))
-    m.box(p, (-16, 10, -16), (32, 14, 32), {'side': 'iron', 'd': 'iron', 'u': 'iron'}); m.box(p, (-12, 14, -12), (28, 14.25, 28), {'u': 'cells'}, 'dnswe')
-    m.box(p, (4, 10, -17), (12, 14, -16), {'n': 'lamp', 'all': 'copper'}, 's', 'n')
-    m.anim('work', 8.0, [(p, 'rot', [(0, -10, 0, 0), (4, 10, 0, 0), (8, -10, 0, 0)], 'smooth')])
+    m.box(b, (-2, 0, -2), (18, 3, 18), 'deep'); m.box(b, (5, 3, 5), (11, 10, 11), 'iron', 'd')
+    m.box(b, (4, 0, -16), (12, 8, -14), {'n': 'sign_sun', 'all': 'iron'}); m.box(b, (6, 0, -14), (10, 3, -2), 'iron', 'ns')
+    p = m.bone('plate', 'root', (8, 12, 10), (-22.5, 0, 0))
+    m.box(p, (4, 9, 6), (12, 12, 14), 'sheet', 'u')
+    m.box(p, (-16, 12, -11), (32, 15, 31), 'iron'); m.box(p, (-12, 15, -7), (28, 15.25, 27), {'u': 'cells'}, 'dnswe')
+    m.anim('work', 8.0, [(p, 'rot', [(0, 0, 0, 9), (4, 0, 0, -9), (8, 0, 0, 9)], 'smooth')])
     m.done(particle='iron')
 
 
 def flywheel():
-    """A great iron wheel lies between two stone piers and runs through a slot in each. `work` is one turn."""
+    """A battery: four tall glass cells that fill with red light as it charges (bone `charge`, from y 4 up to 22) under a cap
+    with a plus and a minus. Keeps its old id."""
     m = Machine('flywheel', 1, 2)
-    b = m.b
-    m.box(b, (-16, 0, -16), (32, 2, 32), 'deep'); m.box(b, (0, 2, 0), (16, 10, 16), 'deep_bricks', 'd')
-    for x, out in ((-16, -16), (20, 30)):
-        m.box(b, (x, 2, -8), (x + 12, 10, 24), 'stone_bricks', 'd', marks={'n': [(3, 1, 9, 6, 'copper')]} if x > 0 else None); m.box(b, (out, 10, -8), (out + 2, 20, 24), 'deep', 'ud', edge='lr')
-        m.box(b, (x, 20, -8), (x + 12, 28, 24), 'stone_bricks'); m.box(b, (x, 28, -8), (x + 12, 32, 24), 'stone', 'd')
-    w = m.bone('wheel', 'root', (8, 15, 8))
-    holes = [(4, 5, 11, 11, 'hole'), (29, 5, 36, 11, 'hole')]
-    m.wheel(w, (8, 15, 8), 'y', 20, 8, 'plate', {'u': holes}); m.box(w, (2, 19, 2), (14, 23, 14), 'copper', 'd')
-    m.box(w, (5, 19, -10), (11, 20, -4), {'u': 'lamp', 'all': 'copper'}, 'd', 'u'); m.box(w, (5, 13, -13), (11, 17, -12), {'n': 'lamp', 'all': 'copper'}, 's', 'n')
-    m.anim('work', 4.0, [(w, 'rot', [(0, 0, 0, 0), (4, 0, 360, 0)], 'linear')])
-    m.done(particle='iron')
+    b, u = m.b, m.up()
+    m.box(b, (-16, 0, -12), (32, 4, 28), 'deep'); m.box(b, (-16, 22, -12), (32, 30, 28), 'deep')
+    for x, k in ((-14, 'minus'), (18, 'plus')):
+        m.box(b, (x, 20, -14), (x + 12, 32, -12), {'n': 'sign_' + k, 'all': 'sheet'}); m.round(b, (x + 6, 31, 8), 'y', 5, 2, 'sheet', 1, skip='f')
+    m.box(b, (2, 30, 2), (14, 30.25, 14), {'u': 'sign_bolt'}, 'dnswe')
+    c = m.bone('charge', 'root', (8, 4, 8))
+    for i in range(4):
+        x = -14 + 12 * i
+        m.box(c, (x, 4, -9), (x + 8, 22, 25), 'spark', 'd', 'a'); m.box(u, (x - .5, 4, -9.5), (x + 8.5, 22, 25.5), 'glass', 'ud')
+    for i in range(5):
+        x = -16 + 12 * i - (i == 4) * 2
+        for z in (-11, 25): m.box(b, (x, 4, z), (x + 2, 22, z + 2), 'iron', 'ud', edge='lr')
+    z = m.bone('sparks', 'root', (8, 33, 8))
+    for i, (x0, y0, x1, y1) in enumerate(((-4, 33, 2, 37), (2, 37, 7, 34), (7, 34, 13, 38), (13, 38, 20, 33))):
+        n = math.hypot(x1 - x0, y1 - y0) / 2 + .5
+        m.box(z, ((x0 + x1) / 2 - n, (y0 + y1) / 2 - 1, 7 + .1 * i), ((x0 + x1) / 2 + n, (y0 + y1) / 2 + 1, 9 - .1 * i), 'arc', '', 'a', rot=('z', math.degrees(math.atan2(y1 - y0, x1 - x0))))
+    m.anim('work', 4.0, [(z, 'scale', [(0, .01, .01, .01), (2.9, .01, .01, .01), (2.92, 1, 1, 1), (3.1, 1, .5, 1), (3.3, 1, 1.1, 1), (3.5, 1, .6, 1), (3.52, .01, .01, .01), (4, .01, .01, .01)], 'linear')])
+    m.done(particle='deep')
 
 
 def reckoner():
@@ -392,7 +462,7 @@ def reckoner():
     b = m.b
     for x in (-16, 26):
         for z in (-14, 12): m.box(b, (x, 0, z), (x + 6, 10, z + 6), 'beam', 'ud', edge='lr')
-    m.box(b, (-14, 1, -11), (30, 10, 18), 'planks', 'u', edge='d'); m.box(b, (-16, 10, -16), (32, 13, 18), {'side': 'beam', 'u': 'planks', 'd': 'planks'})
+    m.box(b, (-14, 1, -11), (30, 10, 17), 'planks', 'u', edge='d'); m.box(b, (-16, 10, -16), (32, 13, 18), {'side': 'beam', 'u': 'planks', 'd': 'planks'})
     m.box(b, (2, 0, -13), (14, 10, -11), {'n': 'sign_card', 'all': 'iron'}, 'su')
     # shelves
     m.box(b, (-16, 0, 20), (32, 32, 32), {'n': 'beam', 'all': 'planks'}, 'n'); m.box(b, (-14, 0, 20), (30, 30, 20.25), {'n': 'books'}, 'sudwe')

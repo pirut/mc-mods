@@ -22,9 +22,16 @@ const LAYERS = [], LAYER_OF = new Map(), ITEM_PIC = new Map();
 }
 const layer = n => LAYER_OF.get(n) ?? LAYER_OF.get('missing');
 const ITEM_ALIAS = {};
+/** A grey fluid texture in a fluid's colour, as the game tints the bone `fluid`. */
+function tinted(name, [r, g, b]) {
+  const key = `${name}#${r},${g},${b}`; if (!LAYER_OF.has(key)) { const px = LAYERS[layer(name)].slice(); for (let i = 0; i < 1024; i += 4) { px[i] *= r / 255; px[i + 1] *= g / 255; px[i + 2] *= b / 255; if (px[i + 3]) px[i + 3] = 255; } LAYER_OF.set(key, LAYERS.length); LAYERS.push(px); }
+  return LAYER_OF.get(key);
+}
+const WATER = [0x4c, 0x86, 0xb8]; // Fluid.WATER
 const itemLayer = n => LAYER_OF.get('item/' + (ITEM_ALIAS[n] ?? n)) ?? LAYER_OF.get('missing');
 
 // ---- models
+for (const m of Object.values(DATA.models)) for (const b of m.bones) if (b.name === 'fluid') for (const q of b.quads) tinted(m.tex[q[0]], WATER); // before the textures go to the card
 const PLACEHOLDER_SIZE = { bore: [3, 3, 3], mixer: [3, 3, 3], still: [3, 4, 3], great_bell: [5, 6, 5], tank: [3, 3, 3], seep_jack: [3, 3, 3], reckoner: [3, 2, 3],
   arc_kiln: [3, 2, 3], stone_fabricator: [3, 2, 3], iron_fabricator: [3, 2, 3], diamond_fabricator: [3, 2, 3], boiler: [3, 2, 3], steam_engine: [3, 2, 3],
   flywheel: [3, 2, 3], geode: [3, 2, 3], sunplate: [3, 1, 3], burner_drill: [1, 2, 1], stone_kiln: [1, 2, 1], bolt_turret: [1, 2, 1], lens_turret: [1, 2, 1], pylon: [1, 3, 1], line_post: [1, 2, 1] };
@@ -48,7 +55,8 @@ function model(id) {
   // bones the game handles itself: item icons hang on `item` and `sign`, `charge` grows upwards from its pivot
   m.hang = m.bones.map((b, i) => b.quads.length || !/^(item|sign)\d*$/.test(b.name) ? null : [i, b.name.startsWith('item') ? 0 : 1]).filter(Boolean);
   m.charge = m.bones.map((b, i) => /^charge\d*$/.test(b.name) ? i : -1).filter(i => i >= 0);
-  const touched = new Set([...m.hang.map(h => h[0]), ...m.charge, ...['yaw', 'pitch'].filter(n => idx.has(n)).map(n => idx.get(n))]);
+  m.fluid = m.index.get('fluid') ?? -1;
+  const touched = new Set([...m.hang.map(h => h[0]), ...m.charge, ...(m.fluid < 0 ? [] : [m.fluid]), ...['yaw', 'pitch'].filter(n => idx.has(n)).map(n => idx.get(n))]);
   for (const a of Object.values(m.anims)) for (const c of a.channels) if (idx.has(c.bone)) touched.add(idx.get(c.bone));
   // parents first, whatever order the file has
   m.order = []; const seen = new Set();
@@ -59,7 +67,7 @@ function model(id) {
   for (const i of m.order) m.moving[i] = touched.has(i) || (m.parent[i] >= 0 && m.moving[m.parent[i]]);
   m.quadCount = m.bones.reduce((n, b) => n + b.quads.length, 0);
   let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; const pose = new Pose(m); pose.compute();
-  for (const b of m.bones) { const M = pose.mats[idx.get(b.name)];
+  for (const b of m.bones) { if (b.name.startsWith('puff')) continue; const M = pose.mats[idx.get(b.name)];
     for (const q of b.quads) for (let k = 5; k < 25; k += 5) { const p = mulPoint(M, q[k], q[k + 1], q[k + 2]); for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], p[a]); hi[a] = Math.max(hi[a], p[a]); } } }
   m.lo = lo; m.hi = hi;
   MODELS.set(id, m); return m;

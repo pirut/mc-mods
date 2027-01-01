@@ -21,19 +21,14 @@ def studs(t, width, y=1, s=2, gap=2):
 
 
 def pattern(tier):
-    """The 16x16 belt surface: dark weave, one bar of the tier's material and one clear pale arrow that points the way it goes."""
+    """The 16x16 belt surface: black slats and one big pale arrow that points the way it goes. Nothing else on it is light."""
     r = rng('surface' + tier)
     c = Tones(16, 16, 'belt', 2)
     for y in range(16):
-        for x in range(16): c.put(x, y, 1.7 + (.5 if (x // 2 + y) % 2 else -.5) + r.uniform(-.25, .25))
-    ramp, base = {'stone': ('stone', 2.7), 'iron': ('metal', 2.6), 'diamond': ('diamond', 2.6)}[tier]
-    for k in range(2):
-        for x in range(16): c.put(x, k, base + (1, -.9)[k] + r.choice((0, 0, 0, .6, -.6)), ramp)
-    for y in range(5, 14):                                                   # the arrow: tip at row 5
-        w = y - 4 if y < 10 else 2
-        for x in range(8 - w, 8 + w): c.put(x, y, 4.6 if x < 8 else 3.7, 'paper')
-        for x in (7 - w, 8 + w): c.put(x, y, .3)
-    for x in range(3, 13): c.put(x, 10 if not 6 <= x <= 9 else 14, .3)
+        for x in range(16): c.put(x, y, (2.3 if y % 4 == 0 else .2 if y % 4 == 3 else 1.3) + r.uniform(-.35, .35))
+    for y in range(1, 15):                                       # tip at row 1, twelve wide, fourteen long
+        w = y if y < 7 else 2
+        for x in range(8 - w, 8 + w): c.put(x, y, 4.7 if x < 8 else 3.8, 'paper')
     return c.px()
 
 
@@ -65,7 +60,7 @@ def surfaces():
 class Belt(Mk):
     def __init__(self, tier, name, size=(1, 1, 1)):
         super().__init__(f'{tier}_{name}', size)
-        self.tier, self.b, self.mirror, self.flip = tier, self.bone('root', baked=True), False, False
+        self.tier, self.b, self.mirror, self.flip, self.back = tier, self.bone('root', baked=True), False, False, False
 
     def put(self, a, b, tex, skip='', glow='', edge='udlr', marks=None):
         """box() that can be mirrored east-west (right-hand curves) or north-south (the far end of a dive)."""
@@ -83,7 +78,7 @@ class Belt(Mk):
         if self.flip: z0, z1 = 16 - z1, 16 - z0
         if flow == 'n':
             if self.mirror: x0, x1 = 16 - x1, 16 - x0
-            self.face(self.b, 'u', (x0, y, z0), (x1, y, z1), n, (x0, z0, x1, z1))
+            self.face(self.b, 'u', (x0, y, z0), (x1, y, z1), n, (x0, z0, x1, z1) if not self.back else (x0, 16 - z0, x1, 16 - z1))
         elif not self.mirror: self.face(self.b, 'u', (x0, y, z0), (x1, y, z1), n, (z0, 16 - x1, z1, 16 - x0), 90)
         else: self.face(self.b, 'u', (16 - x1, y, z0), (16 - x0, y, z1), n, (16 - z1, 16 - x1, 16 - z0, 16 - x0), 270)
 
@@ -145,23 +140,44 @@ def belts():
 
 
 # ------------------------------------------------------------------------------------------------- dives and dividers
-def dive(t, out):
-    """A stone hood in two steps with a square mouth. The way in steps down the way the belt goes, the way out steps up."""
+def _hood_arrow(w, h, r, down):
+    c = Tones(w, h, 'belt', 1.2)
+    for y in range(h):
+        k = h - 1 - y if down else y
+        for x in range(w):
+            if abs(x + .5 - w / 2) < (k + 1 if k < w // 2 else 2): c.put(x, y, 4.7 if x < w // 2 else 3.8, 'paper')
+    return c
+
+
+@mat(0, sized=True)
+def hood_arrow(w, h, ox, oy, r): return _hood_arrow(w, h, r, False)
+
+
+@mat(0, sized=True)
+def hood_arrow_back(w, h, ox, oy, r): return _hood_arrow(w, h, r, True)
+
+
+def dive(t, out, shown=False):
+    """A tunnel: a round-shouldered hood over the belt with an arch at its mouth, black inside; the belt runs in and drops away
+    (or climbs out). A small flat arrow on the roof shows the way.
+    shown: only the inventory picture, the way in turned round so that its mouth shows."""
     m = Belt(t, 'dive_out' if out else 'dive_in')
-    m.flip = out
+    m.flip, m.back = out or shown, shown
     side, top = RAIL[t], CAP[t]
-    body = {'side': side, 'u': top, 'd': side}
-    for x in (0, 14):
-        m.put((x, 2, 10), (x + 2, 6, 16), body, 'n'); m.put((x, 0, 12), (x + 2, 2, 16), 'deep', 'u')
-    m.put((2, 0, 10), (14, LOW, 16), {'s': 'roller', 'd': 'belt', 'w': 'belt', 'e': 'belt'}, 'un'); m.run(2, 14, 6, 16)
-    for x in (0, 14): m.put((x, 0, 4), (x + 2, 14, 10), body, 'u', edge='dlr'); m.put((x, 0, 0), (x + 2, 8, 4), body, 's' + 'u', edge='dlr')
-    m.put((2, 0, 0), (14, 8, 2), {'n': side, 's': 'dark'}, 'udwe', edge='d')
-    m.put((0, 8, 0), (16, 10, 4), {'side': top, 'u': top, 'd': 'dark'}, 's')
-    m.put((2, 10, 4), (14, 14, 10), {'n': side, 's': side, 'd': 'dark'}, 'uwe', edge='', marks={k: studs(t, 12) for k in 'ns'})
-    m.put((0, 14, 4), (16, 16, 10), {'side': top, 'u': top, 'd': top})
-    for y, z in ((2.6, 4), (1.2, 2)): m.run(2, 14, z, z + 2, y)
-    m.save(particle=side, item=False)
-    if not out: m.save_item(particle=tex(side), id=f'{t}_dive')
+    body, arch = {'side': side, 'u': top, 'd': side}, {'all': top, 'd': 'dark'}
+    for x in (0, 14): m.put((x, 0, 9), (x + 2, 6, 16), body, 'n')
+    m.put((2, 0, 7), (14, LOW, 16), {'s': 'roller', 'd': 'belt', 'w': 'belt', 'e': 'belt'}, 'un'); m.run(2, 14, 6, 16)
+    for z, y in ((4, 2.6), (2, 1.2), (0, .2)): m.run(2, 14, z, z + 2, y)
+    # the hood, black inside
+    for x, i, o in ((1, 'e', 'w'), (13, 'w', 'e')): m.put((x, 0, 0), (x + 2, 10, 7), {'n': side, o: side, 'u': side, 'd': side, i: 'dark'}, 's')
+    m.put((3, 0, 0), (13, 10, 1), {'n': side, 's': 'dark'}, 'udwe', edge='d')
+    m.put((2, 10, 0), (14, 12, 7), {'side': side, 'u': side, 'd': 'dark'}, 's'); m.put((4, 12, 0), (12, 13, 7), {'side': side, 'u': 'hood_arrow_back' if shown else 'hood_arrow'}, 'sd')
+    # the arch: two legs, two corner stones, a lintel and a cap
+    for x in (0, 13): m.put((x, 0, 7), (x + 3, 10, 9), arch)
+    for x in (3, 11): m.put((x, 8, 7), (x + 2, 10, 9), arch, 'u')
+    m.put((1, 10, 7), (15, 12, 9), arch); m.put((3, 12, 7), (13, 14, 9), arch, 'd')
+    if shown: m.save_item(particle=tex(side), id=f'{t}_dive')
+    else: m.save(particle=side, item=False)
 
 
 @mat(0, sized=True)
@@ -175,7 +191,7 @@ def way_out(w, h, ox, oy, r):
 
 
 def divider(t):
-    """One belt in, three ways out. A wooden arrow on a post swings to the way the next item goes."""
+    """One belt in, three ways out. A flat copper arrow on a pin swings to the way the next item goes."""
     m = Belt(t, 'divider')
     side, top, arrow = RAIL[t], CAP[t], tex('way_out', 8, 4)
     for x in (0, 12):
@@ -184,9 +200,10 @@ def divider(t):
     m.run(4, 12, 4, 16)
     m.face(m.b, 'u', (4, LOW, 0), (12, LOW, 4), arrow, (0, 12, 8, 16))
     m.face(m.b, 'u', (0, LOW, 4), (4, LOW, 12), arrow, (0, 12, 8, 16), 270); m.face(m.b, 'u', (12, LOW, 4), (16, LOW, 12), arrow, (0, 12, 8, 16), 90)
-    f = m.bone('flap', 'root', (8, 8, 8))     # a signpost: a wooden arrow on an iron post
-    m.box(f, (7, 4, 7), (9, 16, 9), 'iron', 'd')
-    m.box(f, (6, 8, 4), (10, 14, 14), 'beam'); m.box(f, (6, 6, 2), (10, 16, 4), 'beam'); m.box(f, (6, 8, 0), (10, 14, 2), 'beam', 's'); m.box(f, (6, 10, -2), (10, 12, 0), 'beam', 's')
+    f = m.bone('flap', 'root', (8, 8, 8))
+    m.box(f, (7, 4, 7), (9, 8, 9), 'deep', 'ud', edge='lr')
+    for a, c, k, e in (((6, 8, 8), (10, 9, 16), 'n', 'dlr'), ((1, 8, 6), (15, 9, 8), '', 'dlr'), ((3, 8, 4), (13, 9, 6), 's', 'lr'), ((5, 8, 2), (11, 9, 4), 's', 'lr'), ((7, 8, 0), (9, 9, 2), 's', 'ulr')):
+        m.box(f, a, c, {'all': 'pointer', 'd': 'deep'}, k, flat=e)
     m.anim('work', 1.5, [(f, 'rot', [(0, 0, 0, 0), (.38, 0, 0, 0), (.5, 0, 90, 0), (.88, 0, 90, 0), (1.0, 0, -90, 0), (1.38, 0, -90, 0), (1.5, 0, 0, 0)], 'smooth')])
     m.save(particle=side)
     facing_state(m.id)
@@ -194,7 +211,7 @@ def divider(t):
 
 def dives_and_dividers():
     for t in TIERS:
-        dive(t, False); dive(t, True); divider(t)
+        dive(t, False); dive(t, True); dive(t, False, True); divider(t)
         write_json(f'blockstates/{t}_dive.json', {'variants': {
             f'exit={e},facing={f}': variant(f'{t}_dive_' + ('out' if e == 'true' else 'in'), y) for e in ('false', 'true') for f, y in TURN.items()}})
 
@@ -225,7 +242,7 @@ class Arm(Mk):
         self.lower = self.bone('lower', 'turn', (8, sy, 8), (a, 0, 0))
         self.upper = self.bone('upper', 'lower', (8, sy + l1, 8), (b, 0, 0))
         self.hand = self.bone('hand', 'upper', (8, sy + l1 + l2, 8), (c, 0, 0))
-        self.hold = self.bone('hold', 'hand', (8, sy + l1 + l2 - drop, 8))
+        self.hold = self.bone('hold', 'hand', (8, sy + l1 + l2 - drop, 8), (0, 90, 0))
 
     def pose(self, t):
         """(yaw, lower, upper, hand) in degrees at swing time t."""
@@ -242,88 +259,78 @@ class Arm(Mk):
         ts = sorted({round(k / 20, 3) for k in range(21)} | {.05, .45, .55, .95})
         keys = [(t, self.pose(t)) for t in ts]
         q = lambda i, ax: [(t, *[round(p[i] - self.rest[i], 2) if k == ax else 0 for k in range(3)]) for t, p in keys]
-        grip = lambda s: [(0, 0, 0, s * 24), (.04, 0, 0, 0), (.48, 0, 0, 0), (.54, 0, 0, s * 24), (1, 0, 0, s * 24)]
+        grip = lambda s: [(0, s * -24, 0, 0), (.04, 0, 0, 0), (.48, 0, 0, 0), (.54, s * -24, 0, 0), (1, s * -24, 0, 0)]
         self.anim('swing', 1.0, [(f, 'rot', grip(s), 'smooth') for f, s in getattr(self, 'fingers', ())] + [(self.turn, 'rot', q(0, 1), 'linear'), (self.lower, 'rot', q(1, 0), 'linear'),
                                  (self.upper, 'rot', q(2, 0), 'linear'), (self.hand, 'rot', q(3, 0), 'linear')])
         self.save(**kw)
         facing_state(self.id)
 
 
-def pad(m, w, drop, s=3, stem='iron'):
-    """Stem and square pad under the wrist at height w; the pad's underside is where an item hangs."""
-    m.box(m.hand, (7, w - drop + 2, 7), (9, w, 9), stem, 'u')
-    m.box(m.hand, (8 - s, w - drop, 8 - s), (8 + s, w - drop + 2, 8 + s), {'side': 'iron', 'u': 'iron', 'd': 'belt'})
-
-
-def burner_arm():
-    """A little furnace with a well-sweep on top: one heavy beam, cobbles for a counterweight, an iron pad."""
-    m = Arm('burner_arm', 16, 4, 17, 5, lift=6, tuck=4, turn_y=10)
-    b = m.base
-    m.box(b, (1, 0, 1), (15, 2, 15), 'deep'); m.box(b, (1, 8, 1), (15, 10, 15), 'stone')
-    for x in (2, 11): m.box(b, (x, 2, 2), (x + 3, 8, 14), 'cobble', 'ud', edge='dlr')
-    m.box(b, (5, 2, 5), (11, 8, 14), {'s': 'cobble', 'n': 'dark'}, 'udwe', edge='')
-    m.box(m.bone('fire', 'root'), (5, 2, 4), (11, 8, 5), {'n': 'fire'}, 'sudwe', 'n')
-    m.box(m.turn, (6, 10, 5), (10, 16, 11), 'iron', 'd')
-    for x in (4, 10): m.box(m.lower, (x, 14, 6), (x + 2, 22, 10), 'iron')
-    y = 20
-    m.box(m.upper, (6, y - 8, 6), (10, y + 18, 10), 'beam'); m.box(m.upper, (4, y - 12, 4), (12, y - 5, 12), 'cobble')
-    pad(m, y + 17, 5)
-    m.finish(particle='cobble')
-
-
-def grabber(m, w, drop, palm='copper'):
-    """A palm and two bent iron fingers that close on the item at `hold`, `drop` px below the wrist at height w."""
+def crane(id, sy, l1, l2, drop, thick=4, **kw):
+    """The moving half of a crane arm, the same for all four: an iron mast, twin lower bars, a jib, copper pins at shoulder,
+    elbow and wrist, and a hand with two bent fingers that close on the item at `hold`."""
+    m = Arm(id, sy, l1, l2, drop, **kw)
+    e, w, t = sy + l1, sy + l1 + l2, thick / 2
+    ty = kw['turn_y']
+    m.round(m.turn, (8, ty + 1, 8), 'y', 4, 2, 'sheet', skip='f'); m.box(m.turn, (8 - t, ty + 2, 6), (8 + t, sy + 2, 10), 'iron', 'd')
+    for s in (-1, 1):
+        a, b = 8 + s * t, 8 + s * (t + 2)
+        m.box(m.lower, (a, sy - 2, 8 - t), (b, e + 2, 8 + t), 'iron')
+        for y in (sy, e): m.box(m.lower, (b, y - 1.5, 6.5), (b + s, y + 1.5, 9.5), 'sheet')
+    m.box(m.upper, (8 - t, e - 2, 8 - t), (8 + t, w + 1, 8 + t), 'iron')
     h, y = m.hand, w - drop
-    for x in (5, 10): m.box(h, (x, y + 7, 7), (x + 1, w + 1, 9), 'sheet', 'd')
-    m.box(h, (3, y + 4, 5), (13, y + 7, 11), palm)
+    for s in (-1, 1): m.box(h, (8 + s * t, w - 2, 6.5), (8 + s * (t + 1), w + 1, 9.5), 'sheet')
+    m.box(h, (7, y + 7, 7), (9, w - 1, 9), 'sheet', 'ud', edge='lr'); m.box(h, (6, y + 5, 2), (10, y + 7, 14), 'iron')
     m.fingers = []
-    for i, s in enumerate((-1, 1)):
+    for i, s in enumerate((-1, 1)):     # one before and one behind, so that the item hangs in plain view from both sides
         k = lambda p: 8 + s * p
-        f = m.bone(f'finger{i}', 'hand', (k(5), y + 5, 8)); m.fingers.append((f, s))
-        m.box(f, (k(4), y - 2, 6), (k(6), y + 6, 10), 'iron'); m.box(f, (k(2), y - 4, 6), (k(6), y - 2, 10), 'iron')
+        f = m.bone(f'finger{i}', 'hand', (8, y + 5, k(5))); m.fingers.append((f, s))
+        m.box(f, (7, y - 2, k(5)), (9, y + 6, k(7)), 'iron'); m.box(f, (7, y - 2, k(3)), (9, y, k(5)), 'sheet')
+    return m
+
+
+def foot(m, tex='stone'):
+    """A plinth and a square block; on both flanks the belts' pale arrow, pointing to where the items go."""
+    b = m.base
+    m.box(b, (0, 0, 0), (16, 2, 16), 'deep'); m.box(b, (2, 2, 2), (14, 12, 14), tex, 'd')
+    for x0, x1, f, p, hide in ((1, 2, 'w', 'left', 'e'), (14, 15, 'e', 'right', 'w')): m.box(b, (x0, 3, 4), (x1, 11, 12), {f: 'sign_' + p, 'all': 'sheet'}, hide)
 
 
 def swing_arm():
-    """A crane arm: turntable, a pair of thick beams, a jib, copper joints, and a hand with two fingers."""
-    m = Arm('swing_arm', 15, 12, 12, 9, lift=8, tuck=4, turn_y=8)
-    b = m.base
-    m.box(b, (0, 0, 0), (16, 2, 16), 'deep'); m.box(b, (2, 2, 2), (14, 7, 14), 'stone', 'd')
-    m.box(b, (2, 0, 1), (14, 12, 2), {'n': 'sign_moves', 'all': 'iron'})
-    m.round(m.turn, (8, 8, 8), 'y', 5, 2, 'sheet', skip='f'); m.box(m.turn, (6, 9, 4), (10, 18, 12), 'deep', 'd')
-    e, w = 27, 39
-    for x in (4, 10): m.box(m.lower, (x, 12, 6), (x + 2, e + 2, 10), 'iron')
-    for x in (3, 12): m.box(m.lower, (x, 14, 7), (x + 1, 16, 9), 'sheet'); m.box(m.lower, (x, e - 1.5, 6.5), (x + 1, e + 1.5, 9.5), 'sheet')
-    m.box(m.upper, (6, e - 2, 6), (10, w + 1, 10), 'iron')
-    grabber(m, w, 9)
+    """The crane arm on a stone block."""
+    m = crane('swing_arm', 20, 11, 12, 9, lift=8, tuck=4, turn_y=12)
+    foot(m)
     m.finish(particle='stone')
 
 
-def long_arm():
-    """The long reach: doubled beams on a brick pier, two stone weights, an iron jib. Reaches two blocks."""
-    m = Arm('long_arm', 18, 19, 20, 6, reach=32, lift=13, tuck=11, turn_y=9)
+def burner_arm():
+    """The same arm on a little furnace."""
+    m = crane('burner_arm', 18, 11, 12, 9, lift=8, tuck=4, turn_y=10)
     b = m.base
-    m.box(b, (0, 0, 0), (16, 3, 16), 'deep', marks={'n': [(6, 0, 10, 3, 'copper')]}); m.box(b, (2, 3, 2), (14, 9, 14), 'tuff_bricks', 'd')
-    m.box(m.turn, (6, 9, 5), (10, 21, 11), 'iron', 'd'); m.box(m.turn, (7, 12, 4), (9, 14, 5), 'lamp', 's', 'a')
-    e, w = 37, 57
-    for x in (4, 10): m.box(m.lower, (x, 16, 6), (x + 2, e + 2, 10), 'beam')
-    for x in (1, 12): m.box(m.lower, (x, 10, 4), (x + 3, 20, 12), 'stone')
-    m.box(m.upper, (6, e - 2, 6), (10, w + 2, 10), 'iron')
-    for x in (3, 12): m.box(m.lower, (x, e - 1, 7), (x + 1, e + 1, 9), 'deep')
-    pad(m, w, 6, 4)
+    m.box(b, (0, 0, 0), (16, 2, 16), 'stone'); m.box(b, (1, 8, 1), (15, 10, 15), 'stone')
+    for x in (1, 12): m.box(b, (x, 2, 1), (x + 3, 8, 15), 'cobble', 'ud', edge='lr')
+    m.box(b, (4, 2, 7), (12, 8, 15), {'s': 'cobble', 'n': 'dark'}, 'udwe', edge='')
+    f = m.bone('fire', 'root')
+    m.box(f, (4, 2, 2), (12, 3, 7), {'u': 'coals', 'n': 'coals'}, 'swed', 'un')
+    for x, h in ((4, 4), (7, 5), (10, 3)): m.box(f, (x, 3, 4), (x + 2, 3 + h, 6), 'flame', 'd', 'a')
+    m.finish(particle='cobble')
+
+
+def long_arm():
+    """The long arm: bars twice the length on a pier of brick. Reaches two blocks."""
+    m = crane('long_arm', 20, 19, 21, 9, reach=32, lift=10, tuck=10, turn_y=12)
+    foot(m, 'tuff_bricks')
     m.finish(particle='tuff_bricks')
 
 
 def quick_arm():
-    """Copper all over: thin twin bars, a low base, and a lit eye that looks out for the filtered item."""
-    m = Arm('quick_arm', 10, 10, 12, 5, lift=7, tuck=5, turn_y=6)
-    b = m.base
-    m.box(b, (0, 0, 0), (16, 2, 16), 'deep'); m.box(b, (2, 2, 2), (14, 6, 14), 'copper', 'd', marks={'n': [(4, 0, 8, 4, 'hole')]})
-    m.box(m.turn, (6, 6, 5), (10, 13, 11), 'copper', 'd'); m.box(m.turn, (7, 9, 4), (9, 11, 5), 'lamp', 's', 'a')
-    e, w = 20, 32
-    for x in (4, 10): m.box(m.lower, (x, 8, 7), (x + 2, e + 1, 9), 'copper')
-    m.box(m.upper, (6, e - 2, 6), (10, w + 2, 10), 'iron'); m.box(m.upper, (5, e + 3, 5), (11, e + 5, 11), 'copper')
-    pad(m, w, 5, 3, 'copper')
-    m.finish(particle='copper')
+    """The quick arm: two big copper springs beside the lower bars throw it over."""
+    m = crane('quick_arm', 20, 11, 12, 9, lift=6, tuck=4, turn_y=12)
+    foot(m, 'deep')
+    for s in (-1, 1):
+        a, b = 8 + s * 5, 8 + s * 9
+        m.box(m.lower, (a, 22, 6), (b, 29, 10), {'all': 'winding_y', 'u': 'iron', 'd': 'iron'}); m.box(m.lower, (8 + s * 4.5, 29, 5.5), (b + s, 31, 10.5), 'iron'); m.box(m.lower, (8 + s * 4.5, 20, 5.5), (b + s, 22, 10.5), 'iron')
+    m.finish(particle='deep')
 
 
 # ------------------------------------------------------------------------------------------------------- posts and pipes
@@ -331,64 +338,102 @@ WIRES = {'line_post': ((5.5, 44),), 'pylon': ((12.5, 53.5),)}  # pairs of hang p
 
 
 def line_post():
-    """A squared timber on a stone foot, a cross-arm with two copper knobs for the wires."""
+    """A wooden utility pole: cross-arm, two glass knobs, a lightning sign. Wires hang at y 44, x 2.5 and 13.5."""
     m = Mk('line_post', (1, 3, 1))
     b, u = m.bone('root', baked=True), m.bone('upper', 'root')
-    m.box(b, (4, 0, 4), (12, 4, 12), 'deep'); m.box(b, (6, 4, 6), (10, 32, 10), 'beam', 'ud', edge='dlr')
-    m.box(u, (6, 32, 6), (10, 48, 10), 'beam', 'd', edge='ulr'); m.box(b, (5, 22, 5), (11, 24, 11), 'iron')
-    m.box(u, (0, 38, 5), (16, 42, 11), 'beam')
-    for x in (1, 12): m.box(u, (x, 42, 6), (x + 3, 46, 10), 'copper', 'd')
+    m.box(b, (4, 0, 4), (12, 3, 12), 'cobble'); m.box(b, (6, 3, 6), (10, 32, 10), 'beam', 'ud', edge='lr'); m.box(u, (6, 32, 6), (10, 48, 10), 'beam', 'd', edge='ulr')
+    m.box(b, (4, 17, 5), (12, 25, 6), {'n': 'sign_bolt', 'all': 'iron'})
+    m.box(u, (0, 36, 6.5), (16, 40, 9.5), 'beam')
+    for x in (2.5, 13.5): m.box(u, (x - 1, 40, 7), (x + 1, 41, 9), 'iron', 'ud'); m.box(u, (x - 2, 41, 6), (x + 2, 43, 10), 'knob'); m.box(u, (x - 1, 43, 7), (x + 1, 45, 9), 'knob', 'd')
     m.save(particle='beam'); facing_state('line_post')
 
 
 def pylon():
-    """A T of deep stone and iron: a square mast, one long beam. The wires hang from copper lugs under the ends of the beam."""
+    """A tall iron mast on four feet with a long cross-arm; the wires hang from strings of glass under its ends (y 53.5)."""
     m = Mk('pylon', (1, 4, 1))
     b, u = m.bone('root', baked=True), m.bone('upper', 'root')
-    m.box(b, (0, 0, 0), (16, 4, 16), 'deep_bricks'); m.box(b, (2, 4, 2), (14, 8, 14), 'deep', 'd')
-    m.box(b, (4, 8, 4), (12, 32, 12), 'deep', 'ud', edge='dlr'); m.box(u, (4, 32, 4), (12, 56, 12), 'deep', 'ud', edge='lr')
-    m.box(b, (3, 24, 3), (13, 28, 13), 'iron'); m.box(u, (3, 44, 3), (13, 48, 13), 'iron')
-    m.box(u, (-10, 56, 3), (26, 64, 13), 'iron')
-    for x in (-6, 19): m.box(u, (x, 52, 6), (x + 3, 56, 10), 'copper', 'u')
-    m.save(particle='deep'); facing_state('pylon')
+    for x in (0, 12):
+        for z in (0, 12): m.box(b, (x, 0, z), (x + 4, 3, z + 4), 'stone'); m.box(b, (x + 1, 3, z + 1), (x + 3, 20, z + 3), 'iron', 'ud', edge='lr')
+    for y in (8, 18): m.box(b, (.5, y, .5), (15.5, y + 2, 15.5), 'iron')
+    for x in (3, 11):
+        for z in (3, 11): m.box(b, (x, 20, z), (x + 2, 32, z + 2), 'iron', 'ud', edge='lr'); m.box(u, (x, 32, z), (x + 2, 40, z + 2), 'iron', 'ud', edge='lr')
+    m.box(b, (2.5, 28, 2.5), (13.5, 30, 13.5), 'iron'); m.box(u, (2.5, 40, 2.5), (13.5, 42, 13.5), 'iron'); m.box(u, (6, 42, 6), (10, 64, 10), 'iron', 'd')
+    m.box(b, (4, 10, .5), (12, 18, 1.5), {'n': 'sign_bolt', 'all': 'iron'}, 'ud')
+    m.box(u, (-8, 58, 5.5), (24, 62, 10.5), 'iron')
+    for x in (-4.5, 20.5): m.box(u, (x - .5, 56, 7.5), (x + .5, 58, 8.5), 'deep', 'ud'); m.box(u, (x - 2, 54.5, 6), (x + 2, 56.5, 10), 'knob'); m.box(u, (x - 1.5, 52.5, 6.5), (x + 1.5, 54.5, 9.5), 'knob', 'u')
+    m.save(particle='iron'); facing_state('pylon')
+
+
+def _flow(c, along):
+    """Four pixels of running water behind glass, in the middle of a 16 px tile, streaks along the pipe."""
+    r = rng('flow')
+    for j in range(4):
+        x = r.randrange(16)
+        for k in range(16):
+            t = (3.6, 2.7, 2.3, 1.5)[j] + (1.3 if (k + 5 * j) % 16 in (x % 16, (x + 1) % 16, (x + 2) % 16, (x + 3) % 16) and j < 3 else 0)
+            c.put(*((k, 6 + j) if along else (6 + j, k)), t, 'water')
+    return c
+
+
+@mat(0)
+def flow_h(w, h, ox, oy, r): return _flow(MATS['sheet'](w, h, 0, 0, r), True)
+
+
+@mat(0)
+def flow_v(w, h, ox, oy, r): return _flow(MATS['sheet'](w, h, 0, 0, r), False)
 
 
 def pipes():
-    """Square copper pipe, eight pixels, with iron collars: a core, and one arm that the multipart blockstate turns."""
-    def arm(m, b, back=False):
-        z = (lambda p: 16 - p) if back else (lambda p: p)
-        m.box(b, (4, 4, z(2)), (12, 12, z(4)), 'copper', 'ns'); m.box(b, (3, 3, z(0)), (13, 13, z(2)), 'iron')
+    """A round copper tube with a long strip of glass along it that shows the flow. A straight run has no seams at all; iron
+    rings sit only where a pipe bends, branches or ends. Models: pipe_straight (north to south), and for everything else
+    pipe_core, a knuckle, with one pipe_arm_north for every open side."""
+    def tube(m, b, z0, z1):
+        ends = {'n': 'dark', 's': 'dark'}
+        m.box(b, (4, 6, z0), (12, 10, z1), {'w': 'flow_h', 'e': 'flow_h', 'u': 'sheet', 'd': 'sheet', **ends}, edge='', flat='lr')
+        for y0, y1, x0, x1, tex_, hide in ((10, 11, 5, 11, 'sheet', 'd'), (11, 12, 6, 10, 'flow_v', 'd'), (5, 6, 5, 11, 'sheet', 'u'), (4, 5, 6, 10, 'flow_v', 'u')):
+            m.box(b, (x0, y0, z0), (x1, y1, z1), {'w': 'sheet', 'e': 'sheet', 'u': tex_, 'd': tex_, **ends}, hide, edge='ud', flat='lr' if tex_ == 'sheet' else '')
 
-    c = Mk('pipe_core'); c.box(c.bone('root', baked=True), (4, 4, 4), (12, 12, 12), 'copper'); c.save(particle='copper', item=False)
-    a = Mk('pipe_arm_north'); arm(a, a.bone('root', baked=True)); a.save(particle='copper', item=False)
-    i = Mk('pipe'); b = i.bone('root', baked=True); i.box(b, (4, 4, 4), (12, 12, 12), 'copper', 'ns'); arm(i, b); arm(i, b, True); i.save_item(particle=tex('copper'))
-    write_json('blockstates/pipe.json', {'multipart': [{'apply': variant('pipe_core')}] + [
-        {'when': {d: 'true'}, 'apply': variant('pipe_arm_north', y, x)}
-        for d, y, x in (('north', 0, 0), ('east', 90, 0), ('south', 180, 0), ('west', 270, 0), ('up', 0, 270), ('down', 0, 90))]})
+    def knuckle(m, b):
+        m.box(b, (4, 5, 5), (12, 11, 11), 'sheet')
+        for a, c, k in (((5, 11, 5), (11, 12, 11), 'd'), ((5, 4, 5), (11, 5, 11), 'u'), ((5, 5, 4), (11, 11, 5), 's'), ((5, 5, 11), (11, 11, 12), 'n')): m.box(b, a, c, 'sheet', k)
+
+    def ring(m, b, z): m.round(b, (8, 8, z + .5), 'z', 5, 1, 'iron', 1)
+
+    for id, parts in (('pipe_core', ()), ('pipe_arm_north', ((0, 3),)), ('pipe_straight', ((0, 16),))):
+        m = Mk(id); b = m.bone('root', baked=True)
+        if not parts: knuckle(m, b)
+        for z0, z1 in parts: tube(m, b, z0, z1)
+        if id == 'pipe_arm_north': ring(m, b, 3)
+        m.save(particle='sheet', item=False)
+    i = Mk('pipe'); b = i.bone('root', baked=True); tube(i, b, 1, 15); ring(i, b, 0); ring(i, b, 15); i.save_item(particle=tex('sheet'))
+    # a straight run is exactly two opposite sides; the knuckle stands for the rest: nothing, an open end, or two axes at once
+    sides, pairs = ('north', 'east', 'south', 'west', 'up', 'down'), (('north', 'south'), ('east', 'west'), ('up', 'down'))
+    facing = {p: q for a, b in pairs for p, q in ((a, b), (b, a))}
+    on = lambda *k: {x: 'true' for x in k}
+    parts = [{'when': {x: str(x in p).lower() for x in sides}, 'apply': variant('pipe_straight', y, x_)} for p, y, x_ in zip(pairs, (0, 90, 0), (0, 0, 90))]
+    parts.append({'when': {'OR': [{x: 'false' for x in sides}] + [{d: 'true', facing[d]: 'false'} for d in sides] + [on('north', 'east'), on('north', 'up'), on('east', 'up')]}, 'apply': variant('pipe_core')})
+    for d, y, x_ in (('north', 0, 0), ('east', 90, 0), ('south', 180, 0), ('west', 270, 0), ('up', 0, 270), ('down', 0, 90)):
+        parts.append({'when': {'OR': [{d: 'true', facing[d]: 'false'}] + [on(d, o) for o in sides if o not in (d, facing[d])]}, 'apply': variant('pipe_arm_north', y, x_)})
+    write_json('blockstates/pipe.json', {'multipart': parts})
 
 
 def tank():
-    """A copper cube between iron corner posts, a tall slot in every side that shows the level. Bone `fluid` is a one pixel
-    layer on the floor inside (pivot y 5): scale y by 0..38 and tint it."""
+    """A great glass barrel in iron hoops, the liquid in view all round. Bone `fluid` is a one pixel layer on its floor
+    (pivot y 5): scale y by 0..38 and tint it."""
     m = Mk('tank', (3, 3, 3))
     b, u, f = m.bone('root', baked=True), m.bone('upper', 'root'), m.bone('fluid', 'root', (8, 5, 8))
-    for bone, y0, y1, e in ((b, 4, 32, 'd'), (u, 32, 44, 'u')):
-        for x in (-16, 26):
-            for z in (-16, 26): m.box(bone, (x, y0, z), (x + 6, y1, z + 6), 'iron', 'ud', edge='lr')
-        for p, q in ((-10, 4), (12, 26)):
-            for z in (-15, 28): m.box(bone, (p, y0, z), (q, y1, z + 3), 'copper', 'ud', edge='')
-            for x in (-15, 28): m.box(bone, (x, y0, p), (x + 3, y1, q), 'copper', 'ud', edge='')
-    m.box(b, (-16, 0, -16), (32, 4, 32), {'side': 'deep_bricks', 'u': 'deep', 'd': 'deep'}, marks={'n': [(21, 0, 27, 4, 'copper')]})
-    m.box(b, (-12, 4, -12), (28, 5, 28), {'u': 'dark'}, 'dnswe')
-    m.box(u, (-16, 44, -16), (32, 48, 32), {'side': 'iron', 'u': 'iron', 'd': 'dark'})
-    m.box(f, (-12, 5, -12), (28, 6, 28), 'fluid', 'd')
+    m.round(b, (8, 2, 8), 'y', 24, 4, {'all': 'planks'}, 4); m.round(b, (8, 4.5, 8), 'y', 21, 1, {'all': 'deep'}, 3, skip='f')
+    m.round(u, (8, 24, 8), 'y', 21, 38, {'all': 'glass'}, 3, skip='fb')
+    for y, bone in ((6, b), (24, b), (41.5, u)): m.round(bone, (8, y, 8), 'y', 21, 3, 'iron', 3, hole=18, grow=1.5)
+    m.round(u, (8, 45, 8), 'y', 24, 4, 'planks', 4); m.box(u, (2, 47, 2), (14, 48, 14), {'u': 'sign_drop', 'all': 'iron'}, 'd')
+    m.round(f, (8, 5.5, 8), 'y', 21, 1, 'fluid', 3, skip='f', grow=-.6)
     f.elements.clear()  # the item shows an empty tank
-    m.save(particle='copper'); facing_state('tank')
+    m.save(particle='planks'); facing_state('tank')
 
 
 # ------------------------------------------------------------------------------------------------------------ plain blocks
 def blocks():
-    for id, top in (('bulwark', 'bulwark_top'), ('felt_panel', 'felt_panel')):
+    for id, top in (('bulwark', 'bulwark_top'), ('felt_panel', 'felt_top')):
         m = Mk(id)
         m.box(m.bone('root', baked=True), (0, 0, 0), (16, 16, 16), {'side': id, 'u': top, 'd': top})
         m.save(block_model=False, item=False)

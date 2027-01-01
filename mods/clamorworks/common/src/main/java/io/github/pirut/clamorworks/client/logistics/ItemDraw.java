@@ -13,12 +13,16 @@ import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * Items as they ride on belts and hang from arms: flat pictures lie on their back, blocks are small cubes. Close by it is the
- * item's real model; further off one quad or a plain cube with the model's particle texture, which looks the same from there.
+ * Items as they ride on belts (flat pictures on their back, blocks as small cubes) and hang from arms (upright). Close by it is
+ * the item's real model; further off one quad or a plain cube with the model's particle texture, which looks the same from there.
  */
 public final class ItemDraw {
     /** Edge of a flat item and of a block, in blocks. Items on a belt are a quarter of a block apart. */
-    static final float FLAT = 0.3f, CUBE = 0.225f;
+    static final float FLAT = 6 / 16f, CUBE = 0.225f;
+    /** The same in an arm's hand, whose fingers close on a block this wide. */
+    private static final float HELD_FLAT = 8 / 16f, HELD_CUBE = 6 / 16f;
+    /** Directions for {@link #simple}, laid out like a belt track's: a block facing north, and a picture standing up, from either side. */
+    private static final float[] NORTH = {0, 0, 0, 0, 0, -1, 1, 0}, FACE = {0, 0, 0, 0, 1, 0, 1, 0}, BACK = {0, 0, 0, 0, 1, 0, -1, 0};
     /** Real models are drawn up to this far away, or less if that would be too many. */
     private static final float NEAR = 14, NEAR_MIN = 4;
     private static final int TOO_MANY = 700;
@@ -97,34 +101,54 @@ public final class ItemDraw {
         return distSqr < d * d;
     }
 
-    /** Draws the real model standing on the PoseStack's origin, its top towards -z if it is flat. */
-    static void model(ItemStack stack, Look look, PoseStack ps, MultiBufferSource buf, int light, int overlay) {
-        drawn++;
-        BakedModel model = stack.getComponentsPatch().isEmpty() ? look.model : renderer().getModel(stack, Minecraft.getInstance().level, null, 0);
+    /** Draws the real model lying on the PoseStack's origin, its top towards -z if it is flat. */
+    static void lying(ItemStack stack, Look look, PoseStack ps, MultiBufferSource buf, int light, int overlay) {
         ps.pushPose();
         if (look.flat) {
             ps.translate(0, FLAT / 32 + 0.002f, 0);
             ps.mulPose(Axis.XP.rotationDegrees(-90));
-            ps.scale(FLAT, FLAT, FLAT);
         } else {
             ps.translate(0, CUBE / 2, 0);
-            ps.scale(CUBE, CUBE, CUBE);
         }
-        renderer().render(stack, ItemDisplayContext.NONE, false, ps, buf, light, overlay, model);
+        model(stack, look, look.flat ? FLAT : CUBE, ps, buf, light, overlay);
         ps.popPose();
+    }
+
+    /** Draws an item upright with its middle on the PoseStack's origin: the real model close by, the cheap one further off. */
+    static void held(ItemStack stack, Look look, Brush b, PoseStack ps, MultiBufferSource buf) {
+        float size = look.flat ? HELD_FLAT : HELD_CUBE;
+        if (real(look, b.distSqr(0, 0, 0))) {
+            ps.pushPose();
+            model(stack, look, size, ps, buf, b.light, b.overlay);
+            ps.popPose();
+        } else if (look.flat) {
+            simple(b, look, 0, 0, 0, FACE, 0, size);
+            simple(b, look, 0, 0, 0, BACK, 0, size);
+        } else {
+            simple(b, look, 0, -size / 2, 0, NORTH, 0, size);
+        }
+    }
+
+    /** The real model, {@code size} blocks across, about the PoseStack's origin. */
+    private static void model(ItemStack stack, Look look, float size, PoseStack ps, MultiBufferSource buf, int light, int overlay) {
+        drawn++;
+        BakedModel model = stack.getComponentsPatch().isEmpty() ? look.model : renderer().getModel(stack, Minecraft.getInstance().level, null, 0);
+        ps.scale(size, size, size);
+        renderer().render(stack, ItemDisplayContext.NONE, false, ps, buf, light, overlay, model);
     }
 
     /**
      * The cheap one, standing at x, y, z.
      *
-     * @param p  a {@link BeltTracks} table or anything laid out like it
-     * @param at where in it the directions are
+     * @param p    a {@link BeltTracks} table or anything laid out like it
+     * @param at   where in it the directions are
+     * @param size its edge, in blocks
      */
-    static void simple(Brush b, Look l, float x, float y, float z, float[] p, int at) {
+    static void simple(Brush b, Look l, float x, float y, float z, float[] p, int at, float size) {
         float fx = p[at + 3], fy = p[at + 4], fz = p[at + 5], rx = p[at + 6], rz = p[at + 7];
         // Up = right x forward
         float ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy;
-        float h = (l.flat ? FLAT : CUBE) / 2, top = l.flat ? 0.012f : CUBE;
+        float h = size / 2, top = l.flat ? size / 32 : size;
         float fX = fx * h, fY = fy * h, fZ = fz * h, rX = rx * h, rZ = rz * h;
         float tx = x + ux * top, ty = y + uy * top, tz = z + uz * top;
         b.point(tx - fX - rX, ty - fY, tz - fZ - rZ, -1, l.u0, l.v1);

@@ -8,7 +8,7 @@ final class BeltTracks {
     static final int STRAIGHT = 0, LEFT = 1, RIGHT = 2, UP = 3, DOWN = 4, DIVE_IN = 5, DIVE_OUT = 6,
             /** Through a divider and out on one side. */
             TURN_LEFT = 7, TURN_RIGHT = 8;
-    /** The surface inside a divider, which is narrower. */
+    /** The surface inside a divider: between its corner posts, and only as far as the painted arrows at the ways out. */
     static final int CROSSING = TURN_LEFT;
     private static final int KINDS = 9;
 
@@ -24,6 +24,9 @@ final class BeltTracks {
     private static final float Y = (float) BeltPath.SURFACE;
     /** Where along its block a dive's belt begins to go down: 10 pixels in, as its model has it. */
     private static final double BRINK = 10 / 16.0, STEEP = 0.65;
+    private static final int DIVE_END = 208;
+    /** How tight the corner is that items take inside a divider: they have to pass between its posts. */
+    private static final double CORNER = 2 / 16.0;
 
     private static final float[][] TRACKS = new float[KINDS * 8][], SURFACES = new float[KINDS * 4][];
 
@@ -40,13 +43,13 @@ final class BeltTracks {
         };
     }
 
-    /** First and last position at which items can be seen: the hood of a dive hides the rest. */
+    /** First and last position at which items are drawn. In the mouth of a dive they go before they reach through its back. */
     static int from(int kind) {
-        return kind == DIVE_OUT ? 36 : -LEAD;
+        return kind == DIVE_OUT ? BeltGraph.UNIT - DIVE_END : -LEAD;
     }
 
     static int to(int kind) {
-        return kind == DIVE_IN ? 220 : BeltGraph.UNIT + LEAD - 1;
+        return kind == DIVE_IN ? DIVE_END : BeltGraph.UNIT + LEAD - 1;
     }
 
     // ------------------------------------------------------------------ items
@@ -89,13 +92,16 @@ final class BeltTracks {
                     out[1] -= (float) down;
                     if (down > 0) out[4] = (float) Math.toDegrees(Math.atan(kind == DIVE_IN ? -STEEP : STEEP));
                 } else if (kind == TURN_LEFT || kind == TURN_RIGHT) {
-                    // A quarter circle round the corner between the way in and the side it leaves on
+                    // Straight in, round a small corner, straight out. Worked out for the left side, mirrored for the right
                     boolean left = kind == TURN_LEFT;
-                    double r = left ? out[0] : 1 - out[0], a = Math.max(0, Math.min(1, t)) * Math.PI / 2;
-                    double x = r * Math.cos(a) - Math.max(0, t - 1), z = 1 - r * Math.sin(a) - Math.min(0, t);
+                    double side = left ? out[0] : 1 - out[0], leg = side - CORNER, bend = CORNER * Math.PI / 2;
+                    double way = t <= 0 ? t : t >= 1 ? 2 * leg + bend + t - 1 : t * (2 * leg + bend);
+                    double turned = Math.max(0, Math.min(1, (way - leg) / bend)) * Math.PI / 2;
+                    double x = leg + CORNER * Math.cos(turned) - Math.max(0, way - leg - bend);
+                    double z = 1 - Math.min(leg, way) - CORNER * Math.sin(turned);
                     out[0] = (float) (left ? x : 1 - x);
                     out[2] = (float) z;
-                    out[3] = (float) Math.toDegrees(left ? a : -a);
+                    out[3] = (float) Math.toDegrees(left ? turned : -turned);
                 }
             }
         }
@@ -110,7 +116,7 @@ final class BeltTracks {
 
     /** From the side of the block to the side of the surface, in pixels; its texture starts as far in. */
     static float margin(int kind) {
-        return kind == CROSSING ? 3 : kind == LEFT || kind == RIGHT ? 2 : 1.5f;
+        return kind == CROSSING ? 4 : 2;
     }
 
     static float[] surface(int kind, int dir) {
@@ -126,8 +132,9 @@ final class BeltTracks {
                 for (int i = 0; i <= CURVE_STEPS; i++) s[i] = i / (double) CURVE_STEPS;
                 yield s;
             }
-            case DIVE_IN -> new double[] {0, BRINK, 0.87};
-            case DIVE_OUT -> new double[] {0.13, 1 - BRINK, 1};
+            case DIVE_IN -> new double[] {0, BRINK, 0.96};
+            case DIVE_OUT -> new double[] {0.04, 1 - BRINK, 1};
+            case CROSSING -> new double[] {0, 0.75};
             default -> new double[] {0, 1};
         };
         float[] out = new float[steps.length * ROW];

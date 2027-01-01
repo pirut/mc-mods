@@ -1,8 +1,8 @@
 {
   "parent": "block/cube_bottom_top",
   "textures": {
-    "side": "clamorworks:block/felt_panel_d32eda",
-    "top": "clamorworks:block/felt_panel_d32eda",
-    "bottom": "clamorworks:block/felt_panel_d32eda"
+    "side": "clamorworks:block/felt_panel_4b46fe",
+    "top": "clamorworks:block/felt_top_75b102",
+    "bottom": "clamorworks:block/felt_top_75b102"
   }
 }

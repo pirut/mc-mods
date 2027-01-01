@@ -4,7 +4,7 @@
 
 Models and textures come straight from common/src/main/resources/assets/clamorworks, the same files the game loads. Run it again
 after tools/gen/build_all.py. three.js is the only thing the page fetches (jsDelivr)."""
-import base64, glob, gzip, io, json, os, re, shutil, subprocess, sys, tempfile
+import base64, glob, gzip, io, json, os, re, shutil, subprocess, sys, tempfile, time
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -19,6 +19,22 @@ PARTS = ['data.js', 'about.js', 'font.js', 'screens.js', 'engine.js', 'belts.js'
 
 def read(name, mode='r'):
     with open(os.path.join(SRC, name), mode) as f: return f.read()
+
+
+def patient(load, path, tries=10):
+    """Reads a file that the art generator may be writing this very moment: a broken one gets another look a second later."""
+    for i in range(tries):
+        try: return load(path)
+        except (OSError, ValueError, SyntaxError):
+            if i == tries - 1: raise
+            time.sleep(1)
+
+
+def load_json(path):
+    with open(path) as f: return json.load(f)
+
+
+def load_tile(path): return tile(Image.open(path))
 
 
 def b64(data): return base64.b64encode(data).decode()
@@ -57,7 +73,7 @@ def main():
     models, warn = {}, []
     for path in sorted(glob.glob(os.path.join(ASSETS, 'cw_models', '*.json'))):
         try:
-            with open(path) as f: m = json.load(f)
+            m = patient(load_json, path)
         except ValueError as e:
             warn.append(f'{os.path.basename(path)}: unreadable ({e})'); continue
         models[m['id']] = m
@@ -67,10 +83,10 @@ def main():
     blocks, items = {}, {}
     for t in sorted(used):
         p = os.path.join(ASSETS, 'textures', 'block', t + '.png')
-        if os.path.exists(p): blocks[t] = tile(Image.open(p))
+        if os.path.exists(p): blocks[t] = patient(load_tile, p)
         else: warn.append(f'texture missing: block/{t}')
     for p in sorted(glob.glob(os.path.join(ASSETS, 'textures', 'item', '*.png'))):
-        items[os.path.basename(p)[:-4]] = tile(Image.open(p))
+        items[os.path.basename(p)[:-4]] = patient(load_tile, p)
     for k, im in stand_ins.blocks().items(): blocks[k] = tile(im)
     for k, im in stand_ins.items().items(): items.setdefault(k, tile(im))
     block_img = blocks.get
@@ -82,20 +98,22 @@ def main():
         if pic: items[name] = tile(pic)
     known = core()
     craft = [{'out': (r['out'] or [[r['id'], 1]])[0][0], 'n': (r['out'] or [['', 1]])[0][1], 'need': dict(r['in']), 'ticks': r['ticks'], 'tech': r['tech']} for r in known['recipes'] if r['cat'] == 'CRAFT']
-    lang, names = os.path.join(ASSETS, 'lang', 'en_us.json'), {}
+    lang, names, look = os.path.join(ASSETS, 'lang', 'en_us.json'), {}, {}
     if os.path.exists(lang):
-        with open(lang) as f: names = {k.split('.')[-1]: v for k, v in json.load(f).items() if re.match(r'(item|block|entity)\.clamorworks\.[a-z_]+$', k)}
+        with open(lang) as f: words = json.load(f)
+        look = {k[len('clamorworks.look.'):]: v for k, v in words.items() if re.match(r'clamorworks\.look\.[a-z_]+$', k)}   # what the game says when you look at a block
+        names = {k.split('.')[-1]: v for k, v in words.items() if re.match(r'(item|block|entity)\.clamorworks\.[a-z_]+$', k)}
     with open(os.path.join(ASSETS, '../../../java/io/github/pirut/clamorworks/logistics/PostKind.java')) as f:   # where wires hang: {px either side, height}
         posts = {m[1]: [[float(a), float(b)] for a, b in re.findall(r'\{([\d.]+)f?, ([\d.]+)f?\}', m[2])] for m in re.finditer(r'\("(\w+)".*?new float\[\]\[\] \{(.*?)\}\)', f.read())}
     missing = {i for r in craft for i in [r['out'], *r['need']]} | {i for t in known['techs'] for i in [t['icon'], *t['cards']]}
     missing = sorted(i for i in missing if i not in items)
     if missing: warn.append('no picture yet for: ' + ', '.join(missing))
     for m in models.values():      # smaller: textures by number, quads as flat rows
-        names = sorted({q['t'] for b in m['bones'] for q in b['quads']})
-        m['tex'] = names
+        used_here = sorted({q['t'] for b in m['bones'] for q in b['quads']})
+        m['tex'] = used_here
         for b in m['bones']:
-            b['quads'] = [[names.index(q['t']), q['g'], *q['n'], *q['v']] for q in b['quads']]
-    data = json.dumps({'models': models, 'atlas': atlas([*blocks.values(), *items.values()]), 'block': list(blocks), 'item': list(items), 'recipes': craft, 'techs': known['techs'], 'names': names, 'posts': posts}, separators=(',', ':')).encode()
+            b['quads'] = [[used_here.index(q['t']), q['g'], *q['n'], *q['v']] for q in b['quads']]
+    data = json.dumps({'models': models, 'atlas': atlas([*blocks.values(), *items.values()]), 'block': list(blocks), 'item': list(items), 'recipes': craft, 'techs': known['techs'], 'names': names, 'look': look, 'posts': posts}, separators=(',', ':')).encode()
     packed = b64(gzip.compress(data, 9, mtime=0))
 
     js = '\n'.join(f'// ---- {p}\n{read(p)}' for p in PARTS).replace('__THREE_URL__', THREE)
@@ -104,7 +122,8 @@ def main():
     html = read('index.html')
     for k, v in (('/*CSS*/', css), ('/*DATA*/', packed), ('/*JS*/', js)): html = html.replace(k, v, 1)
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    with open(OUT, 'w') as f: f.write(html)
+    with open(OUT + '.part', 'w') as f: f.write(html)
+    os.replace(OUT + '.part', OUT)
     print(f'{OUT}: {len(html) / 1e6:.2f} MB, {len(models)} models, {len(blocks)} block and {len(items)} item textures')
     for w in warn: print('  warning:', w)
 

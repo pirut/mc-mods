@@ -18,9 +18,11 @@ RAMP = {  # the guide's ramps with one more shadow and one more light at the end
     'metal': ['55565e', *PAL['metal'], 'fafaf6'], 'copper': ['4e231f', *PAL['copper'], 'f6b98f'], 'green': ['33695c', *PAL['green'], '98d3b4'],
     'planks': ['2a1a0f', *PAL['planks'], 'a58352'], 'belt': ['121011', *PAL['belt'], '4f4a47', '68615b'], 'glow': ['6e2a12', *PAL['glow'], 'fffbe6'],
     'diamond': ['0e4a50', '1f7a78', '2fb5ab', '5de0d3', 'b5fff4', 'f0fffb'],
-    'felt': ['3c2022', '55302f', '6f423d', '89564c', 'a26d5f', 'bb8878'], 'night': ['0e1424', '16203a', '203056', '2f4a7c', '4f78ac', '9cc4e0'],
+    'wool': ['6f7078', '93949a', 'b3b4b6', 'cfcfcc', 'e6e5df', 'f8f6ee'], 'night': ['0e1424', '16203a', '203056', '2f4a7c', '4f78ac', '9cc4e0'],
     'water': ['16285e', '23469c', '356bd0', '5a97ee', '93c6fb', 'd8f0ff'], 'steam': ['8f99a6', 'b4bdc8', 'd3dae1', 'e9eef1', 'f8fbfb', 'ffffff'],
     'raw': ['5b3a30', '8c6150', 'b98972', 'dcb298', 'f3d6bf', 'fff0e2'], 'bolt': ['6b4a06', 'a87a10', 'e0ae22', 'ffd93e', 'fff084', 'fffbd2'],
+    'spark': ['3d0508', '7d0c0e', 'c81d1a', 'ff4a30', 'ff9070', 'ffe0c8'], 'pitch': ['050407', '0e0c13', '1a1722', '2b2738', '4f4864', '8f88ad'],
+    'glass': ['3f7f86', '64aab0', '94d0d2', 'c2ecea', 'e6fbf8', 'ffffff'], 'brew': ['1d4a1c', '2f7a2a', '4fae3c', '7fd858', 'b4f58a', 'ecffd0'],
     'red': ['3d0f12', '64191b', '8f2a28', 'b8423a', 'd96c58', 'f0a08a'], 'leaf': ['15330f', '24521a', '3a7428', '579a3a', '7fc058', 'b4e28c'],
     'leather': ['2b140b', '4c2614', '733d20', '98572f', 'bb7743', 'd99c66'],
     'paper': ['8f8468', 'b5a985', 'd6cba6', 'ece3c4', 'f8f3df'],
@@ -28,7 +30,8 @@ RAMP = {  # the guide's ramps with one more shadow and one more light at the end
 
 
 def tone(ramp, t):
-    """Colour at tone t of a ramp, snapped to a whole tone: 0 is the deepest shadow."""
+    """Colour at tone t of a ramp, snapped to a whole tone: 0 is the deepest shadow. The ramp 'clear' is a hole (glass)."""
+    if ramp == 'clear': return CLEAR
     r = RAMP[ramp]
     h = r[max(0, min(len(r) - 1, int(math.floor(t + .5))))]
     return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4)) + (255,)
@@ -327,28 +330,42 @@ def cells(w, h, ox, oy, r):
     return c
 
 
-@mat(.6)
-def felt(w, h, ox, oy, r):
-    """Thick felt: soft tufts."""
-    c, g = Tones(w, h, 'felt', 2.6), clusters(r, w, h, .6, 2, 1)
-    for y in range(h):
-        for x in range(w): c.put(x, y, 2.6 + g[y][x] + (.35 if (x // 2 + y // 2) % 2 else -.25))
+def cushions(w, h, r):
+    """Grey-white wool, quilted into four fat cushions with a copper button in each, in a frame of planks."""
+    c, g = MATS['planks'](w, h, 0, 0, r), clusters(r, w, h, .5, 2, .8)
+    for k in range(16):
+        for d, v in ((0, 1), (15, -1.2)): c.add(k, d, v); c.add(d, k, v * .8)
+    for y in range(2, 14):
+        for x in range(2, 14):
+            a, b = (x - 2) % 6, (y - 2) % 6                       # 0..5 in a cushion: lit top left, dark seam bottom right
+            t = 3.9 - .34 * (a + b - 3) + g[y][x] * .5
+            if 5 in (a, b): t = .9
+            elif (a, b) in ((0, 0), (4, 0), (0, 4), (4, 4)): t = 1.9
+            c.put(x, y, t, 'wool')
+    return c
+
+
+@mat(0, sized=True)
+def felt_top(w, h, ox, oy, r):
+    """The quilt alone, buttoned."""
+    c = cushions(w, h, r)
+    for x in (4, 10):
+        for y in (4, 10): c.put(x, y, 4, 'copper'); c.put(x + 1, y, 2, 'copper'); c.put(x, y + 1, 2, 'copper'); c.put(x + 1, y + 1, 1, 'copper')
     return c
 
 
 @mat(0, sized=True)
 def felt_panel(w, h, ox, oy, r):
-    """Felt buttoned into a wooden frame."""
-    c, f = MATS['planks'](w, h, ox, oy, r), MATS['felt'](w, h, ox, oy, r)
-    for k in range(16):
-        for d, v in ((0, 1), (15, -1.2)): c.add(k, d, v); c.add(d, k, v * .8)
-    for y in range(2, 14):
-        for x in range(2, 14):
-            c.put(x, y, f.t[y][x] - (1.5 if y == 2 or x == 2 else 0) + (.8 if y == 13 or x == 13 else 0), 'felt')
-    for x in (4, 10):
-        for y in (4, 10):
-            c.put(x, y, 4.2, 'copper'); c.put(x + 1, y, 3, 'copper'); c.put(x, y + 1, 2.4, 'copper'); c.put(x + 1, y + 1, 1, 'copper')
-            for q in range(-1, 3): c.add(x + q, y + 2, -1); c.add(x + 2, y + q, -.8)
+    """The quilt with two joined notes on it, crossed out in red: it swallows sound."""
+    c = cushions(w, h, r)
+    note = ['...XXXXXXX', '...XXXXXXX', '...XX...XX', '...XX...XX', '...XX...XX', '...XX...XX', '.XXXX.XXXX', 'XXXXXXXXXX', 'XXXX.XXXX.', '.XX...XX..']
+    for j, row in enumerate(note):
+        for i, ch in enumerate(row):
+            if ch == 'X': c.put(3 + i, 3 + j, .4 if j else 1.2, 'deep')
+    for k in range(14):
+        for x in (1 + k, 14 - k):
+            for q, t in ((0, 3), (1, 2.2)):
+                if 1 <= x + q <= 14: c.put(x + q, 1 + k, t, 'spark')
     return c
 
 
@@ -383,30 +400,47 @@ def fluid(w, h, ox, oy, r):
 
 # -- pictures that say what a machine does: 10 x 10 in a 12 x 12 plate --------------------------------------------------
 PICTURES = {
-    'pick': ['..wwwwww..', '.wWWWWWWw.', 'wwd.bB.dww', 'wd..bB..dw', 'd...bB...d', '....bB....', '....bB....', '....bB....', '....bB....', '....bB....'],
+    'pick': ['..wwwww...', '.wwWWWWw..', '......WWw.', '.....bBWW.', '....bB.WWw', '...bB...Ww', '..bB....Ww', '.bB.....Ww', 'bB......w.', 'B.........'],
     'flame': ['....o.....', '....oo....', '.o..ooo...', '.oo.oroo..', '.oorryroo.', '.orryyrro.', '.oryYYyro.', '.oryYYyro.', '..oryyro..', '...oooo...'],
     'hammer': ['.wwwwwwww.', 'wWWWWWWWWd', 'wWWWWWWWWd', '.dddbBddd.', '....bB....', '....bB....', '....bB....', '....bB....', '....bB....', '....BB....'],
     'drop': ['....cc....', '....cc....', '...cccC...', '...cccC...', '..ccccCC..', '.cPcccCCC.', '.cPcccCCC.', '.cPPccCCC.', '..cccCCC..', '...CCCC...'],
     'bolt': ['.....zzzz.', '....zzzz..', '...zzzz...', '..zzzzzz..', '.zzzzzZ...', '...zzZ....', '..zzZ.....', '..zZ......', '.zZ.......', '.Z........'],
     'flask': ['...wwww...', '....ww....', '....ww....', '....ww....', '...wggw...', '..wggggw..', '.wgGgggGw.', '.wggggGgw.', '.wggGgggw.', '..wwwwww..'],
     'card': ['.pppppp...', '.ppppppp..', '.pkppkppp.', '.pppppppp.', '.pkkppkpp.', '.pppppppp.', '.ppkppkkp.', '.pppppppp.', '.pppppppp.', '.nnnnnnnn.'],
-    'moves': ['...zzzz...', '..zzzzzz..', '.zz...zz..', '.zz.zzzzzz', '.....zzzz.', '......zz..', 'www.......', 'wWW.d....d', 'wWW.d....d', 'WWW.dddddd'],
+    'down': ['...pppp...', '...pppp...', '...pppp...', 'pppppppppp', '.pppppppp.', '...pppp...', '....pp....'],
+    'up': ['....pp....', '...pppp...', '.pppppppp.', 'pppppppppp', '...pppp...', '...pppp...', '...pppp...'],
+    'sun': ['z...zz...z', '.z..zz..z.', '..zzzzzz..', '..zyYyyz..', 'zzzYYyyzzz', 'zzzyyyyzzz', '..zyyyyz..', '..zzzzzz..', '.z..zz..z.', 'z...zz...z'],
+    'oil': ['....kk....', '....kk....', '...kkkk...', '...kkkk...', '..kkkkkk..', '.kPkkkkkk.', '.kPkkkkkk.', '.kPPkkkkk.', '..kkkkkk..', '...kkkk...'],
+    'plus': ['...qqqq...', '...qqqq...', '...qqqq...', 'qqqqqqqqqq', 'qqqqqqqqqq', 'qqqqqqqqqq', 'qqqqqqqqqq', '...qqqq...', '...qqqq...', '...qqqq...'],
+    'minus': ['cccccccccc', 'cccccccccc', 'cccccccccc', 'CCCCCCCCCC'],
+    'left': ['...pp.....', '..ppp.....', '.ppppppppp', 'pppppppppp', 'pppppppppp', '.ppppppppp', '..ppp.....', '...pp.....'], 'right': ['.....pp...', '.....ppp..', 'ppppppppp.', 'pppppppppp', 'pppppppppp', 'ppppppppp.', '.....ppp..', '.....pp...'],
+}
+SMALL_PICTURES = {  # the same in 6 x 6, for plates of 8
+    'bolt': ['...zz.', '..zz..', '.zzzz.', '..zz..', '.zz...', 'zz....'], 'sun': ['z.zz.z', '.zzzz.', 'zzYYzz', 'zzyyzz', '.zzzz.', 'z.zz.z'],
+    'pick': ['.wwww.', '...bWw', '..bBWw', '.bB..w', 'bB...w', 'B.....'],
+    'left': ['..p...', '.pp...', 'pppppp', 'pppppp', '.pp...', '..p...'], 'right': ['...p..', '...pp.', 'pppppp', 'pppppp', '...pp.', '...p..'],
 }
 INKS = {'w': ('metal', 5), 'W': ('metal', 3.6), 'd': ('metal', 2), 'b': ('planks', 5), 'B': ('planks', 3.2), 'o': ('glow', 1), 'r': ('glow', 2), 'y': ('glow', 3), 'Y': ('glow', 5),
-        'c': ('water', 3), 'C': ('water', 2), 'P': ('water', 5), 'z': ('bolt', 3), 'Z': ('bolt', 2), 'g': ('leaf', 4), 'G': ('leaf', 5), 'p': ('paper', 3), 'k': ('planks', 0), 'n': ('copper', 3)}
+        'c': ('water', 3), 'C': ('water', 2), 'P': ('water', 5), 'z': ('bolt', 3), 'Z': ('bolt', 2), 'g': ('leaf', 4), 'G': ('leaf', 5), 'p': ('paper', 3), 'k': ('pitch', .6), 'q': ('spark', 3), 'n': ('copper', 3)}
 
 
 def sign_plate(w, h, r, picture=None):
-    """A dark board in a copper frame, with a picture or left empty for the game to hang an item on."""
-    c = Tones(w, h, 'metal', 3)
+    """A picture on a board in a copper frame. Without one: a wooden frame with a leather back, for the game to hang an item in."""
+    c = Tones(w, h, 'copper', 3)
+    light = picture in ('oil', 'note')
     for y in range(h):
         for x in range(w):
-            d = min(x, y, w - 1 - x, h - 1 - y)
-            if d == 0: c.put(x, y, 3.4 if (y == 0 or x == 0) and x < w - 1 and y < h - 1 else 1.2, 'copper')
-            else: c.put(x, y, (.3 if y == 1 or x == 1 else 1.4) + r.choice((0, 0, .7 if not picture else 0)), 'deep')
-    for j, row in enumerate(PICTURES.get(picture, ())):
+            d, tl = min(x, y, w - 1 - x, h - 1 - y), min(x, y) <= min(w - 1 - x, h - 1 - y)
+            if not picture:
+                if d < 2: c.put(x, y, (4.8 if tl else 2.2) if d == 0 else (3.4 if tl else 3) + r.choice((0, 0, -.7)), 'planks')
+                else: c.put(x, y, 2.6 if d == 2 and tl else 4.1 + r.choice((0, 0, 0, -.6)), 'leather')
+            elif d == 0: c.put(x, y, 3.6 if tl else 1.2)
+            elif light: c.put(x, y, 2 if y == 1 or x == 1 else 3.6, 'paper')
+            else: c.put(x, y, .3 if y == 1 or x == 1 else 1.3, 'deep')
+    rows = (PICTURES if w > 10 else SMALL_PICTURES).get(picture, ())
+    for j, row in enumerate(rows):
         for i, ch in enumerate(row):
-            if ch in INKS: c.put((w - 10) // 2 + i, (h - 10) // 2 + j, INKS[ch][1], INKS[ch][0])
+            if ch in INKS: c.put((w - len(row)) // 2 + i, (h - len(rows)) // 2 + j, INKS[ch][1], INKS[ch][0])
     return c
 
 
@@ -524,10 +558,78 @@ def steam(w, h, ox, oy, r):
     return c
 
 
+@mat(0, sized=True)
+def glass(w, h, ox, oy, r):
+    """Clear glass: pale edges, a few glints, nothing between. Only for bones that are not baked (they are drawn cut out)."""
+    c = Tones(w, h, 'clear')
+    for y in range(h):
+        for x in (0, w - 1): c.put(x, y, 3.6 if x == 0 else 2.2, 'glass')
+    for x in range(w): c.put(x, 0, 4, 'glass'); c.put(x, h - 1, 2, 'glass')
+    for y0 in range(4, h - 4, 13):
+        for k in range(min(w - 4, 5)):
+            if w > 6: c.put(2 + k, y0 + 5 - k, 4, 'glass')
+    return c
+
+
+@mat(.5)
+def knob(w, h, ox, oy, r):
+    """Solid teal glass: insulators."""
+    c = Tones(w, h, 'glass', 2)
+    for y in range(h):
+        for x in range(w): c.put(x, y, 2 + (1.6 if x == 1 and y < h - 1 else 0) + r.choice((0, 0, .5)))
+    return c
+
+
+@mat(.5)
+def oil(w, h, ox, oy, r):
+    c, g = Tones(w, h, 'pitch', 1.3), clusters(r, w, h, .9, 6, .35)
+    for y in range(h):
+        for x in range(w): c.put(x, y, 1.3 + max(-.6, g[y][x] * 1.3))
+    return c
+
+
+@mat(.3)
+def brew(w, h, ox, oy, r):
+    """Something green that works."""
+    c, g = Tones(w, h, 'brew', 2.6), clusters(r, w, h, .8, 5, .8)
+    for y in range(h):
+        for x in range(w): c.put(x, y, 2.7 + g[y][x])
+    return c
+
+
+@mat(0, sized=True)
+def spark(w, h, ox, oy, r):
+    """Charged redstone: red at the rim, near white inside."""
+    c = Tones(w, h, 'spark', 3)
+    for y in range(h):
+        for x in range(w):
+            d = min(x, w - 1 - x)
+            c.put(x, y, (2.2, 2.9)[d > 0] + (1.1 if x % 7 == 3 else 0) + r.choice((0, 0, 0, .5)))
+    return c
+
+
+@mat(0)
+def arc(w, h, ox, oy, r):
+    """Lightning."""
+    c = Tones(w, h, 'bolt', 4)
+    for y in range(h):
+        for x in range(w): c.put(x, y, 4 + r.choice((0, 1, 1, 0)))
+    return c
+
+
 def _winding(w, h, across):
     c = Tones(w, h, 'copper', 3)
     for y in range(h):
         for x in range(w): c.put(x, y, (4.3, 3.2, 1.2)[(x if across else y) % 3])
+    return c
+
+
+@mat(1, sized=True)
+def pointer(w, h, ox, oy, r):
+    """Bright clean copper."""
+    c = Tones(w, h, 'copper', 3.3)
+    for y in range(h):
+        for x in range(w): c.put(x, y, 3.3 + r.choice((0, 0, 0, .7)))
     return c
 
 
@@ -561,7 +663,7 @@ def coals(w, h, ox, oy, r):
     """Glowing embers."""
     c, g = Tones(w, h, 'glow', 2), clusters(r, w, h, 1.2, 2, 1.2)
     for y in range(h):
-        for x in range(w): c.put(x, y, 2.3 + g[y][x])
+        for x in range(w): c.put(x, y, 2.9 + g[y][x])
     return c
 
 
@@ -572,7 +674,7 @@ def flame(w, h, ox, oy, r):
     for y in range(h):
         for x in range(w):
             d = abs(x + .5 - w / 2) / (w / 2)
-            c.put(x, y, 1 + 4 * (y + .5) / h * (1.15 - .6 * d) + r.uniform(-.3, .3))
+            c.put(x, y, 1.7 + 4 * (y + .5) / h * (1.15 - .5 * d) + r.uniform(-.3, .3))
     return c
 
 
@@ -603,9 +705,9 @@ _names_by_picture, _pictures, _blocks, _tiles = {}, {}, {}, {}
 
 def _save_tile(m, px, plain):
     """Writes a 16x16 picture once and returns its name: the material's own name for the plain block, else with a checksum."""
-    key = tuple(c for row in px.p for c in row)
+    key = m, tuple(c for row in px.p for c in row)      # by material, so that names do not depend on what was built first
     if key not in _names_by_picture:
-        name = plain or f'{m}_{zlib.crc32(repr(key).encode()) & 0xffffff:06x}'
+        name = plain or f'{m}_{zlib.crc32(repr(key[1]).encode()) & 0xffffff:06x}'
         assert name not in _pictures, name
         _names_by_picture[key], _pictures[name] = name, key
         save_tex(name, px.image())
@@ -621,7 +723,7 @@ def block(m, small):
     return _blocks[m, small]
 
 
-LAID = {'deep_bricks', 'tuff_bricks', 'stone_bricks', 'cobble', 'planks', 'dark', 'bars'}  # courses must run on from box to box
+LAID = {'flow_h', 'flow_v', 'deep_bricks', 'tuff_bricks', 'stone_bricks', 'cobble', 'planks', 'dark', 'bars'}  # courses must run on from box to box
 GRAIN = {'beam', 'belt', 'plate', 'felt', 'fluid', 'cells'}
 
 
@@ -678,7 +780,8 @@ def tiles(m, w, h, ox=0, oy=0, edge='udlr', marks=()):
                 if 0 <= x < W and 0 <= y < H: return px.p[y][x]
                 return back.p[j][i] if back else px.get(x, y)
             part = Px(16, 16).each(at)
-            plain = (m if (not small or m in ('beam',)) and (m != 'beam' or not small) else m + '_small') if not sized and part.p == back.p else None
+            plain = None
+            if not sized and part.p == back.p: plain = m if not small or back.p == block(m, False).px().p else m + '_small'
             l, rt, t, bt = max(0, tx - ox), min(w, tx + 16 - ox), max(0, ty - oy), min(h, ty + 16 - oy)
             if rt - l > 1e-6 and bt - t > 1e-6: out.append((_save_tile(m, part, plain), l, rt, t, bt, ox + l - tx, oy + t - ty))
     _tiles[key] = out
@@ -788,9 +891,10 @@ class Mk(Model):
                 hide = '' if not s else ('n' if s > 0 else 's') if axis == 'y' else ('d' if s > 0 else 'u')
                 self.box(bone, a, b, tex, hide, edge='udlr' if axis == 'y' else outer, flat=outer if axis == 'y' else 'udlr', marks=None if k else marks)
 
-    def round(self, bone, c, axis, r, d, tex, step=2, hole=0, cap=None, skip=''):
+    def round(self, bone, c, axis, r, d, tex, step=2, hole=0, cap=None, skip='', grow=0):
         """A round thing as Minecraft would build it: slabs in whole steps of `step` px. hole: radius of the opening in a ring.
-        tex: the rim (a name or a dict of faces); cap: the two round ends. skip: 'f' / 'b' leaves out the low / high end."""
+        tex: the rim (a name or a dict of faces); cap: the two round ends. skip: 'f' / 'b' leaves out the low / high end. grow: px by
+        which the whole outline swells, for a hoop that hugs a barrel."""
         x, y, z = c
         h, n = d / 2, int(round(r / step))
         half = lambda rad, m: 0 if abs(m) >= rad else max(step, round(math.sqrt(rad * rad - m * m) / step) * step)
@@ -809,6 +913,7 @@ class Mk(Model):
         ends = {'z': 'ns', 'x': 'we', 'y': 'ud'}[axis]
         for k in ends: t[k] = cap or t.get(k) or t.get('all')
         drop = ''.join(k for k, q in zip({'z': 'ns', 'x': 'we', 'y': 'du'}[axis], 'fb') if q in skip)
+        if grow: out = [(lo - grow if lo <= 0 else lo + grow, hi + grow if hi >= 0 else hi - grow, w + grow, q) for lo, hi, w, q in out]
         for lo, hi, w, q in out:
             inner = '' if hole else ({'y': 's' if hi <= 0 else 'n' if lo >= 0 else ''}.get(axis, 'u' if hi <= 0 else 'd' if lo >= 0 else ''))
             e = 'lr' + ('' if hi <= 0 and -lo < r - .1 or lo >= 0 and hi < r - .1 else ('d' if hi <= 0 else 'u') if axis != 'y' else ('u' if hi <= 0 else 'd'))
@@ -924,7 +1029,8 @@ class Mk(Model):
 
     def save_item(self, fit=None, lift=0.0, particle='deep', id=None):
         """Item model: every bone in its rest pose, centred and scaled so that it fills an inventory slot. fit: extra scale."""
-        els, texs = self._elements(self.bones, posed=True)
+        loose = ('puff', 'chip', 'bubble', 'sparks', 'drip', 'pour')   # smoke and splinters stay out of the inventory
+        els, texs = self._elements([b for b in self.bones if not b.name.startswith(loose)], posed=True)
         lo = [min(e['from'][k] for e in els) for k in range(3)]
         hi = [max(e['to'][k] for e in els) for k in range(3)]
         wide, tall = (hi[0] - lo[0] + hi[2] - lo[2]) / 16, (hi[1] - lo[1]) / 16

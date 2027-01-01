@@ -146,8 +146,9 @@ public final class PostRenderer implements BlockEntityRenderer<PostBlockEntity> 
     /** NeoForge asks for this before drawing; Fabric has no such method. */
     public AABB getRenderBoundingBox(PostBlockEntity be) {
         BlockPos p = be.getBlockPos();
-        AABB box = new AABB(p).expandTowards(0, be.kind().height, 0).inflate(0.5);
+        AABB box = new AABB(p).expandTowards(0, be.kind().height, 0);
         for (int i = 0; i < be.wireCount(); i++) box = box.minmax(new AABB(be.wire(i)).expandTowards(0, 4, 0));
-        return box;
+        // The pylon's beam sticks out, wires hang from its ends and sway
+        return box.inflate(1);
     }
 }

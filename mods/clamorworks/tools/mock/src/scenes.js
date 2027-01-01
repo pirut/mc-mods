@@ -3,6 +3,13 @@ const tall = () => { const c = document.getElementById('gl'); return c.clientWid
 const easeTo = (a, b, k) => a + (b - a) * k;
 const rand = (() => { let s = 1234567; return () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; }; })();
 
+/** Where names go: over every machine that matches, then over one of each of the other kinds (the one nearest the middle of its run). The first have right of way. */
+function labelsFor(w, every, one) {
+  const top = i => { const m = i.m, p = mulPoint(i.base, (m.lo[0] + m.hi[0]) / 2, 0, (m.lo[2] + m.hi[2]) / 2); return [p[0], i.y + Math.min(m.hi[1] / 16, /_arm$/.test(i.id) ? 1.5 : 9) + .25, p[2]]; }, out = [];
+  for (const i of w.insts) if (every.some(r => r.test(i.id))) out.push({ text: title(i.id), at: top(i) });
+  for (const k of one) { const all = w.insts.filter(i => blockOf(i.id) === k); if (all.length) out.push({ text: title(k), at: top(all[Math.floor(all.length / 2)]) }); }
+  return out;
+}
 /** Smoke, sparks, tracers. */
 class Fx {
   constructor() { this.p = []; }
@@ -20,6 +27,11 @@ class Fx {
   }
 }
 
+/** An item in an arm's hand: upright on the bone `hold`, its edges between the fingers. `lying` 1..0 tips it up as it leaves the belt. */
+function holdItem(world, M, [x, y, z], lay, lying = 0) {
+  const d = mulDir(M, 0, 0, -1), l = Math.hypot(d[0], d[2]) || 1, yaw = Math.atan2(d[0], d[2]), pitch = (1 - lying) * Math.PI / 2, half = ITEM_SIZE * .13 * Math.sin(pitch);
+  world.item(x - d[0] / l * half, y - .02 * lying, z - d[2] / l * half, ITEM_SIZE, yaw, pitch, lay, 1);
+}
 // ---- arms: fetch from behind, turn, put down in front. `from` and `to` are ports: {take(want) -> item, give(item) -> bool, at: [x,y,z]}
 const ARM_TICKS = { burner_arm: 40, swing_arm: 24, long_arm: 24, quick_arm: 12 };
 class Arm {
@@ -38,7 +50,7 @@ class Arm {
     i.pose.reset(); i.pose.apply('swing', ((ph % 1) + 1) % 1 * L * .99999); const M = i.pose.compute(i.base)[this.hold], pv = i.m.bones[this.hold].pivot; this.tip = mulPoint(M, ...pv);
     i.anim = 'swing'; i.time = ((ph % 1) + 1) % 1 * L * .99999; i.rate = 0;
     if (this.held) { let [x, y, z] = this.tip; if (this.grabT > 0 && this.grab) { const k = this.grabT = Math.max(0, this.grabT - dt * 10); x += (this.grab[0] - x) * k; y += (this.grab[1] - y) * k; z += (this.grab[2] - z) * k; }
-      const d = mulDir(M, 0, 0, -1); world.item(x, y - .02, z, ITEM_SIZE * 1.05, Math.atan2(-d[0], -d[2]), 0, this.held.lay); }
+      holdItem(world, M, [x, y, z], this.held.lay, this.grabT); }
   }
 }
 const beltPort = (belts, c) => ({
@@ -128,7 +140,8 @@ function beltsScene() {
   w.finish();
   const step = makeTicker(() => { for (const j of jobs) j(); B.tick(); for (const a of arms) a.tick(); w.ticks++; });
   for (let i = 0; i < 260; i++) { for (const j of jobs) j(); B.tick(); w.ticks++; }
-  return { world: w, belts: B, box: [-.4, -1.8, -.4, 14.4, 2.6, 13.4], view: { fit: [0, 0, 0, 14, .4, 13], yaw: -28, pitch: 46, r: 9, tall: { yaw: -13, pitch: 56 } },
+  return { world: w, belts: B, box: [-.4, -1.8, -.4, 14.4, 2.6, 13.4], labels: labelsFor(w, [/_divider/], ['long_arm', 'quick_arm', 'swing_arm', 'burner_arm', 'stone_belt', 'iron_belt', 'diamond_belt', 'diamond_dive', 'line_post']),
+    view: { fit: [0, 0, 0, 14, .4, 13], yaw: -28, pitch: 46, r: 9, tall: { yaw: -13, pitch: 56 } },
     step, frame(f, dt) { sky(dt); B.draw(w, f); for (const a of arms) a.frame(w, f, dt); return f; } };
 }
 
@@ -197,8 +210,11 @@ function worksScene() {
   w.finish();
   const all = () => { for (const j of jobs) j(); B.tick(); for (const a of arms) a.tick(); for (const m of mach) m.tick(); w.ticks++; };
   for (let i = 0; i < 900; i++) all();
-  const step = makeTicker(() => { all(); if (w.ticks % 8 === 0) fx.puff(top[0], top[1] + .1, top[2], { c: [.95, .95, .95], a: .85, s: .22 }); setCharge(wheel, w.ticks / 20); });
-  return { world: w, belts: B, mach, box: [-.4, -1.8, -.4, 24.4, 5, 18.4], view: { fit: [0, 0, 0, 24, 2, 18], yaw: -24, pitch: 42, r: 14, tall: { yaw: -76, pitch: 46 } },
+  const puffs = boil.m.bones.some(b => b.name.startsWith('puff'));
+  const step = makeTicker(() => { all(); if (!puffs && w.ticks % 8 === 0) fx.puff(top[0], top[1] + .1, top[2], { c: [.95, .95, .95], a: .85, s: .22 });
+    setCharge(wheel, w.ticks / 20); });
+  return { world: w, belts: B, mach, box: [-.4, -1.8, -.4, 24.4, 5, 18.4], view: { fit: [0, 0, 1, 17, 2.4, 12.5], yaw: -24, pitch: 40, r: 14, out: .34, tall: { yaw: -58, pitch: 42, fit: [.5, 0, 1.2, 16.6, 2.2, 6.4] } },
+    labels: labelsFor(w, [/_fabricator|_kiln|^bore|^boiler|engine|flywheel|reckoner|sunplate|burner_drill|pump/], ['swing_arm', 'stone_belt', 'iron_belt', 'burner_arm', 'diamond_belt', 'pylon', 'quick_arm', 'line_post', 'pipe']),
     step, frame(f, dt) { sky(dt); B.draw(w, f); for (const a of arms) a.frame(w, f, dt); fx.draw(w, dt); return f; } };
 }
 /** A core in every cell and an arm towards each neighbour, as in blockstates/pipe.json. */
@@ -311,6 +327,6 @@ function viewerScene(state) {
     step: makeTicker(() => { s.world.ticks++; }), frame(f, dt) {
       tm += dt; if (state.id === 'flywheel') setCharge(i, tm + 5); const a = s.m.anims[i.anim]; if (a && !a.loop && i.time > a.length + .9) i.time = 0; // one-shots play again after a rest
       if (yb !== undefined) { i.pose.extra[yb * 3 + 1] = Math.sin(tm * .6) * 38; if (pb !== undefined) i.pose.extra[pb * 3] = Math.sin(tm * .9) * 12; }
-      const h = s.m.index.get('hold'), L = s.m.anims.swing?.length; if (h !== undefined && i.anim === 'swing') { const k = (i.time + dt * i.rate) % L / L; if (k < .5) { const M = i.pose.mats[h], p = mulPoint(M, ...s.m.bones[h].pivot), d = mulDir(M, 0, 0, -1); s.world.item(p[0], p[1] - .02, p[2], ITEM_SIZE * 1.05, Math.atan2(-d[0], -d[2]), 0, itemLayer('iron_ingot')); } } // it carries something, as in the game
+      const h = s.m.index.get('hold'), L = s.m.anims.swing?.length; if (h !== undefined && i.anim === 'swing') { const k = (i.time + dt * i.rate) % L / L; if (k < .5) { const M = i.pose.mats[h], p = mulPoint(M, ...s.m.bones[h].pivot); holdItem(s.world, M, p, itemLayer('iron_ingot')); } } // it carries something, as in the game
       return f; } };
 }

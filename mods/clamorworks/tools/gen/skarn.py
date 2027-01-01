@@ -1,7 +1,7 @@
 """Skarn (living rock), their geode nest, the turrets, the great bell, lodes and seeps. Look: SPEC section 1, Minecraft first.
 
-Everything is a whole-pixel box whose faces are painted for exactly their size from hand-drawn master tiles (16 px a block),
-then packed into shared 16x16 textures: skarn_NN_g0..g3 (rock), skarn_light_NN_g0..g3 (seams, eyes, crystal), ward_NN (works).
+Function first: every thing is a plain picture of what it does (a hound with a saw, a crossbow, a bell). Boxes and extruded pixel
+drawings, their faces painted for exactly their size from hand-drawn master tiles (16 px a block), then packed into shared 16x16 textures: skarn_NN_g0..g3 (rock), skarn_light_NN_g0..g3 (seams, eyes, crystal), ward_NN (works).
 
 Creatures are authored as limbs (bones) plus pose functions: pose(t) -> {bone: {'pos','rot','scale'}}. motion() samples a pose
 function, drops what does not move and thins the keys. Feet are solved against the ground, so they neither sink nor slide.
@@ -73,9 +73,9 @@ RAMPS = {
     'green': ['35635a', '4f8f78', '6fb093', '93cbae'], 'planks': ['281a10', '3d2a18', '553b22', '6f4f2f', '86643d', 'a07c4e'],
     'lamp': ['8a3d14', 'c8641e', 'f09a32', 'ffd070', 'fff2c0'], 'void': ['0c0b10', '15141a', '201f27'],
     'bed': ['47463f', '5b5b54', '6e6f67', '80817a', '93938a', 'a8a79c'], 'oil': ['07070b', '101017', '1b1b26', '2b2c3d', '4a4d68', '8a8fb5'],
-    'red': ['5e1416', '9c2320', 'd03a2c'], 'glass': ['1d4453', '2f6f86', '57a5b8', '8fd2da', 'c4f0ee', 'ffffff'], 'string': ['8a8471', 'c3bda4', 'e8e2cb'],
+    'gold': ['5a3410', '8a571a', 'bd8226', 'e0ad3f', 'f6d672', 'fff3b8'], 'red': ['5e1416', '9c2320', 'd03a2c'], 'glass': ['1d4453', '2f6f86', '57a5b8', '8fd2da', 'c4f0ee', 'ffffff'], 'string': ['8a8471', 'c3bda4', 'e8e2cb'],
     'o_iron': ['54302c', '8b5345', 'b97c62', 'd9a384', 'f4d3b6'], 'o_copper': ['5a2a1c', '9c4b2d', 'cf7040', 'f0a066', 'ffd09a'],
-    'o_coal': ['0c0c12', '1b1c24', '2d2f39', '484c57', '7a808b'], 'o_stone': ['6a675e', '94917f', 'b9b6a3', 'd8d5c4', 'f1efe3'],
+    'o_coal': ['0c0c12', '1b1c24', '2d2f39', '484c57', '7a808b'], 'o_stone': ['5a5a5e', '85858a', 'aaaaab', 'cbcbc8', 'ebebe4'],
 }
 GRADES = [
     (['272d3e', '3c4659', '53616f', '69798a', '8394a0', 'a8b8b4'], ['a5470a', 'ea851b', 'ffbb45', 'fff0b4']),   # slate, amber
@@ -228,6 +228,38 @@ def m_pale(w, h, v): return toned('rock', edges([[max(3, k) for k in row] for ro
 def m_string(w, h, v): return [[f'string:{2 if (x + y) % 4 else 1}' for x in range(w)] for y in range(h)]
 def m_fletch(w, h, v): return [[f'red:{2 if (x + y) % 3 else 1}' for x in range(w)] for y in range(h)]
 def m_shaft(w, h, v): return [[f'planks:{5 if (x if w < h else y) == 0 else 4}' for x in range(w)] for y in range(h)]
+def m_bowwood(w, h, v): return toned('planks', [[max(3, k) for k in r] for r in edges(crop(SHEET, w, h, v, 2), frame=True)])
+def m_chalky(w, h, v): return toned('rock', [[5 if x + y < (w + h) * .55 and (x * 3 + y * 5) % 7 else 3 if (x == w - 1 or y == h - 1) else 4 for x in range(w)] for y in range(h)])
+def m_horn(w, h, v): return toned('rock', [[4 if y == h - 1 else 5 for x in range(w)] for y in range(h)])
+def m_groove(w, h, v): return [[f'planks:{4 if x in (0, w - 1) else 0 if x == 1 else 1}' for x in range(w)] for y in range(h)]      # the channel the arrow lies in
+def m_dark(w, h, v): return toned('deep', edges(crop(SHEET, w, h, v, -1), frame=True))
+def m_red(w, h, v): return toned('red', edges([[1] * w for _ in range(h)], frame=True))
+def m_rope(w, h, v): return [[f'string:{(0, 1, 2)[(y + x * 2) % 3]}' for x in range(w)] for y in range(h)]
+
+
+def m_logs(w, h, v):
+    """A squared trunk: bark-dark grain along its length."""
+    flip = h > w; W, H = (h, w) if flip else (w, h); g = edges([[1 if (y * 5 + (x // 5) * 3) % 7 in (0, 3) else 3 if (y * 3 + (x // 4)) % 5 == 0 else 2 for x in range(W)] for y in range(H)], frame=True)
+    return toned('planks', [list(r) for r in zip(*g)] if flip else g)
+
+
+def m_gold(w, h, v):
+    """Cast bell metal: bright upper left, a long glint, a dark foot."""
+    g = crop(SHEET, w, h, v, 1)
+    for y in range(h):
+        for x in range(w):
+            k = x / max(1, w - 1); g[y][x] += 1 if .12 < k < .3 else -1 if k > .8 else 0
+    return toned('gold', edges(g, frame=True))
+
+
+def m_goldband(w, h, v):
+    t = m_gold(w, h, v)
+    for x in range(w):
+        for y in (1, h - 2): t[y][x] = 'gold:1'
+        if h > 6 and x % 4 in (1, 2): t[h // 2][x] = t[h // 2 - 1][x] = f"gold:{5 if x % 4 == 1 else 3}"
+    return t
+
+
 def m_limb(w, h, v): return toned('planks', edges(crop(SHEET, w, h, v, 1), frame=True))
 def m_void(w, h, v): return [[f'void:{0 if y < 2 or x < 1 else 1 if (x * 3 + y * 5) % 7 else 2}' for x in range(w)] for y in range(h)]
 
@@ -245,7 +277,8 @@ def m_bore(w, h, v): return [['void:0' if min(x, y, w - 1 - x, h - 1 - y) else f
 MATS = {
     'rock': (m_rock, m_cap, m_under), 'plain': (m_plain, m_cap, m_under), 'strata': (m_strata, m_cap, m_under), 'seam': (m_seam,) * 3, 'crystal': (m_crystal,) * 3,
     'bricks': (m_bricks, m_polished_top, m_deep_under), 'polished': (m_polished, m_polished_top, m_deep_under), 'iron': (m_iron,) * 3, 'copper': (m_copper,) * 3,
-    'pale': (m_pale, m_pale, m_under),    'planks': (m_planks,) * 3, 'planks_up': (m_planks_up,) * 3, 'string': (m_string,) * 3, 'fletch': (m_fletch,) * 3, 'shaft': (m_shaft,) * 3, 'limb': (m_limb,) * 3, 'posts': (m_planks_up, m_planks, m_planks), 'void': (m_void,) * 3, 'lamp': (m_lamp,) * 3, 'bore': (m_bore,) * 3,
+    'pale': (m_pale, m_pale, m_under),    'bowwood': (m_bowwood,) * 3, 'horn': (m_horn,) * 3, 'chalky': (m_chalky,) * 3, 'groove': (m_groove,) * 3, 'dark': (m_dark,) * 3, 'logs': (m_logs,) * 3, 'gold': (m_gold,) * 3, 'gold_band': (m_goldband,) * 3, 'rope': (m_rope,) * 3, 'red': (m_red,) * 3,
+    'under': (m_under,) * 3, 'planks': (m_planks,) * 3, 'string': (m_string,) * 3, 'fletch': (m_fletch,) * 3, 'shaft': (m_shaft,) * 3, 'limb': (m_limb,) * 3, 'posts': (m_planks_up, m_planks, m_planks), 'void': (m_void,) * 3, 'lamp': (m_lamp,) * 3, 'bore': (m_bore,) * 3,
 }
 GLOWING = {'seam', 'crystal', 'lamp'}      # materials drawn full-bright, and the ramps that are
 LIT = {'glow', 'lamp'}
@@ -371,6 +404,38 @@ class Art(Model):
         """A chunky stepped octagon along z: three boxes, no faces in common. c: (x, y) of the axis."""
         x, y = c; k = cut_ or max(1, round(r * .35))
         self.box(bone, (x - r, y - r + k, lo), (x + r, y + r - k, hi), mat, skip=skip); self.box(bone, (x - r + k, y + r - k, lo), (x + r - k, y + r, hi), mat, skip=skip + 'd'); self.box(bone, (x - r + k, y - r, lo), (x + r - k, y - r + k, hi), mat, skip=skip + 'u')
+
+    def turned(self, bone, axis, rings, mat, band=None):
+        """A bell shape: stepped octagons round an upright axis, top ring first: (radius, from y, to y), each wider than the one above."""
+        x, z = axis
+        for i, (r, y0, y1) in enumerate(rings):
+            k = max(2, round(r * .32)); t = (band or {}).get(i, mat); last = i == len(rings) - 1; f = {'down': 'void' if last else 'dark'}
+            self.box(bone, (x - r, y0, z - r + k), (x + r, y1, z + r - k), t, faces=f)
+            for a, b in ((z - r, z - r + k), (z + r - k, z + r)): self.box(bone, (x - r + k, y0, a), (x + r - k, y1, b), t, skip='s' if a < z - r + .5 else 'n', faces=f)
+
+    def voxels(self, bone, cells, at, mat, c=4, big=(4, 2)):
+        """A rounded rock as a set of c px cells. mat(cell, face) names the material of an open face, or None to leave it out.
+        Neighbouring faces join into stones of at most big = (across, up) cells."""
+        step = {'north': (0, 0, -1), 'south': (0, 0, 1), 'west': (-1, 0, 0), 'east': (1, 0, 0), 'up': (0, 1, 0), 'down': (0, -1, 0)}
+        for f, n in step.items():
+            u, v = {'x': (2, 1), 'y': (0, 2), 'z': (0, 1)}['xyz'[[abs(k) for k in n].index(1)]]; todo = {}
+            for q in cells:
+                if add(q, n) not in cells and mat(q, f): todo[q] = mat(q, f)
+            while todo:
+                q = min(todo, key=lambda k: (k[1], k[2], k[0])); m = todo[q]; go = lambda k, a, b: tuple(w + (a if i == u else b if i == v else 0) for i, w in enumerate(k)); w = h = 1
+                lim = big[0] - (q[1] + q[u]) % 2, big[1] if f not in ('up', 'down') else big[0]
+                while w < lim[0] and todo.get(go(q, w, 0)) == m: w += 1
+                while h < lim[1] and all(todo.get(go(q, k, h)) == m for k in range(w)): h += 1
+                for a in range(w):
+                    for b in range(h): del todo[go(q, a, b)]
+                lo, hi = add(at, mul(q, c)), add(at, mul(add(go(q, w - 1, h - 1), (1, 1, 1)), c)); _, _, (pw, ph) = _face(f, lo, hi); pw, ph = round(pw), round(ph)
+                self._paint(bone, f, lo, hi, MATS[m][1 if f == 'up' else 2 if f == 'down' else 0](pw, ph, (q[0] + q[1] + q[2]) % 2), 1 if m in GLOWING else 0)
+
+    def spike(self, name, at, lean, sizes, parent=None):
+        """A crystal spike: stepped boxes along its own axis, leaning `lean` degrees (x, y, z) from upright."""
+        b = self.bone(name, parent, at, lean); x, y, z = at; h = -2
+        for w, l in sizes: self.box(b, (x - w / 2, y + h, z - w / 2), (x + w / 2, y + h + l, z + w / 2), 'crystal', skip='d'); h += l
+        return b
 
     def ride(self, pose, name, on, turn=(0, 0, 0), k=1.):
         """Carries an unparented limb along with bone `on`, turned a little; k < 1 blends from where the pose has it."""
@@ -506,36 +571,36 @@ CRACK = ('0......', '00.....', '.0a....', '..b0...', '...00..', '....0a.', '....
 def socket(w, h): return ['0' * w] * h      # dark stone round an eye
 
 
-def saw(n, teeth):
-    """A saw blade n px across, seen from its side: hooked bright teeth, a worn plate, a dark ring round a glowing hub."""
-    rows = []; R = n / 2
+def saw(n, teeth, h):
+    """A saw blade n px across, from its side: big hooked teeth h px deep that lean the way it turns, a pale plate, a dark axle."""
+    rows = []; R = n / 2; gum = R - h
     for j in range(n):
         row = ''
         for i in range(n):
-            x, y = i + .5 - R, j + .5 - R; r = math.hypot(x, y); k = (math.atan2(y, x) / TAU * teeth) % 1; gum = R * .68
-            row += '.' if r > gum + (R * 1.06 - gum) * k ** .8 else 'c' if r < 1.5 else '0' if r < 2.7 else '5' if r > gum - .6 else '1' if r > gum - 1.5 else '4' if x + y < 1 else '3'
+            x, y = R - i - .5, j + .5 - R; r = math.hypot(x, y); k = (math.atan2(y, x) / TAU * teeth + .5) % 1
+            row += '.' if r > gum + (h + .45) * k ** .8 else '0' if r < 1.5 else '2' if r < 2.5 else '5' if r > gum - .2 else '3' if r > gum - 1.2 else '4'
         rows.append(row)
     return rows
 
 
 def chipper():
-    """A stone hound. A saw blade turns in the slot of its back."""
+    """A stone hound with a saw blade spinning in a groove along its back."""
     m = Art('skarn_chipper')
-    for i, (x, z) in enumerate(((4.5, 3.5), (11.5, 3.5), (4.5, 13.5), (11.5, 13.5))):
+    for i, (x, z) in enumerate(((4.5, 3.5), (11.5, 3.5), (4.5, 14.5), (11.5, 14.5))):
         b = m.bone(f'leg{i + 1}', None, (x, 5.5, z)); m.box(b, (x - 1.5, 0, z - 2.5), (x + 1.5, 2, z + 1.5), 'strata')
         if i < 2: m.box(b, (x - 1.48, 2, z - 1.5), (x + 1.48, 5, z + 1.5), 'plain', skip='d')
-        else: m.box(b, (x - 1.5, 2, z - .5), (x + 1.5, 4, z + 1.5), 'plain', skip='du'); m.box(b, (x - 1.5, 4, z - 2.5), (x + 1.5, 8, z + 2.5), 'plain')
+        else: m.box(b, (x - 1.5, 2, z - .5), (x + 1.5, 4, z + 1.5), 'plain', skip='du'); m.box(b, (x - 1.5, 3.9, z - 2.5), (x + 1.5, 8.9, z + 2.4), 'plain')
     body = m.bone('body', None, (8, 6, 4))
-    m.box(body, (3, 4, 1), (13, 11, 8), 'rock'); m.box(body, (4, 5, 8), (12, 9, 16), 'strata', skip='n')
-    m.box(m.bone('core', body, (8, 9, 11)), (5, 9, 12), (11, 10, 15), 'seam', skip='dn')
-    m.picture(m.bone('disc', body, (8, 13, 10)), saw(16, 9), (7, 5, 2), 'x', 2)
-    for x in (5, 9): m.box(body, (x, 9, 9), (x + 2, 12, 11), 'strata', skip='d')      # what holds its axle
+    for a, b in ((3, 7), (9, 13)): m.box(body, (a, 4, 1), (b, 11, 9), 'rock')        # two halves of a back, the groove between them
+    for a, b in ((4, 7), (9, 12)): m.box(body, (a, 4, 9), (b, 10, 17), 'strata', skip='n')
+    m.box(body, (7, 4, 1), (9, 7, 17), 'under', skip='we', faces={'north': 'plain', 'south': 'plain'}); m.box(m.bone('core', body, (8, 7, 9)), (7, 7, 2), (9, 8, 16), 'seam', skip='dwe')
+    m.picture(m.bone('disc', body, (8, 14, 10)), saw(18, 8, 3.2), (7.5, 5, 1), 'x', 1)
     head = m.bone('head', body, (8, 9, 2))
     m.box(head, (4, 6, -6), (12, 13, 1), 'plain', marks={'north': [(0, 0, ['44433444']), (0, 1, ['00000000', '00033000', '00033000'])]})
-    m.box(head, (6, 6, -10), (10, 9, -6), 'plain', skip='s', marks={'north': [(1, 0, ['00']), (0, 2, ['1111'])], 'up': [(1, 3, ['00'])]}); m.box(head, (6, 5, -9), (10, 6, -4), 'plain')
-    m.eyes(m.bone('eyes', head, (8, 10.5, -6)), -6, 10, (4, 10), ('#.', '##'))
-    for x, rows in ((9, ('4..', '44.', '342', '332')), (4, ('..4', '.44', '243', '233'))): m.picture(head, rows, (x, 13, -2), 'z', 2)
-    m.picture(m.bone('tail', body, (8, 8, 16)), ('....44', '...443', '..443.', '.433..', '333...', '32....'), (7, 7, 15), 'x', 2)
+    m.box(head, (5, 5, -9), (11, 9, -6), 'plain', skip='s', marks={'north': [(2, 0, ['00']), (0, 2, ['000000'])], 'up': [(2, 2, ['00'])]}); m.box(head, (3, 12, -7), (13, 14, -3), 'strata')
+    m.eyes(m.bone('eyes', head, (8, 10.5, -6)), -6, 9, (4, 9), ('#..', '##.', '.##'))
+    for x, rows in ((10, ('4.', '44', '34')), (4, ('.4', '44', '43'))): m.picture(head, rows, (x, 14, -3), 'z', 2)
+    m.picture(m.bone('tail', body, (8, 8, 17)), ('.....44', '.....44', '....443', '..4443.', '33333..', '3222...'), (7, 7, 16), 'x', 2)
 
     def idle(t):
         a = TAU * t / 2.4; p = {'body': {'pos': (0, .25 * math.sin(a), 0), 'rot': (1.2 * math.sin(a), 0, 0)}, 'disc': {'rot': (-150 * t, 0, 0)}}
@@ -577,12 +642,13 @@ def ram():
     m.box(m.bone('core', body, (8, 14, 14)), (1, 10, 13), (15, 18, 15), 'seam', skip='ns')
     m.picture(m.bone('tail', body, (8, 17, 24)), ('33....', '.33...', '..33..', '..33..', '..33..', '.2332.', '.1221.', '..11..'), (7, 10, 23), 'x', 2)
     head = m.bone('head', body, (8, 16, 3))
-    m.box(head, (2, 8, -6), (14, 18, 2), 'plain'); m.box(head, (4, 5, -12), (12, 11, -5), 'plain', marks={'north': [(0, 1, ['.00..00.', '.00..00.', '........', '.000000.'])]})
-    slab = m.bone('slab', head, (8, 17, -8))
-    m.box(slab, (0, 11, -10), (16, 24, -6), 'rock', marks={'north': [(0, 7, ['.444........444.', '0000000..0000000', '0000000..0000000', '0000000..0000000', '.000000..000000.']), (6, 0, CRACK[:6])]})
-    m.eyes(m.bone('eyes', slab, (8, 14, -10)), -10, 12, (1, 10), ('##...', '####.', '#####'))
-    horn = ('.55......', '5554.....', '5554.....', '5554.....', '55554....', '.55554...', '.55555455', '..5555555', '...444444')
-    m.picture(slab, horn, (16, 17, -10), 'z', 3); m.picture(slab, [r[::-1] for r in horn], (-9, 17, -10), 'z', 3)
+    m.box(head, (1, 6, -7), (15, 17, 2), 'plain', marks={'north': [(0, 1, ['000000..000000', '000000..000000', '000000..000000', '000000..000000', '.0000....0000.'])]})
+    m.box(head, (3, 3, -12), (13, 10, -6), 'plain', marks={'north': [(0, 1, ['..00..00..', '..00..00..', '..........', '.00000000.'])]})
+    m.eyes(m.bone('eyes', head, (8, 13, -7)), -7, 11, (1, 9), ('###...', '#####.', '.#####', '..###.'))
+    slab = m.bone('slab', head, (8, 20, -9))      # the forehead: one pale slab, cracked from use, horns growing from its ends
+    m.box(slab, (0, 15, -12), (16, 25, -7), 'pale', marks={'north': [(7, 0, ['0...', '00..', '.00.', '..0.', '..00', '...0', '..00']), (0, 9, ['0' * 16])]})
+    horn = ('..55......', '.555......', '5555......', '5555......', '5555......', '55555.....', '55555.....', '.55555....', '.555555555', '..55555555', '...5555555', '....444444')
+    for x, rows, x0 in ((16, horn, 22), (-10, [r[::-1] for r in horn], -8)): m.picture(slab, rows, (x, 17, -12), 'z', 4, 'rock', {'5': 'rock:5'}); m.box(slab, (x0, 24, -15), (x0 + 2, 27, -12), 'horn', skip='s')
 
     def idle(t):
         a = TAU * t / 3.2; p = {'body': {'pos': (0, -.3 + .3 * math.sin(a), 0), 'rot': (.7 * math.sin(a), 0, 0)}, 'head': {'rot': (-4 + 3 * math.sin(a - .8), 9 * math.sin(a), 0)}, 'tail': {'rot': (0, 0, 20 * math.sin(3 * a))}}
@@ -593,13 +659,13 @@ def ram():
         q = t / 1.2; p = {}; a = TAU * q
         for i, ph in enumerate((0, .5, .5, 0)): m.step(p, f'leg{i + 1}', q + ph + (.04 if i > 1 else 0), .6, 10, 3.2, 29, kick=8)
         p['body'] = {'pos': (.8 * math.sin(a), -.4 - .7 * math.cos(2 * a - .7), 0), 'rot': (1.8 * math.sin(2 * a), 2.5 * math.sin(a), -2.6 * math.sin(a))}
-        p['head'] = {'rot': (-5 + 5 * math.sin(2 * a - 1.4), -2.5 * math.sin(a), 2.6 * math.sin(a))}; p['tail'] = {'rot': (0, 0, 14 * math.sin(2 * a))}; return p
+        p['head'] = {'rot': (-2 + 4 * math.sin(2 * a - 1.4), -2.5 * math.sin(a), 2.6 * math.sin(a))}; p['tail'] = {'rot': (0, 0, 14 * math.sin(2 * a))}; return p
     m.motion('walk', 1.2, walk, 30, stride=16.7)
 
     def attack(t):    # back on its haunches, head up; then head down and through
-        z = track(t, (0, 0), (.45, 5), (.64, -8, fall), (.74, -6), (.9, -6.4), (1.3, 0)); y = track(t, (0, 0), (.45, -1), (.64, 0), (.74, -1), (1.3, 0))
-        p = {'body': {'pos': (0, y, z), 'rot': (track(t, (0, 0), (.45, 6), (.64, -6, fall), (.78, -2), (1.3, 0)) + ring_out(t, .64, 2.5, 8, 7), 0, ring_out(t, .64, 2, 6, 6))}}
-        p['head'] = {'rot': (track(t, (0, 0), (.42, 20), (.5, 20), (.64, -24, fall), (.8, 8), (1, -4), (1.3, 0)), 0, ring_out(t, .64, 3, 7, 6))}; p['tail'] = {'rot': (track(t, (0, 0), (.45, 30), (.64, 60), (1.3, 0)), 0, 0)}
+        z = track(t, (0, 0), (.45, 5), (.64, -8, fall), (.74, -6), (.9, -6.4), (1.3, 0)); y = track(t, (0, 0), (.45, -1), (.64, 1.5), (.74, .5), (1.3, 0))
+        p = {'body': {'pos': (0, y, z), 'rot': (track(t, (0, 0), (.45, 6), (.64, -4, fall), (.78, -2), (1.3, 0)) + ring_out(t, .64, 2.5, 8, 7), 0, ring_out(t, .64, 2, 6, 6))}}
+        p['head'] = {'rot': (track(t, (0, 0), (.42, 20), (.5, 20), (.64, -15, fall), (.8, 9), (1, -3), (1.3, 0)), 0, ring_out(t, .64, 2, 7, 6))}; p['tail'] = {'rot': (track(t, (0, 0), (.45, 30), (.64, 60), (1.3, 0)), 0, 0)}
         for i in range(4): m.foot(p, f'leg{i + 1}', math.degrees(math.asin(clamp(z / 9.5, -.84, .84))))
         paw = math.sin(math.pi * clamp((t - .12) / .26)); m.ride(p, 'leg2', 'body', (30 * paw, 0, 0), ease(paw * 1.4)) if 0 < paw and t < .4 else None      # one hoof scrapes the ground
         return p
@@ -608,6 +674,14 @@ def ram():
                delay={'slab': 0, 'head': .18, 'tail': .3, 'leg1': .36, 'leg2': .5, 'leg3': .58, 'leg4': .46, 'body': .5, 'rump': .56},
                flat={'slab': (80, 8, 0), 'head': (6, 30, 82), 'body': (6, 8, 7), 'rump': (-9, -12, 7), 'tail': (0, 50, 88), 'leg1': (86, 60, 0), 'leg2': (82, -40, 0), 'leg3': (-88, 30, 0), 'leg4': (-85, -70, 0)})
     m.save(block_model=False)
+
+
+def boulder(m, b, c, r=5):
+    """A round pale rock, split by light: what the lobber throws."""
+    x, y, z = c; n = r // 2; cells = {(i, j, k) for i in range(-n, n) for j in range(-n, n) for k in range(-n, n) if math.hypot(i + .5, j + .5, k + .5) <= n + .1}
+    m.voxels(b, cells, c, lambda q, f: 'chalky', 2, (3, 2))
+    rows = ('c..', 'cc.', '.cc', '.c.', 'cc.', 'c..', 'cc.', '.c.')[:2 * n - 2]
+    for f, at in (('z', (x - 1, y - n + 1, z - r - .1)), ('x', (x - r - .1, y - n + 1, z - 1))): m.picture(b, rows, at, f, .2, only='front')
 
 
 def lobber():
@@ -621,17 +695,17 @@ def lobber():
     m.box(m.bone('core', head, (8, 8.5, -6)), (4, 8, -8.5), (12, 9, -4), 'seam', skip='ud')
     m.eyes(m.bone('eyes', head, (8, 12.5, -8)), -8, 11, (3, 10), ('##.', '###', '.##'))
     arm = m.bone('bowl', body, PV, (COCK, 0, 0)); x, y, z = PV
-    m.box(arm, (x - 3, y - 4, z - 3), (x + 3, y + 8, z + 3), 'strata'); m.box(arm, (x - 7, y + 8, z - 7), (x + 7, y + 10, z + 7), 'plain')
-    for a, b in (((-7, -7), (7, -5)), ((-7, 5), (7, 7))): m.box(arm, (x + a[0], y + 10, z + a[1]), (x + b[0], y + 13, z + b[1]), 'plain', skip='d')
-    for a in (-7, 5): m.box(arm, (x + a, y + 10, z - 5), (x + a + 2, y + 13, z + 5), 'plain', skip='dns')
-    load = m.bone('load', arm, (x, y + 15, z)); split = {f: [(2, 0, ['0....', '00...', '.00..', '..00.', '..00.', '.00..'])] for f in ('north', 'west', 'east')}
-    m.box(load, (x - 5, y + 12, z - 3), (x + 5, y + 18, z + 3), 'pale', marks={'west': split['west'], 'east': split['east']}); m.box(load, (x - 3, y + 12, z - 5), (x + 3, y + 18, z + 5), 'pale', marks={'north': split['north']}); m.box(load, (x - 3, y + 10, z - 3), (x + 3, y + 20, z + 3), 'pale')
-    ring = m.bone('ring', None, (8, 4, 5)); R = 19
-    for i, k in enumerate((4, 3, 4, 3)): x = 8 + R; m.box(m.bone(f'stone{i + 1}', ring, (8, 4, 5), (0, 90 * i + 45, 0)), (x - k / 2, 4 - k / 2, 5 - k / 2), (x + k / 2, 4 + k / 2, 5 + k / 2), 'plain')
+    m.box(arm, (x - 3, y - 4, z - 3), (x + 3, y + 3, z + 3), 'rock'); m.box(arm, (x - 2, y + 3, z - 2), (x + 2, y + 15, z + 2), 'strata', skip='d'); y += 8
+    m.box(arm, (x - 4, y + 7, z - 4), (x + 4, y + 9, z + 4), 'rock'); m.box(arm, (x - 6, y + 9, z - 6), (x + 6, y + 11, z + 6), 'plain')      # a round-bottomed bowl
+    for a, b in (((-7, -7), (7, -5)), ((-7, 5), (7, 7))): m.box(arm, (x + a[0], y + 11, z + a[1]), (x + b[0], y + 14, z + b[1]), 'plain')
+    for a in (-7, 5): m.box(arm, (x + a, y + 11, z - 5), (x + a + 2, y + 14, z + 5), 'plain', skip='ns')
+    boulder(m, m.bone('load', arm, (x, y + 17, z)), (x, y + 17, z), 6)
+    ring = m.bone('ring', None, (8, 24, 6)); R = 21
+    for i in range(3): x = 8 + R; m.box(m.bone(f'stone{i + 1}', ring, (8, 24, 6), (0, 120 * i + 50, 0)), (x - 1.5, 22.5, 4.5), (x + 1.5, 25.5, 7.5), 'pale')
 
     def orbit(p, t, T, lift=0.):
         p['ring'] = {'pos': (0, lift, 0)}
-        for i in range(4): p[f'stone{i + 1}'] = {'rot': (0, 360 * t / T, 0), 'pos': (0, 1.2 * math.sin(TAU * (t / T * 2 + i / 4)), 0)}
+        for i in range(3): p[f'stone{i + 1}'] = {'rot': (0, 360 * t / T, 0)}
 
     def idle(t):
         a = TAU * t / 2.8; p = {'body': {'pos': (0, -.3 + .3 * math.sin(a), 0), 'rot': (1.2 * math.sin(a), 0, 0)}, 'bowl': {'rot': (3 * math.sin(a - .7), 0, 2 * math.cos(a))}, 'head': {'rot': (-2 * math.sin(a), 9 * math.sin(a), 0)}, 'eyes': {'scale': (1, .1 if 1.7 < t < 1.82 else 1, 1)}}
@@ -656,7 +730,7 @@ def lobber():
         s = 1 if t < hit - .001 else OFF if t < 1.34 else max(OFF, ease((t - 1.34) / .3)); p['load'] = {'scale': (s, s, s)}
         return p
     m.motion('attack', L, attack, 68, loop=False, hit=hit)
-    st = [f'stone{i + 1}' for i in range(4)]
+    st = [f'stone{i + 1}' for i in range(3)]
     m.collapse(1.8, [*st, 'body', 'bowl', 'load', 'head', 'arm_l', 'leg_l', 'leg_r'], 6, 3, snuff=('eyes', 'core'), stagger=.5, n=40, g=300., delay={'load': .1, 'bowl': .2, 'head': .36, 'body': .46, 'arm_l': .4, 'leg_l': .55, 'leg_r': .6},
                flat={'body': (8, 8, 6), 'bowl': (88, 24, 0), 'load': (20, 40, 8), 'head': (6, -30, 76), 'arm_l': (84, 30, 0), 'leg_l': (86, -50, 0), 'leg_r': (-84, 40, 0), **{s: (180 * (i % 2), 90 * i + 20, 0) for i, s in enumerate(st)}})
     m.save(block_model=False)
@@ -672,7 +746,7 @@ def monolith():
     m.box(m.bone('core', body, (8, 42, 0)), (4, 38, -2), (12, 47, 0), 'crystal', skip='s')
     for side, s in (('l', -1), ('r', 1)):
         x = 8 + 24 * s; b = m.bone(f'arm_{side}', body, (x, SH, 8)); lo = lambda a, b_: (min(x + a * s, x + b_ * s), max(x + a * s, x + b_ * s))
-        x0, x1 = lo(-6, 6); m.box(b, (x0, 38, 0), (x1, 55, 16), 'strata'); x0, x1 = lo(-5, 5); m.box(b, (x0, 14, 3), (x1, 38, 13), 'rock', skip='u'); x0, x1 = lo(-6, 6); m.box(b, (x0, 2, 0), (x1, 16, 15), 'plain')
+        x0, x1 = lo(-6, 6); m.box(b, (x0, 38, 0), (x1, 55, 16), 'strata'); x0, x1 = lo(-5, 5); m.box(b, (x0, 17, 3), (x1, 38, 13), 'rock', skip='ud'); x0, x1 = lo(-6, 6); m.box(b, (x0, 4, 0), (x1, 17, 15), 'plain')
     head = m.bone('head', body, (8, 52, 6))
     m.box(head, (-3, 50, -6), (19, 62, 12), 'plain', marks={'north': [(1, 0, socket(9, 6)), (12, 0, socket(9, 6)), (4, 7, socket(14, 4))]})
     m.box(head, (-3, 62, -8), (19, 67, 12), 'strata')
@@ -704,7 +778,7 @@ def monolith():
         M, o = m.world(p, 'body'); sh = add(o, mv(M, sub(m.at['arm_l'].pivot, m.at['body'].pivot)))
         touch = next((g for g in range(85, 0, -1) if sh[1] + m.low('arm_l', rot((g, 0, 0))) <= 0), 25)
         w = track(t, (0, 0), (.25, -8), (.9, 158), (1.1, 166), (hit, touch, fall), (1.62, touch), (L, 0))
-        for n, s in (('arm_l', -1), ('arm_r', 1)): p[n] = {'rot': (w - lean * (1 if t > 1.1 else ease(t / 1.1)), 0, 0)}
+        for n, s in (('arm_l', -1), ('arm_r', 1)): p[n] = {'rot': (w - p['body']['rot'][0] * (1 if t > 1.1 else ease(t / 1.1)), 0, 0)}
         return p
     m.motion('attack', L, attack, 69, loop=False, hit=hit)
     m.collapse(2.6, ['body', 'head', 'crest1', 'arm_l', 'arm_r', 'leg_l', 'leg_r'], 12, 4, snuff=('core', 'eyes', 'mouth'), n=44, g=330., delay={'arm_l': .1, 'arm_r': .24, 'crest1': .3, 'head': .36, 'body': .6, 'leg_l': .72, 'leg_r': .8},
@@ -713,9 +787,8 @@ def monolith():
 
 
 def shot():
-    """The flung stone, split by its light."""
-    m = Art('skarn_shot'); b = m.bone('shard', None, (8, 4, 8))
-    m.box(b, (5, 0, 5), (11, 3, 11), 'rock'); m.box(b, (6, 3, 6), (10, 5, 10), 'seam', skip='ud'); m.box(b, (5, 5, 5), (11, 8, 11), 'rock', v=1)
+    """The flung boulder, a small one."""
+    m = Art('skarn_shot'); boulder(m, m.bone('shard', None, (8, 4, 8)), (8, 4, 8), 4)
     m.motion('idle', .6, lambda t: {'shard': {'rot': (-600 * t, 0, 25 * math.sin(TAU * t / .6))}}, 12)
     m.save(block_model=False)
 
@@ -724,108 +797,96 @@ TURN = (('north', 0), ('east', 90), ('south', 180), ('west', 270))
 OFF = .01
 
 
-def lit(on): return (1, 1, 1 if on else .5)      # a lamp is a thin pane before a wall: squashed towards the middle it is hidden
 def facing(id): write_json(f'blockstates/{id}.json', {'variants': {f'facing={d}': {'model': f'clamorworks:block/{id}', **({'y': y} if y else {})} for d, y in TURN}})
 
 
 def geode():
-    """The nest: a boulder broken open at the front. Eyes look out of the dark; crystal has burst through the top."""
-    m = Art('geode', (3, 2, 3)); base = m.bone('base', baked=True)
-    m.box(base, (-15, 0, -12), (31, 2, 30), 'rock', skip='d')
-    cr = lambda x, y: [(x, y, CRACK)]      # a dome in three steps, with an arch of a hole in front
-    m.box(base, (-14, 2, -8), (-2, 11, 25), 'rock', skip='d', marks={'west': cr(4, 1) + cr(19, 2), 'north': cr(2, 1)}); m.box(base, (18, 2, -8), (30, 11, 25), 'rock', skip='d', marks={'east': cr(5, 1), 'north': cr(4, 2)}); m.box(base, (-2, 2, 18), (18, 11, 28), 'rock', skip='dwe')
-    m.box(base, (-11, 11, -6), (0, 19, 22), 'plain', skip='d', marks={'west': cr(12, 1)}); m.box(base, (16, 11, -6), (27, 19, 22), 'plain', skip='d', marks={'east': cr(8, 0), 'north': cr(2, 1)}); m.box(base, (0, 11, 18), (16, 19, 24), 'plain', skip='dwe')
-    m.box(base, (-8, 19, -5), (24, 24, 20), 'rock', marks={'north': cr(3, 0) + [(20, 0, CRACK[:5])]}); m.box(base, (-2, 2, -1), (18, 19, 0), 'void', skip='duswe')
-    for a, b in (((-15, 2, -11), (-9, 5, -8.5)), ((23, 2, -12), (29, 4, -8.5))): m.box(base, a, (b[0], b[1], round(b[2])), 'plain', skip='d')
-    lid = []
-    for i, (a, b, piv) in enumerate((((-9, 24, -6), (1, 29, 1), (-4, 24, 0)), ((14, 24, -6), (25, 31, 0), (20, 24, -2)), ((-9, 24, 11), (-3, 32, 21), (-6, 24, 16)), ((18, 24, 10), (25, 28, 21), (21, 24, 15)))):
-        p = m.bone(f'petal{i + 1}', None, piv); lid.append(p.name); m.box(p, a, b, 'plain', skip='d')      # broken shell standing round the split top
-    for i, (x, y, w, rows) in enumerate(((2, 7, 12, ('##..', '####', '####')), (8, 14, 6, ('##', '##')), (-1, 3, 6, ('##', '##')))):
-        m.eyes(m.bone(f'eyes{i + 1}', None, (x + w / 2, y + len(rows) / 2, -1)), -1, y, (x, x + w - len(rows[0])), rows)
-    heart = m.bone('heart', None, (8, 24, 8))
-    for x, z, w, d, h in ((4, 5, 7, 7, 12), (11, 9, 5, 5, 8), (0, 9, 4, 5, 6), (9, 2, 4, 3, 5)): m.box(heart, (x, 24, z), (x + w, 24 + h, z + d), 'crystal', skip='d'); m.box(heart, (x + 1, 24 + h, z + 1), (x + w - 1, 26 + h, z + d - 1), 'crystal', skip='d')
-    shoot = m.bone('shoots', None, (8, 2, -8))
-    for x, z, w, h in ((-8, -11, 3, 6), (-12, -12, 3, 9), (19, -11, 3, 5)): m.box(shoot, (x, 2, z), (x + w, 2 + h, z + w), 'crystal', skip='d')
+    """The nest: a stone egg as big as a hut, cracked open. Eyes look out of the hole; crystal spikes burst from the cracks."""
+    m = Art('geode', (3, 2, 3)); base = m.bone('base', baked=True); AT = (-16, 0, -16)
+    RAD = (21, 23.5, 23.5, 23, 21.5, 19, 15); HOLE = {1: (-2, 14), 2: (-6, 18), 3: (-6, 14), 4: (-2, 14), 5: (2, 10), 6: (6, 14)}      # ragged, and running up into a crack
+    inside = lambda x, y, z: (abs(x - 8) / RAD[y]) ** 2.2 + (abs(z - 8) / RAD[y]) ** 2.2 <= 1
+    egg = {(i, j, k) for i in range(12) for j in range(7) for k in range(12) if inside(i * 4 - 14, j, k * 4 - 14)}
+    hollow = {(i, j, k) for i, j, k in egg if j in HOLE and HOLE[j][0] <= i * 4 - 16 < HOLE[j][1] and k < (3 if j < 5 else 5)}
+    hollow |= {(i, 6, k) for i, j, k in egg if j == 6 and (4 <= i <= 7 and 3 <= k <= 8 or (i + k) % 5 == 0)} | {(i, 5, k) for i in (5, 6) for k in range(4, 8)}      # the top is broken off
+    egg -= hollow; egg |= {(3, 7, 4), (3, 7, 5), (4, 7, 3), (8, 7, 3), (8, 7, 4), (4, 7, 8), (7, 7, 8)}      # and stands up in teeth
+    mat = lambda q, f: None if f == 'down' else 'void' if f == 'north' and add(q, (0, 0, -1)) in hollow and q[1] < 5 else 'under' if f in ('west', 'east') and add(q, (1 if f == 'east' else -1, 0, 0)) in hollow else 'rock' if (q[0] // 3 + q[1]) % 3 else 'strata'
+    lid = [{q for q in egg if q[1] >= 5 and q[0] < 6}, {q for q in egg if q[1] >= 5 and q[0] >= 6}]; m.voxels(base, egg - lid[0] - lid[1], AT, mat)
+    for n, part in enumerate(lid):
+        p = m.bone(f'petal{n + 1}', None, (-4 + 24 * n, 20, 8)); m.voxels(p, part, AT, lambda q, f: None if f == 'down' else mat(q, f))
+    for a, b in (((-15, 0, -15), (-9, 4, -10)), ((-8, 0, -16), (-5, 2, -13)), ((23, 0, -15), (30, 5, -10)), ((19, 0, -16), (22, 2, -13)), ((28, 0, 24), (32, 4, 29)), ((3, 0, -16), (6, 1, -14))): m.box(base, a, b, 'plain', skip='d')      # rubble
+    for x, y in ((19, 5), (-5, 13)): m.picture(base, ('0..0..0', '0..0..0', '.0..0..', '.0..0..'), (x, y, min(q[2] for q in egg if q[1] == y // 4 and q[0] == (x + 16) // 4) * 4 - 16.06), 'z', .05, only='front')      # claw marks by the hole
+    for i, (x, y, w, rows) in enumerate(((-2, 7, 13, ('###..', '#####', '.####')), (4, 14, 8, ('##.', '###')))): m.eyes(m.bone(f'eyes{i + 1}', None, (x + w / 2, y + len(rows) / 2, -4)), -4, y, (x, x + w - len(rows[0])), rows)
+    BIG, MID, SMALL = ((7, 7), (6, 5), (4, 4), (2, 3)), ((5, 5), (4, 4), (3, 3), (1, 3)), ((4, 4), (3, 3), (1, 3)); sp = []
+    for at, lean, k in (((8, 19, 8), (-10, 15, 9), BIG), ((4, 19, 10), (10, 0, 32), MID), ((13, 19, 7), (-14, 0, -30), MID), ((9, 20, 14), (34, 0, -8), MID),      # out of the broken top
+                        ((27, 11, -3), (-28, 0, -50), MID), ((28, 8, 1), (4, 0, -72), SMALL), ((25, 15, 0), (-14, 0, -30), SMALL),                           # from its shoulder
+                        ((-12, 2, -8), (-32, 0, 26), MID), ((-14, 2, -4), (-8, 0, 48), SMALL), ((-9, 2, -12), (-44, 0, -6), SMALL)): sp.append(m.spike(f'crystal{len(sp) + 1}', at, lean, k).name)
 
     def beat(t, T=1.6, lag=0.):   # lub-dub
         t = (t - lag) % T; return math.exp(-((t - .18) / .07) ** 2) + .6 * math.exp(-((t - .46) / .09) ** 2)
-    def idle(t):      # the light beats twice a round; each pair of eyes blinks and shifts in its own time
-        k = beat(t); p = {'heart': {'scale': (1 + .07 * k, 1 + .05 * k, 1 + .07 * k)}, 'shoots': {'scale': (1, 1 + .06 * k, 1)}}
-        for i, (b, dx) in enumerate(((1.1, 1), (2.3, 1), (.4, 1))): p[f'eyes{i + 1}'] = {'scale': (1, .1 if b < t < b + .14 else 1, 1), 'pos': (dx * track(t, (0, 0), (.3 + .5 * i, 0), (.45 + .5 * i, 1), (1.9 + .3 * i, 1), (2.05 + .3 * i, 0)), 0, 0)}
+    def idle(t):      # the light beats; each pair of eyes blinks and shifts in its own time
+        p = {n: {'scale': (1 + .06 * beat(t, lag=.02 * i), 1 + .08 * beat(t, lag=.02 * i), 1 + .06 * beat(t, lag=.02 * i))} for i, n in enumerate(sp)}
+        for i, (b, dx) in enumerate(((1.1, 1), (2.3, 2))): p[f'eyes{i + 1}'] = {'scale': (1, .1 if b < t < b + .14 else 1, 1), 'pos': (dx * track(t, (0, 0), (.4 + .5 * i, 0), (.5 + .5 * i, 1), (1.9 + .3 * i, 1), (2. + .3 * i, 0)), 0, 0)}
         return p
     m.motion('idle', 3.2, idle, 64)
-    def hurt(t):      # the lid jumps, the eyes shrink back
-        p = {}
-        for i, n in enumerate(lid): p[n] = {'rot': (ring_out(t, .01 * i, 7, 7 + i, 6), 0, ring_out(t, .02 * i, 5, 8, 6)), 'pos': (0, 1.5 * abs(ring_out(t, 0, 1.4, 6, 6)), 0)}
-        s = track(t, (0, 1), (.08, .84, rise), (.25, 1.06), (.6, 1)); p['heart'] = {'scale': (s, track(t, (0, 1), (.08, .9, rise), (.25, 1.04), (.6, 1)), s)}
-        for i in range(3): p[f'eyes{i + 1}'] = {'scale': (1, track(t, (0, 1), (.06, .1, rise), (.2, .1), (.4, 1)), 1)}
+    def hurt(t):      # the broken top jumps, the eyes squeeze shut
+        p = {f'petal{i + 1}': {'rot': (ring_out(t, .01 * i, 5, 8 + i, 6), 0, ring_out(t, .02 * i, 5, 9, 6)), 'pos': (0, abs(ring_out(t, 0, 2, 6, 6)), 0)} for i in range(2)}
+        for i, n in enumerate(sp): s = track(t, (0, 1), (.08, .8, rise), (.25, 1.08), (.6, 1)); p[n] = {'scale': (s, s, s), 'rot': (ring_out(t, .01 * i, 4, 9, 6), 0, ring_out(t, .01 * i, 4, 8, 6))}
+        for i in range(2): p[f'eyes{i + 1}'] = {'scale': (1, track(t, (0, 1), (.06, .1, rise), (.2, .1), (.4, 1)), 1)}
         return p
     m.motion('hurt', .6, hurt, 30, loop=False)
     m.save(block_model=False)
     els, texs = m._elements([base])
-    for g in range(4):       # the still boulder, one block model a grade
+    for g in range(4):       # the still shell, one block model a grade
         write_json(f'models/block/geode_g{g}.json', {'parent': 'block/block', 'ambientocclusion': False, 'textures': {k: t.replace('_g0', f'_g{g}') for k, t in {'particle': 'clamorworks:block/skarn_rock_g0', **texs}.items()}, 'elements': els}, compact=True)
     write_json('blockstates/geode.json', {'variants': {f'facing={d},grade={g}': {'model': f'clamorworks:block/geode_g{g}', **({'y': y} if y else {})} for d, y in TURN for g in range(4)}})
     m.save_item()
 
 
 # ------------------------------------------------------------------ turrets and the bell: deep stone, iron, copper, planks
-def stand(m):
+def stand(m, top=12):
     """The stone foot both turrets share, with the mark of a target on its front."""
-    b = m.bone('base', baked=True); m.box(b, (0, 0, 0), (16, 3, 16), 'polished', skip='d'); m.box(b, (2, 3, 2), (14, 11, 14), 'bricks', skip='ud'); m.box(b, (1, 11, 1), (15, 14, 15), 'polished')
-    m.picture(b, ('.444444.', '45555553', '45222253', '45255253', '45255253', '45222253', '45555553', '.333333.'), (4, 3, 1), 'z', 1, 'iron', {'2': 'copper:2'})
-    return b
-
-
-def arrow(m, name, parent, x, y, z):
-    """A big crossbow bolt along z, tip first: iron head, pale shaft, red fletching. x, y: its axis; z: its tip."""
-    b = m.bone(name, parent, (x, y, z + 10))
-    m.picture(b, ('.55.', '.54.', '5443', '3..2'), (x - 2, y - 1, z), 'y', 2, 'iron')
-    m.box(b, (x - 1, y - 1, z + 3), (x + 1, y + 1, z + 20), 'shaft', skip='n')
-    for a, c in (((x - 2, y - .5), (x - 1, y + .5)), ((x + 1, y - .5), (x + 2, y + .5)), ((x - .5, y + 1), (x + .5, y + 2))): m.box(b, (*a, z + 15), (*c, z + 20), 'fletch')
+    b = m.bone('base', baked=True); m.box(b, (0, 0, 0), (16, 3, 16), 'polished', skip='d'); m.box(b, (2, 3, 2), (14, top - 2, 14), 'bricks', skip='ud'); m.box(b, (1, top - 2, 1), (15, top, 15), 'polished')
+    m.picture(b, ('555555', '522225', '525525', '525525', '522225', '555555'), (5, 3, 1), 'z', 1, 'iron', {'2': 'red:2'})
     return b
 
 
 def bolt_turret():
-    """A big crossbow on a swivel: the bow across the front, a bolt on the rail, four more in the rack above it."""
-    m = Art('bolt_turret', (1, 2, 1)); stand(m)
-    yaw = m.bone('yaw', None, (8, 18, 8)); m.box(yaw, (3, 14, 3), (13, 16, 13), 'iron')
-    for x in (3, 11): m.box(yaw, (x, 16, 6), (x + 2, 25, 11), 'iron', skip='d')
+    """A big crossbow on a swivel: straight stock, one wide bow, a drawn string, one arrow in the groove, a box of spare ones."""
+    m = Art('bolt_turret', (1, 2, 1)); stand(m, 11); Y = 24      # Y: the axis of the arrow
+    yaw = m.bone('yaw', None, (8, 18, 8)); m.box(yaw, (3, 11, 3), (13, 14, 13), 'iron'); m.box(yaw, (5, 14, 5), (11, 17, 11), 'iron', skip='d')
+    for x in (3, 11): m.box(yaw, (x, 14, 5), (x + 2, 23, 11), 'iron', skip='d')
     pitch = m.bone('pitch', yaw, (8, 25, 8)); bow = m.bone('bow', pitch, (8, 22, 9))
-    m.box(bow, (6, 20, -6), (10, 24, 20), 'planks', faces={'up': 'planks_up'}); m.box(bow, (6, 14, 15), (10, 20, 18), 'planks', skip='u')        # stock and grip
-    # the bow: stepped limbs that sweep back and a little up towards their tips
-    m.box(bow, (4, 19, -9), (12, 24, -6), 'iron')
-    steps = ((4, 0, 0), (4, 1, 1), (3, 3, 2), (3, 5, 4), (2, 8, 6)); tips = {}
+    m.box(bow, (6, 19, -12), (10, 23, 20), 'limb', faces={'up': 'groove'}); m.box(bow, (5, 17, 20), (11, 24, 25), 'planks'); m.box(bow, (7, 13, 14), (9, 19, 17), 'limb', skip='u')      # stock, butt, grip
+    steps = ((4, 0, 5), (4, 2, 4), (4, 4, 4), (3, 6, 4)); tip = {}       # the bow: across, how far back, how deep; each box overlaps the last
+    m.box(bow, (4, 18, -11), (12, 24, -6), 'iron')
     for s in (-1, 1):
         x = 8 + 4 * s
-        for w, back, up in steps: x1 = x + w * s; m.box(bow, (min(x, x1), 19 + up, -9 + back), (max(x, x1), 23 + up, -6 + back), 'copper' if w == 2 else 'limb'); x = x1
-        tips[s] = (x - s, 29.5, .5)
-    rest = {}; NOCK = (8, 25.5, 11); LOOSE = (8, 27.5, .5); LEN = 20
+        for i, (w, back, deep) in enumerate(steps): x1 = x + w * s; m.box(bow, (min(x, x1), 19, -11 + back), (max(x, x1), 23, -11 + back + deep), 'copper' if i == 3 else 'bowwood'); x = x1
+        m.box(bow, (min(x - s, x - 2 * s), 23, -3), (max(x - s, x - 2 * s), 25, -1), 'iron', skip='d'); tip[s] = (x - 1.5 * s, 24, -2)
+    NOCK, LOOSE, LEN = (8, 24, 10), (8, 24, -3), 20
     def along(d, s):       # turns a bar lying along the x axis (towards the middle) onto d
         l = math.hypot(*d); u = mul(d, -s / l); return (0, math.degrees(math.asin(clamp(-u[2], -1, 1))), math.degrees(math.atan2(u[1], u[0]))), l / LEN
-    for s in (-1, 1): x, y, z = tips[s]; m.box(m.bone(f'string{(s + 3) // 2}', bow, tips[s]), (min(x, x - LEN * s), y - .5, z - .5), (max(x, x - LEN * s), y + .5, z + .5), 'string')
-    at = ((8, 25), (-.5, 31), (5, 31), (11, 31), (16.5, 31)); R0 = -15
-    for z in (-2, 9):       # the rack: two bars with pegs, on iron legs
-        m.box(bow, (-3, 28, z), (19, 30, z + 2), 'limb')
-        for x in (4, 10): m.box(bow, (x, 22, z), (x + 2, 28, z + 2), 'iron', skip='ud')
-    for i, (x, y) in enumerate(at): arrow(m, f'bolt{i + 1}', bow, x, y, R0 if i == 0 else -9)
-    for i in range(5): m.bone(f'tube{i + 1}', bow, (8, 25, -7))        # no quads: where the game starts bolt i's streak
+    for s in (-1, 1): x, y, z = tip[s]; m.box(m.bone(f'string{(s + 3) // 2}', bow, tip[s]), (min(x, x - LEN * s), y - .5, z - .5), (max(x, x - LEN * s), y + .5, z + .5), 'string')
+    b = m.bone('bolt1', bow, (8, Y, -4))       # the arrow
+    m.box(b, (7, Y - 1, -15), (9, Y + 1, 10), 'shaft', skip='n'); m.picture(b, ('......44', '....4444', '..444444', '55555555', '44444444', '..333333', '....3322', '......22'), (7, Y - 4, -23), 'x', 2, 'iron'); m.picture(b, ('...4..4...', '..44..44..', '..44..43..', '.444..433.', '.444..433.', '4444..4333'), (3, Y - 1, -21), 'y', 2, 'iron')      # a four-edged head
+    for a, c in (((5, Y - .5), (7, Y + .5)), ((9, Y - .5), (11, Y + .5)), ((7.5, Y + 1), (8.5, Y + 3))): m.box(b, (*a, 4), (*c, 10), 'fletch')
+    for x in (3, 11): m.box(bow, (x, 19, 12), (x + 2, 27, 18), 'limb', skip='u')      # the box of spare arrows, standing astride the stock
+    m.box(bow, (3, 27, 11), (13, 32, 19), 'planks', faces={'up': 'void'})
+    for i, (x, z) in enumerate(((5.5, 13), (10.5, 13), (5.5, 17), (10.5, 17))):
+        b = m.bone(f'bolt{i + 2}', bow, (x, 32, z)); m.box(b, (x - .46, 31, z - .46), (x + .46, 37, z + .46), 'shaft', skip='d'); m.box(b, (x - 1.5, 33, z - .5), (x + 1.5, 36, z + .5), 'fletch'); m.box(b, (x - .48, 33.04, z - 1.5), (x + .48, 35.96, z + 1.5), 'fletch')
+    for i in range(5): m.bone(f'tube{i + 1}', bow, (8, Y, -13))        # no quads: where the game starts arrow i's streak
     def string(p, k):       # k = 1 drawn, 0 loosed
-        for s in (-1, 1): r, l = along(sub(mix(LOOSE, NOCK, k), tips[s]), s); p[f'string{(s + 3) // 2}'] = {'rot': r, 'scale': (l, 1, 1)}
+        for s in (-1, 1): r, l = along(sub(mix(LOOSE, NOCK, k), tip[s]), s); p[f'string{(s + 3) // 2}'] = {'rot': r, 'scale': (l, 1, 1)}
     seq = (0, .07, .14, .21, .28)
     def fire(t):
-        p = {}; kick = 0
-        for i, t0 in enumerate(seq):
-            s = t - t0; x, y = at[i]; home = (0, 0, 0); rail = (8 - x, 25 - y, R0 + 9 if i else 0); n = f'bolt{i + 1}'
-            if s < -.045: p[n] = {'pos': home}
-            elif s <= 0: p[n] = {'pos': mix(home, rail, ease((s + .045) / .045))}
-            elif s < .03: p[n] = {'pos': add(rail, (0, 0, -24 * s / .03)), 'scale': (1, 1, 1)}
-            else: k = max(OFF, clamp((t - .36 - i * .015) / .07)); p[n] = {'pos': (0, 4 * (1 - k), 0), 'scale': (k, k, k)}      # the rack fills again
-            if s > 0: kick += track(s, (0, 0), (.02, 1, rise), (.16, 0))
-        s = t - max((t0 for t0 in seq if t0 <= t), default=0); string(p, track(s, (0, 1), (.012, 0), (.028, 0), (.062, 1)) if t < .33 else 1)
-        p['bow'] = {'pos': (0, 0, 1.4 * kick), 'rot': (1.6 * kick, 0, 0)}; return p
+        p = {}; kick = sum(track(t - t0, (0, 0), (.02, 1, rise), (.16, 0)) for t0 in seq if t > t0); n = max((i for i, t0 in enumerate(seq) if t0 <= t), default=0); s = t - seq[n]
+        if s < .025: p['bolt1'] = {'pos': (0, 0, -22 * s / .025)}
+        elif n < 4: k = clamp((s - .035) / .03); p['bolt1'] = {'pos': (0, 0, 6 * (1 - k)), 'scale': (1, 1, 1) if k > 0 else (OFF,) * 3}       # the next one slides out of the box
+        else: k = clamp((t - .4) / .08); p['bolt1'] = {'pos': (0, 0, 6 * (1 - k)), 'scale': (1, 1, 1) if k > 0 else (OFF,) * 3}
+        for i in range(4): p[f'bolt{i + 2}'] = {'pos': (0, -6 * (clamp((t - seq[i] - .02) / .04) - ease((t - .4 - .01 * i) / .07)), 0)}
+        string(p, track(s, (0, 1), (.012, 0), (.03, 0), (.062, 1)) if n < 4 else track(s, (0, 1), (.012, 0), (.06, 0), (.13, 1))); p['bow'] = {'pos': (0, 0, 1.4 * kick), 'rot': (1.4 * kick, 0, 0)}; return p
     m.motion('fire', .5, fire, 100, loop=False, shots=list(seq))
-    def idle(t): p = {}; string(p, 1); p['bow'] = {'rot': (.5 * math.sin(TAU * t / 3), 0, 0)}; return p
+    def idle(t): p = {}; string(p, 1); p['bow'] = {'rot': (.4 * math.sin(TAU * t / 3), 0, 0)}; return p
     m.motion('idle', 3., idle, 12)
     m.save(particle='ward_bricks'); facing(m.id)
     for n in ('string1', 'string2'): m.at[n].planes = []      # turned parts have no place in an item model
@@ -833,56 +894,53 @@ def bolt_turret():
 
 
 def lens_turret():
-    """A spyglass the size of a cannon: three copper drums, the widest in front with a fat lens in it."""
+    """A cannon with a lens for a mouth: long copper barrel, dark muzzle, sight on top, wooden stock behind."""
     m = Art('lens_turret', (1, 2, 1)); stand(m); C = (8, 23)
-    yaw = m.bone('yaw', None, (8, 15.5, 8)); m.box(yaw, (3, 14, 3), (13, 16, 13), 'iron')
-    for x in (0, 14): m.box(yaw, (x, 14, 5), (x + 2, 26, 11), 'iron')
-    for x in (2, 13): m.box(yaw, (x, 14, 6), (x + 1, 16, 10), 'iron', skip='we')
-    pitch = m.bone('pitch', yaw, (8, 23.2, 8))
-    m.box(pitch, (2, 21, 6), (3, 25, 10), 'polished'); m.box(pitch, (13, 21, 6), (14, 25, 10), 'polished')
-    mid = m.bone('lens2', pitch, (8, 23, 6)); m.drum(mid, C, 5, 0, 12, 'copper'); m.drum(mid, C, 4, 12, 18, 'copper', skip='n'); m.drum(mid, C, 5, 18, 21, 'iron', cut_=2)
-    hood = m.bone('lens1', pitch, (8, 23, -3))
-    ring = lambda n, c, hole: [''.join('.' if min(x, n - 1 - x) + min(y, n - 1 - y) < c or (min(x, n - 1 - x) >= 2 and min(y, n - 1 - y) >= 2 and min(x, n - 1 - x) + min(y, n - 1 - y) >= c + 2 and hole) else '4' if x + y < n - 2 and (min(x, n - 1 - x, y, n - 1 - y) == 0 or min(x, n - 1 - x) + min(y, n - 1 - y) == c) else '1' if x + y > n and (max(x, y) == n - 1 or min(x, n - 1 - x) + min(y, n - 1 - y) == c) else '3' if x + y < n else '2' for x in range(n)) for y in range(n)]
-    m.picture(hood, ring(14, 4, True), (1, 16, -8), 'z', 2, 'iron'); m.picture(hood, ring(14, 4, True), (1, 16, -6), 'z', 7, 'copper')
-    glass = lambda legend: [''.join(('.' if min(x, 9 - x) + min(y, 9 - y) < 2 else legend[0] if x + y in (5, 6, 9) and x < 8 else legend[3] if x + y > 14 or x == 9 or y == 9 else legend[1] if x + y < 9 else legend[2]) for x in range(10)) for y in range(10)]
-    m.picture(hood, glass('5321'), (3, 18, -6), 'z', 2, 'glass'); m.picture(m.bone('glow1', hood, (8, 23, -6)), [r[2:8] for r in glass('4432')[2:8]], (5, 20, -7), 'z', 1, 'lamp')
-    m.motion('idle', 4., lambda t: {'glow1': {'pos': (0, 0, 2), 'scale': (.9, .9, 1)}, 'lens1': {'pos': (0, 0, .35 * math.sin(TAU * t / 4))}}, 16)
-    m.motion('fire', 1., lambda t: {'lens1': {'pos': (0, 0, -3 + .4 * math.sin(TAU * t))}, 'lens2': {'pos': (.12 * math.sin(TAU * 4 * t), 0, .5)}}, 24)
+    yaw = m.bone('yaw', None, (8, 15.5, 8)); m.box(yaw, (3, 12, 3), (13, 14, 13), 'iron'); m.box(yaw, (0, 14, 5), (16, 16, 11), 'iron')
+    for x in (0, 14): m.box(yaw, (x, 16, 5), (x + 2, 26, 11), 'iron', skip='d')
+    pitch = m.bone('pitch', yaw, (8, 23.2, 8)); back = m.bone('lens2', pitch, (8, 23, 10))
+    m.drum(back, C, 6, 3, 13, 'copper'); m.drum(back, C, 4, 13, 15, 'iron', skip='n'); m.box(back, (6, 19, 15), (10, 25, 21), 'limb'); m.box(back, (5, 15, 21), (11, 25, 24), 'planks'); m.box(back, (7, 14, 15), (9, 19, 18), 'limb', skip='u')
+    m.box(back, (7, 29, 4), (9, 31, 6), 'iron', skip='d'); m.box(back, (7, 29, 10), (9, 31, 12), 'iron', skip='d'); m.box(back, (6, 31, 1), (10, 34, 14), 'dark', faces={'north': 'bore'})      # the sight
+    barrel = m.bone('lens1', pitch, (8, 23, -4)); m.drum(barrel, C, 5, -12, 3, 'copper', skip='n'); m.drum(barrel, C, 5.5, -3, -1, 'dark', cut_=2); m.box(barrel, (7.5, 28, -11), (8.5, 31, -10), 'dark', skip='d')
+    def ring(n, c, t):      # a stepped ring n px across, corners cut c, t px thick
+        rows = []
+        for y in range(n):
+            e = lambda v: min(v, n - 1 - v); rows.append(''.join('.' if e(x) + e(y) < c or (e(x) >= t and e(y) >= t and e(x) + e(y) >= c + t) else '4' if x + y < n - 1 and (e(x) == 0 or e(y) == 0 or e(x) + e(y) == c) else '1' if e(x) == 0 or e(y) == 0 or e(x) + e(y) == c else '2' for x in range(n)))
+        return rows
+    m.picture(barrel, ring(12, 4, 2), (2, 17, -16), 'z', 4, 'deep')
+    glass = [''.join('.' if min(x, 7 - x) + min(y, 7 - y) < 2 else '4' if x + y in (4, 5) and x < 5 else '0' if x + y > 11 or x == 7 or y == 7 else '2' if x + y < 7 else '1' for x in range(8)) for y in range(8)]
+    hot = [''.join('.' if min(x, 7 - x) + min(y, 7 - y) < 2 else '4' if 1 < x < 6 and 1 < y < 6 else '3' for x in range(8)) for y in range(8)]
+    m.picture(barrel, glass, (4, 19, -13), 'z', 1, 'glass'); m.picture(m.bone('glow1', barrel, (8, 23, -13)), hot, (4, 19, -13.1), 'z', .1, 'lamp', only='front')
+    m.motion('idle', 4., lambda t: {'glow1': {'pos': (0, 0, .6)}, 'lens1': {'pos': (0, 0, .3 * math.sin(TAU * t / 4))}}, 16)
+    m.motion('fire', 1., lambda t: {'lens1': {'pos': (0, 0, 1 + .5 * math.sin(TAU * 2 * t))}, 'lens2': {'pos': (.1 * math.sin(TAU * 4 * t), 0, .4 + .2 * math.sin(TAU * 2 * t))}}, 24)
     m.save(particle='ward_bricks'); facing(m.id); m.at['glow1'].planes = []; m.save_item()
 
 
 def great_bell():
-    """The ending: a stone gate with a stepped roof, and in it a copper bell two blocks wide."""
-    m = Art('great_bell', (5, 6, 5)); base = m.bone('base', baked=True); PY = 68
-    m.box(base, (-16, 0, -16), (32, 4, 32), 'polished', skip='d'); m.box(base, (-12, 4, -12), (28, 6, 28), 'planks', skip='d')
+    """The ending: a golden bell as tall as two people, hung from one great beam between two posts."""
+    m = Art('great_bell', (5, 6, 5)); base = m.bone('base', baked=True); PY = 82
+    m.box(base, (-16, 0, -16), (32, 3, 32), 'bricks', skip='d', faces={'up': 'polished'}); m.box(base, (-10, 3, -10), (26, 5, 26), 'planks', skip='d')
     fr = m.bone('frame')
-    for a, c in (((-32, 0, -32), (48, 3, -16)), ((-32, 0, 32), (48, 3, 48)), ((-32, 0, -16), (-16, 3, 32)), ((32, 0, -16), (48, 3, 32))): m.box(fr, a, c, 'bricks', skip='d')
-    for x in (-28, 32):
-        m.box(fr, (x, 9, -8), (x + 12, 72, 24), 'bricks', skip='ud'); m.box(fr, (x - 2, 3, -10), (x + 14, 9, 26), 'polished', skip='d'); m.box(fr, (x - 2, 72, -10), (x + 14, 78, 26), 'polished', skip='u')
-    m.box(fr, (-30, 78, -10), (46, 84, 26), 'bricks', skip='u'); m.box(fr, (-32, 84, -16), (48, 89, 32), 'polished'); m.box(fr, (-26, 89, -8), (42, 93, 24), 'bricks', faces={'up': 'polished'}, skip='d'); m.box(fr, (-18, 93, 0), (34, 96, 16), 'copper', skip='d')
-    m.box(fr, (-25, 14, -9), (-19, 19, -8), 'copper', skip='s')
-    sl = m.bone('slit', None, (8, 60, 8))
-    for x in (-24, 36):
-        for z, f in ((-8.05, 's'), (24.05, 'n')): m.box(sl, (x, 56, min(z, z - .5 if z > 0 else z)), (x + 4, 62, max(z, z + .5 if z < 0 else z)), 'lamp', skip=f + 'weud')
-    bell = m.bone('bell', None, (8, PY, 8)); m.box(bell, (-14, 64, 4), (26, 72, 12), 'planks'); m.box(bell, (26, 66, 6), (31, 70, 10), 'iron', skip='w')
-    for x in (-2, 14): m.box(bell, (x, 63, 3), (x + 4, 73, 13), 'iron')
-    m.box(bell, (4, 60, 4), (12, 64, 12), 'copper', skip='ud')
-    for (r, y0, y1) in ((6, 56, 60), (9, 48, 56), (12, 36, 48), (15, 31, 36)): m.box(bell, (8 - r, y0, 8 - r), (8 + r, y1, 8 + r), 'copper', faces={'down': 'void'} if r == 15 else None)
-    cl = m.bone('clapper', bell, (8, 60, 8)); m.box(cl, (7, 31, 7), (9, 40, 9), 'iron', skip='ud'); m.box(cl, (5, 25, 5), (11, 31, 11), 'iron')
-    wh = m.bone('wheel', None, (27, PY, 8))
-    for z0, z1, h in ((4, 12, 9), (1, 4, 7), (12, 15, 7), (-1, 1, 4), (15, 17, 4)): m.box(wh, (26, PY - h, z0), (28, PY + h, z1), 'planks')
-    pull = m.bone('pull', None, (27, 40, 18)); m.box(pull, (26, 24, 17), (28, 68, 19), 'posts', skip='d'); m.box(pull, (25, 17, 16), (29, 24, 20), 'iron')
+    for s in (-1, 1):
+        x = 8 + 35 * s; m.box(fr, (x - 5, 0, -24), (x + 5, 6, 40), 'logs', skip='d'); m.box(fr, (x - 4, 6, 3), (x + 4, 78, 13), 'posts', skip='d')
+        for z0, z1, h in ((-10, -2, 14), (-2, 3, 26), (18, 26, 14), (13, 18, 26)): m.box(fr, (x - 3, 6, z0), (x + 3, h, z1), 'posts', skip='d')      # stepped struts
+        m.box(fr, (x - 5, 24, 2), (x + 5, 28, 14), 'iron'); m.box(fr, (x - 5, 66, 2), (x + 5, 70, 14), 'iron')
+        a, b = sorted((x - 4 * s, x - 12 * s)); m.box(fr, (a, 70, 4), (b, 78, 12), 'limb', skip='u')
+    m.box(fr, (-32, 78, 2), (48, 90, 14), 'logs'); m.box(fr, (-30, 90, 4), (46, 93, 12), 'planks', skip='d')
+    bell = m.bone('bell', None, (8, PY, 8)); axis = (8, 8)
+    m.box(bell, (4, 70, 5), (12, 78, 11), 'iron', skip='u'); m.turned(bell, axis, ((8, 66, 70), (13, 60, 66), (15, 50, 60), (16, 42, 50), (18, 36, 42), (21, 31, 36), (23, 28, 31)), 'gold', band={3: 'gold_band'})
+    cl = m.bone('clapper', bell, (8, 62, 8)); m.box(cl, (7, 32, 7), (9, 40, 9), 'iron', skip='u'); m.box(cl, (4, 24, 4), (12, 32, 12), 'dark')
+    pull = m.bone('pull', None, (33, 40, 8)); m.box(pull, (32, 26, 7), (34, 78, 9), 'rope', skip='u'); m.box(pull, (31, 20, 6), (35, 26, 10), 'red')
 
-    def swing(p, a, c, on):
-        p['bell'] = {'rot': (a, 0, 0)}; p['wheel'] = {'rot': (a, 0, 0)}; p['clapper'] = {'rot': (c, 0, 0)}; p['pull'] = {'pos': (0, -9 * math.radians(a), 0)}; p['slit'] = {'scale': lit(on)}; return p
-    m.motion('idle', 5., lambda t: swing({}, 1.3 * math.sin(TAU * t / 5), 1.6 * math.sin(TAU * t / 5 - 1), False), 20)
+    def swing(p, a, c): p['bell'] = {'rot': (a, 0, 0)}; p['clapper'] = {'rot': (c, 0, 0)}; p['pull'] = {'pos': (0, -11 * math.radians(a), 0)}; return p
+    m.motion('idle', 5., lambda t: swing({}, 1.3 * math.sin(TAU * t / 5), 1.6 * math.sin(TAU * t / 5 - 1)), 20)
     P = 1.5; A = 17.
-    def theta(t): return 54 * track(t, (0, 0), (1.5, 1), (3.9, 1), (6, 0)) * math.sin(TAU * t / P)
+    def theta(t): return 42 * track(t, (0, 0), (1.5, 1), (3.9, 1), (6, 0)) * math.sin(TAU * t / P)
     def lag(t):      # the clapper hangs behind the bell until it lands on the far lip and rides with it
         rel = A * 50 / 27 * track(t, (0, 0), (1.5, 1), (4, 1), (6, 0)) * math.sin(TAU * t / P - 2.25); return max(-A, min(A, rel))
     ts = [i / 400 for i in range(2400)]; hits = [round(a, 2) for a, b_ in zip(ts, ts[1:]) if abs(lag(a)) < A <= abs(lag(b_))]
-    m.motion('ring', 6., lambda t: swing({}, theta(t), lag(t), .1 < t < 5.8), 96, loop=False, hits=hits)
-    m.save(particle='ward_bricks'); facing(m.id); sl.planes = []; m.save_item()
+    m.motion('ring', 6., lambda t: swing({}, theta(t), lag(t)), 96, loop=False, hits=hits)
+    m.save(particle='ward_bricks'); facing(m.id); m.save_item()
 
 
 # ------------------------------------------------------------------ ground: lodes and the seep
@@ -971,9 +1029,11 @@ def icons():
                          '....0543bcb2110.', '...0543bb32110..', '...043ab32110...', '..0433a22110....', '..043222110.....', '..02221100......', '...011100.......', '....000.........'), 0)
     egg = ('................', '......0000......', '....00443300....', '...0454333220...', '...0443332210...', '..044333332210..', '..043333332210..', '.04333333322210.',
            '.04333333322210.', '.04333333222110.', '.03333332222110.', '.03333322222110.', '..033222222110..', '..002222211100..', '....00111100....', '......0000......')
-    marks = {    # each one's face: its eyes, and where its light runs (from row 4, column 1)
-        'chipper': ('..............', '.acbbbbbbbbca.', '..............', '..00......00..', '..cb0....0bc..', '..ccb0..0bcc..'), 'ram': ('..000....000..', '..cb00..00bc..', '..ccb0..0bcc..', '..............', '..............', '0abbbccbbbbba0'),
-        'lobber': ('..c..b..c..b..', '..b..a..b..a..', '..............', '..00......00..', '..cb0....0bc..', '..ccb0..0bcc..'), 'monolith': ('..000....000..', '..cb00..00bc..', '..ccb0..0bcc..', '......cb......', '......cb......', '......ba......', '......ba......')}
+    marks = {    # each one's face: saw teeth, a slab of a forehead, a boulder overhead, a brow and a mouth (from row 4, column 1)
+        'chipper': ('...5..5..5....', '..55.55.55.5..', '..5555555555..', '..3333333333..', '..cb0....0bc..', '..ccb0..0bcc..', '...cb0..0bc...'),
+        'ram': ('..5555555555..', '..5555005555..', '..4555500554..', '..0000000000..', '..ccb0..0bcc..', '...cb0..0bc...', '..............', '.....0..0.....'),
+        'lobber': ('.....5555.....', '....55c555....', '....455c54....', '..0.0444400...', '..cb0....0bc..', '..ccb0..0bcc..', '..............', '...cbbccbbc...'),
+        'monolith': ('.444444444444.', '.000000000000.', '.0cbb0..0bbc0.', '.0ccb0..0bcc0.', '..0000..0000..', '..............', '...bccbbccb...', '..............')}
     for g, (who, mark) in enumerate(marks.items()):
         rows = [list(r) for r in egg]
         for y, r in enumerate(mark):

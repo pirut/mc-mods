@@ -38,8 +38,8 @@ import org.jetbrains.annotations.Nullable;
 /** A loader arm. {@code facing} is the side it drops on; it picks up on the opposite side. */
 public final class ArmBlock extends BaseEntityBlock {
     public static final DirectionProperty FACING = BlockStateProperties.HORIZONTAL_FACING;
-    private static final VoxelShape SHAPE = Block.box(2, 0, 2, 14, 14, 14);
-    private static final VoxelShape COLLISION = Block.box(2, 0, 2, 14, 8, 14);
+    /** The base. What swings above it is out of reach. */
+    private static final VoxelShape SHAPE = Block.box(1, 0, 1, 15, 12, 15);
 
     public final ArmKind kind;
     private final MapCodec<ArmBlock> codec;
@@ -151,11 +151,6 @@ public final class ArmBlock extends BaseEntityBlock {
     @Override
     public VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
         return SHAPE;
-    }
-
-    @Override
-    public VoxelShape getCollisionShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
-        return COLLISION;
     }
 
     @Override

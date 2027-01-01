@@ -66,7 +66,7 @@ void main(){
   float c=cos(iRot.y), s=sin(iRot.y); vec3 n=vec3(0.,1.,0.);
   p = vec3(p.x, c*p.y - s*p.z, s*p.y + c*p.z); n = vec3(0., c, s);
   c=cos(iRot.x); s=sin(iRot.x); p = vec3(c*p.x+s*p.z, p.y, -s*p.x+c*p.z); n = vec3(s*n.z, n.y, c*n.z);
-  vec4 w = vec4(p+iPos.xyz,1.); vUv=uv*16.; vLayer=iRot.z; vEdge = lift>1.5 ? 1. : .62;
+  vec4 w = vec4(p+iPos.xyz,1.); vUv=uv*16.; vLayer=iRot.z; vEdge = lift>1.5 || (iRot.w>.5 && lift<.5) ? 1. : .62; // both faces of one that stands are its picture
   #ifdef DEPTH
     gl_Position = uSun*w;
   #else
@@ -151,17 +151,17 @@ class World {
       for (const q of b.quads) {
         const pts = []; for (let k = 5; k < 25; k += 5) pts.push(own ? q.slice(k, k + 5) : [...mulPoint(M, q[k], q[k + 1], q[k + 2]), q[k + 3], q[k + 4]]);
         let n = [q[2], q[3], q[4]]; if (!own) { n = mulDir(M, ...n); const l = Math.hypot(...n) || 1; n = n.map(v => v / l); }
-        this.quad(tex[q[0]], pts, n, inst.slot[i], q[1]);
+        this.quad(i === m.fluid ? tinted(m.tex[q[0]], WATER) : tex[q[0]], pts, n, inst.slot[i], q[1]);
       }
     });
     const icons = o.hang ?? HANG[id] ?? ['cog', 'cog'];
-    for (const [i, k] of m.hang) this.icon(icons[k], m.bones[i].pivot, inst.slot[i], k ? 0 : 1);
+    for (const [i, k] of m.hang) this.icon(icons[k], m.bones[i].pivot, inst.slot[i], !k, !k && /kiln/.test(id) ? 1 : 0); // in a kiln it sits in the fire
+    if (m.fluid >= 0) pose.code[m.fluid * 3 + 1] = .7 * 38; // seven tenths full; the layer in the model is 1 px high (TankRenderer.FULL)
     this.insts.push(inst); return inst;
   }
-  /** An item picture, 8 px across, flat and facing north round a bone's pivot. `thick` px deep, like a dropped item. */
-  icon(item, [x, y, z], bone, thick) {
-    const l = itemLayer(item), sheets = thick ? [-.5, 0, .5] : [-.25]; // on a sign it lies a quarter pixel in front of the plate
-    for (const d of sheets) this.quad(l, [[x + 4, y - 4, z + d, 0, 16], [x - 4, y - 4, z + d, 16, 16], [x - 4, y + 4, z + d, 16, 0], [x + 4, y + 4, z + d, 0, 0]], [0, 0, -1], bone);
+  /** An item picture as client/MachineRenderer.java hangs it: 9 px across, facing north round a bone's pivot; on a sign a thin sheet just off the plate. */
+  icon(item, [x, y, z], bone, thick, glow) {
+    const l = itemLayer(item), r = 4.5; for (const d of thick ? [-.28, 0, .28] : [-.19]) this.quad(l, [[x + r, y - r, z + d, 0, 16], [x - r, y - r, z + d, 16, 16], [x - r, y + r, z + d, 16, 0], [x + r, y + r, z + d, 0, 0]], [0, 0, -1], bone, glow);
   }
   /** Shows or hides what hangs on a machine's `item` bones, and fills its `charge` bones (0..1). */
   static show(inst, on) { for (const [i, k] of inst.m.hang) if (!k) inst.pose.code.fill(on ? 1 : 0, i * 3, i * 3 + 3); }
@@ -234,9 +234,9 @@ class World {
       const mats = i.pose.compute(i.base); for (let k = 0; k < mats.length; k++) if (i.slot[k]) this.setBone(i.slot[k], mats[k], i.on ?? 1);
     }
   }
-  item(x, y, z, size, yaw, pitch, lay) {
+  item(x, y, z, size, yaw, pitch, lay, stands = 0) {
     if (this.nItems >= this.maxItems) return; const a = this.iPos.array, b = this.iRot.array, k = this.nItems++ * 4;
-    a[k] = x; a[k + 1] = y; a[k + 2] = z; a[k + 3] = size; b[k] = yaw; b[k + 1] = pitch; b[k + 2] = lay; b[k + 3] = 0;
+    a[k] = x; a[k + 1] = y; a[k + 2] = z; a[k + 3] = size; b[k] = yaw; b[k + 1] = pitch; b[k + 2] = lay; b[k + 3] = stands;
   }
   fx(a, b, w, col, alpha) {
     if (this.nFx >= this.maxFx) return; const k = this.nFx++ * 4, A = this.fA.array, B = this.fB.array, C = this.fC.array;

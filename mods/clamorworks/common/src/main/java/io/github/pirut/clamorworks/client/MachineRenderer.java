@@ -162,6 +162,6 @@ public final class MachineRenderer implements BlockEntityRenderer<MachineBlockEn
 
     /** NeoForge culls block entities by this box. Not an override in common code: Fabric has no such method. */
     public AABB getRenderBoundingBox(MachineBlockEntity be) {
-        return BigBlock.box(be.getBlockPos(), be.spec().radius(), be.spec().height()).inflate(0.5);
+        return BigBlock.box(be.getBlockPos(), be.spec().radius(), be.spec().height()).inflate(1);
     }
 }

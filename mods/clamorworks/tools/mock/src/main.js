@@ -14,8 +14,8 @@ const errors = window.__errors = [];
 
 // ---- stage
 const SCENES = [
-  { id: 'belts', name: 'Belts', make: beltsScene, text: 'Stone, iron and diamond belts, each twice as fast as the last. Two lanes, a side feed, a divider, a dive, a hump and four arms.' },
   { id: 'works', name: 'Works', make: worksScene, text: 'Bores, kilns, fabricators, and a reckoner that eats the cards. A lit window means it is working.' },
+  { id: 'belts', name: 'Belts', make: beltsScene, text: 'Stone, iron and diamond belts, each twice as fast as the last. Two lanes, a side feed, a divider, a dive, a hump and four arms.' },
   { id: 'attack', name: 'Attack', make: attackScene, text: 'The works were too loud. All four grades come at once here; in the game a wave is one grade.' },
   { id: 'models', name: 'Models', make: () => viewerScene(pick), text: 'Every model in the mod. Pick one below.' },
 ];
@@ -28,11 +28,11 @@ function setView(v, keep) {
   const t = { yaw: o.yaw, pitch: o.pitch, zoom: 1, tx: f.T[0], ty: f.T[1], tz: f.T[2] }; if (keep) { t.yaw = cam.want.yaw; t.pitch = cam.want.pitch; } cam.want = t; Object.assign(cam, t); wake();
 }
 function show(id, keep = false) {
-  const def = SCENES.find(s => s.id === id); if (scene) scene.world.dispose(); scene = def.make(); sceneId = id; setView(scene.view, keep); $('caption').textContent = def.text; $('viewer').hidden = id !== 'models'; tellAbout(null); hintText();
+  const def = SCENES.find(s => s.id === id); if (scene) scene.world.dispose(); scene = def.make(); sceneId = id; setView(scene.view, keep); $('caption').textContent = def.text; $('viewer').hidden = id !== 'models'; tellAbout(null); hintText(); $('labels').replaceChildren(); makeTags();
   for (const b of $('stops').children) { const on = b.dataset.id === id; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }
   if (id === 'models') drawViewer(); window.__scene = scene;
 }
-const clampCam = () => { const w = cam.want, v = scene.view; w.pitch = Math.min(86, Math.max(sceneId === 'models' ? -12 : 12, w.pitch)); w.zoom = Math.min(7, Math.max(.6, w.zoom)); const r = v.r; for (const [k, i] of [['tx', 0], ['ty', 1], ['tz', 2]]) w[k] = Math.min(v.target[i] + r, Math.max(v.target[i] - r, w[k])); };
+const clampCam = () => { const w = cam.want, v = scene.view; w.pitch = Math.min(86, Math.max(sceneId === 'models' ? -12 : 12, w.pitch)); w.zoom = Math.min(7, Math.max(v.out ?? .6, w.zoom)); const b = scene.box; for (const [k, i] of [['tx', 0], ['ty', 1], ['tz', 2]]) w[k] = Math.min(b[i + 3], Math.max(b[i], w[k])); };
 const FOV = 26;
 /** Target and distance that put a whole box on the stage, seen from yaw and pitch. */
 function fitBox(b, yaw, pitch, aspect, room = aspect > 1.5 && b[3] - b[0] > 8 ? 1.08 : .97) {
@@ -51,10 +51,21 @@ function aim(c, v, s, aspect) {
 }
 function pan(dx, dy) { const k = (scene.view.r * 2.3 / cam.zoom) / gl.clientHeight, y = cam.yaw * D2R, w = cam.want; w.tx -= (Math.cos(y) * dx + Math.sin(y) * dy) * k; w.tz -= (-Math.sin(y) * dx + Math.cos(y) * dy) * k; clampCam(); }
 
+// ---- names over the machines
+let named = true, tags = [], tagKey = '';
+function makeTags() { tags = (scene.labels ?? []).map(l => { const e = make('span', { textContent: l.text }); $('labels').append(e); return { ...l, e }; }); tagKey = ''; $('names').hidden = !tags.length; $('labels').hidden = !named; for (const t of tags) { t.w = t.e.offsetWidth; t.h = t.e.offsetHeight; } }
+function placeTags() { // where two would touch, the one further down the list steps aside
+  if (!named || !tags.length) return; const W = gl.clientWidth, H = gl.clientHeight, key = [W, H, cam.yaw, cam.pitch, cam.zoom, cam.tx, cam.ty, cam.tz].map(v => v.toFixed(3)).join(); if (key === tagKey) return; tagKey = key;
+  const tools = document.querySelector('.tools'), taken = [[tools.offsetLeft - 4, 0, W, tools.offsetTop + tools.offsetHeight + 4]], v = new THREE.Vector3();
+  for (const t of tags) { v.set(...t.at).project(camera); const x = Math.round((v.x / 2 + .5) * W - t.w / 2), y = Math.round((.5 - v.y / 2) * H - t.h), r = [x - 3, y - 2, x + t.w + 3, y + t.h + 2], ok = v.z < 1 && x > 2 && y > 2 && x + t.w < W - 2 && y + t.h < H - 2 && !taken.some(q => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1]);
+    if (ok) { taken.push(r); t.e.style.transform = `translate(${x}px,${y}px)`; } t.e.classList.toggle('on', ok); }
+}
+$('names').addEventListener('click', () => { named = !named; $('names').setAttribute('aria-pressed', named); $('labels').hidden = !named; if (named) { $('labels').replaceChildren(); makeTags(); } wake(); });
+
 // ---- tap a thing to hear what it is
 let told = null;
 const hintText = () => { const v = stage.classList.contains('full'); $('hint').textContent = sceneId === 'models' ? (v ? 'Two fingers zoom and move' : 'Drag to turn, pinch to zoom') : 'Tap anything to see what it does'; $('hint').classList.toggle('off', !!told); };
-function tellAbout(i) { told = i; $('about').replaceChildren(...(i ? [make('b', { textContent: title(i.id) }), lineOf(blockOf(i.id) === i.id ? i.id : /_belt_/.test(i.id) ? blockOf(i.id) : i.id)] : [])); $('hint').classList.add('off'); wake(); }
+function tellAbout(i) { told = i; $('about').replaceChildren(...(i ? [make('b', { textContent: title(i.id) }), lineOf(i.id)] : [])); $('hint').classList.add('off'); wake(); }
 function rayAt(x, y) { const r = gl.getBoundingClientRect(), v = new THREE.Vector3((x - r.left) / r.width * 2 - 1, 1 - (y - r.top) / r.height * 2, .5).unproject(camera), o = camera.position, d = v.sub(o).normalize(); return { o: [o.x, o.y, o.z], d: [d.x, d.y, d.z] }; }
 /** Distance along a ray to a box in the model's own pixels (the placement is a turn and one scale, so its inverse is its transpose). */
 function hitBox(i, { o, d }, grow = 0) {
@@ -132,11 +143,11 @@ function frame(t) {
   const w = cam.want; let move = false; for (const k of ['yaw', 'pitch', 'zoom', 'tx', 'ty', 'tz']) { const d = w[k] - cam[k]; if (Math.abs(d) > .0005) { cam[k] += d * Math.min(1, dt * 14); move = true; } else cam[k] = w[k]; }
   if (paused && !move && !dirty) return; if (dirty) dirty--; const c0 = performance.now();
   const W = gl.clientWidth, H = gl.clientHeight, d = Math.min(2, devicePixelRatio || 1); if (gl.width !== Math.round(W * d) || gl.height !== Math.round(H * d)) { renderer.setPixelRatio(d); renderer.setSize(W, H, false); scene.view.d = fitBox(scene.view.now, cam.yaw, cam.pitch, W / H).d; }
-  const rate = paused ? 0 : dt, f = scene.step(rate); scene.world.begin(); scene.world.ticksF = f; if (told?.hidden) tellAbout(null); scene.frame(f, rate); scene.world.pose(rate); if (told) frameRound(told, scene.world); aim(camera, scene.view, cam, W / H); scene.world.draw(camera, scene.box, null, f); perf.frames++; perf.cpu += performance.now() - c0;
+  const rate = paused ? 0 : dt, f = scene.step(rate); scene.world.begin(); scene.world.ticksF = f; if (told?.hidden) tellAbout(null); scene.frame(f, rate); scene.world.pose(rate); if (told) frameRound(told, scene.world); aim(camera, scene.view, cam, W / H); scene.world.draw(camera, scene.box, null, f); placeTags(); perf.frames++; perf.cpu += performance.now() - c0;
 }
 for (const s of SCENES) { const b = make('button', { type: 'button', className: 'stop', textContent: s.name, onclick: () => show(s.id) }); b.dataset.id = s.id; b.setAttribute('role', 'tab'); $('stops').append(b); }
 $('stops').addEventListener('keydown', e => { const i = SCENES.findIndex(s => s.id === sceneId), j = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : -9; if (SCENES[j]) { show(SCENES[j].id); $('stops').children[j].focus(); } });
 new IntersectionObserver(es => { onScreen = es[0].isIntersecting; wake(); }).observe(stage);
 try {
-  await startEngine(gl); camera = new THREE.PerspectiveCamera(); if (calm) setPaused(true); const want = location.hash.slice(1); show(SCENES.some(s => s.id === want) ? want : 'belts'); $('status').classList.add('off'); requestAnimationFrame(frame); window.__ready = true; window.__cam = cam; window.__pick = pick; window.__project = w => { const v = new THREE.Vector3(...w).project(camera); return [v.x / 2 + .5, .5 - v.y / 2]; }; window.__tell = { thingAt, tellAbout, title, lineOf, ids: ORDER };
+  await startEngine(gl); camera = new THREE.PerspectiveCamera(); if (calm) setPaused(true); const want = location.hash.slice(1); show(SCENES.some(s => s.id === want) ? want : 'works'); $('status').classList.add('off'); requestAnimationFrame(frame); window.__ready = true; window.__cam = cam; window.__pick = pick; window.__project = w => { const v = new THREE.Vector3(...w).project(camera); return [v.x / 2 + .5, .5 - v.y / 2]; }; window.__tell = { thingAt, tellAbout, title, lineOf, ids: ORDER };
 } catch (e) { errors.push(String(e?.stack ?? e)); console.error(e); $('status').textContent = THREE ? 'This browser could not start the 3D view. The screens below still work.' : 'The 3D view needs a connection to cdn.jsdelivr.net. Reload once you are online.'; }

@@ -36,7 +36,8 @@ public class SkarnLobber extends SkarnEntity {
         SkarnShot shot = new SkarnShot(level, this, grade(), (float) getAttributeValue(Attributes.ATTACK_DAMAGE), kind().blockDamage(grade()));
         // Where the art lets go of the stone
         Vec3 ahead = Vec3.directionFromRotation(0, getYRot());
-        shot.setPos(getX() + ahead.x * 0.25, getY() + 1.4, getZ() + ahead.z * 0.25);
+        // Where the model's arm lets go: above, ahead and to its left.
+        shot.setPos(getX() + ahead.x * 1.1 + ahead.z * 0.9, getY() + 2.2, getZ() + ahead.z * 1.1 - ahead.x * 0.9);
         shot.lob(aim);
         level.addFreshEntity(shot);
         playSound(SoundEvents.DEEPSLATE_PLACE, 1.2f, 0.7f);

@@ -15,9 +15,6 @@ import net.minecraft.world.phys.AABB;
 
 /** A loader arm and what it carries. */
 public final class ArmRenderer implements BlockEntityRenderer<ArmBlockEntity> {
-    /** Directions for {@link ItemDraw#simple}, laid out like a belt track's: facing north. */
-    private static final float[] NORTH = {0, 0, 0, 0, 0, -1, 1, 0};
-
     private final PartModel[] models = new PartModel[ArmKind.values().length];
     private final PartModel.Options options = new PartModel.Options();
     private final Brush brush = new Brush();
@@ -37,17 +34,9 @@ public final class ArmRenderer implements BlockEntityRenderer<ArmBlockEntity> {
         options.glow = be.activity(partialTick);
         model.render(ps, buf, light, overlay, "swing", swing, options);
         if (!item.isEmpty() && model.bone("swing", swing, "hold", ps, null)) {
+            // The bone is turned so that a picture on it is seen from the sides of the arm
             ItemDraw.reloads();
-            ItemDraw.Look look = ItemDraw.look(item);
-            // The hand closes on the top of a block and on the middle of anything flat
-            float drop = look.flat ? 0.01f : ItemDraw.CUBE * 0.9f;
-            Brush b = brush.begin(ps, buf, light, overlay);
-            if (ItemDraw.real(look, b.distSqr(0, 0, 0))) {
-                ps.translate(0, -drop, 0);
-                ItemDraw.model(item, look, ps, buf, light, overlay);
-            } else {
-                ItemDraw.simple(b, look, 0, -drop, 0, NORTH, 0);
-            }
+            ItemDraw.held(item, ItemDraw.look(item), brush.begin(ps, buf, light, overlay), ps, buf);
         }
         ps.popPose();
     }
@@ -60,7 +49,8 @@ public final class ArmRenderer implements BlockEntityRenderer<ArmBlockEntity> {
     /** NeoForge asks for this before drawing; Fabric has no such method. */
     public AABB getRenderBoundingBox(ArmBlockEntity be) {
         BlockPos p = be.getBlockPos();
-        int r = be.kind().reach;
-        return new AABB(p.getX() - r, p.getY(), p.getZ() - r, p.getX() + 1 + r, p.getY() + 2.5, p.getZ() + 1 + r);
+        // The elbow of the long arm goes up to 2.6 blocks, and the hands reach a little over what they pick from
+        double r = be.kind().reach + 0.25;
+        return new AABB(p.getX() - r, p.getY(), p.getZ() - r, p.getX() + 1 + r, p.getY() + 2.75, p.getZ() + 1 + r);
     }
 }

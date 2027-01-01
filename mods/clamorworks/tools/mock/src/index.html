@@ -7,6 +7,7 @@
 <meta name="theme-color" content="#f1f2ef" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#18181b" media="(prefers-color-scheme: dark)">
 <title>Clamorworks mocks</title>
+<meta name="claude:search" content="Interactive 3D mocks for Clamorworks, an original Minecraft factory mod. Watch live belts, a working factory and a night attack, tap any machine to see what it does, and turn every model with its animations. Below are the mod's screens: fabricator, research loom, noise map and tuning fork. Blocky pixel look, phone friendly.">
 <style>/*CSS*/</style>
 </head>
 <body>
@@ -15,10 +16,12 @@
   <section aria-label="Stage">
     <div class="stage" id="stage">
       <canvas id="gl" tabindex="0" aria-label="3D view. Drag to turn, pinch to zoom, arrow keys turn, plus and minus zoom."></canvas>
+      <div class="labels" id="labels" aria-hidden="true"></div>
       <p class="hint" id="hint"></p>
       <div class="about" id="about" role="status"></div>
       <p class="status" id="status" role="status">Loading the models</p>
       <div class="tools">
+        <button type="button" id="names" aria-label="Names" aria-pressed="true"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 4h16v9h-6l-2 3-2-3H2zm2 2v5h12V6zm1.500 1.500h9v2h-9z" fill-rule="evenodd"/></svg></button>
         <button type="button" id="pause" aria-label="Pause"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="i-pause" d="M5 4h3.4v12H5zM11.6 4H15v12h-3.4z"/><path class="i-play" d="M6 3.6 16 10 6 16.4z"/></svg></button>
         <button type="button" id="full" aria-label="Full view"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="i-open" d="M3 8V3h5v2H5v3zM12 3h5v5h-2V5h-3zM3 12h2v3h3v2H3zM15 12h2v5h-5v-2h3z"/><path class="i-close" d="m4.9 3.5 5.1 5.1 5.1-5.1 1.4 1.4-5.1 5.1 5.1 5.1-1.4 1.4-5.1-5.1-5.1 5.1-1.4-1.4 5.1-5.1-5.1-5.1z"/></svg></button>
       </div>

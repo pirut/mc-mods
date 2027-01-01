@@ -53,6 +53,6 @@ public final class TankRenderer implements BlockEntityRenderer<TankBlockEntity> 
     /** NeoForge asks for this before drawing; Fabric has no such method. */
     public AABB getRenderBoundingBox(TankBlockEntity be) {
         BlockPos p = be.getBlockPos();
-        return new AABB(p.getX() - 1, p.getY(), p.getZ() - 1, p.getX() + 2, p.getY() + 3.1, p.getZ() + 2);
+        return new AABB(p.getX() - 1, p.getY(), p.getZ() - 1, p.getX() + 2, p.getY() + 3.25, p.getZ() + 2);
     }
 }

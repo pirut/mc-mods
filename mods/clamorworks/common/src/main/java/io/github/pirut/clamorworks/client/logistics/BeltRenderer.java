@@ -26,8 +26,8 @@ import net.minecraft.world.phys.AABB;
  */
 public final class BeltRenderer implements BlockEntityRenderer<BeltBlockEntity> {
     private static final float SURFACE_RANGE = 48 * 48, ITEM_RANGE = 64 * 64;
-    /** So items that overlap a little don't flicker: each lies at one of these heights, by what object it is. */
-    private static final float[] STACKING = {0, 0.002f, 0.004f, 0.006f, 0.001f, 0.003f, 0.005f, 0.007f};
+    /** Flat items are wider than the gap between them: each lies a hair higher than the one behind it, so they don't flicker. */
+    private static final float STACKING = 0.016f / BeltGraph.UNIT;
 
     private final Brush brush = new Brush();
     private final PartModel[] dividers = new PartModel[BeltTier.values().length];
@@ -131,17 +131,17 @@ public final class BeltRenderer implements BlockEntityRenderer<BeltBlockEntity> 
             float f = p - k;
             float x = track[a] + (track[c] - track[a]) * f, y = track[a + 1] + (track[c + 1] - track[a + 1]) * f,
                     z = track[a + 2] + (track[c + 2] - track[a + 2]) * f;
-            if (look.flat) y += STACKING[System.identityHashCode(stack) >> 3 & 7];
+            if (look.flat) y += STACKING * (at < 0 ? at + BeltGraph.UNIT : at >= BeltGraph.UNIT ? at - BeltGraph.UNIT : at);
             boolean real = ItemDraw.real(look, b.distSqr(x, y, z));
             if (ps == null) {
                 if (real) left = true;
-                else ItemDraw.simple(b, look, x, y, z, track, a);
+                else ItemDraw.simple(b, look, x, y, z, track, a, look.flat ? ItemDraw.FLAT : ItemDraw.CUBE);
             } else if (real) {
                 ps.pushPose();
                 ps.translate(x, y, z);
                 ps.mulPose(Axis.YP.rotation((float) Math.atan2(-track[a + 7], track[a + 6])));
                 if (track[a + 4] != 0) ps.mulPose(Axis.XP.rotation((float) Math.asin(track[a + 4])));
-                ItemDraw.model(stack, look, ps, buf, b.light, b.overlay);
+                ItemDraw.lying(stack, look, ps, buf, b.light, b.overlay);
                 ps.popPose();
             }
         }
@@ -155,7 +155,7 @@ public final class BeltRenderer implements BlockEntityRenderer<BeltBlockEntity> 
 
     /**
      * The way an item in a divider will most likely go: its lane's turns from now on, as the graph deals them out. If a side turns
-     * out to be full the item goes elsewhere after all and is seen to jump, under the lid.
+     * out to be full the item goes elsewhere after all and is seen to jump.
      */
     private int way(BeltGraph.Cell<ItemStack> cell, int lane, int i, ItemStack stack) {
         boolean sides = exits[1] || exits[2];
@@ -179,6 +179,6 @@ public final class BeltRenderer implements BlockEntityRenderer<BeltBlockEntity> 
     /** NeoForge asks for this before drawing; Fabric has no such method. */
     public AABB getRenderBoundingBox(BeltBlockEntity be) {
         BlockPos p = be.getBlockPos();
-        return new AABB(p.getX(), p.getY(), p.getZ(), p.getX() + 1, p.getY() + 1.6, p.getZ() + 1);
+        return new AABB(p.getX() - 0.25, p.getY(), p.getZ() - 0.25, p.getX() + 1.25, p.getY() + 1.75, p.getZ() + 1.25);
     }
 }
