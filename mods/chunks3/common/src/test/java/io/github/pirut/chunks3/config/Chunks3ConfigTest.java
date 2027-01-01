@@ -53,4 +53,21 @@ class Chunks3ConfigTest {
         assertNull(System.getProperty("chunks3.far.smooth"), "the default leaves it unset: blocks everywhere");
         assertEquals(Far.DEFAULT_DETAIL, Far.detail());
     }
+
+    /** A file the last release saved, with a farther distance, loads as it did, and a start leaves it as it was. */
+    @Test void aFileOfTheLastReleaseLoadsAsBeforeAndIsNotRewritten(@TempDir Path dir) throws java.io.IOException {
+        Path file = dir.resolve("chunks3-client.properties");
+        Files.writeString(file, "# Chunks3 client settings.\nfarDetail=22\nfarSharpness=sharpest\nfarSmooth=off\nfarTargetFps=0\n");
+        byte[] saved = Files.readAllBytes(file);
+        try {
+            Chunks3Config.load(dir);
+            assertEquals(22, Chunks3Config.FAR_DETAIL.get());
+            assertEquals(Chunks3Config.Sharpness.SHARPEST, Chunks3Config.FAR_SHARPNESS.get());
+            assertEquals(Far.hole(2.0, 22), Far.hole());
+            org.junit.jupiter.api.Assertions.assertArrayEquals(saved, Files.readAllBytes(file));
+        } finally {
+            Chunks3Config.setDetail(Far.DEFAULT_DETAIL);
+            Chunks3Config.setSharpness(Chunks3Config.Sharpness.FAST);
+        }
+    }
 }

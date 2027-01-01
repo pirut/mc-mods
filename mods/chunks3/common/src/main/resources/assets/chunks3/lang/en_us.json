@@ -20,7 +20,7 @@
   "chunks3.configuration.farDetail": "Far terrain distance",
   "chunks3.configuration.farDetail.value": "%s: %s km / %s mi",
   "chunks3.configuration.farDetail.extreme": "%s: %s km / %s mi (extreme)",
-  "chunks3.configuration.farDetail.tooltip": "How far the far terrain reaches, in steps of about 8 km: 4 = 37 km, 11 = 94 km (default), 24 = 201 km (125 mi). 25 to 48 (up to 397 km, 247 mi) is the extreme range, for very powerful computers. Farther uses more memory and takes longer to fill in. Changes when you let go of the slider, also while playing. Also on the pause menu in cubic worlds.",
+  "chunks3.configuration.farDetail.tooltip": "How far the far terrain reaches, in steps of about 8 km: 4 = 37 km, 11 = 94 km (default), 24 = 201 km (125 mi). 25 to 48 (up to 397 km, 247 mi) is the extreme range, for very powerful computers. Past 11 the distance only moves the edge; how sharp the land looks is the sharpness setting. Farther uses more memory and takes longer to fill in. Changes when you let go of the slider, also while playing. Also on the pause menu in cubic worlds.",
   "chunks3.configuration.farSharpness": "Far terrain sharpness",
   "chunks3.configuration.farSharpness.fast": "Fast",
   "chunks3.configuration.farSharpness.balanced": "Balanced",
