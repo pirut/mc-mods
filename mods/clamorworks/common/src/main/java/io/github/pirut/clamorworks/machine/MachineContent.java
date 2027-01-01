@@ -4,7 +4,12 @@ import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.Platform;
 import io.github.pirut.clamorworks.Reg;
 import io.github.pirut.clamorworks.core.MachineSpec;
+import io.github.pirut.clamorworks.drone.DroneContent;
+import io.github.pirut.clamorworks.gear.GearContent;
+import io.github.pirut.clamorworks.heat.HeatContent;
+import io.github.pirut.clamorworks.logic.LogicContent;
 import io.github.pirut.clamorworks.logistics.LogisticsContent;
+import io.github.pirut.clamorworks.rail.RailContent;
 import io.github.pirut.clamorworks.skarn.SkarnContent;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -54,6 +59,8 @@ public final class MachineContent {
                 for (Reg<? extends Item> r : LogisticsContent.ITEMS) out.accept(r.get());
                 for (Reg<? extends Item> r : ITEMS) out.accept(r.get());
                 for (Reg<? extends Item> r : SkarnContent.ITEMS) out.accept(r.get());
+                for (List<Reg<? extends Item>> more : List.of(RailContent.ITEMS, DroneContent.ITEMS, LogicContent.ITEMS, GearContent.ITEMS, HeatContent.ITEMS))
+                    for (Reg<? extends Item> r : more) out.accept(r.get());
                 for (Reg<? extends Item> r : ModItems.ITEMS) out.accept(r.get());
             })
             .build());

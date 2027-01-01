@@ -83,6 +83,13 @@ ENTITIES = {
     'skarn_chipper': 'Skarn Chipper', 'skarn_ram': 'Skarn Ram', 'skarn_lobber': 'Skarn Lobber',
     'skarn_monolith': 'Skarn Monolith', 'skarn_shot': 'Lobbed Shard', 'bolt': 'Bolt',
 }
+# Each system of part 2 brings its own names: tools/gen/names/<pkg>.json =
+# {"blocks": {id: [name, tip]}, "items": {...}, "entities": {id: name}, "no_loot": [ids], "axe": [ids]}. Items may have tip null.
+MORE = [json.load(open(p, encoding='utf-8')) for p in sorted(glob.glob(os.path.join(HERE, 'names/*.json')))]
+for _m in MORE:
+    BLOCKS.update({k: tuple(v) for k, v in _m.get('blocks', {}).items()})
+    ITEMS.update({k: tuple(v) for k, v in _m.get('items', {}).items()})
+    ENTITIES.update(_m.get('entities', {}))
 # Keys used by code that carries no English of its own. Everything here is checked against the Java sources by check().
 EXTRA = {
     'itemGroup.clamorworks': 'Clamorworks',
@@ -94,6 +101,10 @@ NO_LOOT = {'lode_iron', 'lode_copper', 'lode_coal', 'lode_stone', 'seep', 'fille
 AXE = {'felt_panel'}
 SHOVEL = {'seep'}
 NEEDS_STONE = {'bulwark', 'lode_iron', 'lode_copper', 'geode'}
+
+for _m in MORE:
+    NO_LOOT |= set(_m.get('no_loot', []))
+    AXE |= set(_m.get('axe', []))
 
 
 def write_data(rel, obj):

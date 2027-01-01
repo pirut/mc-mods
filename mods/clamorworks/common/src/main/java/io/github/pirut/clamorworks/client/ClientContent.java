@@ -7,6 +7,11 @@ public final class ClientContent {
         LogisticsClient.init();
         MachineClient.init();
         SkarnClient.init();
+        RailClient.init();
+        DroneClient.init();
+        LogicClient.init();
+        GearClient.init();
+        HeatClient.init();
     }
 
     /** Renderers and menu screens. May be called more than once with sinks that take different parts. */
@@ -14,6 +19,11 @@ public final class ClientContent {
         LogisticsClient.register(sink);
         MachineClient.register(sink);
         SkarnClient.register(sink);
+        RailClient.register(sink);
+        DroneClient.register(sink);
+        LogicClient.register(sink);
+        GearClient.register(sink);
+        HeatClient.register(sink);
     }
 
     /** End of every client tick while a level is loaded and the game is not paused. */
@@ -21,6 +31,11 @@ public final class ClientContent {
         LogisticsClient.tick();
         MachineClient.tick();
         SkarnClient.tick();
+        RailClient.tick();
+        DroneClient.tick();
+        LogicClient.tick();
+        GearClient.tick();
+        HeatClient.tick();
     }
 
     private ClientContent() {}

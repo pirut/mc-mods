@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.core;
 
+import io.github.pirut.clamorworks.core.book.Book;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -105,6 +106,8 @@ public final class TechTree {
                 "bell_cast", "star_press third_shift", "iron tar volt star", 200, 520, "", 10, 3);
         add("the_great_bell", "The Great Bell", "One clear note, loud enough to tell the whole land it may rest.",
                 "great_bell", "bell_metal cut_and_polished", "brass verdigris iron tar volt star", 260, 600, "", 11, 2);
+
+        for (Book b : Book.ALL) b.techs(TechTree::add);
 
         ALL = List.copyOf(BY_ID.values());
     }

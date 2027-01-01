@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.core;
 
+import io.github.pirut.clamorworks.core.book.Book;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -120,6 +121,31 @@ public final class Recipes {
         mix(Category.REFINE, "plain_cut", "black_water", 90, "", "70 CRUDE", "2 tar", "40 VAPOR");
         mix(Category.REFINE, "steam_cut", "second_cut", 100, "", "70 CRUDE, 50 STEAM", "1 tar", "75 VAPOR");
         mix(Category.REFINE, "long_soak", "second_cut", 120, "", "80 CRUDE", "5 tar", "12 VAPOR");
+
+        for (Book b : Book.ALL) {
+            if (!b.items().isBlank()) OWN.addAll(Arrays.asList(b.items().trim().split("\\s+")));
+        }
+        for (Book b : Book.ALL) b.recipes(new Book.Recipes() {
+            @Override
+            public void craft(String id, String tech, int ticks, String in, String out) {
+                Recipes.craft(id, tech, ticks, in, out);
+            }
+
+            @Override
+            public void smelt(String id, String tech, int ticks, String in, String out) {
+                Recipes.smelt(id, tech, ticks, in, out);
+            }
+
+            @Override
+            public void mix(String id, String tech, int ticks, String in, String fluids, String out, String fluidOut) {
+                Recipes.mix(Category.CHEM, id, tech, ticks, in, fluids, out, fluidOut);
+            }
+
+            @Override
+            public void refine(String id, String tech, int ticks, String in, String fluids, String out, String fluidOut) {
+                Recipes.mix(Category.REFINE, id, tech, ticks, in, fluids, out, fluidOut);
+            }
+        });
 
         ALL = List.copyOf(BY_ID.values());
         for (Category c : Category.values()) {
