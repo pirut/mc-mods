@@ -185,9 +185,9 @@ final class PlanChecks {
 
     static void tiers() {
         Check.equal("clamorworks:iron_belt", Tiers.after("clamorworks:stone_belt", Tiers.Step.UP, s -> true), "one up");
-        Check.equal("clamorworks:diamond_belt", Tiers.after("clamorworks:stone_belt", Tiers.Step.TOP, s -> true), "to the top");
+        Check.equal("clamorworks:netherite_belt", Tiers.after("clamorworks:stone_belt", Tiers.Step.TOP, s -> true), "to the top");
         Check.equal("clamorworks:stone_belt", Tiers.after("clamorworks:iron_belt", Tiers.Step.DOWN, s -> true), "one down");
-        Check.that(Tiers.after("clamorworks:diamond_belt", Tiers.Step.UP, s -> true) == null, "nothing above");
+        Check.that(Tiers.after("clamorworks:netherite_belt", Tiers.Step.UP, s -> true) == null, "nothing above");
         Check.that(Tiers.after("minecraft:stone", Tiers.Step.UP, s -> true) == null, "stone is stone");
         Check.equal("clamorworks:quick_arm", Tiers.after("clamorworks:burner_arm", Tiers.Step.UP, s -> !s.endsWith("swing_arm")), "over what isn't there");
         Check.equal("minecraft:blast_furnace", Tiers.after("minecraft:furnace", Tiers.Step.UP, s -> true), "furnace");

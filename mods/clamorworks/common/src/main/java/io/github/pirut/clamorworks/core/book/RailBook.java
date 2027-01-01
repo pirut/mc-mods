@@ -7,7 +7,7 @@ public final class RailBook implements Book {
 
     @Override
     public String items() {
-        return "engine cargo_car tank_car gun_car high_speed_rail station_post rail_signal chain_signal";
+        return "engine cargo_car tank_car gun_wagon gun_car high_speed_rail station_post rail_signal chain_signal";
     }
 
     @Override
@@ -18,6 +18,7 @@ public final class RailBook implements Book {
         r.craft("station_post", "iron_road", 70, "3 stick, 1 oak_sign, 1 relay, 1 torch", "1 station_post");
         r.craft("rail", "iron_road", 90, "4 steel_ingot, 3 stick, 4 cobblestone", "24 rail");
 
+        r.craft("gun_wagon", "riding_shotgun", 200, "1 cargo_car, 1 bolt_turret, 3 steel_ingot", "1 gun_wagon");
         r.craft("rail_signal", "red_and_green", 60, "1 redstone_torch, 1 relay, 2 iron_ingot", "2 rail_signal");
         r.craft("chain_signal", "linked_lamps", 70, "1 rail_signal, 1 chain, 1 relay", "1 chain_signal");
         r.craft("high_speed_rail", "dead_level", 360, "32 rail, 16 smooth_stone, 8 steel_ingot, 4 gold_ingot, 1 diamond", "32 high_speed_rail");
@@ -31,6 +32,8 @@ public final class RailBook implements Book {
                 "engine", "carbon_bath honest_patina", "brass verdigris", 30, 150, "", 3, 8);
         t.tech("red_and_green", "Red and Green", "Two trains, one track, no bang.",
                 "rail_signal", "iron_road", "brass verdigris", 26, 140, "", 4, 8);
+        t.tech("riding_shotgun", "Riding Shotgun", "The line is long and the land is not friendly. Somebody has to sit at the back and disagree.",
+                "gun_wagon", "iron_road", "brass verdigris", 30, 140, "", 4, 9);
         t.tech("linked_lamps", "Linked Lamps", "A lamp that knows what the next lamp thinks. Nobody stops on the crossing any more.",
                 "chain_signal", "red_and_green turning_force", "brass verdigris", 40, 160, "", 5, 9);
         t.tech("rolling_barrels", "Rolling Barrels", "Where no pipe reaches, a barrel on wheels does.",

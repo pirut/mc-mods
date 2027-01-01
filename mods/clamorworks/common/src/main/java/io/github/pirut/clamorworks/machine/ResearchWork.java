@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.Research;
 import io.github.pirut.clamorworks.core.Tech;
 import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.Works;
 import java.util.List;
 import java.util.Map;
@@ -17,7 +18,7 @@ import org.jetbrains.annotations.Nullable;
 final class ResearchWork extends Work {
     /** One slot for each kind of card, in this order. */
     static final List<String> CARDS = List.of("clamorworks:brass_card", "clamorworks:verdigris_card", "clamorworks:iron_card",
-            "clamorworks:tar_card", "clamorworks:volt_card", "clamorworks:star_card");
+            "clamorworks:tar_card", "clamorworks:volt_card", "clamorworks:star_card", "clamorworks:echo_card");
 
     /** How much of a unit is still in the machine. */
     private double left;
@@ -30,7 +31,7 @@ final class ResearchWork extends Work {
     @Override
     void tick(ServerLevel level) {
         ready = false;
-        TechState state = TechState.get(level.getServer());
+        TechState state = Teams.research(m);
         Research research = state.research();
         Tech now = research.current == null ? null : TechTree.byId(research.current);
         if (now == null) {

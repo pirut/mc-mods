@@ -1,11 +1,13 @@
 package io.github.pirut.clamorworks.logistics;
 
 import io.github.pirut.clamorworks.core.PoleGraph;
+import io.github.pirut.clamorworks.core.access.Cables;
 import io.github.pirut.clamorworks.core.logic.Sig;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.world.Builder;
 import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.SignalPort;
+import io.github.pirut.clamorworks.world.Sounds;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -16,8 +18,6 @@ import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Mirror;
@@ -51,6 +51,8 @@ public final class PostBlockEntity extends BlockEntity implements SignalPort, Bu
     /** By redstone. */
     private boolean powered;
     boolean checkSignal = true;
+    /** Where cables of other mods hang, if any do. */
+    private Cables.Plug plug;
     /** Client: whether it is off, and since when; before anything was heard, it always was. */
     private boolean off;
     private double offSince = -1000;
@@ -198,7 +200,23 @@ public final class PostBlockEntity extends BlockEntity implements SignalPort, Bu
         if (!(level instanceof ServerLevel server)) return;
         PowerGrid.of(server).switched();
         Sync.send(this);
-        level.playSound(null, worldPosition, conducts() ? SoundEvents.COPPER_BULB_TURN_ON : SoundEvents.COPPER_BULB_TURN_OFF, SoundSource.BLOCKS, 0.8f, 0.8f);
+        (conducts() ? Sounds.POLE_ON : Sounds.POLE_OFF).at(level, worldPosition);
+    }
+
+    // ------------------------------------------------------------------ other mods' cables
+
+    /** For a cable that is there now. */
+    public Cables.Plug plug() {
+        if (plug == null) plug = new Cables.Plug();
+        return plug;
+    }
+
+    /** Null if nothing hangs on it. */
+    Cables.Plug plugged() {
+        if (plug != null && plug.idle()) plug = null;
+        // What is in it changes all the time
+        if (plug != null) setChanged();
+        return plug;
     }
 
     // ------------------------------------------------------------------ for the renderer
@@ -309,6 +327,10 @@ public final class PostBlockEntity extends BlockEntity implements SignalPort, Bu
         if (!fresh) tag.putLongArray("wires", wires.toLongArray());
         copySettings(tag);
         if (powered) tag.putBoolean("powered", true);
+        if (plug != null) {
+            tag.putDouble("plug_in", plug.in());
+            tag.putDouble("plug_out", plug.out());
+        }
     }
 
     @Override
@@ -317,6 +339,7 @@ public final class PostBlockEntity extends BlockEntity implements SignalPort, Bu
         read(tag, "cut", cut, Mirror.NONE, Rotation.NONE);
         read(tag, "tied", tied, Mirror.NONE, Rotation.NONE);
         powered = tag.getBoolean("powered");
+        if (tag.contains("plug_in")) plug().load(tag.getDouble("plug_in"), tag.getDouble("plug_out"));
         if (level != null && level.isClientSide && tag.contains("off") && off != tag.getBoolean("off")) {
             off = !off;
             // The first time it is not news

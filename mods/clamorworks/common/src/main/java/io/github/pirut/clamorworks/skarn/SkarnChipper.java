@@ -1,7 +1,6 @@
 package io.github.pirut.clamorworks.skarn;
 
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.Level;
@@ -37,9 +36,9 @@ public class SkarnChipper extends SkarnEntity {
     void land(ServerLevel level) {
         if (strikeBlock() != null) {
             breakBlock(level, strikeBlock(), 1);
-            if (random.nextInt(4) == 0) playSound(SoundEvents.STONE_HIT, 0.7f, 1.1f);
+            if (random.nextInt(4) == 0) voice().land().from(this, 1, getVoicePitch());
         } else if (foe != null && gap(getBoundingBox(), foe.getBoundingBox()) <= kind().reach + 0.4) {
-            SkarnWorld.of(level).swarm().bite(foe, (float) getAttributeValue(Attributes.ATTACK_DAMAGE), this);
+            world(level).swarm().bite(foe, (float) getAttributeValue(Attributes.ATTACK_DAMAGE), this);
         }
     }
 }

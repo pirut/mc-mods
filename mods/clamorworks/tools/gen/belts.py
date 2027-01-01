@@ -8,8 +8,8 @@ from cwlib import ASSETS, HERE, rgb, write_json, save_tex
 # ======================================================================================================= the belt family
 # One frame for every shape. Height 4 is the cloth, 5 the top of the rails; rails are 2 px wide and run on from block to block
 # with no seam; below them the body stands back. Bends are true arcs about the block's corner, in whole pixels.
-TIERS = ('stone', 'iron', 'diamond')
-SPEED = {'stone': 1, 'iron': 2, 'diamond': 4}      # px per tick
+TIERS = ('stone', 'iron', 'diamond', 'netherite')
+SPEED = {'stone': 1, 'iron': 2, 'diamond': 4, 'netherite': 4}      # px per tick; netherite runs at 8, but two frames would show no direction
 LOW = 3.8                                          # the baked cloth for far belts lies a hair under the moving one
 
 def fine(a, b, n):
@@ -43,6 +43,7 @@ def rail_tone(t, part, s):
         if part in 'oi' and s in (5, 13) and part == 'oi'[s == 13]: g -= 1.3          # a chip in the edge now and then
         return 'rail_stone', {'o': 4.4, 'i': 2.9, '0': 2.4, '1': 1.2, 'l': .6}[part] + g * .8
     if t == 'iron': return 'rail_iron', {'o': 4.3, 'i': 3.0, '0': 2.4, '1': 1.1, 'l': .6}[part] + g * .5
+    if t == 'netherite': return ('gild', 3.4 + g * .7) if part == 'o' else ('scrap', {'i': 2.9, '0': 3.1, '1': 1.9, 'l': .6}[part] + g * .5)
     if part == '1': return 'deep', 2.2 + g * .5
     return 'rail_diamond', {'o': 4.0, 'i': 2.8, '0': 2.0, 'l': .6}[part] + g * .4
 
@@ -247,7 +248,7 @@ def belts():
 
 
 # ------------------------------------------------------------------------------------------------- dives and dividers
-LEG = {t: 'beam' for t in TIERS}
+LEG = {t: 'netherite' if t == 'netherite' else 'beam' for t in TIERS}
 
 
 def dive(t, out, shown=False):
@@ -292,13 +293,14 @@ def dive(t, out, shown=False):
 
 def hood_tiles():
     for t in TIERS:
-        ramp, base = {'stone': ('rail_stone', 2.1), 'iron': ('rail_iron', 2.0), 'diamond': ('deep', 2.7)}[t]
-        g = clusters(rng('hood ' + t), 16, 16, .55, {'stone': 3, 'iron': 7, 'diamond': 4}[t], .4)
+        ramp, base = {'stone': ('rail_stone', 2.1), 'iron': ('rail_iron', 2.0), 'diamond': ('deep', 2.7), 'netherite': ('scrap', 2.7)}[t]
+        g = clusters(rng('hood ' + t), 16, 16, .55, {'stone': 3, 'iron': 7, 'diamond': 4, 'netherite': 6}[t], .4)
         tile(f'{t}_hood', lambda x, y: (ramp, base + g[y][x]))
 
         def crown(x, y):                                         # a small arrow, cut in: dark, with a lit lower lip
             w = {1: 1, 2: 2, 3: 3, 4: 1, 5: 1, 6: 1}
             cut = lambda y: 8 - w.get(y, 0) <= x < 8 + w.get(y, 0)
+            if t == 'netherite' and cut(y): return 'ember', 3.6 if y < 4 else 2.8      # here it glows
             return (ramp, base + (-1.7 if cut(y) else 1.1 if cut(y - 1) else .5 + g[y][x] * .6))
         tile(f'{t}_crown', crown)
 
@@ -353,19 +355,32 @@ INSET = 0
 def cloth(t, x, y):
     """Slate hide in two lanes either side of a slim seam in the tier's colour. Soft swells cross each lane every 8 px: a lit
     front edge that fades away behind, so they move and say which way without any sign."""
+    if t == 'netherite': return hot_cloth(x, y)
     if x in (7, 8): return f'rail_{t}', {'stone': (4.0, 1.7), 'iron': (3.6, 1.8), 'diamond': (3.9, 2.2)}[t][x - 7]
     if x in (6, 9): return 'hide', .6
     tn = (11, 8.6, 6.8, 5.8, 5.0, 4.3, 3.5, 2.0)[y % 8] + wrap(f'hide {y}', amp=.7, share=.1, run=3)[x]
     return 'hide', tn - (2.4 if x in (2, 13) else 0)
 
 
+def hot_cloth(x, y):
+    """Netherite: near-black mail with one glowing chevron to a block, white-hot at its edge, cooling behind it, and a gold seam. One
+    to a block and not one to half a block: at 8 px a tick a pattern that repeats every 8 px would seem to stand still."""
+    back = (y - int(abs(x - 7.5) * .8)) % 16                  # px behind the chevron's edge; its point runs ahead in the middle
+    if x in (6, 9): return 'scrap', .3
+    if back < 6: return 'ember', (4.6, 3.6, 2.8, 2.0, 1.3, .7)[back] + (.3 if x in (7, 8) else 0)
+    if x in (7, 8): return 'gild', (3.0, 1.4)[x - 7]
+    return 'scrap', (2.3 if (x + y // 2) % 2 else 1.5) - (.9 if x in (2, 13) else 0)
+
+
 def end_tone(t, x, row):
+    if t == 'netherite': return ('ember', 2.2) if row == 1 and x % 5 else ('scrap', (2.6, 1.8, 1, 0)[max(0, min(3, row))])
     return 'hide', (7, 5.4, 2.6, 0)[max(0, min(3, row))]
 
 
 def body_tone(t, x, row):
     """A plank skirt, one long board."""
     g = wrap(f'board {row}', amp=.8, share=.5, run=7)[x]
+    if t == 'netherite': return 'scrap', (.7, 2.4, 1.5)[row] + g * .5
     return 'board', (1.2, 3.1, 2.1)[row] + g * .7
 
 
@@ -595,7 +610,8 @@ def flow_textures():
         for y in range(6, 10):
             for x in range(16):
                 k = step[round(shades.index(water.getpixel((x, y))) * 3 / max(1, len(shades) - 1))]
-                img.putpixel((x, y), tuple(round(v + ((255 if k > 0 else 0) - v) * abs(k)) for v in base) + (255,))
+                img.putpixel((x, y), tuple(round(v + ((255 if k > 0 else 0) - v) * abs(k)) for v in base) + (255,) if name != 'lava' else
+                             tone('ember', 2 + step.index(k)))          # lava glows: in its plain colour it was lost in the copper
         save_tex(f'flow_{name}', img)
         for id in ('pipe_straight', 'pipe_arm_north'):
             used = json.load(open(os.path.join(ASSETS, f'models/block/{id}.json')))['textures']
@@ -665,6 +681,7 @@ def tank():
 def blocks():
     write_json('models/block/filler.json', {'textures': {'particle': f'clamorworks:block/{tex("deep")}'}})
     write_json('blockstates/filler.json', {'variants': {'': variant('filler')}})
+    write_json('blockstates/echo_gate_part.json', {'variants': {'': variant('filler')}})
 
 
 def build():

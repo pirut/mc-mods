@@ -1,22 +1,36 @@
 package io.github.pirut.clamorworks.client;
 
 import io.github.pirut.clamorworks.client.screen.TechToast;
+import io.github.pirut.clamorworks.client.team.TeamScreen;
 import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Research;
 import io.github.pirut.clamorworks.core.Tech;
 import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.clamorworks.machine.TechState;
+import io.github.pirut.clamorworks.machine.Txt;
 import java.util.HashSet;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 
-/** The client's copy of the world's research, kept up to date by the server. Read only. */
+/** The client's copy of what the viewer's own team has researched, kept up to date by the server. Read only. */
 public final class ClientTech {
     private static final Research RESEARCH = new Research();
     /** False until the server has sent anything for this connection. */
     private static boolean known;
     private static int version;
+    /** The number, name and colour (a dye's number) of the viewer's team; 0, "" and white for Everyone. */
+    private static int team, teamColor;
+    private static String teamName = "";
+
+    public static Component teamName() {
+        return teamName.isEmpty() ? Txt.of("team.everyone", "Everyone") : Component.literal(teamName);
+    }
+
+    public static int teamColor() {
+        return teamColor;
+    }
 
     public static Research research() {
         return RESEARCH;
@@ -40,6 +54,11 @@ public final class ClientTech {
         Set<String> before = new HashSet<>(RESEARCH.done);
         TechState.read(tag, RESEARCH);
         version++;
+        // What the new team knows is no news
+        if (team != tag.getInt("team")) known = false;
+        team = tag.getInt("team");
+        teamName = tag.getString("teamName");
+        teamColor = tag.getByte("teamColor");
         if (known) {
             for (String id : RESEARCH.done) {
                 Tech t = before.contains(id) ? null : TechTree.byId(id);
@@ -59,6 +78,9 @@ public final class ClientTech {
         RESEARCH.current = null;
         RESEARCH.progress = 0;
         known = false;
+        team = teamColor = 0;
+        teamName = "";
+        TeamScreen.forget();
         version++;
     }
 

@@ -93,7 +93,7 @@ public final class Orders {
     static void init() {
         Works.mapOrder("long_gun", Txt.of("mark.map_fire", "Long Guns: fire here"), "clamorworks:long_shell", (player, at) -> {
             // A nest close to where the map was clicked is what was meant
-            BlockPos nest = SkarnWorld.of(player.serverLevel()).nearestGeode(at);
+            BlockPos nest = SkarnWorld.at(player.serverLevel(), at).nearestGeode(at);
             boolean near = nest != null && Math.hypot(nest.getX() - at.getX(), nest.getZ() - at.getZ()) < 12;
             fire(player, near ? nest : at);
         });

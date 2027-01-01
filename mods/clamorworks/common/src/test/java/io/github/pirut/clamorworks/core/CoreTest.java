@@ -18,6 +18,14 @@ class CoreTest {
     @Test void beltOrderAndSleep() { BeltChecks.orderAndSleep(); }
     @Test void beltPath() { BeltChecks.path(); }
     @Test void beltBenchmark() { BeltChecks.benchmark(); }
+    @Test void settingsTable() { SettingsChecks.table(); }
+    @Test void settingsPresets() { SettingsChecks.presets(); }
+    @Test void settingsFiles() throws Exception { SettingsChecks.files(); }
+    @Test void pipesAtOnce() { AccessChecks.atOnce(); }
+    @Test void pipesThatPromise() { AccessChecks.promises(); }
+    @Test void twoPipesAtOneTank() { AccessChecks.twoPipes(); }
+    @Test void cablesAtAPole() { AccessChecks.cables(); }
+    @Test void pagesOfRecipeLists() { AccessChecks.pages(); }
     @Test void books() { DataChecks.books(); }
     @Test void machines() { DataChecks.machines(); }
     @Test void recipes() { DataChecks.recipes(); }
@@ -28,11 +36,31 @@ class CoreTest {
     @Test void paceOfAWholeGame() { PaceChecks.game(); }
     @Test void tripsAndDeadEnds() { PaceChecks.trips(); }
     @Test void ways() { WaysChecks.ways(); }
+    @Test void teams() { TeamChecks.teams(); }
+    @Test void teamsWhateverHappens() { TeamChecks.anything(); }
+    @Test void whoseIsWhat() { TeamChecks.owners(); }
+    @Test void plannerSums() { WorksChecks.sums(); }
+    @Test void plannerOnPaper() { WorksChecks.paper(); }
+    @Test void plannerInCircles() { WorksChecks.circles(); }
+    @Test void plannerBuiltAndRun() { WorksChecks.built(); }
+    @Test void plannerBeltsAndArms() { WorksChecks.carriers(); }
+    @Test void handPlans() { HandChecks.plans(); }
+    @Test void handQueue() { HandChecks.queue(); }
     @Test void power() { NetChecks.power(); }
     @Test void fluids() { NetChecks.fluids(); }
     @Test void din() { NetChecks.din(); }
     @Test void waking() { NetChecks.waking(); }
     @Test void growth() { GrowthChecks.growth(); }
+    @Test void tallSpots() { TallChecks.spots(); }
+    @Test void tallOre() { TallChecks.ore(); }
+    @Test void tallMarks() { TallChecks.marks(); }
+    @Test void tallSources() { TallChecks.sources(); }
+    @Test void tallEngine() { TallChecks.engine(); }
+    @Test void caveStoreys() { CaveChecks.storeys(); }
+    @Test void caveCliffs() { CaveChecks.cliffs(); }
+    @Test void caveHoles() { CaveChecks.holes(); }
+    @Test void caveLava() { CaveChecks.lava(); }
+    @Test void caveNether() { CaveChecks.nether(); }
     @Test void homeLodes() { LandChecks.homeLodes(); }
     @Test void openedLand() { LandChecks.openedLand(); }
     @Test void signalNames() { LogicChecks.names(); }
@@ -41,6 +69,8 @@ class CoreTest {
     @Test void signalRations() { LogicChecks.rations(); }
     @Test void signalTogether() { LogicChecks.together(); }
     @Test void signalConditions() { LogicChecks.sure(); }
+    @Test void plansFromAbove() { MapChecks.topView(); }
+    @Test void planLibrary() { MapChecks.shelf(); }
     @Test void signalCircuits() { LogicChecks.circuits(); }
     @Test void signalFuzz() { LogicChecks.fuzz(); }
     @Test void signalBenchmark() { LogicChecks.benchmark(); }
@@ -57,6 +87,13 @@ class CoreTest {
     @Test void emberLoop() { HeatChecks.loop(); }
     @Test void endlessResearch() { HeatChecks.endless(); }
     @Test void heatBenchmark() { HeatChecks.benchmark(); }
+    @Test void echoChambers() { NetherChecks.echo(); }
+    @Test void netherDin() { NetherChecks.din(); }
+    @Test void dinDynamo() { NetherChecks.dynamo(); }
+    @Test void lava() { NetherChecks.lava(); }
+    @Test void hushPosts() { NetherChecks.hush(); }
+    @Test void deepDrill() { NetherChecks.deep(); }
+    @Test void wayToTheColossus() { NetherChecks.way(); }
     @Test void flowField() { SwarmChecks.flow(); }
     @Test void flowFieldChanges() { SwarmChecks.flowChanges(); }
     @Test void crowd() { SwarmChecks.crowd(); }
@@ -64,16 +101,23 @@ class CoreTest {
     @Test void swarmBenchmark() { SwarmChecks.benchmark(); }
     @Test void guns() { GearChecks.guns(); }
     @Test void walkersAndLeashes() { GearChecks.ground(); }
+    @Test void echoPlugIn() { GearChecks.ear(); }
     @Test void blasts() { GearChecks.blasts(); }
     @Test void armourPlugs() { GearChecks.plugs(); }
     @Test void shieldAndCharge() { GearChecks.suit(); }
     @Test void driving() { GearChecks.driving(); }
+    @Test void flying() { GearChecks.flying(); }
+    @Test void flyingBetweenThings() { GearChecks.hull(); }
     @Test void walkerLegs() { GearChecks.legs(); }
     @Test void radarBlips() { GearChecks.blips(); }
     @Test void drones() { DroneChecks.simple(); }
     @Test void droneNets() { DroneChecks.nets(); }
     @Test void droneCharging() { DroneChecks.charging(); }
     @Test void droneCost() { DroneChecks.cost(); }
+    @Test void droneTeams() { DroneChecks.teams(); }
+    @Test void droneLands() { DroneChecks.lands(); }
+    @Test void droneVigil() { DroneChecks.vigil(); }
+    @Test void droneFarWork() { DroneChecks.farWork(); }
     @Test void droneLittlePower() { DroneChecks.littlePower(); }
     @Test void droneOldCharges() { DroneChecks.oldCharges(); }
     @Test void droneLeftovers() { DroneChecks.leftovers(); }
@@ -117,5 +161,9 @@ class CoreTest {
     @Test void railFastCity() { RailChecks.fastCity(); }
     @Test void railAhead() { RailChecks.ahead(); }
     @Test void railTornTrack() { RailChecks.tornTrack(); }
+    @Test void railPortalPairs() { RailChecks.portalPairs(); }
+    @Test void railPortals() { RailChecks.portals(); }
+    @Test void railPortalCity() { RailChecks.portalCity(); }
+    @Test void railMerging() { RailChecks.merging(); }
     @Test void railBenchmark() { RailChecks.benchmark(); }
 }

@@ -14,8 +14,8 @@ final class BeltTracks {
 
     /** Floats per point of a track: x, y, z, forward x, y, z, right x, z. */
     static final int POINT = 8;
-    /** Tracks start this many units before the block, and end as many after it. */
-    static final int LEAD = 64;
+    /** Tracks start this many units before the block, and end as many after it: as far as the fastest belt goes in a tick. */
+    static final int LEAD = 128;
     private static final int POINTS = BeltGraph.UNIT + 2 * LEAD + 1;
 
     /** Floats per row of a surface: left edge x, y, z, right edge x, y, z, and how far along it is (0..1). */

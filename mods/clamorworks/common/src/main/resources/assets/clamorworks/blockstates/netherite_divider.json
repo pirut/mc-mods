@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "clamorworks:block/netherite_divider"
+    },
+    "facing=east": {
+      "model": "clamorworks:block/netherite_divider",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "clamorworks:block/netherite_divider",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "clamorworks:block/netherite_divider",
+      "y": 270
+    }
+  }
+}

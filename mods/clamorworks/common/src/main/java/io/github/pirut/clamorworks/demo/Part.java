@@ -119,7 +119,7 @@ public abstract class Part {
     protected final boolean there() {
         if (near == null) return true;
         for (int x = Math.min(near.getX(), far.getX()) >> 4; x <= Math.max(near.getX(), far.getX()) >> 4; x++) {
-            for (int z = Math.min(near.getZ(), far.getZ()) >> 4; z <= Math.max(near.getZ(), far.getZ()) >> 4; z++) if (Chunks.now(level, x, z) == null) return false;
+            for (int z = Math.min(near.getZ(), far.getZ()) >> 4; z <= Math.max(near.getZ(), far.getZ()) >> 4; z++) if (!Chunks.there(level, new BlockPos(x << 4, near.getY(), z << 4))) return false;
         }
         return true;
     }

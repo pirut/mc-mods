@@ -29,6 +29,9 @@ import java.util.function.Predicate;
  * see how far the item in front will go, so a packed loop runs too. Cells where nothing moves go to sleep until a neighbour
  * changes. The result only depends on the cells and their contents, not on the order they were put in.
  *
+ * <p>In one step an item moves {@link #SPACING} units at most, so that it can't jump over another. A cell that is faster than that takes a
+ * second step each tick, with the rest of its speed, while all others stand still.
+ *
  * <p>Not thread-safe.
  */
 public final class BeltGraph<T> {
@@ -50,7 +53,7 @@ public final class BeltGraph<T> {
 
     /**
      * @param dir where it runs to: 0 north (-z), 1 east (+x), 2 south (+z), 3 west (-x)
-     * @param speed units per tick, at most 64
+     * @param speed units per tick, at most 128
      * @param reach for dives: how many blocks may lie between the two ends
      */
     public record Spec(Kind kind, int dir, Slope slope, int speed, int reach) {
@@ -95,7 +98,11 @@ public final class BeltGraph<T> {
         private int entry = THROUGH;
         private Cell<T>[] exits;
         private int[] entries;
-        private int length = UNIT, speed;
+        private int length = UNIT;
+        /** How far items go in the first and in the second step of a tick. */
+        private int speed, more;
+        /** Takes the second step too. */
+        private boolean fast;
         private boolean stopped;
 
         // Dividers: the exit served first and the feeder let in first (-1 = in turn), the exit for what the filter lets through
@@ -106,7 +113,8 @@ public final class BeltGraph<T> {
         private long passAt0 = -1, passAt1 = -1, steppedAt = -1;
         private int pass0, pass1;
 
-        // at = positions of both lanes, then the positions one tick ago. Index 0 of a lane is the item furthest along.
+        // at = positions of both lanes, then the positions before the last step, and for fast cells those at the start of the tick. Index 0 of a
+        // lane is the item furthest along.
         private int cap = PER_LANE, n0, n1;
         private int[] at = new int[4 * PER_LANE];
         private Object[] items = new Object[2 * PER_LANE];
@@ -168,6 +176,11 @@ public final class BeltGraph<T> {
 
         private void pace() {
             speed = stopped ? 0 : Math.max(0, Math.min(SPACING, spec.speed));
+            more = stopped ? 0 : Math.max(0, Math.min(SPACING, spec.speed - SPACING));
+            if (fast == spec.speed > SPACING) return;
+            fast = !fast;
+            at = Arrays.copyOf(at, (fast ? 6 : 4) * cap);
+            if (fast) System.arraycopy(at, 2 * cap, at, 4 * cap, 2 * cap);
         }
 
         /** STRAIGHT, or the side a curve is fed from. */
@@ -207,7 +220,7 @@ public final class BeltGraph<T> {
         /** Where it was a tick ago, measured in this cell: below 0 when it came in during the last tick. */
         public int prevPos(int lane, int i) {
             check(lane, i);
-            return at[(lane + 2) * cap + i];
+            return at[(lane + (fast ? 4 : 2)) * cap + i];
         }
 
         private void check(int lane, int i) {
@@ -219,7 +232,7 @@ public final class BeltGraph<T> {
             if (item == null || !free(lane, pos)) return false;
             int n = count(lane), i = n;
             while (i > 0 && at[lane * cap + i - 1] < pos) i--;
-            add(lane, i, item, pos, pos);
+            add(lane, i, item, pos, pos, pos);
             touch();
             return true;
         }
@@ -303,7 +316,7 @@ public final class BeltGraph<T> {
             for (Integer i : order) {
                 int p = Math.min(pos[i], limit);
                 if (p < 0 || newItems.get(i) == null) continue;
-                add(lane, count(lane), newItems.get(i), p, p);
+                add(lane, count(lane), newItems.get(i), p, p, p);
                 limit = p - SPACING;
             }
             touch();
@@ -346,17 +359,20 @@ public final class BeltGraph<T> {
             else n1 = n;
         }
 
-        private void add(int lane, int i, T item, int pos, int prev) {
+        /** @param prev where it was before this step. @param start where it was at the start of the tick */
+        private void add(int lane, int i, T item, int pos, int prev, int start) {
             int n = count(lane);
             if (n == cap) grow();
-            int base = lane * cap, old = base + 2 * cap;
+            int base = lane * cap, old = base + 2 * cap, first = old + 2 * cap;
             for (int k = n; k > i; k--) {
                 at[base + k] = at[base + k - 1];
                 at[old + k] = at[old + k - 1];
+                if (fast) at[first + k] = at[first + k - 1];
                 items[base + k] = items[base + k - 1];
             }
             at[base + i] = pos;
-            at[old + i] = prev;
+            at[old + i] = fast ? prev : start;
+            if (fast) at[first + i] = start;
             items[base + i] = item;
             count(lane, n + 1);
         }
@@ -366,6 +382,7 @@ public final class BeltGraph<T> {
             for (int k = i; k < n; k++) {
                 at[base + k] = at[base + k + 1];
                 at[old + k] = at[old + k + 1];
+                if (fast) at[old + 2 * cap + k] = at[old + 2 * cap + k + 1];
                 items[base + k] = items[base + k + 1];
             }
             items[base + n] = null;
@@ -378,10 +395,10 @@ public final class BeltGraph<T> {
         }
 
         private void grow() {
-            int big = cap * 2;
-            int[] a = new int[4 * big];
+            int big = cap * 2, parts = fast ? 6 : 4;
+            int[] a = new int[parts * big];
             Object[] o = new Object[2 * big];
-            for (int k = 0; k < 4; k++) System.arraycopy(at, k * cap, a, k * big, cap);
+            for (int k = 0; k < parts; k++) System.arraycopy(at, k * cap, a, k * big, cap);
             for (int k = 0; k < 2; k++) System.arraycopy(items, k * cap, o, k * big, cap);
             at = a;
             items = o;
@@ -432,7 +449,13 @@ public final class BeltGraph<T> {
 
     private Cell<T>[] order = array(0);
     private long[] awake = new long[0];
-    private long time;
+    /** The cells that take a second step, and how many they are. */
+    private long[] fast = new long[0];
+    private int fastCount;
+    /** Counts steps, and ticks. */
+    private long time, round;
+    /** During the second step of a tick. */
+    private boolean second;
 
     @SuppressWarnings("unchecked")
     private static <T> Cell<T>[] array(int n) {
@@ -726,8 +749,14 @@ public final class BeltGraph<T> {
         if (done < size) done = rings(seq, done, stack);
 
         long[] bits = new long[(size + 63) >> 6];
+        fast = new long[bits.length];
+        fastCount = 0;
         for (int i = 0; i < size; i++) {
             Cell<T> c = seq[i];
+            if (c.fast) {
+                fast[i >> 6] |= 1L << i;
+                fastCount++;
+            }
             if (c.ord < 0 || c.ring != null || (awake[c.ord >> 6] & 1L << c.ord) != 0) bits[i >> 6] |= 1L << i;
         }
         for (int i = 0; i < size; i++) seq[i].ord = i;
@@ -801,7 +830,7 @@ public final class BeltGraph<T> {
     /** Orders one loop: cut it at a fixed cell and peel it from there, again and again until all is placed. */
     private int ring(Cell<T>[] group, int n, Cell<T>[] seq, int done, Cell<T>[] stack) {
         Ring<T> ring = new Ring<>();
-        ring.movedAt = time;
+        ring.movedAt = round;
         for (int i = 0; i < n; i++) group[i].ring = ring;
         for (int i = 0; i < n; i++) {
             Cell<T> c = group[i];
@@ -867,17 +896,41 @@ public final class BeltGraph<T> {
     public void tick() {
         if (dirtyCount > 0) relink();
         if (reorder) reorder();
+        round++;
+        steps();
+        if (fastCount == 0) return;
+        second = true;
+        steps();
+        second = false;
+    }
+
+    private void steps() {
         time++;
         long[] awake = this.awake;
         for (int w = 0; w < awake.length; w++) {
-            long todo = -1L;
+            long todo = second ? fast[w] : -1L;
             // Read again after every cell: a cell that moves wakes the ones behind it, which come later.
             for (long bits; (bits = awake[w] & todo) != 0; ) {
                 int b = Long.numberOfTrailingZeros(bits);
-                todo = b == 63 ? 0 : -1L << b + 1;
+                todo &= b == 63 ? 0 : -1L << b + 1;
                 step(order[(w << 6) + b]);
             }
         }
+    }
+
+    /** How far an item may go in this step. */
+    private int pace(Cell<T> c) {
+        return second ? c.more : c.speed;
+    }
+
+    /** Whether a cell that comes later in the order is still going to be stepped this time. */
+    private boolean later(Cell<T> to, Cell<T> c) {
+        return to.ord > c.ord && (!second || to.fast);
+    }
+
+    /** How far the front item of a lane had come before this step, in this tick. */
+    private int went(Cell<T> c, int lane) {
+        return second ? c.at[lane * c.cap] - c.at[(lane + 4) * c.cap] : 0;
     }
 
     /** True if any cell would have work to do next tick. */
@@ -888,6 +941,7 @@ public final class BeltGraph<T> {
     }
 
     private void step(Cell<T> c) {
+        boolean before0 = second && c.moved0, before1 = second && c.moved1;
         if (c.n0 + c.n1 == 0) {
             c.moved0 = c.moved1 = false;
         } else if (c.exits != null) {
@@ -910,11 +964,13 @@ public final class BeltGraph<T> {
         c.steppedAt = time;
         if (c.moved0 | c.moved1) {
             wakeFeeders(c);
-            if (c.ring != null) c.ring.movedAt = time;
-        } else if (!(c.cut && c.ring.movedAt >= time - 1) && !(c.exits != null && c.n0 + c.n1 > 0)) {
+            if (c.ring != null) c.ring.movedAt = round;
+        } else if (!(before0 | before1) && !(c.cut && c.ring.movedAt >= round - 1) && !(c.exits != null && c.n0 + c.n1 > 0)) {
             // Dividers that hold something stay up, since their filter can change without notice.
             awake[c.ord >> 6] &= ~(1L << c.ord);
         }
+        c.moved0 |= before0;
+        c.moved1 |= before1;
     }
 
     /** A lane that goes on in the next cell, or just ends. */
@@ -923,7 +979,7 @@ public final class BeltGraph<T> {
         if (n == 0) return false;
         int p = c.at[lane * c.cap], len = c.length;
         if (c.held != 0 && c.isHeld(lane, 0)) return follow(c, lane, 0, n, 0, p);
-        int q = Math.min(p, len - 1), want = q + c.speed;
+        int q = Math.min(p, len - 1), want = q + pace(c);
         Cell<T> to = c.next;
         if (to != null && to.fed > 1) {
             // Others may have put something in there this tick, or will: what it does may only depend on that if nobody else can, that
@@ -958,10 +1014,10 @@ public final class BeltGraph<T> {
     /** Hands the front item of a lane to the end of the same lane in another cell. The items behind it still have to close up: see follow. */
     @SuppressWarnings("unchecked")
     private void cross(Cell<T> c, int lane, Cell<T> to, int pos, int went) {
-        to.add(lane, to.count(lane), (T) c.items[lane * c.cap], pos, pos - went);
+        to.add(lane, to.count(lane), (T) c.items[lane * c.cap], pos, pos - went, pos - went - went(c, lane));
         if (lane == 0) to.moved0 = true;
         else to.moved1 = true;
-        if (to.ord > c.ord) to.held |= 1 << lane;
+        if (later(to, c)) to.held |= 1 << lane;
         if (to.fed > 1) lastIn(to, lane, c == to.back ? 0 : c == to.left ? 1 : 2);
         wake(to);
     }
@@ -990,7 +1046,7 @@ public final class BeltGraph<T> {
     private boolean arrives(Cell<T> f, int lane) {
         if (f == null || f.count(lane) == 0) return false;
         int p = f.at[(f.steppedAt == time ? lane + 2 : lane) * f.cap];
-        return Math.min(p, f.length - 1) + f.speed >= f.length;
+        return Math.min(p, f.length - 1) + pace(f) >= f.length;
     }
 
     /** The last feeder of a divider's lane, kept in what {@link Cell#phase} leaves free of its 8 bits: 5 and 6, 7 and 0. */
@@ -1008,7 +1064,8 @@ public final class BeltGraph<T> {
      */
     private boolean follow(Cell<T> c, int lane, int i, int n, int gone, int front) {
         int[] at = c.at;
-        int base = lane * c.cap, old = base + 2 * c.cap, speed = c.speed, last = c.length - 1;
+        int base = lane * c.cap, old = base + 2 * c.cap, first = old + 2 * c.cap, speed = pace(c), last = c.length - 1;
+        boolean fast = c.fast, second = this.second;
         boolean moved = gone == 1;
         int limit;
         if (gone == 0) {
@@ -1017,6 +1074,7 @@ public final class BeltGraph<T> {
             } else {
                 int p = at[base];
                 at[old] = p;
+                if (fast && !second) at[first] = p;
                 at[base] = front;
                 moved = front != p;
             }
@@ -1028,6 +1086,7 @@ public final class BeltGraph<T> {
             if (c.held != 0 && c.isHeld(lane, i)) {
                 // Came in before this cell's turn: it has already moved.
                 at[old + i - gone] = at[old + i];
+                if (fast) at[first + i - gone] = at[first + i];
                 at[base + i - gone] = p;
                 moved = true;
                 limit = p - SPACING;
@@ -1037,6 +1096,7 @@ public final class BeltGraph<T> {
             if (to > limit) to = limit;
             if (to < p) to = p;
             at[old + i - gone] = p;
+            if (fast) at[first + i - gone] = second ? at[first + i] : p;
             at[base + i - gone] = to;
             moved |= to != p;
             limit = Math.min(to - SPACING, last);
@@ -1056,7 +1116,7 @@ public final class BeltGraph<T> {
         if (n == 0) return false;
         int p = c.at[lane * c.cap], len = c.length;
         if (c.held != 0 && c.isHeld(lane, 0)) return follow(c, lane, 0, n, 0, p);
-        int q = Math.min(p, len - 1), want = q + c.speed;
+        int q = Math.min(p, len - 1), want = q + pace(c);
         if (want >= len) {
             int spot = gap(c.next, c.entry, MERGE + want - len, c);
             if (spot >= 0) {
@@ -1077,14 +1137,14 @@ public final class BeltGraph<T> {
         while (k > 0 && to.at[base + k - 1] < MERGE) k--;
         if (k > 0) {
             int ahead = to.at[base + k - 1] - SPACING;
-            if (early && ahead < want && ahead + to.speed >= MERGE) ahead += foresee(to, lane, k - 1, from);
+            if (early && ahead < want && ahead + pace(to) >= MERGE) ahead += foresee(to, lane, k - 1, from);
             want = Math.min(want, ahead);
         }
         if (want < MERGE) return -1;
         if (k < n) {
             int behind = to.at[base + k];
             // If that one still has to move, leave room for its whole step.
-            if (early && !to.isHeld(lane, k)) behind += to.speed;
+            if (early && !to.isHeld(lane, k)) behind += pace(to);
             if (behind > want - SPACING) return -1;
         }
         return want;
@@ -1094,10 +1154,10 @@ public final class BeltGraph<T> {
     private void dropIn(Cell<T> c, int lane, Cell<T> to, int near, int spot, int went) {
         int n = to.count(near), i = n;
         while (i > 0 && to.at[near * to.cap + i - 1] < spot) i--;
-        to.add(near, i, (T) c.items[lane * c.cap], spot, spot - went);
+        to.add(near, i, (T) c.items[lane * c.cap], spot, spot - went, spot - went - went(c, lane));
         if (near == 0) to.moved0 = true;
         else to.moved1 = true;
-        if (to.ord > c.ord) to.held |= 256 << near * 8 + i;
+        if (later(to, c)) to.held |= 256 << near * 8 + i;
         wake(to);
     }
 
@@ -1108,7 +1168,7 @@ public final class BeltGraph<T> {
         if (n == 0) return false;
         int p = c.at[lane * c.cap], len = c.length;
         if (c.held != 0 && c.isHeld(lane, 0)) return follow(c, lane, 0, n, 0, p);
-        int q = Math.min(p, len - 1), want = q + c.speed;
+        int q = Math.min(p, len - 1), want = q + pace(c);
         if (want >= len) {
             int allowed = allowed(c, (T) c.items[lane * c.cap]);
             int bits = 1 + 2 * lane, first = c.turn >> bits & 3, best = -1, far = len - 1;
@@ -1170,7 +1230,7 @@ public final class BeltGraph<T> {
         askLane = lane;
         askItem = i;
         askOrd = by.ord;
-        askStep = cell.speed;
+        askStep = pace(cell);
         for (int round = 0; round < 6; round++) {
             int step = look(cell, lane, i, 0);
             if (step >= askStep) return askStep;
@@ -1183,7 +1243,7 @@ public final class BeltGraph<T> {
     private int look(Cell<T> c, int lane, int i, int depth) {
         if (c.held != 0 && c.isHeld(lane, i)) return 0;
         // best: the most it can move given everything seen so far. slack: free room seen so far between it and the item in hand.
-        int best = c.speed, slack = 0;
+        int best = pace(c), slack = 0;
         while (true) {
             int p = c.at[lane * c.cap + i];
             if (i > 0) {
@@ -1209,7 +1269,7 @@ public final class BeltGraph<T> {
             if (slack >= best) return best;
             if (c == askCell && lane == askLane && i == askItem) return Math.max(0, Math.min(best, slack + askStep));
             if (c.held != 0 && c.isHeld(lane, i)) return Math.max(0, Math.min(best, slack));
-            best = Math.min(best, slack + c.speed);
+            best = Math.min(best, slack + pace(c));
         }
     }
 

@@ -8,6 +8,8 @@ import io.github.pirut.clamorworks.gear.GearContent;
 import io.github.pirut.clamorworks.gear.GunPlay;
 import io.github.pirut.clamorworks.gear.Targets;
 import io.github.pirut.clamorworks.gear.Vehicle;
+import io.github.pirut.clamorworks.gear.WagonGun;
+import io.github.pirut.clamorworks.world.Sounds;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -19,8 +21,6 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemDisplayContext;
@@ -159,6 +159,16 @@ public final class Fx {
         }
     }
 
+    /** One bolt of the gun on a wagon. */
+    static void bolt(WagonGun gun) {
+        if (level == null) return;
+        Vec3 mouth = gun.mouth(), dir = gun.direction();
+        star(mouth, 0.55f, 1);
+        double far = gun.firedDistance() - 1;
+        if (far > 1 && STREAKS.size() < MOST) STREAKS.add(new Streak(mouth, mouth.add(dir.scale(far)), far, clock, 0.032f));
+        Feel.wagonKick(gun);
+    }
+
     /** Seconds since a vehicle's gun last fired. */
     static float firedSeconds(Vehicle v, float partial) {
         Integer at = FIRED.get(v.getId());
@@ -193,7 +203,7 @@ public final class Fx {
         ARCS.removeIf(a -> clock - a.born > 4);
         for (LongShell s : SHELLS) {
             // It is heard before it is seen
-            if (s.ticks - (clock - s.born) == 24) level.playLocalSound(s.to.x, s.to.y + 8, s.to.z, SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.BLOCKS, 5, 0.5f, false);
+            if (s.ticks - (clock - s.born) == 24) Sounds.LONG_GUN_FALL.at(level, s.to.x, s.to.y + 8, s.to.z);
             Vec3 at = place(s, 0);
             if (clock - s.born <= s.ticks) level.addAlwaysVisibleParticle(ParticleTypes.CAMPFIRE_COSY_SMOKE, at.x, at.y, at.z, 0, 0, 0);
         }

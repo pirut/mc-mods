@@ -1,7 +1,10 @@
 package io.github.pirut.clamorworks.gear;
 
 import io.github.pirut.clamorworks.Clamorworks;
+import io.github.pirut.clamorworks.core.gear.Ear;
 import io.github.pirut.clamorworks.core.gear.Gun;
+import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Lands;
 import io.github.pirut.clamorworks.world.Works;
 import io.github.pirut.lib.Net;
 import java.util.List;
@@ -22,12 +25,12 @@ public final class GearNet {
     public static final ResourceLocation TRIGGER = Clamorworks.id("gear_trigger"), PLUG = Clamorworks.id("gear_plug"), MARK = Clamorworks.id("gear_mark"),
             TAKE_OVER = Clamorworks.id("gear_take_over"), MAP_ORDER = Clamorworks.id("gear_map_order");
     private static final ResourceLocation HUD = Clamorworks.id("gear_hud"), SHOT = Clamorworks.id("gear_shot"), HIT = Clamorworks.id("gear_hit"),
-            ARCS = Clamorworks.id("gear_arcs"), LONG = Clamorworks.id("gear_long"), BOOM = Clamorworks.id("gear_boom");
+            ARCS = Clamorworks.id("gear_arcs"), LONG = Clamorworks.id("gear_long"), BOOM = Clamorworks.id("gear_boom"), EARS = Clamorworks.id("gear_ears");
     /** How far off others see a shot. */
     private static final double SEEN = 96, LONG_SEEN = 220;
 
     // Set by the client, so nothing here names a client class
-    public static Consumer<CompoundTag> onHud = t -> {}, onShot = t -> {}, onHit = t -> {}, onArcs = t -> {}, onLong = t -> {}, onBoom = t -> {};
+    public static Consumer<CompoundTag> onHud = t -> {}, onShot = t -> {}, onHit = t -> {}, onArcs = t -> {}, onLong = t -> {}, onBoom = t -> {}, onEars = t -> {};
     public static Runnable openPlugs = () -> {};
 
     static void init() {
@@ -42,7 +45,9 @@ public final class GearNet {
             if (order == null || !player.isAlive() || player.isSpectator()) return;
             int x = tag.getInt("x"), z = tag.getInt("z");
             BlockPos at = new BlockPos(x, 0, z);
-            if (player.level().isLoaded(at)) at = at.atY(player.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z));
+            // Where land lies over land, a place on the map is in the one the player is in
+            int near = player.getBlockY(), y = player.level().hasChunk(x >> 4, z >> 4) ? Lands.surface(player.level(), Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z, near) : 0;
+            at = at.atY(Chunks.there(player.level(), at.atY(y - 1)) ? y : Lands.expected(player.serverLevel(), x, z, near, 0));
             order.act().accept(player, at);
         });
         Net.toClient(HUD, t -> onHud.accept(t));
@@ -51,6 +56,7 @@ public final class GearNet {
         Net.toClient(ARCS, t -> onArcs.accept(t));
         Net.toClient(LONG, t -> onLong.accept(t));
         Net.toClient(BOOM, t -> onBoom.accept(t));
+        Net.toClient(EARS, t -> onEars.accept(t));
     }
 
     /** From the client: carries out one of {@link Works#mapOrders} at a place on the map. */
@@ -156,6 +162,19 @@ public final class GearNet {
         t.putDouble("z", at.z);
         t.putFloat("r", (float) radius);
         for (ServerPlayer p : level.players()) if (p.distanceToSqr(at) < LONG_SEEN * LONG_SEEN) Net.send(p, BOOM, t);
+    }
+
+    /** Who the echo plug-in hears: {x, z, how many} for each group. */
+    static void ears(ServerPlayer player, List<Ear.Group> groups) {
+        int[] at = new int[groups.size() * 3];
+        for (int i = 0; i < groups.size(); i++) {
+            at[i * 3] = (int) Math.round(player.getX() + groups.get(i).x());
+            at[i * 3 + 1] = (int) Math.round(player.getZ() + groups.get(i).z());
+            at[i * 3 + 2] = groups.get(i).size();
+        }
+        CompoundTag t = new CompoundTag();
+        t.putIntArray("at", at);
+        Net.send(player, EARS, t);
     }
 
     private GearNet() {}

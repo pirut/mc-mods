@@ -2835,6 +2835,259 @@
         "model": "clamorworks:block/pipe_arm_north_hot_water",
         "x": 90
       }
+    },
+    {
+      "when": {
+        "north": "true",
+        "east": "false",
+        "south": "true",
+        "west": "false",
+        "up": "false",
+        "down": "false",
+        "fluid": "11"
+      },
+      "apply": {
+        "model": "clamorworks:block/pipe_straight_lava"
+      }
+    },
+    {
+      "when": {
+        "north": "false",
+        "east": "true",
+        "south": "false",
+        "west": "true",
+        "up": "false",
+        "down": "false",
+        "fluid": "11"
+      },
+      "apply": {
+        "model": "clamorworks:block/pipe_straight_lava",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "north": "false",
+        "east": "false",
+        "south": "false",
+        "west": "false",
+        "up": "true",
+        "down": "true",
+        "fluid": "11"
+      },
+      "apply": {
+        "model": "clamorworks:block/pipe_straight_lava",
+        "x": 90
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "north": "true",
+            "south": "false",
+            "fluid": "11"
+          },
+          {
+            "north": "true",
+            "east": "true",
+            "fluid": "11"
+          },
+          {
+            "north": "true",
+            "west": "true",
+            "fluid": "11"
+          },
+          {
+            "north": "true",
+            "up": "true",
+            "fluid": "11"
+          },
+          {
+            "north": "true",
+            "down": "true",
+            "fluid": "11"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/pipe_arm_north_lava"
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "east": "true",
+            "west": "false",
+            "fluid": "11"
+          },
+          {
+            "east": "true",
+            "north": "true",
+            "fluid": "11"
+          },
+          {
+            "east": "true",
+            "south": "true",
+            "fluid": "11"
+          },
+          {
+            "east": "true",
+            "up": "true",
+            "fluid": "11"
+          },
+          {
+            "east": "true",
+            "down": "true",
+            "fluid": "11"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/pipe_arm_north_lava",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "south": "true",
+            "north": "false",
+            "fluid": "11"
+          },
+          {
+            "south": "true",
+            "east": "true",
+            "fluid": "11"
+          },
+          {
+            "south": "true",
+            "west": "true",
+            "fluid": "11"
+          },
+          {
+            "south": "true",
+            "up": "true",
+            "fluid": "11"
+          },
+          {
+            "south": "true",
+            "down": "true",
+            "fluid": "11"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/pipe_arm_north_lava",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "west": "true",
+            "east": "false",
+            "fluid": "11"
+          },
+          {
+            "west": "true",
+            "north": "true",
+            "fluid": "11"
+          },
+          {
+            "west": "true",
+            "south": "true",
+            "fluid": "11"
+          },
+          {
+            "west": "true",
+            "up": "true",
+            "fluid": "11"
+          },
+          {
+            "west": "true",
+            "down": "true",
+            "fluid": "11"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/pipe_arm_north_lava",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "up": "true",
+            "down": "false",
+            "fluid": "11"
+          },
+          {
+            "up": "true",
+            "north": "true",
+            "fluid": "11"
+          },
+          {
+            "up": "true",
+            "east": "true",
+            "fluid": "11"
+          },
+          {
+            "up": "true",
+            "south": "true",
+            "fluid": "11"
+          },
+          {
+            "up": "true",
+            "west": "true",
+            "fluid": "11"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/pipe_arm_north_lava",
+        "x": 270
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "down": "true",
+            "up": "false",
+            "fluid": "11"
+          },
+          {
+            "down": "true",
+            "north": "true",
+            "fluid": "11"
+          },
+          {
+            "down": "true",
+            "east": "true",
+            "fluid": "11"
+          },
+          {
+            "down": "true",
+            "south": "true",
+            "fluid": "11"
+          },
+          {
+            "down": "true",
+            "west": "true",
+            "fluid": "11"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/pipe_arm_north_lava",
+        "x": 90
+      }
     }
   ]
 }

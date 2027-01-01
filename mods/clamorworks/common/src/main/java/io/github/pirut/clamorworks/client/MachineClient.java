@@ -5,7 +5,9 @@ import io.github.pirut.clamorworks.client.screen.ForkHud;
 import io.github.pirut.clamorworks.client.screen.Handbook;
 import io.github.pirut.clamorworks.client.screen.LookHud;
 import io.github.pirut.clamorworks.client.screen.MachineScreen;
+import io.github.pirut.clamorworks.client.team.TeamScreen;
 import io.github.pirut.clamorworks.core.MachineSpec;
+import io.github.pirut.clamorworks.machine.Hands;
 import io.github.pirut.clamorworks.machine.MachineContent;
 import io.github.pirut.clamorworks.machine.MachineMenu;
 import io.github.pirut.clamorworks.machine.MachineNet;
@@ -23,7 +25,12 @@ public final class MachineClient {
             freshConnection();
             ClientTech.accept(tag);
         };
+        Hands.client = tag -> {
+            freshConnection();
+            ClientHands.accept(tag);
+        };
         MachineNet.seen = LookHud::seen;
+        TeamScreen.listen();
         MachineNet.openDinMap = () -> Minecraft.getInstance().setScreen(new DinScreen(null));
     }
 
@@ -34,6 +41,7 @@ public final class MachineClient {
 
     public static void tick() {
         freshConnection();
+        ClientHands.tick();
         ForkHud.tick();
     }
 
@@ -43,6 +51,7 @@ public final class MachineClient {
         if (now == connection) return;
         connection = now;
         ClientTech.forget();
+        ClientHands.forget();
     }
 
     private MachineClient() {}

@@ -6,6 +6,7 @@ import io.github.pirut.clamorworks.logistics.BeltWorld;
 import io.github.pirut.clamorworks.logistics.PostBlock;
 import io.github.pirut.clamorworks.logistics.PostBlockEntity;
 import io.github.pirut.clamorworks.logistics.PostKind;
+import io.github.pirut.clamorworks.world.Spot;
 import java.util.HashMap;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
@@ -72,7 +73,7 @@ public final class PostRenderer implements BlockEntityRenderer<PostBlockEntity> 
             BlockPos far = be.wire(i);
             // One end draws the wire; the other only when that one isn't here
             boolean there = level.isLoaded(far);
-            if (there && pos.asLong() > far.asLong()) continue;
+            if (there && Spot.key(pos) > Spot.key(far)) continue;
             PostKind farKind = kind;
             Direction farFacing = facing;
             int farLight = top;

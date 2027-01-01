@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.heat;
 
 import io.github.pirut.clamorworks.core.plate.Plate;
 import io.github.pirut.clamorworks.core.plate.Tuning;
+import io.github.pirut.clamorworks.world.Spot;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
@@ -29,7 +30,7 @@ public final class Masts {
 
     /** From a mast, every 20 ticks while it has power. Returns how many machines took its tuning since the last time. */
     public static int say(ServerLevel level, BlockPos pos, List<Plate> plates) {
-        Mast m = ALL.computeIfAbsent(level, l -> new Long2ObjectOpenHashMap<>()).computeIfAbsent(pos.asLong(), k -> new Mast());
+        Mast m = ALL.computeIfAbsent(level, l -> new Long2ObjectOpenHashMap<>()).computeIfAbsent(Spot.key(pos), k -> new Mast());
         m.pos = pos;
         m.plates = plates;
         m.said = level.getGameTime();

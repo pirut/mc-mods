@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.core.book.GearBook;
 import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.clamorworks.machine.TechState;
+import io.github.pirut.clamorworks.team.Teams;
 import javax.annotation.Nullable;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -29,26 +30,35 @@ public final class GearDamage {
         return new DamageSource(level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(type), direct, owner);
     }
 
-    private static double bonus(ServerLevel level, String key) {
-        return Math.max(0, TechState.get(level.getServer()).research().bonus(key));
+    private static double bonus(TechState research, String key) {
+        return Math.max(0, research.bonus(key));
     }
 
-    /** What research does for guns in hands and on vehicles, and for everything thrown: 1 is plain. */
-    public static double guns(ServerLevel level) {
-        return 1 + bonus(level, GearBook.GUN_DAMAGE);
+    /**
+     * What research does for guns in hands and on vehicles, and for everything thrown: 1 is plain.
+     *
+     * @param by who shoots or drives: it is their team's research that counts. Null, or no player: everyone's
+     */
+    public static double guns(ServerLevel level, @Nullable Entity by) {
+        return 1 + bonus(Teams.research(level, by), GearBook.GUN_DAMAGE);
     }
 
     /** Their pace. */
-    public static double pace(ServerLevel level) {
-        return 1 + bonus(level, GearBook.GUN_SPEED);
+    public static double pace(ServerLevel level, @Nullable Entity by) {
+        return 1 + bonus(Teams.research(level, by), GearBook.GUN_SPEED);
     }
 
-    public static double turrets(ServerLevel level) {
-        return 1 + bonus(level, TechTree.TURRET_DAMAGE);
+    /** For what somebody has set down: {@code Teams.research(level, pos)}, or {@code Teams.research(blockEntity)}. */
+    public static double guns(TechState research) {
+        return 1 + bonus(research, GearBook.GUN_DAMAGE);
     }
 
-    public static double reach(ServerLevel level) {
-        return 1 + bonus(level, GearBook.LONG_REACH);
+    public static double turrets(TechState research) {
+        return 1 + bonus(research, TechTree.TURRET_DAMAGE);
+    }
+
+    public static double reach(TechState research) {
+        return 1 + bonus(research, GearBook.LONG_REACH);
     }
 
     private GearDamage() {}

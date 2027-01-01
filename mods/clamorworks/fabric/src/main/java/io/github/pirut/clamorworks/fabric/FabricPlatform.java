@@ -2,6 +2,8 @@ package io.github.pirut.clamorworks.fabric;
 
 import com.mojang.authlib.GameProfile;
 import io.github.pirut.clamorworks.Platform;
+import io.github.pirut.clamorworks.access.PipedFluid;
+import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.world.BlockUse;
 import java.util.Collection;
 import java.util.function.BiFunction;
@@ -44,6 +46,11 @@ final class FabricPlatform implements Platform {
     @Override
     public CreativeModeTab.Builder creativeTab() {
         return FabricItemGroup.builder();
+    }
+
+    @Override
+    public PipedFluid fluid(Fluid ours) {
+        return new PipedFluid(ours);
     }
 
     /** Fabric's fuel registry, where mods (and we) put theirs, adds to the game's own list. */

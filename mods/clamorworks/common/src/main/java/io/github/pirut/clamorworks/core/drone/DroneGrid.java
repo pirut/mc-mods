@@ -25,6 +25,10 @@ import java.util.Set;
  * @param <K> a kind of item, good as a map key
  */
 public final class DroneGrid<K> {
+    /** In place of a team: served by whoever is near. */
+    public static final int ANY = -1;
+    /** Where in the number of a team it says which part of the level is meant: see {@link #side}. */
+    private static final int PART = 24;
     /** Places to charge on each tower. */
     public static final int PADS = 4;
     /** Ticks a drone spends over a chest, and over a block it works on. */
@@ -41,6 +45,8 @@ public final class DroneGrid<K> {
     /** Blocks a builder does on one trip, and how far apart they may be. */
     private static final int STOPS = 8;
     private static final double TRIP = 20;
+    /** From one of them to the next, as a rule. */
+    private static final double HOP = 1.5;
     /** With less than this share of a charge left a drone goes home before doing anything else. */
     private static final double LOW = 0.35;
     /** An empty drone crawls on and owes what that takes: at most this many batteries. */
@@ -122,6 +128,8 @@ public final class DroneGrid<K> {
         boolean clear;
         /** STORE: only these; null = anything. */
         Set<K> only;
+        /** Only towers of this team serve it. */
+        int team = ANY;
         /** It walks about. */
         boolean walks;
         /** False while its chunk isn't loaded. */
@@ -198,6 +206,8 @@ public final class DroneGrid<K> {
         /** Anything of the caller's. */
         public final Object tag;
         Net<K> net;
+        /** Only towers of this team do it: whoever planned it is in it. */
+        int team = ANY;
         /** In somebody's hands. */
         boolean taken;
         boolean gone;
@@ -221,6 +231,16 @@ public final class DroneGrid<K> {
 
         public boolean gone() {
             return gone;
+        }
+
+        public int team() {
+            return team;
+        }
+
+        /** Before it is added. Later: {@link DroneGrid#team(Site, int)}. */
+        public Site<K> team(int team) {
+            this.team = team;
+            return this;
         }
 
         /** Inside some tower's square. */
@@ -266,6 +286,10 @@ public final class DroneGrid<K> {
         public final double x, y, z;
         public final int range;
         public Object tag;
+        int team;
+        /** What its team's research makes of its drones; 0 = as for everybody in this grid. */
+        double speed;
+        int load;
         boolean awake = true, gone;
         /** Share of what it asked for that it gets, and what it drew, evened out over a few seconds. */
         double power, draw;
@@ -313,8 +337,16 @@ public final class DroneGrid<K> {
             return net;
         }
 
-        boolean covers(double px, double pz) {
-            return Math.abs(Math.floor(px) - Math.floor(x)) <= range && Math.abs(Math.floor(pz) - Math.floor(z)) <= range;
+        public int team() {
+            return team;
+        }
+
+        public boolean awake() {
+            return awake;
+        }
+
+        boolean covers(double px, double pz, int team) {
+            return fits(team, this.team) && Math.abs(Math.floor(px) - Math.floor(x)) <= range && Math.abs(Math.floor(pz) - Math.floor(z)) <= range;
         }
 
         double padX(int i) {
@@ -340,6 +372,10 @@ public final class DroneGrid<K> {
         final int[] idle = new int[Kind.values().length], flying = new int[Kind.values().length];
         int turn, group, sites;
         private boolean noStore;
+        /** What all sites together take. */
+        final Map<K, Integer> due = new LinkedHashMap<>();
+        double speed;
+        int load;
         /** What carriers brought in the last two minutes, and the power that took. */
         int pieces;
         double power;
@@ -412,6 +448,18 @@ public final class DroneGrid<K> {
             return noStore && byItem.containsKey(null);
         }
 
+        /** All of an item that planned blocks here will take. */
+        public int due(K item) {
+            return due.getOrDefault(item, 0);
+        }
+
+        /** Drones of a kind, those in towers that sleep included. */
+        public int drones(Kind kind) {
+            int n = flying[kind.ordinal()];
+            for (Tower<K> t : towers) n += t.idle(kind);
+            return n;
+        }
+
         /** All of an item in chests that give. */
         public int stock(K item) {
             LinkedHashSet<Spot<K>> from = sources.get(item);
@@ -473,6 +521,7 @@ public final class DroneGrid<K> {
         int leg;
         final List<Load<K>> cargo = new ArrayList<>();
         Spot<K> from, to;
+        int team = ANY;
         /** Where its cargo is from: it can go back there if nobody wants it. */
         Spot<K> origin;
         K item;
@@ -576,7 +625,7 @@ public final class DroneGrid<K> {
     private long now, turns;
     private int nextId = 1;
 
-    /** Blocks a tick, and pieces in one load. Raised by research. */
+    /** Blocks a tick, and pieces in one load. Raised by research: {@link #research} for the towers of one team, these for all others. */
     public double speed = 0.42;
     public int load = 8;
 
@@ -661,8 +710,73 @@ public final class DroneGrid<K> {
     }
 
     private double takes(Drone<K> d) {
-        return Math.min(Cost.pad(load), Math.max(0, Cost.battery(load) - d.charge));
+        int crate = crate(d);
+        return Math.min(Cost.pad(crate), Math.max(0, Cost.battery(crate) - d.charge));
     }
+
+    /** What the team of a tower has researched: blocks a tick, and pieces in one load. */
+    public void research(Tower<K> t, double speed, int load) {
+        t.speed = speed;
+        t.load = load;
+        if (t.net == null) return;
+        t.net.speed = speed;
+        t.net.load = load;
+    }
+
+    private int crate(Net<K> net) {
+        return net != null && net.load > 0 ? net.load : load;
+    }
+
+    private int crate(Drone<K> d) {
+        return d.tower != null && d.tower.load > 0 ? d.tower.load : load;
+    }
+
+    /** That of its tower, which may have changed on the way; the last it had without one. */
+    private int team(Drone<K> d) {
+        if (d.tower != null && !d.tower.gone) d.team = d.tower.team;
+        return d.team;
+    }
+
+    private double pace(Drone<K> d) {
+        return d.tower != null && d.tower.load > 0 ? d.tower.speed : speed;
+    }
+
+    // ------------------------------------------------------------------ teams
+
+    /**
+     * In one level several lands may lie over one another, and no drone flies from one to the other. So whatever says "team" here takes this.
+     *
+     * @param team a team, or {@link #ANY}
+     * @param part which of the lands, 0 and up; 0 in ordinary levels, where this is the team itself
+     */
+    public static int side(int team, int part) {
+        return team < 0 ? ANY - part : part << PART | team;
+    }
+
+    private static boolean fits(int wanted, int tower) {
+        return wanted < 0 ? tower >> PART == ANY - wanted : wanted == tower;
+    }
+
+    /** Towers only join with those of their own team, and only serve that team's chests and plans. */
+    public void team(Tower<K> t, int team) {
+        if (t.team == team) return;
+        t.team = team;
+        relink = true;
+    }
+
+    public void team(Spot<K> s, int team) {
+        if (s.team == team) return;
+        s.team = team;
+        relink = true;
+    }
+
+    public void team(Site<K> s, int team) {
+        if (s.team == team) return;
+        s.team = team;
+        relink = true;
+    }
+
+    // ------------------------------------------------------------------ what it would cost
 
     /**
      * About what it costs to have one piece brought to a spot from the nearest chest that gives it, by a drone that comes from its tower
@@ -682,8 +796,76 @@ public final class DroneGrid<K> {
             best = d;
         }
         if (from == null) return -1;
-        int n = Math.max(1, Math.min(load, Math.min(hands.stack(item), to.want(item))));
-        return (Cost.flight(away(to.net, from), 0, load) + Cost.flight(Math.sqrt(best), n, load) + Cost.flight(away(to.net, to), 0, load)) / n;
+        int crate = crate(to.net), n = Math.max(1, Math.min(crate, Math.min(hands.stack(item), to.want(item))));
+        return (Cost.flight(away(to.net, from), 0, crate) + Cost.flight(Math.sqrt(best), n, crate) + Cost.flight(away(to.net, to), 0, crate)) / n;
+    }
+
+    /**
+     * About what it costs to have so many pieces of an item built in around a place; or, with no item, so many blocks taken down there and put
+     * into a store. Chests and towers that sleep count as well.
+     */
+    public double quote(Net<K> net, K item, int pieces, double x, double y, double z) {
+        if (pieces <= 0) return 0;
+        int crate = crate(net), most = Math.min(STOPS, item == null ? crate : Math.min(crate, hands.stack(item))), trips = (pieces + most - 1) / most;
+        double n = pieces / (double) trips, home = Double.MAX_VALUE;
+        for (Tower<K> t : net.towers) home = Math.min(home, Math.sqrt((t.x - x) * (t.x - x) + (t.y - y) * (t.y - y) + (t.z - z) * (t.z - z)));
+        Spot<K> box = null;
+        Collection<Spot<K>> all = item == null ? net.stores : net.sources.getOrDefault(item, new LinkedHashSet<>());
+        for (Spot<K> s : all) if (!s.walks && (box == null || dist(s, x, y, z) < dist(box, x, y, z))) box = s;
+        // None anywhere: as if there were one under the tower
+        double carry = box == null ? home : Math.sqrt(dist(box, x, y, z)), empty = box == null ? 0 : away(net, box);
+        double full = Cost.EMPTY + Cost.piece(crate) * n, hop = Cost.blocks(HOP) * (Cost.EMPTY + Cost.piece(crate) * n / 2);
+        return trips * Cost.BUILDER * (Cost.blocks(empty) * Cost.EMPTY + Cost.blocks(carry) * full + (n - 1) * hop + Cost.blocks(home) * Cost.EMPTY);
+    }
+
+    /**
+     * Towers that have to be awake too, or those in {@code out} get nothing done: one with builders in it, those whose chests have what is to be
+     * built in, and one whose Store has room for what is taken down. They are added to {@code out}, as few as will do.
+     */
+    public void needed(Net<K> net, Set<Tower<K>> out) {
+        Tower<K> first = null;
+        boolean builders = net.flying(Kind.BUILDER) > 0;
+        for (Tower<K> t : net.towers) {
+            if (!out.contains(t)) continue;
+            if (first == null) first = t;
+            builders |= t.idle(Kind.BUILDER) > 0;
+        }
+        if (first == null) return;
+        if (!builders) {
+            Tower<K> best = null;
+            for (Tower<K> t : net.towers) if (t.idle(Kind.BUILDER) > 0 && (best == null || apart(t, first) < apart(best, first))) best = t;
+            if (best != null) out.add(best);
+        }
+        for (Group<K> g : net.groups) {
+            Site<K> at = null;
+            for (Site<K> s : g.sites) {
+                if (s.gone || g.item == null && s.task != Task.REMOVE) continue;
+                at = s;
+                break;
+            }
+            if (at == null) continue;
+            Collection<Spot<K>> from = g.item == null ? net.stores : net.sources.getOrDefault(g.item, new LinkedHashSet<>());
+            Tower<K> best = null;
+            double bestD = 0;
+            for (Spot<K> s : from) {
+                if (s.walks || (g.item == null ? s.free <= 0 : s.have(g.item) <= 0)) continue;
+                Tower<K> t = towerAt(s.x, s.z, s.team);
+                if (t == null) continue;
+                if (s.awake || out.contains(t)) {
+                    best = null;
+                    break;
+                }
+                double d = dist(s, at.x, at.y, at.z);
+                if (best != null && d >= bestD) continue;
+                best = t;
+                bestD = d;
+            }
+            if (best != null) out.add(best);
+        }
+    }
+
+    private static double apart(Tower<?> a, Tower<?> b) {
+        return (a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z);
     }
 
     /** From a spot to the nearest tower. */
@@ -709,12 +891,17 @@ public final class DroneGrid<K> {
         }
     }
 
-    /** The tower whose square holds a place, or null. The nearest if there are several. */
+    /** The tower whose square holds a place, or null. The nearest if there are several. Any team's, in the first land. */
     public Tower<K> towerAt(double x, double z) {
+        return towerAt(x, z, ANY);
+    }
+
+    /** The same among the towers of one team. */
+    public Tower<K> towerAt(double x, double z, int team) {
         Tower<K> best = null;
         double bestD = 0;
         for (Tower<K> t : towers.values()) {
-            if (!t.covers(x, z)) continue;
+            if (!t.covers(x, z, team)) continue;
             double d = (t.x - x) * (t.x - x) + (t.z - z) * (t.z - z);
             if (best == null || d < bestD) {
                 best = t;
@@ -725,6 +912,7 @@ public final class DroneGrid<K> {
     }
 
     private static boolean touch(Tower<?> a, Tower<?> b) {
+        if (a.team != b.team) return false;
         int r = a.range + b.range + 1;
         return Math.abs(Math.floor(a.x) - Math.floor(b.x)) <= r && Math.abs(Math.floor(a.z) - Math.floor(b.z)) <= r;
     }
@@ -739,6 +927,8 @@ public final class DroneGrid<K> {
             if (first.net != null) continue;
             Net<K> net = new Net<>();
             nets.add(net);
+            net.speed = first.speed;
+            net.load = first.load;
             first.net = net;
             open.add(first);
             while (!open.isEmpty()) {
@@ -790,7 +980,7 @@ public final class DroneGrid<K> {
     }
 
     private void join(Spot<K> s) {
-        Tower<K> t = towerAt(s.x, s.z);
+        Tower<K> t = towerAt(s.x, s.z, s.team);
         s.net = t == null ? null : t.net;
         if (s.net == null) return;
         s.net.spots.add(s);
@@ -825,7 +1015,7 @@ public final class DroneGrid<K> {
         s.y = y;
         s.z = z;
         if (relink || s.gone) return;
-        Tower<K> t = towerAt(x, z);
+        Tower<K> t = towerAt(x, z, s.team);
         if ((t == null ? null : t.net) == s.net) return;
         leave(s);
         join(s);
@@ -837,7 +1027,10 @@ public final class DroneGrid<K> {
     }
 
     public void awake(Spot<K> s, boolean awake) {
+        if (s.awake == awake) return;
         s.awake = awake;
+        // Whoever went without because this one slept asks again
+        if (awake && s.net != null && !relink && s.role.gives()) for (K k : s.have.keySet()) wake(s.net, k);
     }
 
     public boolean awake(Spot<K> s) {
@@ -878,6 +1071,16 @@ public final class DroneGrid<K> {
         if (lost != null) for (K k : lost) have(s, k, 0);
         for (Map.Entry<K, Integer> e : contents.entrySet()) have(s, e.getKey(), e.getValue());
         if (!relink) refresh(s);
+    }
+
+    /** What was last seen in a spot. */
+    public void contents(Spot<K> s, Out<K> out) {
+        for (Map.Entry<K, Integer> e : s.have.entrySet()) out.add(e.getKey(), e.getValue());
+    }
+
+    /** Slots that were last seen empty. */
+    public int free(Spot<K> s) {
+        return s.free;
     }
 
     private void have(Spot<K> s, K item, int n) {
@@ -929,7 +1132,7 @@ public final class DroneGrid<K> {
         if (need == null) s.needs.put(item, need = new Need<>(s, item));
         if (need.since < 0) need.since = now;
         if (need.wait != Wait.NONE) return;
-        int worth = Math.min(load, hands.stack(item));
+        int worth = Math.min(crate(s.net), hands.stack(item));
         if (!s.clear) worth = Math.min(worth, s.want(item));
         if (n >= worth || !s.clear && n * 2 > s.want(item) || now - need.since >= PATIENCE) queue(s.net, need);
     }
@@ -953,6 +1156,7 @@ public final class DroneGrid<K> {
         s.gone = true;
         if (s.net == null) return;
         s.net.sites--;
+        if (s.item != null) book(s.net.due, s.item, -s.count);
         if (s.taken || s.held) return;
         Group<K> g = s.net.byItem.get(s.item);
         if (g != null && ++g.dead * 2 > g.sites.size() && g.dead > 16) {
@@ -966,10 +1170,11 @@ public final class DroneGrid<K> {
     }
 
     private void join(Site<K> s) {
-        Tower<K> t = towerAt(s.x, s.z);
+        Tower<K> t = towerAt(s.x, s.z, s.team);
         s.net = t == null ? null : t.net;
         if (s.net == null) return;
         s.net.sites++;
+        if (s.item != null) s.net.due.merge(s.item, s.count, Integer::sum);
         if (!s.taken) enqueue(s, false);
     }
 
@@ -1033,7 +1238,7 @@ public final class DroneGrid<K> {
             Drone<K> d = t.pads[i];
             if (d == null) continue;
             d.charge += takes(d) * t.power;
-            if (d.charge < Cost.battery(load) - 1e-6) continue;
+            if (d.charge < Cost.battery(crate(d)) - 1e-6) continue;
             t.pads[i] = null;
             d.pad = -1;
             if (hands.dock(t, d.kind)) {
@@ -1072,8 +1277,8 @@ public final class DroneGrid<K> {
     }
 
     private Net<K> netOf(Drone<K> d) {
-        Tower<K> t = towerAt(d.x1, d.z1);
-        if (t == null && d.tower != null && !d.tower.gone) t = d.tower;
+        // Another team's tower may be nearer: that is no business of its own
+        Tower<K> t = d.tower != null && !d.tower.gone ? d.tower : towerAt(d.x1, d.z1, team(d));
         if (t == null && d.counted != null && !d.counted.towers.isEmpty() && !d.counted.towers.get(0).gone) return d.counted;
         return t == null ? null : t.net;
     }
@@ -1082,9 +1287,10 @@ public final class DroneGrid<K> {
 
     private void fly(Drone<K> d, double x, double y, double z, Act act, int hold) {
         double px = d.x1, py = d.y1, pz = d.z1, dx = x - px, dy = y - py, dz = z - pz, way = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        double pace = speed * (d.kind == Kind.BUILDER ? 1.15 : 1) * (d.charge <= 0 ? Flight.CRAWL : 1);
-        double cost = Cost.flight(d.kind, way, d.carried(), load);
-        d.charge = Math.max(-DEBT * Cost.battery(load), d.charge - cost);
+        int crate = crate(d);
+        double pace = pace(d) * (d.kind == Kind.BUILDER ? 1.15 : 1) * (d.charge <= 0 ? Flight.CRAWL : 1);
+        double cost = Cost.flight(d.kind, way, d.carried(), crate);
+        d.charge = Math.max(-DEBT * Cost.battery(crate), d.charge - cost);
         d.spent += cost;
         d.x0 = px;
         d.y0 = py;
@@ -1121,7 +1327,9 @@ public final class DroneGrid<K> {
         }
         resting(t, kind, Math.max(0, t.idle[k] - 1));
         Drone<K> d = new Drone<>(nextId++, kind);
-        d.charge = Cost.battery(load);
+        d.tower = t;
+        d.team = t.team;
+        d.charge = Cost.battery(crate(d));
         if (nextId < 0) nextId = 1;
         drones.put(d.id, d);
         int pad = d.id & PADS - 1;
@@ -1299,7 +1507,7 @@ public final class DroneGrid<K> {
         Net<K> net = netOf(d);
         Load<K> l = d.cargo.get(0);
         if (net == null) {
-            Tower<K> t = nearest(null, d.x1, d.y1, d.z1, null);
+            Tower<K> t = nearest(null, team(d), d.x1, d.y1, d.z1, null);
             if (t != null && d.fails++ < 4) {
                 fly(d, t.x, t.y + 1, t.z, Act.LOST, 1);
                 return;
@@ -1321,7 +1529,7 @@ public final class DroneGrid<K> {
             }
         }
         // Nobody has room: down by the nearest tower, where somebody will see it
-        Tower<K> t = nearest(net, d.x1, d.y1, d.z1, null);
+        Tower<K> t = nearest(net, team(d), d.x1, d.y1, d.z1, null);
         d.fails = 0;
         if (t == null) fly(d, d.x1, d.y1, d.z1, Act.DUMP, 1);
         else fly(d, t.x, t.y, t.z - 2.2, Act.DUMP, CHEST_TICKS);
@@ -1384,18 +1592,18 @@ public final class DroneGrid<K> {
         d.tries = 0;
         d.origin = null;
         Net<K> net = netOf(d);
-        if (net != null && d.charge > LOW * Cost.battery(load) && net.idle(d.kind) == 0) {
+        if (net != null && d.charge > LOW * Cost.battery(crate(d)) && net.idle(d.kind) == 0) {
             if (d.kind == Kind.CARRIER ? offer(net, d, 6) : build(net, d, 6)) return;
         }
         home(d, null);
     }
 
-    private Tower<K> nearest(Net<K> net, double x, double y, double z, Tower<K> not) {
+    private Tower<K> nearest(Net<K> net, int team, double x, double y, double z, Tower<K> not) {
         Tower<K> best = null;
         double bestD = 0;
         Collection<Tower<K>> all = net == null ? towers.values() : net.towers;
         for (Tower<K> t : all) {
-            if (t.gone || t == not) continue;
+            if (t.gone || t == not || !fits(team, t.team)) continue;
             double dx = t.x - x, dy = t.y - y, dz = t.z - z;
             // A tower with a queue is further away than it looks; one that isn't loaded is the last resort
             double d = Math.sqrt(dx * dx + dy * dy + dz * dz) + 14 * Math.max(0, t.charging() + t.queue.size() + t.inbound - PADS) + (t.awake ? 0 : 1e6);
@@ -1409,7 +1617,7 @@ public final class DroneGrid<K> {
 
     private void home(Drone<K> d, Tower<K> not) {
         Net<K> net = netOf(d);
-        Tower<K> t = nearest(net, d.x1, d.y1, d.z1, not);
+        Tower<K> t = nearest(net, team(d), d.x1, d.y1, d.z1, not);
         if (t == null && not != null) t = not.gone ? null : not;
         if (t == null) {
             hands.scrap(d.x1, d.y1, d.z1, d.kind);
@@ -1507,7 +1715,7 @@ public final class DroneGrid<K> {
         }
         // Asked again when it is next looked at
         if (!s.awake) return false;
-        int lift = Math.min(load, hands.stack(item));
+        int lift = Math.min(crate(net), hands.stack(item));
         if (s.clear) {
             from = s;
             to = store(net, item, s.x, s.y, s.z, null);
@@ -1631,7 +1839,7 @@ public final class DroneGrid<K> {
             }
         }
         if (first == null) return false;
-        int lift = g.item == null ? Integer.MAX_VALUE : Math.max(first.count, Math.min(load, hands.stack(g.item)));
+        int lift = g.item == null ? Integer.MAX_VALUE : Math.max(first.count, Math.min(crate(net), hands.stack(g.item)));
         Spot<K> from = null;
         if (g.item != null) {
             from = source(net, g.item, null, first.count, lift, first.x, first.y, first.z);
@@ -1714,7 +1922,8 @@ public final class DroneGrid<K> {
                 return;
             }
         }
-        Done done = hands.work(s, Math.max(1, load - d.carried()), d::load);
+        int crate = crate(d);
+        Done done = hands.work(s, Math.max(1, crate - d.carried()), d::load);
         switch (done) {
             case DONE -> {
                 if (l != null) {
@@ -1737,7 +1946,7 @@ public final class DroneGrid<K> {
             }
         }
         // Hands full of rubble: the rest is for the next one
-        if (s.item == null && d.carried() >= load) {
+        if (s.item == null && d.carried() >= crate) {
             while (!d.sites.isEmpty()) release(d.sites.pollLast(), 0);
         }
         onward(d);

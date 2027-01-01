@@ -1,14 +1,16 @@
 package io.github.pirut.clamorworks.skarn;
 
+import io.github.pirut.clamorworks.core.book.NetherBook;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.team.Teams;
+import io.github.pirut.clamorworks.world.Hum;
 import io.github.pirut.clamorworks.world.PowerNode;
+import io.github.pirut.clamorworks.world.Sounds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
@@ -73,7 +75,7 @@ public class LensTurretBlockEntity extends TurretBlockEntity implements PowerNod
         if (burn != firing) {
             firing = burn;
             markStale();
-            if (burn) level.playSound(null, worldPosition, SoundEvents.AMETHYST_BLOCK_RESONATE, SoundSource.BLOCKS, 1, 1.5f);
+            if (burn) Sounds.TURRET_BEAM_START.at(level, worldPosition);
         }
         if (!burn) {
             heat = Math.max(0, heat - 0.03f);
@@ -82,7 +84,6 @@ public class LensTurretBlockEntity extends TurretBlockEntity implements PowerNod
         heat = (float) Math.min(1, heat + power / WARM_UP);
         long now = level.getGameTime();
         if (now % PULSE == 0) pierce(level, (COOL + (HOT - COOL) * heat) * power);
-        if (now % 40 == 0) level.playSound(null, worldPosition, SoundEvents.BEACON_AMBIENT, SoundSource.BLOCKS, 0.8f, 1.2f + heat * 0.6f);
     }
 
     private static final SkarnEntity[] IN_LINE = new SkarnEntity[600];
@@ -107,6 +108,11 @@ public class LensTurretBlockEntity extends TurretBlockEntity implements PowerNod
         }
     }
 
+    @Override
+    protected double moreDamage() {
+        return Teams.research(this).bonus(NetherBook.BEAM);
+    }
+
     /** A new target takes little of the heat away: in a crowd there is always a new one. */
     @Override
     protected void retargeted() {
@@ -122,6 +128,7 @@ public class LensTurretBlockEntity extends TurretBlockEntity implements PowerNod
         boolean burning = firing && hasTarget();
         glow = Mth.approach(glow, burning ? 1 : 0, burning ? 0.25f : 0.12f);
         heat = Mth.clamp(heat + (burning ? 1f / WARM_UP : -0.03f), 0, 1);
+        if (burning) Hum.block(level, worldPosition, Sounds.TURRET_BEAM, 0.85f + 0.4f * heat, 0.6f + 0.4f * heat);
         Vec3 aim = burning ? aim(1) : null;
         // A wisp now and then where it burns; the beam itself says the rest
         if (aim != null) beam = (float) beamEnd(level, aim).distanceTo(pivot());

@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.client.screen.Theme;
 import io.github.pirut.clamorworks.client.screen.Ui;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.rail.RailMsg;
+import io.github.pirut.clamorworks.world.Spot;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -31,7 +32,7 @@ public final class TrainListScreen extends Screen {
     private record Line(int id, String name, Component status, String route, BlockPos at, int cars, boolean auto, boolean trouble) {}
 
     public static void heard(CompoundTag tag) {
-        if (Minecraft.getInstance().screen instanceof TrainListScreen s && s.post.asLong() == tag.getLong("pos")) s.read(tag.getList("trains", Tag.TAG_COMPOUND));
+        if (Minecraft.getInstance().screen instanceof TrainListScreen s && s.post.equals(Spot.get(tag, "pos"))) s.read(tag.getList("trains", Tag.TAG_COMPOUND));
     }
 
     public TrainListScreen(BlockPos post) {

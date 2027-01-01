@@ -6,7 +6,14 @@ import io.github.pirut.clamorworks.core.FluidAmount;
 import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Recipes;
+import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.core.book.NetherBook;
+import io.github.pirut.clamorworks.core.echo.Echo;
 import io.github.pirut.clamorworks.core.plate.Tuning;
+import io.github.pirut.clamorworks.skarn.Din;
+import io.github.pirut.clamorworks.team.Teams;
+import io.github.pirut.clamorworks.world.Lands;
+import io.github.pirut.clamorworks.world.Nether;
 import io.github.pirut.clamorworks.world.Works;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -15,10 +22,12 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Fabricators, the mixer and the still: one chosen recipe, over and over. Input slot i is for the recipe's ingredient i.
+ * Fabricators, the mixer, the still, the echo chamber and the deep drill: one chosen recipe, over and over. Input slot i is for the recipe's ingredient i.
  * Ingredients are used up when the work is done, so nothing is lost by changing one's mind.
  */
 final class RecipeWork extends Work {
@@ -40,6 +49,13 @@ final class RecipeWork extends Work {
     private boolean ready;
     /** A still that has no room for one of its two products: it burns that off at its chimney, loudly, so that the other keeps coming. */
     private boolean flaring;
+    /** An echo chamber: ticks until it listens again, how loud it is, whether the land echoes, and how fast that makes it. */
+    private int listen, loud;
+    private boolean echoes;
+    private double echo = 1;
+    /** A deep drill: ticks until it looks again whether there is bedrock below it, and whether there was. */
+    private int lookDown;
+    private boolean floor;
 
     RecipeWork(MachineBlockEntity m) {
         super(m);
@@ -139,11 +155,25 @@ final class RecipeWork extends Work {
     void tick(ServerLevel level) {
         ready = false;
         lookUp();
+        if (spec.category() == Category.ECHO && --listen <= 0) {
+            listen = 20;
+            loud = (int) Math.min(32_000, Din.at(level, m.getBlockPos()));
+            echoes = Nether.at(level, m.getBlockPos());
+            echo = Echo.pace(loud, echoes) * (1 + Teams.research(m).bonus(NetherBook.ECHO));
+        }
+        if (spec.category() == Category.DEEP && --lookDown <= 0) {
+            lookDown = 40;
+            floor = floor(level, m.getBlockPos());
+        }
+        if (spec.category() == Category.DEEP && !floor) {
+            m.halt(Status.NO_FLOOR, 0);
+            return;
+        }
         if (recipe == null) {
             m.halt(Status.CHOOSE, 0);
             return;
         }
-        if (!TechState.get(level.getServer()).unlocked(recipe)) {
+        if (!Teams.research(m).unlocked(recipe)) {
             m.halt(Status.LOCKED, 0);
             return;
         }
@@ -173,12 +203,25 @@ final class RecipeWork extends Work {
             m.haltForPower();
             return;
         }
-        m.run(flaring ? Status.FLARING : Status.WORKING, flaring && wet ? arg(recipe.fluidOut().fluid()) + 1 : 0, power);
+        m.run(flaring ? Status.FLARING : Status.WORKING, flaring && wet ? arg(recipe.fluidOut().fluid()) + 1 : 0,
+                spec.category() == Category.ECHO ? power * echo / Echo.FASTEST : power);
         if (flaring && level.getGameTime() % 10 == 0) flame(level);
-        progress += m.speed() * power;
+        progress += m.speed() * power * echo;
         if (progress < recipe.ticks()) return;
         progress -= recipe.ticks();
         finish();
+    }
+
+    /** How far down a deep drill gets to the world's floor. */
+    static final int REACH_DOWN = 6;
+
+    /** Whether the world's floor is close below: bedrock, or where a world just ends. */
+    static boolean floor(Level level, BlockPos base) {
+        for (int y = 1; y <= REACH_DOWN; y++) {
+            BlockPos at = base.below(y);
+            if (Lands.outside(level, at) || level.getBlockState(at).is(Blocks.BEDROCK)) return true;
+        }
+        return false;
     }
 
     /** The first product there is no room for, or -1. */
@@ -209,12 +252,19 @@ final class RecipeWork extends Work {
         return spec.din() * (flaring ? FLARE_DIN : 1);
     }
 
+    /** An echo chamber's: how loud it is around it, its pace in percent, and whether there is an echo at all. */
+    @Override
+    int dial(int i) {
+        return spec.category() != Category.ECHO ? 0 : i == 0 ? loud : i == 1 ? (int) Math.round(100 * echo) : echoes ? 1 : 0;
+    }
+
     private double extra;
 
     /** Now and then a round for nothing. Not of the crafting table's recipes: blocks that come apart again would grow. */
     private void extra() {
-        if (m.extra() <= 0 || craft != null || !Tuning.stretches(recipe)) return;
-        extra = Math.min(2, extra + m.extra());
+        double more = m.extra() + (spec.category() == Category.DEEP ? Teams.research(m).bonus(TechTree.BORE_YIELD) : 0);
+        if (more <= 0 || craft != null || !Tuning.stretches(recipe)) return;
+        extra = Math.min(2, extra + more);
         if (extra < 1) return;
         if (!goesOn(full(), fluidFull())) return;
         extra -= 1;

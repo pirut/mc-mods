@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.core;
 import io.github.pirut.clamorworks.core.book.Book;
 import io.github.pirut.clamorworks.core.book.DroneBook;
 import io.github.pirut.clamorworks.core.book.GearBook;
+import io.github.pirut.clamorworks.core.book.NetherBook;
 import io.github.pirut.clamorworks.core.book.RailBook;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -37,12 +38,15 @@ public final class TechTree {
     /** Every bonus there is. A system with one of its own adds it here. */
     public static final Set<String> BONUSES = Set.of(ARM_SPEED, ARM_LOAD, BORE_YIELD, TURRET_DAMAGE, FELT, WORK_SPEED, PLATES, HUSH, BATTERY, SUN,
             GearBook.GUN_DAMAGE, GearBook.GUN_SPEED, GearBook.LONG_REACH, DroneBook.DRONE_SPEED, DroneBook.DRONE_LOAD,
-            RailBook.TRAIN_SPEED, RailBook.TRAIN_PULL, RailBook.TRAIN_BRAKE);
+            RailBook.TRAIN_SPEED, RailBook.TRAIN_PULL, RailBook.TRAIN_BRAKE, NetherBook.PORTAL_RAIL, NetherBook.BEAM, NetherBook.ECHO,
+            NetherBook.GATE_COST, NetherBook.SEAM_FINDER, NetherBook.HOWL, NetherBook.GUARD);
 
     private static final Map<String, Tech> BY_ID = new LinkedHashMap<>();
     private static final List<Tech> ALL;
     /** Endless techs, and how much dearer each round is than the last. */
     private static final Map<String, Double> ENDLESS = new LinkedHashMap<>();
+    /** Techs that are done by a deed: what it is. */
+    private static final Map<String, String> DEEDS = new LinkedHashMap<>();
     /**
      * One knob for how long a whole game takes: the units written in the lists are times this, but for the first few steps of ten or less.
      * PaceChecks plays a game and prints the hours.
@@ -181,6 +185,17 @@ public final class TechTree {
         ENDLESS.put(id, growth);
     }
 
+    /** Called by a book: a step that is done by a deed, not with cards. */
+    public static void deed(String id, String name, String blurb, String icon, String needs, String what, int x, int y) {
+        add(id, name, blurb, icon, needs, "", 0, 0, "", x, y);
+        DEEDS.put(id, what);
+    }
+
+    /** What somebody has to do for this step, in English; null if it is one for cards. */
+    public static String deed(String id) {
+        return DEEDS.get(id);
+    }
+
     /** True for a tech that never ends. */
     public static boolean endless(String id) {
         return ENDLESS.containsKey(id);
@@ -200,7 +215,7 @@ public final class TechTree {
     private static void add(String id, String name, String blurb, String icon, String needs, String cards, int units, int ticks,
                             String bonus, int x, int y) {
         Map<String, Integer> eats = new LinkedHashMap<>();
-        for (String c : cards.split(" ")) eats.merge("clamorworks:" + c + "_card", 1, Integer::sum);
+        if (!cards.isEmpty()) for (String c : cards.split(" ")) eats.merge("clamorworks:" + c + "_card", 1, Integer::sum);
         Map<String, Double> gives = new LinkedHashMap<>();
         if (!bonus.isEmpty()) for (String b : bonus.split(", ")) gives.put(b.split(" ")[0], Double.parseDouble(b.split(" ")[1]));
         List<String> after = needs.isEmpty() ? List.of() : List.of(needs.split(" "));

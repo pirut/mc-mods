@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.client.logic;
 
+import io.github.pirut.clamorworks.client.Takes;
 import io.github.pirut.clamorworks.client.screen.Theme;
 import io.github.pirut.clamorworks.client.screen.Ui;
 import io.github.pirut.clamorworks.core.logic.Condition;
@@ -27,7 +28,7 @@ import net.minecraft.util.Mth;
 import org.jetbrains.annotations.Nullable;
 
 /** What the screens of everything on a cable share: a small panel, slots for terms, and what is on the cable right now. */
-abstract class LogicScreen extends Screen {
+public abstract class LogicScreen extends Screen implements Takes {
     static final int W = 198;
     /** Signals in a row. */
     private static final int ACROSS = 10;
@@ -76,7 +77,8 @@ abstract class LogicScreen extends Screen {
 
     LogicScreen(CompoundTag tag, int height) {
         super(LogicView.name(tag));
-        pos = BlockPos.of(tag.getLong("pos"));
+        // By its whole name: a Spot is something else in here
+        pos = io.github.pirut.clamorworks.world.Spot.get(tag, "pos");
         h = height;
         live(tag);
     }
@@ -247,6 +249,27 @@ abstract class LogicScreen extends Screen {
     public void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
         super.render(g, mouseX, mouseY, partial);
         Ui.note(g, note, mouseX, mouseY);
+    }
+
+    // ------------------------------------------------------------------ dragged here out of another mod's list
+
+    @Override
+    public List<Place> places(String id) {
+        List<Place> out = new ArrayList<>();
+        for (Spot s : spots) {
+            if ((s.allow & PickScreen.SIGNAL) == 0) continue;
+            out.add(new Place(left + s.x, top + s.y, 16, 16, () -> {
+                s.set.accept(Term.of(id));
+                send();
+                rebuild();
+            }));
+        }
+        return out;
+    }
+
+    @Override
+    public int[] panel() {
+        return new int[] {left, top, W, h};
     }
 
     // ------------------------------------------------------------------ input

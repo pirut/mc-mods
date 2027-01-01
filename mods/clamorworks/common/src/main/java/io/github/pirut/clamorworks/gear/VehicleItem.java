@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.gear;
 import io.github.pirut.clamorworks.core.gear.Rig;
 import io.github.pirut.clamorworks.machine.TipItem;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Sounds;
 import java.util.List;
 import java.util.function.Supplier;
 import net.minecraft.ChatFormatting;
@@ -10,8 +11,6 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.EntityType;
@@ -60,9 +59,9 @@ public final class VehicleItem extends TipItem {
         if (v == null) return InteractionResult.FAIL;
         ItemStack stack = context.getItemInHand();
         v.moveTo(at.x, at.y + 0.05, at.z, player.getYRot(), 0);
-        if (!level.noCollision(v, v.getBoundingBox().deflate(0.05))) {
+        if (!v.fits()) {
             if (level.isClientSide()) {
-                int w = Mth.ceil(rig.width), h = Mth.ceil(rig.height);
+                int w = rig.wide(), h = rig.high();
                 player.displayClientMessage(Txt.of("place.no_room", "No room here: it needs %s x %s blocks, %s high", w, w, h), true);
             }
             return InteractionResult.FAIL;
@@ -72,7 +71,7 @@ public final class VehicleItem extends TipItem {
             v.readAdditionalSaveData(t);
             if (stack.has(DataComponents.CUSTOM_NAME)) v.setCustomName(stack.getHoverName());
             level.addFreshEntity(v);
-            level.playSound(null, at.x, at.y, at.z, SoundEvents.ANVIL_PLACE, SoundSource.PLAYERS, 0.5f, 0.7f);
+            Sounds.TOOL_PLACE.at(level, at.x, at.y, at.z);
             stack.consume(1, player);
         }
         return InteractionResult.sidedSuccess(level.isClientSide());

@@ -1,7 +1,6 @@
 package io.github.pirut.clamorworks.skarn;
 
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.Level;
@@ -35,6 +34,6 @@ public class SkarnLobber extends SkarnEntity {
         shot.setPos(getX() + ahead.x * 1.1, getY() + 1.4, getZ() + ahead.z * 1.1);
         shot.lob(aim);
         level.addFreshEntity(shot);
-        playSound(SoundEvents.DEEPSLATE_PLACE, 1.2f, 0.7f);
+        voice().land().from(this, 1, getVoicePitch());
     }
 }

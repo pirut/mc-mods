@@ -35,8 +35,9 @@ public class LodeFeature extends Feature<LodeFeature.Config> {
         Config c = context.config();
         RandomSource random = context.random();
         WorldGenLevel level = context.level();
-        Home home = Home.of(level.getLevel());
+        if (level.getLevel() == null) return false;
         BlockPos at = context.origin();
+        Home home = Home.of(level.getLevel(), at.getX(), at.getZ());
         // The lodes every world has near its start come first
         if (home.near(at.getX(), at.getZ(), c.maxRadius)) return false;
         double far = Math.sqrt(Mth.square((double) at.getX() - home.start.getX()) + Mth.square((double) at.getZ() - home.start.getZ()));

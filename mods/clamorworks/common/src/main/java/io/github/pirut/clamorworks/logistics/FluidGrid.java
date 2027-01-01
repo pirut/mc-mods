@@ -6,6 +6,7 @@ import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.Status;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Spot;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -22,10 +23,8 @@ import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.LevelChunk;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -61,7 +60,7 @@ public final class FluidGrid {
 
         private Node(PipeBlockEntity be, Fluid fluid, int share) {
             this.be = be;
-            this.key = be.getBlockPos().asLong();
+            this.key = Spot.key(be.getBlockPos());
             this.capacity = be.capacity();
             this.fluid = fluid;
             this.share = Math.max(0, Math.min(share, capacity));
@@ -93,8 +92,8 @@ public final class FluidGrid {
         int dry;
         /** -1: its parts have been shared out anew, and none of that is in the chunks yet. */
         int savedAmount = -1;
-        /** The chunks it lies in. */
-        private long[] chunks = NOTHING;
+        /** One place of it in each chunk it lies in. */
+        private BlockPos[] places = {};
         /** When a machine last said that it is for what it is for. */
         private long meant = -FORGET;
         /** Everybody who wants some at the next round. */
@@ -188,7 +187,7 @@ public final class FluidGrid {
      * <p>Ask also with a full tank: as long as somebody asks, pipes that have run dry stay pipes for this fluid, and nothing else gets in.
      */
     public void ask(BlockPos machinePart, Fluid f, Taker taker) {
-        long me = BigBlock.resolve(level, machinePart).asLong();
+        long me = Spot.key(BigBlock.resolve(level, machinePart));
         for (Net n : at(machinePart)) {
             if (n.kind != null && n.kind != f) continue;
             if (n.kind == f) {
@@ -201,7 +200,7 @@ public final class FluidGrid {
 
     /** Says what a machine will put into its pipes once it has some: it is good to know which pipes are meant for what. */
     public void offer(BlockPos machinePart, Fluid f) {
-        long me = BigBlock.resolve(level, machinePart).asLong();
+        long me = Spot.key(BigBlock.resolve(level, machinePart));
         for (Net n : at(machinePart)) {
             if (n.kind == f) {
                 n.dry = 0;
@@ -267,7 +266,7 @@ public final class FluidGrid {
             if (done < amount) done += n.content.push(f, amount - done);
         }
         if (done >= amount) return done;
-        long me = BigBlock.resolve(level, machinePart).asLong();
+        long me = Spot.key(BigBlock.resolve(level, machinePart));
         Net best = null;
         int most = 0;
         for (Net n : around) {
@@ -301,6 +300,21 @@ public final class FluidGrid {
         return welcome(n, f) && n.content.capacity() - n.content.amount() >= amount;
     }
 
+    /** How much of a fluid would go into a tank or pipe now: {@link #push} there takes exactly that. */
+    public int room(BlockPos tank, Fluid f) {
+        List<Net> around = at(tank);
+        if (around.isEmpty()) return 0;
+        Net n = around.get(0);
+        return welcome(n, f) ? n.content.capacity() - n.content.amount() : 0;
+    }
+
+    /** Stands for the whole network a tank or pipe belongs to: the same object for all of it, as long as nothing is built on it. Null if there is none. */
+    @Nullable
+    public Object network(BlockPos tank) {
+        List<Net> around = at(tank);
+        return around.isEmpty() ? null : around.get(0);
+    }
+
     /** Whether a fluid may go into a tank or pipe by hand: there is some already, or it is empty and no machine at the other end needs it for something else. */
     private boolean welcome(Net n, Fluid f) {
         if (n.content.amount() > 0) return n.content.fluid() == f;
@@ -308,7 +322,7 @@ public final class FluidGrid {
     }
 
     private boolean isMachine(BlockPos pos) {
-        return !nodes.containsKey(BigBlock.resolve(level, pos).asLong());
+        return !nodes.containsKey(Spot.key(BigBlock.resolve(level, pos)));
     }
 
     /** A pump, as the pipes see it: it asks on one side like any machine, and what it gets goes into the other. Keep one for each pump. */
@@ -375,8 +389,8 @@ public final class FluidGrid {
     /** The network of the pipe or tank at a position, if it is open to the machine next to it. */
     @Nullable
     private Net beside(BlockPos machine, BlockPos at) {
-        Node n = nodes.get(BigBlock.resolve(level, at).asLong());
-        return n != null && (n.be instanceof TankBlockEntity || contains(n.machines, machine.asLong())) ? n.net : null;
+        Node n = nodes.get(Spot.key(BigBlock.resolve(level, at)));
+        return n != null && (n.be instanceof TankBlockEntity || contains(n.machines, Spot.key(machine))) ? n.net : null;
     }
 
     /** What is in a pipe, a tank or the pipes of a machine; fluid null while there is none. */
@@ -404,7 +418,7 @@ public final class FluidGrid {
 
     private List<Net> at(BlockPos pos) {
         settle();
-        long key = BigBlock.resolve(level, pos).asLong();
+        long key = Spot.key(BigBlock.resolve(level, pos));
         Node own = nodes.get(key);
         if (own != null) return own.net == null ? List.of() : List.of(own.net);
         LongOpenHashSet pipes = openings.get(key);
@@ -452,7 +466,7 @@ public final class FluidGrid {
 
     /** Something changed at or next to this pipe. */
     void touch(BlockPos pos) {
-        Node n = nodes.get(pos.asLong());
+        Node n = nodes.get(Spot.key(pos));
         if (n == null || n.relink) return;
         n.relink = true;
         if (n.net != null) dissolve(n.net, true);
@@ -461,7 +475,7 @@ public final class FluidGrid {
 
     /** A neighbour changed without this pipe looking any different: another machine in the same place, say. */
     void check(BlockPos pos) {
-        Node n = nodes.get(pos.asLong());
+        Node n = nodes.get(Spot.key(pos));
         if (n != null && !n.relink && outdated(n)) touch(pos);
     }
 
@@ -470,14 +484,14 @@ public final class FluidGrid {
         if (!isPipe(state)) return false;
         if (state.getBlock() instanceof Piece piece) {
             BlockPos far = piece.beyond(level, n.be.getBlockPos(), state);
-            if (far != null && !contains(n.pipes, far.asLong())) return true;
+            if (far != null && !contains(n.pipes, Spot.key(far))) return true;
         }
         for (Direction d : Direction.values()) {
             BlockPos p = n.be.getBlockPos().relative(d);
             BlockState s = open(state, d) ? Chunks.state(level, p) : null;
             if (s == null) continue;
-            if (isPipe(s) ? open(s, d.getOpposite()) != contains(n.pipes, p.asLong())
-                    : !contains(n.machines, BigBlock.resolve(level, p).asLong())) return true;
+            if (isPipe(s) ? open(s, d.getOpposite()) != contains(n.pipes, Spot.key(p))
+                    : !contains(n.machines, Spot.key(BigBlock.resolve(level, p)))) return true;
         }
         return false;
     }
@@ -511,7 +525,7 @@ public final class FluidGrid {
         LongArrayList pipes = new LongArrayList(6), machines = new LongArrayList(6);
         if (state.getBlock() instanceof Piece piece) {
             BlockPos far = piece.beyond(level, n.be.getBlockPos(), state);
-            if (far != null) pipes.add(far.asLong());
+            if (far != null) pipes.add(Spot.key(far));
             // The other end may be in a chunk that isn't there yet
             else n.unsure = true;
         }
@@ -524,10 +538,10 @@ public final class FluidGrid {
                 continue;
             }
             if (isPipe(s)) {
-                if (open(s, d.getOpposite())) pipes.add(p.asLong());
+                if (open(s, d.getOpposite())) pipes.add(Spot.key(p));
                 continue;
             }
-            long m = BigBlock.resolve(level, p).asLong();
+            long m = Spot.key(BigBlock.resolve(level, p));
             if (machines.contains(m)) continue;
             machines.add(m);
             openings.computeIfAbsent(m, k -> new LongOpenHashSet()).add(n.key);
@@ -578,13 +592,14 @@ public final class FluidGrid {
         net.content = new FluidNet(room);
         net.content.set(fluid[0], amount);
         net.kind = kind;
-        LongOpenHashSet chunks = new LongOpenHashSet();
+        LongOpenHashSet pieces = new LongOpenHashSet();
+        List<BlockPos> places = new ArrayList<>();
         for (Node n : net.nodes) {
             n.net = net;
             n.growing = null;
-            chunks.add(ChunkPos.asLong(n.be.getBlockPos()));
+            if (pieces.add(Chunks.piece(level, n.be.getBlockPos()))) places.add(n.be.getBlockPos());
         }
-        net.chunks = chunks.toLongArray();
+        net.places = places.toArray(BlockPos[]::new);
         nets.add(net);
     }
 
@@ -620,7 +635,7 @@ public final class FluidGrid {
             BlockState state = level.getBlockState(pos), closed = state;
             if (!(state.getBlock() instanceof PipeBlock)) continue;
             for (Direction d : Direction.values()) {
-                if (Chunks.there(level, pos.relative(d)) && BigBlock.resolve(level, pos.relative(d)).asLong() == other.key) closed = closed.setValue(PipeBlock.SIDES.get(d), false);
+                if (Chunks.there(level, pos.relative(d)) && Spot.key(BigBlock.resolve(level, pos.relative(d))) == other.key) closed = closed.setValue(PipeBlock.SIDES.get(d), false);
             }
             if (closed != state) level.setBlock(pos, closed, BeltWorld.QUIET);
         }
@@ -686,11 +701,7 @@ public final class FluidGrid {
     /** Has the chunks of a network saved. */
     private void keep(Net net) {
         boolean all = true;
-        for (long c : net.chunks) {
-            LevelChunk chunk = Chunks.now(level, ChunkPos.getX(c), ChunkPos.getZ(c));
-            if (chunk != null) chunk.setUnsaved(true);
-            else all = false;
-        }
+        for (BlockPos p : net.places) all &= Chunks.changed(level, p);
         net.savedAmount = all ? net.content.amount() : -1;
     }
 }

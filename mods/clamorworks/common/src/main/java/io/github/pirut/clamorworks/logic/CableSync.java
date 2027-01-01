@@ -1,6 +1,8 @@
 package io.github.pirut.clamorworks.logic;
 
+import io.github.pirut.clamorworks.core.Spots;
 import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Spot;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2IntMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
@@ -52,8 +54,8 @@ final class CableSync {
         LongArrayList ends = new LongArrayList();
         IntArrayList data = new IntArrayList();
         world.cablesOf(chunk, (a, color, sideA, b, sideB) -> {
-            ends.add(a.pos.asLong());
-            ends.add(b.pos.asLong());
+            ends.add(Spot.key(a.pos));
+            ends.add(Spot.key(b.pos));
             data.add(color);
             BlockState sa = Chunks.state(level, a.pos), sb = Chunks.state(level, b.pos);
             data.add(sa != null ? Cables.end(sa, a, sideA, color) : a.knobs[color]);
@@ -61,7 +63,7 @@ final class CableSync {
         });
         CompoundTag tag = new CompoundTag();
         tag.putLong("chunk", chunk);
-        tag.putLongArray("ends", ends.toLongArray());
+        tag.putLongArray("ends", Spots.out(ends.toLongArray()));
         tag.putIntArray("data", data.toIntArray());
         return tag;
     }

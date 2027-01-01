@@ -14,7 +14,7 @@ public enum Clip {
     /** Damage of a bolt, and how far a turret shoots it, in blocks. Spires throw {@link SkarnSpire#RANGE}. */
     public final double damage, range;
     /** How the bow sounds. */
-    final float pitch;
+    public final float pitch;
 
     Clip(Reg<Item> item, double damage, double range, float pitch) {
         this.item = item;

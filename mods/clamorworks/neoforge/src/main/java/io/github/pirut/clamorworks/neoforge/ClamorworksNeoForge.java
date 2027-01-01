@@ -9,6 +9,7 @@ import net.minecraft.core.Registry;
 import net.minecraft.world.InteractionResult;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
@@ -18,9 +19,10 @@ import net.neoforged.neoforge.registries.RegisterEvent;
 /** NeoForge fires RegisterEvent once per registry, in an order where blocks come before items and block entities. */
 @Mod(Clamorworks.MOD_ID)
 public final class ClamorworksNeoForge {
-    public ClamorworksNeoForge(IEventBus modBus, Dist dist) {
+    public ClamorworksNeoForge(IEventBus modBus, Dist dist, ModContainer container) {
         Platform.Holder.instance = new NeoForgePlatform();
         Clamorworks.init();
+        NeoForgePipes.init(modBus);
         modBus.addListener((RegisterEvent e) -> {
             for (Reg<?> r : Reg.in(e.getRegistryKey())) register(e.getRegistry(), r);
         });
@@ -31,7 +33,7 @@ public final class ClamorworksNeoForge {
             e.setCanceled(true);
             e.setCancellationResult(result);
         });
-        if (dist.isClient()) ClamorworksNeoForgeClient.init(modBus);
+        if (dist.isClient()) ClamorworksNeoForgeClient.init(modBus, container);
     }
 
     /** {@link Reg} keeps each thing under the key of its own registry, so the cast is safe. */

@@ -1,13 +1,15 @@
 package io.github.pirut.clamorworks.machine;
 
+import io.github.pirut.clamorworks.core.Category;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.PowerNet;
 import io.github.pirut.clamorworks.world.Works;
 import net.minecraft.server.level.ServerLevel;
 
-/** The steam engine: makes what the network draws, and uses steam for that much. */
+/** The steam engine, and the one that runs on lava: makes what the network draws, and uses steam or lava for that much. */
 final class EngineWork extends Work {
     private final Tank steam;
+    private final Fluid eats;
     private final Tank[] tanks;
     private double part;
     /** The part of its full output it offered the network last. */
@@ -16,14 +18,15 @@ final class EngineWork extends Work {
     EngineWork(MachineBlockEntity m) {
         super(m);
         steam = new Tank(spec.tank(), false);
-        steam.use(Fluid.STEAM);
+        eats = spec.category() == Category.LAVA ? Fluid.LAVA : Fluid.STEAM;
+        steam.use(eats);
         tanks = new Tank[] {steam};
     }
 
     @Override
     void tick(ServerLevel level) {
         if (steam.amount < 1) {
-            m.halt(Status.NEEDS_FLUID, arg(Fluid.STEAM));
+            m.halt(Status.NEEDS_FLUID, arg(eats));
             return;
         }
         double load = m.used() * offered;
@@ -35,7 +38,7 @@ final class EngineWork extends Work {
         int n = Math.min((int) part, steam.amount);
         part = Math.min(1, part - n);
         steam.amount -= n;
-        Works.used(level, Fluid.STEAM, n);
+        Works.used(level, eats, n);
         m.run(Status.WORKING, offered < 0.99 && m.used() > 0.99 ? SHORT : 0, load);
     }
 

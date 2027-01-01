@@ -11,20 +11,22 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The track of one level, made of rail blocks.
+ * The track of a game, made of rail blocks. Worlds are told apart by a number, {@code w}; what leaves it out means the first.
  *
  * <ul>
  * <li>A {@link Cell} is one rail block. It is joined to the cells beside it that it leads to, or that lead to it if it can bend that way:
  *     a flat plain rail with three or four rails coming up to it is a junction, whatever shape it has right now.
  * <li>A {@link Piece} is a stretch of cells without a choice, or one junction. Routes are found on pieces.
  * <li>A {@link Section} is all the pieces one can get to without passing a signal. One train at a time may be in it.
+ * <li>A portal that leads to another one is two cells more, {@link #join}ed to each other: the near half of this portal and the near half of that one. So
+ *     to trains, signals and routes a way through portals is track like any other.
  * </ul>
  *
  * <p>Change it with put, remove, signal and station, then call {@link #settle()}: only what is around the changes is put together again.
  * Sides count 0 north (-z), 1 east (+x), 2 south (+z), 3 west (-x). Lengths are in {@link #BLOCK}ths of a block. Not thread-safe.
  */
 public final class RailGraph {
-    public static final long BLOCK = 1_000_000, CURVE = 785_398, SLOPE = 1_414_214;
+    public static final long BLOCK = 1_000_000, CURVE = 785_398, SLOPE = 1_414_214, HALF = BLOCK / 2;
     public static final int PLAIN = 1, CHAIN = 2;
 
     /** Shapes, in the order the game lists them. */
@@ -33,9 +35,12 @@ public final class RailGraph {
     private static final int[] UPHILL = {-1, -1, 1, 3, 0, 2, -1, -1, -1, -1};
     static final int[] DX = {0, 1, 0, -1}, DZ = {-1, 0, 1, 0};
 
-    /** One rail block. */
+    /** One rail block, or the half of a portal that is before its middle. */
     public static final class Cell {
-        public final int x, y, z;
+        public final int w, x, y, z;
+        /** For a portal: the side its rail is on, and the one that leads on to {@link #twin}. Which that is says nothing about where anything lies. -1 for a rail. */
+        int mouth = -1, gate = -1;
+        Cell twin;
         int shape;
         boolean bendy;
         /** High-speed rail. */
@@ -55,10 +60,26 @@ public final class RailGraph {
         /** Where on that train's own way the last use ends. */
         long lastEnd;
 
-        private Cell(int x, int y, int z) {
+        private Cell(int w, int x, int y, int z) {
+            this.w = w;
             this.x = x;
             this.y = y;
             this.z = z;
+        }
+
+        /** The side from which this portal is entered; -1 for a rail. */
+        public int mouth() {
+            return mouth;
+        }
+
+        /** The half of the other portal that this one leads to; null for a rail. */
+        public Cell twin() {
+            return twin;
+        }
+
+        /** Whether it leads, or has led, to a side on its own height. */
+        public boolean leads(int side) {
+            return (points >> side & 1) != 0 && UPHILL[shape] != side;
         }
 
         public int shape() {
@@ -126,7 +147,7 @@ public final class RailGraph {
 
         /** How long the way from one side to another is. */
         long length(int in, int out) {
-            return (in ^ out) != 2 ? CURVE : UPHILL[shape] >= 0 ? SLOPE : BLOCK;
+            return mouth >= 0 ? HALF : (in ^ out) != 2 ? CURVE : UPHILL[shape] >= 0 ? SLOPE : BLOCK;
         }
 
         /** 0 level, 1 up, 2 down. */
@@ -137,7 +158,7 @@ public final class RailGraph {
 
         @Override
         public String toString() {
-            return x + "," + y + "," + z;
+            return (w == 0 ? "" : w + ":") + x + "," + y + "," + z + (mouth < 0 ? "" : "(" + mouth + ")");
         }
     }
 
@@ -246,7 +267,7 @@ public final class RailGraph {
 
     /** A signal post beside the track. It speaks to trains moving towards {@link #dir}. */
     public static final class Signal {
-        public final int x, y, z;
+        public final int w, x, y, z;
         public int dir;
         public int kind;
         /** Forced to red from outside: redstone, a signal cable. */
@@ -256,7 +277,8 @@ public final class RailGraph {
         int towards;
         public Light light = Light.RED;
 
-        Signal(int x, int y, int z, int dir, int kind) {
+        Signal(int w, int x, int y, int z, int dir, int kind) {
+            this.w = w;
             this.x = x;
             this.y = y;
             this.z = z;
@@ -276,7 +298,7 @@ public final class RailGraph {
 
     /** A station post: where the front of a train that moves towards {@link #dir} stops. */
     public static final class Station {
-        public final int x, y, z;
+        public final int w, x, y, z;
         public int dir;
         public String name = "";
         public int color;
@@ -292,7 +314,8 @@ public final class RailGraph {
         /** The train that stands at it. */
         Train here;
 
-        Station(int x, int y, int z, int dir) {
+        Station(int w, int x, int y, int z, int dir) {
+            this.w = w;
             this.x = x;
             this.y = y;
             this.z = z;
@@ -319,10 +342,32 @@ public final class RailGraph {
         }
     }
 
-    final Map<Long, Cell> cells = new HashMap<>();
-    final Map<Long, Signal> signals = new LinkedHashMap<>();
-    final Map<Long, Station> stations = new LinkedHashMap<>();
-    private final Set<Long> dirty = new LinkedHashSet<>();
+    /** A place in one of the worlds. */
+    record Spot(int w, int x, int y, int z) {
+        int compareTo(Spot o) {
+            return w != o.w ? Integer.compare(w, o.w) : x != o.x ? Integer.compare(x, o.x) : z != o.z ? Integer.compare(z, o.z) : Integer.compare(y, o.y);
+        }
+
+        @Override
+        public int hashCode() {
+            return ((x * 31 + z) * 31 + y) * 31 + w;
+        }
+    }
+
+    /** The side of a rail a portal is on. */
+    record Mouth(Spot rail, int side) {
+        @Override
+        public int hashCode() {
+            return rail.hashCode() * 4 + side;
+        }
+    }
+
+    final Map<Spot, Cell> cells = new HashMap<>();
+    /** Halves of portals, by the rail that leads in and the side it does that on. */
+    final Map<Mouth, Cell> gates = new LinkedHashMap<>();
+    final Map<Spot, Signal> signals = new LinkedHashMap<>();
+    final Map<Spot, Station> stations = new LinkedHashMap<>();
+    private final Set<Spot> dirty = new LinkedHashSet<>();
     /** Pieces that lost a rail. */
     private final Set<Piece> lost = new LinkedHashSet<>();
     /** Signals whose section has been entered or left. */
@@ -341,7 +386,21 @@ public final class RailGraph {
     // ------------------------------------------------------------------ building
 
     public Cell get(int x, int y, int z) {
-        return cells.get(key(x, y, z));
+        return get(0, x, y, z);
+    }
+
+    public Cell get(int w, int x, int y, int z) {
+        return cells.get(new Spot(w, x, y, z));
+    }
+
+    /** What is now where a cell is, or was: a rail, or a portal entered from the same side. */
+    Cell like(Cell c) {
+        return c.mouth < 0 ? get(c.w, c.x, c.y, c.z) : gateAt(c.w, c.x, c.y, c.z, c.mouth);
+    }
+
+    /** The half of a portal at a place that is entered from a side, or null. */
+    Cell gateAt(int w, int x, int y, int z, int mouth) {
+        return gates.get(new Mouth(new Spot(w, x + DX[mouth], y, z + DZ[mouth]), opposite(mouth)));
     }
 
     public Collection<Cell> cells() {
@@ -354,7 +413,11 @@ public final class RailGraph {
 
     /** A rail as it stands in the world. */
     public boolean put(int x, int y, int z, int shape, boolean bendy) {
-        return put(x, y, z, shape, bendy, false);
+        return put(0, x, y, z, shape, bendy, false);
+    }
+
+    public boolean put(int x, int y, int z, int shape, boolean bendy, boolean fast) {
+        return put(0, x, y, z, shape, bendy, fast);
     }
 
     /**
@@ -364,8 +427,8 @@ public final class RailGraph {
      * @param fast  high-speed rail
      * @return true if that was news
      */
-    public boolean put(int x, int y, int z, int shape, boolean bendy, boolean fast) {
-        long k = key(x, y, z);
+    public boolean put(int w, int x, int y, int z, int shape, boolean bendy, boolean fast) {
+        Spot k = new Spot(w, x, y, z);
         Cell c = cells.get(k);
         boolean swapped = c != null && c.fast != fast;
         if (swapped) {
@@ -375,7 +438,7 @@ public final class RailGraph {
         }
         if (c != null && c.shape == shape && c.bendy == bendy) return swapped;
         if (c == null) {
-            c = new Cell(x, y, z);
+            c = new Cell(w, x, y, z);
             cells.put(k, c);
         }
         c.shape = shape;
@@ -387,7 +450,11 @@ public final class RailGraph {
     }
 
     public boolean remove(int x, int y, int z) {
-        long k = key(x, y, z);
+        return remove(0, x, y, z);
+    }
+
+    public boolean remove(int w, int x, int y, int z) {
+        Spot k = new Spot(w, x, y, z);
         Cell c = cells.remove(k);
         if (c == null) return false;
         c.gone = true;
@@ -396,10 +463,101 @@ public final class RailGraph {
         return true;
     }
 
-    /** Stands in for a rail that is missing under a train, as it would have to lie there. It is no part of the track. */
-    static Cell missing(int x, int y, int z, int in, int out, int climb) {
-        Cell c = new Cell(x, y, z);
+    /**
+     * A rail that leads into a portal goes on at another rail that leads into the portal this one is linked to. Both may lie in any world and look any way.
+     * The rails need not be there yet.
+     *
+     * @param sideA the side of the first rail its portal is on
+     * @return true if that was news
+     */
+    public boolean join(int wA, int xA, int yA, int zA, int sideA, int wB, int xB, int yB, int zB, int sideB) {
+        Mouth a = new Mouth(new Spot(wA, xA, yA, zA), sideA), b = new Mouth(new Spot(wB, xB, yB, zB), sideB);
+        Cell was = gates.get(a);
+        if (a.equals(b) || was != null && was.twin == gates.get(b)) return false;
+        unjoin(a);
+        unjoin(b);
+        // Joined again after a while, in whatever order, they have to come out the same: trains may stand in them
+        int order = a.rail.compareTo(b.rail);
+        if (order > 0 || order == 0 && sideA > sideB) {
+            Mouth m = a;
+            a = b;
+            b = m;
+        }
+        // The sides the halves meet by: each other's opposites, as everywhere, and not the ones their rails are on
+        int on = a.side != b.side ? a.side : a.side + 1 & 3;
+        Cell first = gate(a, on), second = gate(b, opposite(on));
+        first.twin = second;
+        second.twin = first;
+        return true;
+    }
+
+    private Cell gate(Mouth m, int on) {
+        Cell c = new Cell(m.rail.w, m.rail.x + DX[m.side], m.rail.y, m.rail.z + DZ[m.side]);
+        c.mouth = opposite(m.side);
+        c.gate = on;
+        int want = 1 << c.mouth | 1 << on;
+        for (int s = 0; s < SIDES.length; s++) if (SIDES[s] == want && UPHILL[s] < 0) c.shape = s;
+        c.points = want;
+        gates.put(m, c);
+        dirty.add(m.rail);
+        return c;
+    }
+
+    /** The portal on a side of a rail leads nowhere any more. */
+    public boolean unjoin(int w, int x, int y, int z, int side) {
+        return unjoin(new Mouth(new Spot(w, x, y, z), side));
+    }
+
+    private boolean unjoin(Mouth m) {
+        Cell c = gates.get(m);
+        if (c == null) return false;
+        for (Cell g : new Cell[] {c, c.twin}) {
+            Mouth of = mouth(g);
+            gates.remove(of);
+            g.gone = true;
+            if (g.piece != null) lost.add(g.piece);
+            dirty.add(of.rail);
+        }
+        return true;
+    }
+
+    private static Mouth mouth(Cell gate) {
+        return new Mouth(new Spot(gate.w, gate.x + DX[gate.mouth], gate.y, gate.z + DZ[gate.mouth]), opposite(gate.mouth));
+    }
+
+    /** One and the same of the two halves that are joined. */
+    Cell first(Cell gate) {
+        Cell o = gate.twin;
+        int order = mouth(gate).rail.compareTo(mouth(o).rail);
+        return order < 0 || order == 0 && gate.mouth < o.mouth ? gate : o;
+    }
+
+    /** Both halves of every portal that leads somewhere. */
+    public Collection<Cell> gates() {
+        return gates.values();
+    }
+
+    /** The portal on a side of a rail, if it leads somewhere. */
+    public Cell gate(int w, int x, int y, int z, int side) {
+        return gates.isEmpty() ? null : gates.get(new Mouth(new Spot(w, x, y, z), side));
+    }
+
+    /** Forgets all rails and portals. */
+    public void clear() {
+        for (Cell c : List.copyOf(cells.values())) remove(c.w, c.x, c.y, c.z);
+        for (Cell c : List.copyOf(gates.values())) unjoin(mouth(c));
+    }
+
+    /**
+     * Stands in for a rail that is missing under a train, as it would have to lie there. It is no part of the track.
+     *
+     * @param mouth for a portal the side it is entered from, else -1
+     */
+    static Cell missing(int w, int x, int y, int z, int in, int out, int climb, int mouth) {
+        Cell c = new Cell(w, x, y, z);
         c.gone = true;
+        c.mouth = mouth;
+        c.gate = mouth < 0 ? -1 : in == mouth ? out : in;
         int want = 1 << in | 1 << out;
         for (int s = 0; s < SIDES.length; s++) {
             int up = UPHILL[s];
@@ -426,29 +584,48 @@ public final class RailGraph {
     void addPoints(Cell c, int points) {
         if ((points & ~c.points) == 0 || !c.canBend()) return;
         c.points |= points;
-        dirty.add(key(c.x, c.y, c.z));
+        dirty.add(new Spot(c.w, c.x, c.y, c.z));
+    }
+
+    /** Whether a rail of this shape leads to a side on its own height. */
+    public static boolean leads(int shape, int side) {
+        return (SIDES[shape] >> side & 1) != 0 && UPHILL[shape] != side;
     }
 
     /** Adds a signal post, or changes the one there. {@code dir}: the way the trains move that it speaks to. */
     public Signal signal(int x, int y, int z, int dir, int kind) {
-        Signal s = signals.get(key(x, y, z));
+        return signal(0, x, y, z, dir, kind);
+    }
+
+    public Signal signal(int w, int x, int y, int z, int dir, int kind) {
+        Spot at = new Spot(w, x, y, z);
+        Signal s = signals.get(at);
         if (s != null && s.dir == dir && s.kind == kind) return s;
-        if (s == null) signals.put(key(x, y, z), s = new Signal(x, y, z, dir, kind));
+        if (s == null) signals.put(at, s = new Signal(w, x, y, z, dir, kind));
         s.dir = dir;
         s.kind = kind;
-        touchAround(x, y, z);
+        touchAround(at);
         return s;
     }
 
     public Signal signalAt(int x, int y, int z) {
-        return signals.get(key(x, y, z));
+        return signalAt(0, x, y, z);
+    }
+
+    public Signal signalAt(int w, int x, int y, int z) {
+        return signals.get(new Spot(w, x, y, z));
     }
 
     public void removeSignal(int x, int y, int z) {
-        Signal s = signals.remove(key(x, y, z));
+        removeSignal(0, x, y, z);
+    }
+
+    public void removeSignal(int w, int x, int y, int z) {
+        Spot at = new Spot(w, x, y, z);
+        Signal s = signals.remove(at);
         if (s == null) return;
         detach(s);
-        touchAround(x, y, z);
+        touchAround(at);
     }
 
     public Collection<Signal> signals() {
@@ -457,24 +634,30 @@ public final class RailGraph {
 
     /** Adds a station post, or turns the one there. */
     public Station station(int x, int y, int z, int dir) {
-        Station s = stations.get(key(x, y, z));
+        return station(0, x, y, z, dir);
+    }
+
+    public Station station(int w, int x, int y, int z, int dir) {
+        Spot at = new Spot(w, x, y, z);
+        Station s = stations.get(at);
         if (s != null && s.dir == dir) return s;
-        if (s == null) stations.put(key(x, y, z), s = new Station(x, y, z, dir));
+        if (s == null) stations.put(at, s = new Station(w, x, y, z, dir));
         s.dir = dir;
-        touchAround(x, y, z);
+        touchAround(at);
         return s;
     }
 
-    public Station stationAt(int x, int y, int z) {
-        return stations.get(key(x, y, z));
+    public Station stationAt(int w, int x, int y, int z) {
+        return stations.get(new Spot(w, x, y, z));
     }
 
     /** The caller sees to the trains that are on their way there: see {@link RailNet#removeStation}. */
-    Station removeStation(int x, int y, int z) {
-        Station s = stations.remove(key(x, y, z));
+    Station removeStation(int w, int x, int y, int z) {
+        Spot at = new Spot(w, x, y, z);
+        Station s = stations.remove(at);
         if (s == null) return null;
         detach(s);
-        touchAround(x, y, z);
+        touchAround(at);
         return s;
     }
 
@@ -482,18 +665,23 @@ public final class RailGraph {
         return stations.values();
     }
 
-    private void touchAround(int x, int y, int z) {
-        for (int d = 0; d < 4; d++) for (int dy = -1; dy <= 1; dy++) dirty.add(key(x + DX[d], y + dy, z + DZ[d]));
+    private void touchAround(Spot at) {
+        for (int d = 0; d < 4; d++) for (int dy = -1; dy <= 1; dy++) dirty.add(new Spot(at.w, at.x + DX[d], at.y + dy, at.z + DZ[d]));
     }
 
     // ------------------------------------------------------------------ joining cells
 
     /** The cell on a side whose track meets this one's at the same height, or null. */
     private Cell beside(Cell c, int side) {
+        if (c.mouth >= 0 && side != c.mouth) return side == c.gate ? c.twin : null;
         int x = c.x + DX[side], y = c.y + c.rise(side), z = c.z + DZ[side], back = opposite(side);
-        Cell n = get(x, y, z);
+        // A portal stands on the height of the rail that leads in
+        Cell n = c.mouth >= 0 || gates.isEmpty() || c.rise(side) > 0 ? null : gates.get(new Mouth(new Spot(c.w, c.x, c.y, c.z), side));
+        if (n != null) return n;
+        n = get(c.w, x, y, z);
         if (n != null && n.rise(back) == 0) return n;
-        n = get(x, y - 1, z);
+        if (c.mouth >= 0) return null;
+        n = get(c.w, x, y - 1, z);
         return n != null && n.rise(back) == 1 ? n : null;
     }
 
@@ -516,10 +704,10 @@ public final class RailGraph {
      * The rail a post stands beside: first the one on the driver's left (so the post is at the driver's right hand), then the other side;
      * level with it, one lower, one higher.
      */
-    private Cell railOf(int x, int y, int z, int dir) {
+    private Cell railOf(int w, int x, int y, int z, int dir) {
         for (int side : new int[] {dir + 3 & 3, dir + 1 & 3}) {
             for (int dy : new int[] {0, -1, 1}) {
-                Cell c = get(x + DX[side], y + dy, z + DZ[side]);
+                Cell c = get(w, x + DX[side], y + dy, z + DZ[side]);
                 if (c != null && (c.link[dir] != null || c.link[opposite(dir)] != null || (c.points >> dir & 1) != 0)) return c;
             }
         }
@@ -540,7 +728,7 @@ public final class RailGraph {
     }
 
     private void attach(Signal s) {
-        Cell c = railOf(s.x, s.y, s.z, s.dir), at = null;
+        Cell c = railOf(s.w, s.x, s.y, s.z, s.dir), at = null;
         if (c != null) {
             // Trains stop before the rail the post stands at; on a bend that they leave its way, before the next one
             if (c.link[opposite(s.dir)] != null) at = c;
@@ -555,7 +743,7 @@ public final class RailGraph {
     }
 
     private void attach(Station s) {
-        s.cell = railOf(s.x, s.y, s.z, s.dir);
+        s.cell = railOf(s.w, s.x, s.y, s.z, s.dir);
         if (s.cell == null) return;
         if (s.cell.stations == null) s.cell.stations = new ArrayList<>(1);
         s.cell.stations.add(s);
@@ -569,19 +757,23 @@ public final class RailGraph {
         Set<Cell> near = new LinkedHashSet<>();
         Set<Signal> posts = new LinkedHashSet<>();
         Set<Station> stops = new LinkedHashSet<>();
-        for (long k : dirty) {
-            int x = (int) (k >> 38), y = (int) (k << 52 >> 52), z = (int) (k << 26 >> 38);
+        for (Spot k : dirty) {
+            int w = k.w, x = k.x, y = k.y, z = k.z;
             for (int dy = -1; dy <= 1; dy++) {
-                Cell c = get(x, y + dy, z);
+                Cell c = get(w, x, y + dy, z);
                 if (c != null) near.add(c);
             }
             for (int d = 0; d < 4; d++) {
                 for (int dy = -1; dy <= 1; dy++) {
-                    Cell n = get(x + DX[d], y + dy, z + DZ[d]);
+                    Cell n = get(w, x + DX[d], y + dy, z + DZ[d]);
                     if (n != null) near.add(n);
                 }
+                Cell g = gates.isEmpty() ? null : gates.get(new Mouth(k, d));
+                if (g == null) continue;
+                near.add(g);
+                near.add(g.twin);
             }
-            posts(x, y, z, posts, stops);
+            posts(w, x, y, z, posts, stops);
         }
         dirty.clear();
         // Their links as they were lead to pieces that have to go too
@@ -590,7 +782,7 @@ public final class RailGraph {
         for (Cell c : near) kill(c, old);
         for (Cell c : near) link(c);
         if (!signals.isEmpty() || !stations.isEmpty()) {
-            for (Cell c : near) posts(c.x, c.y, c.z, posts, stops);
+            for (Cell c : near) posts(c.w, c.x, c.y, c.z, posts, stops);
             Set<Cell> more = new LinkedHashSet<>();
             for (Signal s : posts) {
                 if (s.cell != null) edge(s, more);
@@ -654,11 +846,11 @@ public final class RailGraph {
     }
 
     /** The posts that may stand beside a rail at a place. */
-    private void posts(int x, int y, int z, Set<Signal> posts, Set<Station> stops) {
+    private void posts(int w, int x, int y, int z, Set<Signal> posts, Set<Station> stops) {
         if (signals.isEmpty() && stations.isEmpty()) return;
         for (int d = 0; d < 4; d++) {
             for (int dy = -1; dy <= 1; dy++) {
-                long k = key(x + DX[d], y + dy, z + DZ[d]);
+                Spot k = new Spot(w, x + DX[d], y + dy, z + DZ[d]);
                 Signal s = signals.get(k);
                 if (s != null) posts.add(s);
                 Station t = stations.get(k);
@@ -826,11 +1018,13 @@ public final class RailGraph {
     public String describe() {
         List<String> out = new ArrayList<>();
         Map<Section, String> names = new HashMap<>();
-        for (Cell c : cells.values()) {
+        List<Cell> all = new ArrayList<>(cells.values());
+        all.addAll(gates.values());
+        for (Cell c : all) {
             String me = c.toString();
             names.merge(c.piece.section, me, (a, b) -> a.compareTo(b) < 0 ? a : b);
         }
-        for (Cell c : cells.values()) {
+        for (Cell c : all) {
             StringBuilder b = new StringBuilder(c + " in " + names.get(c.piece.section) + (c.piece.junction ? " junction" : " of " + c.piece.cells.length)
                     + (c.fast ? " fast " : " plain ") + c.piece.fast());
             for (int s = 0; s < 4; s++) b.append(' ').append(c.link[s]).append('/').append(c.signal(s));

@@ -51,7 +51,7 @@ EAR = ('.eeee....c', 'eE..Ee.c.c', 'e.ee.e.c.c', 'e.Ee.e.c.c', 'e..E.e.c.c', 'E.
 
 
 class Gear(Art):
-    sheets = Sheets('gear')
+    sheets = Sheets('gear', side=16)
 
     def sign(self, bone, at, rows):
         """A 12 px picture plate in a copper frame on a north wall; at: its low corner (x, y, z of the front)."""
@@ -378,6 +378,8 @@ PLUGS = {
     'plug_zapper': ('fc.......fc.', 'ec...`...ec.', 'ec..`?...ec.', 'ec.``??..ec.', 'ec...`?..ec.', 'ec..`?...ec.', 'ec..?@...ec.', 'eedddccccbc.', '.aaaacbaaaa.', '.....db.....', '.....qn.....', '.....qn.....'),
     'plug_dock': ('.555....555.', '..3......3..', '..3544443...', '...4^~~=2...', '...332221...', '....1..1....', '............', '............', '5ee444444ee3', '4dd3;:>:3dd2', '1bb222222bb0'),
     'plug_hush': ('....4443....', '..44....33..', '.4........3.', '.4........2.', 'YZZY....YZYX', 'ZZZYX..ZZZYX', 'ZZZYX..ZZZYX', 'ZZYYX..ZZYYX', 'YYYXW..YYYXW', '.XXW....XXW.'),
+    'plug_cinder': ('...54443....', '...43332....', '...fedca....', '...43332....', '...433321...', '...4333332..', '...43333321.', '.x.#######.x', 'xwxwxyxwxxwx', 'wvwvwwvwvwwv', 'vuvvwvuvvvuv', 'uvuuvuuvuuvu'),
+    'plug_echo': ('.....{[.....', '..].{][).]..', '.]..{][)..].', '].].{][).].]', '].].{][).].]', '].].{][).].]', '].].{][).].]', '.]..{][)..].', '..].{][).]..', '.....[).....', '...fedccb...', '..fedddccba.'),
 }
 
 

@@ -2,9 +2,13 @@ package io.github.pirut.clamorworks.gear;
 
 import io.github.pirut.clamorworks.core.gear.Blast;
 import io.github.pirut.clamorworks.core.gear.Blips;
+import io.github.pirut.clamorworks.machine.TechState;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.Din;
-import io.github.pirut.clamorworks.skarn.SkarnWorld;
+import io.github.pirut.clamorworks.team.Teams;
+import io.github.pirut.clamorworks.world.Lands;
+import io.github.pirut.clamorworks.world.Sounds;
+import io.github.pirut.clamorworks.world.Spot;
 import io.github.pirut.clamorworks.world.Works;
 import java.util.HashMap;
 import java.util.Map;
@@ -17,8 +21,6 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -48,6 +50,11 @@ public final class LongGunCore {
 
         /** For warnings. */
         Component name();
+
+        /** What the team it belongs to has researched. One that moves about has to say so itself. */
+        default TechState research(ServerLevel level) {
+            return Teams.research(level, home());
+        }
 
         /** Something that has to be saved is different. */
         void changed();
@@ -131,14 +138,14 @@ public final class LongGunCore {
         yawO = yaw;
         pitchO = pitch;
         Orders.know(level, this);
-        if (age % 40 == 1) reach = REACH * GearDamage.reach(level);
+        if (age % 40 == 1) reach = REACH * GearDamage.reach(mount.research(level));
         if (power <= 0.1) {
             tell(false);
             return;
         }
         if (!shells.isEmpty() && loaded < LOAD) {
             loaded = Math.min(LOAD, loaded + power);
-            if (loaded >= LOAD) level.playSound(null, mount.home(), SoundEvents.IRON_DOOR_CLOSE, SoundSource.BLOCKS, 1.2f, 0.5f);
+            if (loaded >= LOAD) Sounds.LONG_GUN_LOAD.at(level, mount.home());
         }
         if (age % 20 == 0) choose(level);
         tell(loaded >= LOAD);
@@ -185,19 +192,19 @@ public final class LongGunCore {
         long now = level.getGameTime();
         BlockPos[] best = {null};
         double[] bestD = {Double.MAX_VALUE};
-        SkarnWorld.of(level).forEachGeode((pos, fill) -> {
+        Targets.skarn(level, mount.home(), skarn -> skarn.forEachGeode((pos, fill) -> {
             double d = distance(Vec3.atCenterOf(pos));
             if (d >= bestD[0] || !reaches(pos) || duds.getOrDefault(pos, 0L) > now) return;
             best[0] = pos;
             bestD[0] = d;
-        });
+        }));
         // And their spires, whichever is nearer
-        SkarnWorld.of(level).forEachSpire((pos, grade) -> {
+        Targets.skarn(level, mount.home(), skarn -> skarn.forEachSpire((pos, grade) -> {
             double d = distance(Vec3.atCenterOf(pos));
             if (d >= bestD[0] || !reaches(pos) || duds.getOrDefault(pos, 0L) > now) return;
             best[0] = pos;
             bestD[0] = d;
-        });
+        }));
         if (best[0] != null) target = Vec3.atBottomCenterOf(best[0]);
     }
 
@@ -205,31 +212,32 @@ public final class LongGunCore {
     @Nullable
     private Vec3 crowd(ServerLevel level) {
         Vec3 from = mount.pivot();
-        for (Blips.Column c : ListeningPostBlockEntity.heard(level)) {
+        for (Blips.Column c : ListeningPostBlockEntity.heard(level, mount.home())) {
             if (c.size < CROWD || c.age < 2 || Math.hypot(c.goX, c.goZ) < 0.6) continue;
             double ticks = Blast.flight(Math.hypot(c.x - from.x, c.z - from.z)) / (double) ListeningPostBlockEntity.LOOK;
             int x = Mth.floor(c.x + c.goX * ticks), z = Mth.floor(c.z + c.goZ * ticks);
             BlockPos at = new BlockPos(x, mount.home().getY(), z);
             if (!reaches(at) || !level.isLoaded(at)) continue;
+            int y = Lands.surface(level, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z, mount.home().getY());
             // Never on top of friends
-            if (level.hasNearbyAlivePlayer(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z, 9)) continue;
-            return new Vec3(x + 0.5, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z + 0.5);
+            if (level.hasNearbyAlivePlayer(x, y, z, 9)) continue;
+            return new Vec3(x + 0.5, y, z + 0.5);
         }
         return null;
     }
 
     private void fire(ServerLevel level) {
         loaded = 0;
-        Works.used(level, shells.getItem(), 1);
+        Works.used(level, shells.getItem(), 1, mount.research(level).team());
         shells.shrink(1);
-        if (shells.isEmpty()) Works.alert(level, mount.home(), Works.Alert.NO_AMMO, mount.name());
+        if (shells.isEmpty()) Works.alert(level, mount.home(), Works.Alert.NO_AMMO, mount.name(), mount.research(level).team());
         boolean told = order != null && target.distanceToSqr(Vec3.atBottomCenterOf(order)) < 1;
         if (told) orderShells--;
         float y = yaw * Mth.DEG_TO_RAD, p = pitch * Mth.DEG_TO_RAD;
         Vec3 dir = new Vec3(-Mth.sin(y) * Mth.cos(p), Mth.sin(p), -Mth.cos(y) * Mth.cos(p)), mouth = mount.pivot().add(dir.scale(mount.barrel()));
-        LongShots.launch(level, this, mount.home(), mouth, target, Blast.flight(distance(target)), 150 * GearDamage.turrets(level));
+        LongShots.launch(level, this, mount.home(), mouth, target, Blast.flight(distance(target)), 150 * GearDamage.turrets(mount.research(level)));
         mount.fired();
-        level.playSound(null, mouth.x, mouth.y, mouth.z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.BLOCKS, 6, 0.55f);
+        Sounds.LONG_GUN_FIRE.at(level, mouth.x, mouth.y, mouth.z);
         level.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, mouth.x, mouth.y, mouth.z, 14, 0.4, 0.3, 0.4, 0.02);
         Din.emit(level, mount.home(), 14);
         target = null;
@@ -383,7 +391,7 @@ public final class LongGunCore {
         tag.putDouble("loaded", loaded);
         tag.putInt("mode", mode.ordinal());
         if (order == null) return;
-        tag.putLong("order", order.asLong());
+        Spot.put(tag, "order", order);
         tag.putInt("orderShells", orderShells);
     }
 
@@ -392,7 +400,7 @@ public final class LongGunCore {
         shells = tag.contains("shells") ? ItemStack.parseOptional(registries, tag.getCompound("shells")) : ItemStack.EMPTY;
         loaded = tag.getDouble("loaded");
         mode = Mode.values()[Math.floorMod(tag.getInt("mode"), Mode.values().length)];
-        order = tag.contains("order") ? BlockPos.of(tag.getLong("order")) : null;
+        order = tag.contains("order") ? Spot.get(tag, "order") : null;
         orderShells = tag.getInt("orderShells");
     }
 }

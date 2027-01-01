@@ -1,23 +1,12 @@
 package io.github.pirut.clamorworks.heat;
 
-import io.github.pirut.clamorworks.Clamorworks;
-import io.github.pirut.lib.Loader;
-import io.github.pirut.mcmods.lib.PropertiesFile;
-import java.util.Properties;
+import io.github.pirut.clamorworks.core.settings.AllSettings;
 
-/** Our line in the mod's settings file, {@code config/clamorworks.properties}. Read once, when the game starts. */
+/** What the settings say about reactors. They can change while the game runs. */
 public final class HeatConfig {
-    private static boolean blast;
-
     /** True: a reactor that cracks also blows up what stands round it. Off by default: it only burns who is near, and wakes the land. */
     public static boolean blast() {
-        return blast;
-    }
-
-    static void load() {
-        Properties p = PropertiesFile.read(Loader.get().configDir().resolve("clamorworks.properties"),
-                (path, e) -> Clamorworks.LOG.warn("Could not read {}; using the defaults", path, e));
-        blast = PropertiesFile.bool(p, "reactor_blast", false);
+        return AllSettings.REACTOR_BLAST.on();
     }
 
     private HeatConfig() {}

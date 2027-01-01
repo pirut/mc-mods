@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.fabric;
 
+import io.github.pirut.clamorworks.access.GameFluids;
 import io.github.pirut.clamorworks.client.ClientContent;
 import io.github.pirut.clamorworks.client.ClientSink;
 import io.github.pirut.clamorworks.client.WorldDraw;
@@ -8,6 +9,8 @@ import io.github.pirut.clamorworks.rail.RailContent;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.blockrenderlayer.v1.BlockRenderLayerMap;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.render.fluid.v1.FluidRenderHandlerRegistry;
+import net.fabricmc.fabric.api.client.render.fluid.v1.SimpleFluidRenderHandler;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
@@ -35,6 +38,9 @@ public final class ClamorworksFabricClient implements ClientModInitializer, Clie
         ClientContent.register(this);
         // NeoForge reads this from the model
         BlockRenderLayerMap.INSTANCE.putBlock(RailContent.HIGH_SPEED_RAIL.get(), RenderType.cutout());
+        // Where other mods show our fluids: the game's own water, in their colour
+        GameFluids.registered().forEach((f, r) -> FluidRenderHandlerRegistry.INSTANCE.register(r.get(), new SimpleFluidRenderHandler(SimpleFluidRenderHandler.WATER_STILL,
+                SimpleFluidRenderHandler.WATER_FLOWING, f.color() & 0xFFFFFF)));
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (mc.level != null && !mc.isPaused()) ClientContent.tick();
         });

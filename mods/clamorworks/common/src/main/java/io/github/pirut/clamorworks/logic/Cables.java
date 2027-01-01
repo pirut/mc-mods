@@ -6,6 +6,7 @@ import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.world.BlockUse;
 import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Sounds;
 import io.github.pirut.clamorworks.world.Step;
 import java.util.HashMap;
 import java.util.List;
@@ -16,8 +17,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
@@ -118,7 +117,7 @@ public final class Cables {
             player.displayClientMessage(b.kind == KnotKind.TIE || a.kind == KnotKind.TIE
                     ? Txt.of("cable.tied_set", "Tied. Sneak and click with the cable to set what it does") : Txt.of("cable.tied", "Tied"), true);
         }
-        level.playSound(null, pos, there ? SoundEvents.LEASH_KNOT_BREAK : SoundEvents.LEASH_KNOT_PLACE, SoundSource.BLOCKS, 0.7f, 1.1f);
+        (there ? Sounds.WIRE_CUT : Sounds.WIRE_JOIN).at(level, pos);
         letGo(player);
     }
 

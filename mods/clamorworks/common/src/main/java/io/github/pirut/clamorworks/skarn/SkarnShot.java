@@ -1,5 +1,7 @@
 package io.github.pirut.clamorworks.skarn;
 
+import io.github.pirut.clamorworks.world.Hurtable;
+import io.github.pirut.clamorworks.world.Sounds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
@@ -8,7 +10,6 @@ import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -39,13 +40,18 @@ public class SkarnShot extends ThrowableProjectile {
     SkarnShot(EntityType<? extends SkarnShot> type, Level level, LivingEntity owner, int grade, float damage, float blockDamage) {
         super(type, level);
         setOwner(owner);
-        entityData.set(GRADE, grade);
+        entityData.set(GRADE, owner instanceof SkarnEntity s ? s.skin() : grade);
         this.damage = damage;
         this.blockDamage = blockDamage;
     }
 
-    public int grade() {
-        return Mth.clamp(entityData.get(GRADE), 0, 3);
+    /** What it looks like: see {@link SkarnEntity#skin}. */
+    public int skin() {
+        return Mth.clamp(entityData.get(GRADE), 0, SkarnEntity.CINDERS);
+    }
+
+    private boolean cinder() {
+        return skin() == SkarnEntity.CINDERS;
     }
 
     /** Sets the speed that brings it from where it is to {@code to}, over whatever stands between. */
@@ -85,7 +91,8 @@ public class SkarnShot extends ThrowableProjectile {
 
     @Override
     protected boolean canHitEntity(Entity target) {
-        return !(target instanceof SkarnEntity) && super.canHitEntity(target);
+        if (target instanceof SkarnEntity s && !(getOwner() instanceof SkarnEntity by && by.against(s))) return false;
+        return super.canHitEntity(target);
     }
 
     @Override
@@ -94,18 +101,20 @@ public class SkarnShot extends ThrowableProjectile {
         if (!(level() instanceof ServerLevel level) || isRemoved()) return;
         Vec3 at = hit.getLocation();
         Entity owner = getOwner();
-        Swarm swarm = SkarnWorld.of(level).swarm();
+        Swarm swarm = SkarnWorld.of(level, cinder()).swarm();
         LivingEntity struck = hit instanceof EntityHitResult e && e.getEntity() instanceof LivingEntity l ? l : null;
         double radius = radius();
         Entity craft = hit instanceof EntityHitResult e && struck == null ? e.getEntity() : null;
-        if (craft != null) craft.hurt(damageSources().mobProjectile(this, owner instanceof LivingEntity l ? l : null), damage);
-        for (LivingEntity e : swarm.victims(AABB.ofSize(at, radius * 2, radius * 2, radius * 2), struck)) {
+        if (craft instanceof Hurtable h) h.wreck(level, damage, owner);
+        else if (craft != null) craft.hurt(damageSources().mobProjectile(this, owner instanceof LivingEntity l ? l : null), damage);
+        for (LivingEntity e : swarm.victims(owner instanceof SkarnEntity s ? s : null, AABB.ofSize(at, radius * 2, radius * 2, radius * 2), struck)) {
             // Who sits in what it hit is spared
-            if (e instanceof SkarnEntity || !e.isAlive() || craft != null && e.getRootVehicle() == craft) continue;
+            if (!e.isAlive() || craft != null && e.getRootVehicle() == craft) continue;
             double gap = SkarnEntity.gap(AABB.ofSize(at, 0.1, 0.1, 0.1), e.getBoundingBox());
             if (gap > radius) continue;
             if (e.hurt(damageSources().mobProjectile(this, owner instanceof LivingEntity l ? l : null), (float) (damage * (1 - 0.65 * gap / radius)))) {
                 e.knockback(0.5, at.x - e.getX(), at.z - e.getZ());
+                if (cinder()) e.igniteForSeconds(4);
             }
         }
         if (BlockWounds.allowed(level)) {
@@ -113,12 +122,18 @@ public class SkarnShot extends ThrowableProjectile {
             for (BlockPos p : BlockPos.betweenClosed(mid.offset(-1, -1, -1), mid.offset(1, 1, 1))) {
                 // Anything that stands there chips; the ground doesn't
                 BlockState s = level.getBlockState(p);
+                if (cinder() && p.equals(mid)) SkarnEntity.kindle(level, mid, true);
                 if (Solid.of(s).top > 0 && !Solid.of(s).loose) swarm.dig(p.immutable(), p.equals(mid) ? blockDamage : blockDamage * splinters(), this);
             }
         }
-        level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, SkarnEntity.rubble(grade())), at.x, at.y, at.z, 26, 0.5, 0.3, 0.5, 0.15);
-        playSound(SoundEvents.STONE_BREAK, 1.6f, 0.65f);
+        level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, SkarnEntity.rubble(skin())), at.x, at.y, at.z, 26, 0.5, 0.3, 0.5, 0.15);
+        Sounds.SKARN_SHARD.from(this);
         discard();
+    }
+
+    /** It has run into something that is bigger than its box: the balloon of a Skyship. */
+    public void strike(Entity craft) {
+        onHit(new EntityHitResult(craft, position()));
     }
 
     @Override
@@ -130,7 +145,7 @@ public class SkarnShot extends ThrowableProjectile {
     @Override
     public void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
-        tag.putInt("grade", grade());
+        tag.putInt("grade", skin());
         tag.putFloat("damage", damage);
         tag.putFloat("blockDamage", blockDamage);
     }

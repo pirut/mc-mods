@@ -65,6 +65,8 @@ public final class PartModel {
         public String mixAnim;
         public float mixTime;
         public float mix;
+        /** The second animation comes on top of the first instead: for two that move different bones, as wheels and a gun. */
+        public boolean mixOnTop;
     }
 
     private static final Options DEFAULTS = new Options();
@@ -210,6 +212,12 @@ public final class PartModel {
         if (mix > 0) {
             sampleAll(o.mixAnim, o.mixTime, mixRot, mixPos, mixScale);
             for (int i = 0; i < n * 3; i++) {
+                if (o.mixOnTop) {
+                    rot[i] += mixRot[i] * mix;
+                    pos[i] += mixPos[i] * mix;
+                    scale[i] *= 1 + (mixScale[i] - 1) * mix;
+                    continue;
+                }
                 rot[i] += (mixRot[i] - rot[i]) * mix;
                 pos[i] += (mixPos[i] - pos[i]) * mix;
                 scale[i] += (mixScale[i] - scale[i]) * mix;

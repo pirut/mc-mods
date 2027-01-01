@@ -1,0 +1,8 @@
+{
+  "parent": "block/cube_bottom_top",
+  "textures": {
+    "top": "clamorworks:block/lode_quartz_2_top",
+    "side": "clamorworks:block/lode_quartz_2_side",
+    "bottom": "clamorworks:block/lode_quartz_bed"
+  }
+}

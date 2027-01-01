@@ -5,6 +5,9 @@ import io.github.pirut.clamorworks.core.swarm.Crowd;
 import io.github.pirut.clamorworks.core.swarm.FlowField;
 import io.github.pirut.clamorworks.core.swarm.Front;
 import io.github.pirut.clamorworks.machine.BigBlock;
+import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Lands;
+import io.github.pirut.clamorworks.world.Sounds;
 import io.github.pirut.clamorworks.world.Step;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -20,8 +23,6 @@ import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
@@ -29,7 +30,6 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -527,9 +527,7 @@ public final class Swarm {
         int cx = a.target.getX() >> 4, cz = a.target.getZ() >> 4, r = WORKS / 16;
         for (int x = cx - r; x <= cx + r; x++) {
             for (int z = cz - r; z <= cz + r; z++) {
-                LevelChunk c = level.getChunkSource().getChunkNow(x, z);
-                if (c == null) continue;
-                for (BlockEntity be : c.getBlockEntities().values()) {
+                for (BlockEntity be : Chunks.things(level, x, z, a.target.getY(), Chunks.ALL)) {
                     if (Solid.of(be.getBlockState()).works) found.add(be.getBlockPos());
                 }
             }
@@ -573,7 +571,7 @@ public final class Swarm {
             e.crumble();
             return;
         }
-        if (!level.isPositionEntityTicking(e.blockPosition())) {
+        if (!level.isPositionEntityTicking(e.blockPosition()) || !Chunks.there(level, e.getOnPos())) {
             // At the edge of what is awake. Those of an attack go on as numbers, guards go back to bed
             if (e.attack != null && !e.attack.over) {
                 retreat(e, e.attack);
@@ -1014,8 +1012,7 @@ public final class Swarm {
                 f.wait -= 10;
                 continue;
             }
-            BlockPos at = BlockPos.containing(f.x, 64, f.z);
-            if (level.isPositionEntityTicking(at)) {
+            if (Chunks.alive(level, f.x, Lands.height(level, Lands.OPEN), f.z)) {
                 // In sight of somebody it announces itself; out there it is simply on its way
                 boolean seen = false;
                 for (ServerPlayer p : level.players()) seen |= Math.hypot(p.getX() - f.x, p.getZ() - f.z) < 96;
@@ -1058,8 +1055,8 @@ public final class Swarm {
         }
         if (f.tremor % 40 == 0) {
             BlockPos at = new BlockPos(Mth.floor(f.x), surface(Mth.floor(f.x), Mth.floor(f.z)), Mth.floor(f.z));
-            level.playSound(null, at, SoundEvents.GRINDSTONE_USE, SoundSource.HOSTILE, 4, 0.5f + 0.15f * near);
-            level.playSound(null, at, SoundEvents.DEEPSLATE_BREAK, SoundSource.HOSTILE, f.tremor == 0 ? 6 : 3, 0.5f);
+            if (f.tremor == 0) Sounds.SKARN_RISE.at(level, at);
+            else Sounds.SKARN_QUAKE.at(level, at, 0.5f + 0.5f * near, 0.9f + 0.15f * near);
         }
     }
 
@@ -1077,7 +1074,7 @@ public final class Swarm {
     }
 
     private int surface(int x, int z) {
-        return level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+        return Lands.surface(level, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z, Lands.height(level, Lands.OPEN));
     }
 
     /** They come up, a few each tick. */

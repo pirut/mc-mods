@@ -5,10 +5,12 @@ import io.github.pirut.clamorworks.core.rail.RailGraph;
 import io.github.pirut.clamorworks.core.rail.Stop;
 import io.github.pirut.clamorworks.core.rail.Train;
 import io.github.pirut.clamorworks.machine.Txt;
+import javax.annotation.Nullable;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.world.level.Level;
 
 /** What trains and posts have to say, in plain words. What the player should see to is yellow. */
 final class RailWords {
@@ -21,6 +23,14 @@ final class RailWords {
     static String name(BlockPos pos) {
         long h = pos.asLong() * 0x9E3779B97F4A7C15L;
         return NAMES[(int) ((h >>> 40) % NAMES.length)];
+    }
+
+    /** Which world a train is in, for somebody in another one. */
+    static MutableComponent in(@Nullable RailWorld w) {
+        if (w == null) return Txt.of("train.in_none", "In a world that is not there any more");
+        if (w.level.dimension() == Level.NETHER) return Txt.of("train.in_nether", "In the Nether");
+        if (w.level.dimension() == Level.OVERWORLD) return Txt.of("train.in_overworld", "In the Overworld");
+        return Txt.of("train.in_other", "In another world: %s", w.level.dimension().location().getPath().replace('_', ' '));
     }
 
     /** What a train is doing. */

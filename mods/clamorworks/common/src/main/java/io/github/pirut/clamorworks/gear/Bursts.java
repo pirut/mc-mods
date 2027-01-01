@@ -3,12 +3,11 @@ package io.github.pirut.clamorworks.gear;
 import io.github.pirut.clamorworks.core.gear.Blast;
 import io.github.pirut.clamorworks.skarn.Din;
 import io.github.pirut.clamorworks.skarn.GeodeBlockEntity;
+import io.github.pirut.clamorworks.world.Sounds;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -29,7 +28,7 @@ public final class Bursts {
         level.sendParticles(big ? ParticleTypes.EXPLOSION_EMITTER : ParticleTypes.EXPLOSION, at.x, at.y + 0.3, at.z, big ? 1 : 3, radius * 0.25, 0.2, radius * 0.25, 0);
         level.sendParticles(ParticleTypes.LARGE_SMOKE, at.x, at.y + 0.3, at.z, (int) (radius * 5), radius * 0.35, 0.4, radius * 0.35, 0.03);
         level.sendParticles(ParticleTypes.FLAME, at.x, at.y + 0.3, at.z, (int) (radius * 4), radius * 0.2, 0.3, radius * 0.2, 0.08);
-        level.playSound(null, at.x, at.y, at.z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, big ? 4 : 2, big ? 0.7f : 1.05f);
+        (big ? Sounds.BLAST_BIG : Sounds.BLAST_SMALL).at(level, at.x, at.y, at.z);
         int hits = 0, kills = 0;
         DamageSource source = GearDamage.of(level, GearDamage.BLAST, direct, owner);
         for (LivingEntity e : Targets.foes(level, at, radius)) {
@@ -51,8 +50,7 @@ public final class Bursts {
     /** The one truly big bang: an ember shell. The ground goes on burning, half the valley hears it, and whoever fired it had better not stand near. */
     static GunPlay.Result ember(ServerLevel level, Vec3 at, double radius, double damage, @Nullable Entity direct, @Nullable Entity owner) {
         GunPlay.Result r = burst(level, at, radius, damage, 1.7, direct, owner);
-        level.playSound(null, at.x, at.y, at.z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 9, 0.5f);
-        level.playSound(null, at.x, at.y, at.z, SoundEvents.LIGHTNING_BOLT_IMPACT, SoundSource.PLAYERS, 5, 0.5f);
+        Sounds.BLAST_EMBER.at(level, at.x, at.y, at.z, 1, 1);
         GearNet.boom(level, at, radius);
         Spill.drop(level, at.add(0, 0.3, 0), Spill.Kind.FIRE, 3, 200, damage * 0.02, owner);
         for (int i = 0; i < 6; i++) {

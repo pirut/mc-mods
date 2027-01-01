@@ -3,12 +3,14 @@ package io.github.pirut.clamorworks.machine;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.Platform;
 import io.github.pirut.clamorworks.Reg;
+import io.github.pirut.clamorworks.choir.ChoirContent;
 import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.drone.DroneContent;
 import io.github.pirut.clamorworks.gear.GearContent;
 import io.github.pirut.clamorworks.heat.HeatContent;
 import io.github.pirut.clamorworks.logic.LogicContent;
 import io.github.pirut.clamorworks.logistics.LogisticsContent;
+import io.github.pirut.clamorworks.nether.NetherContent;
 import io.github.pirut.clamorworks.rail.RailContent;
 import io.github.pirut.clamorworks.skarn.SkarnContent;
 import java.util.ArrayList;
@@ -63,7 +65,7 @@ public final class MachineContent {
     /** Every item of the mod, a system at a time, in the order of the creative tab and of the handbook (client.screen.Handbook names the groups). */
     public static List<List<? extends Reg<? extends Item>>> groups() {
         return List.of(LogisticsContent.ITEMS, ITEMS, SkarnContent.ITEMS, RailContent.ITEMS, DroneContent.ITEMS, LogicContent.ITEMS, GearContent.ITEMS,
-                HeatContent.ITEMS, ModItems.ITEMS);
+                HeatContent.ITEMS, NetherContent.ITEMS, ChoirContent.ITEMS, ModItems.ITEMS);
     }
 
     /** Loading the class declares the content; this adds the messages and server hooks. */

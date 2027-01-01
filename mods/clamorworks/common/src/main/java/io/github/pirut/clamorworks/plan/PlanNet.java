@@ -5,6 +5,8 @@ import io.github.pirut.clamorworks.core.plan.PlanShape;
 import io.github.pirut.clamorworks.core.plan.PlanText;
 import io.github.pirut.clamorworks.core.plan.Turn;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Sounds;
+import io.github.pirut.clamorworks.world.Spot;
 import io.github.pirut.lib.Net;
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
@@ -26,8 +28,6 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
@@ -97,17 +97,16 @@ public final class PlanNet {
         ItemStack hand = p.getMainHandItem();
         switch (what) {
             case "copy" -> {
-                if (hand.is(PlanContent.PLAN.get()) && !tired(p)) copy(p, hand, BlockPos.of(tag.getLong("a")), BlockPos.of(tag.getLong("b")));
+                if (hand.is(PlanContent.PLAN.get()) && !tired(p)) copy(p, hand, Spot.get(tag, "a"), Spot.get(tag, "b"));
             }
             case "paste" -> {
-                if (!tired(p)) paste(p, hand, BlockPos.of(tag.getLong("at")), Turn.of(tag.getInt("turn")));
+                if (!tired(p)) paste(p, hand, Spot.get(tag, "at"), Turn.of(tag.getInt("turn")));
             }
             case "mark" -> {
-                if (!tired(p)) mark(p, hand, BlockPos.of(tag.getLong("a")), BlockPos.of(tag.getLong("b")), tag.getInt("how"));
+                if (!tired(p)) mark(p, hand, Spot.get(tag, "a"), Spot.get(tag, "b"), tag.getInt("how"));
             }
             case "undo" -> {
-                int n = Ghosts.of(p.serverLevel()).undo(p);
-                say(p, n == 0 ? Txt.of("plan.no_undo", "Nothing to take back") : Txt.of("plan.undone", "Took back the last paste: %s blocks", n));
+                if (!tired(p)) say(p, undone(Ghosts.of(p.serverLevel()).undo(p)));
             }
             case "name" -> {
                 PlanRef ref = PlanRef.of(hand);
@@ -169,7 +168,7 @@ public final class PlanNet {
     }
 
     private static void sound(ServerPlayer p, float pitch) {
-        p.serverLevel().playSound(null, p.blockPosition(), SoundEvents.BOOK_PAGE_TURN, SoundSource.PLAYERS, 0.8f, pitch);
+        Sounds.PLAN_RUSTLE.at(p.serverLevel(), p.blockPosition(), 1, pitch);
     }
 
     private static void copy(ServerPlayer p, ItemStack hand, BlockPos a, BlockPos b) {
@@ -217,14 +216,30 @@ public final class PlanNet {
             say(p, Txt.of("plan.lost", "This plan has faded: nobody used it for too long").withStyle(ChatFormatting.YELLOW));
             return;
         }
-        Ghosts.Count n = Ghosts.of(p.serverLevel()).paste(p, shape, at, turn, ref.clear());
+        Ghosts.Count n = Ghosts.of(p.serverLevel()).paste(p, shape, at, turn, ref.clear(), ref.name(), false);
         worked(p, 4L * shape.size());
+        say(p, pasted(n));
+        sound(p, 1.3f);
+    }
+
+    static Component pasted(Ghosts.Count n) {
         MutableComponent text = Txt.of("plan.pasted", "Planned %s blocks", n.done());
         if (n.there() > 0) text.append(Txt.of("plan.there", ", %s there already", n.there()));
         if (n.blocked() > 0) text.append(Txt.of("plan.blocked", ", %s have no room", n.blocked()));
         if (n.outside() > 0) text.append(Txt.of("plan.outside", ", %s out of bounds", n.outside()));
-        say(p, text);
-        sound(p, 1.3f);
+        return text;
+    }
+
+    static Component undone(int n) {
+        return n == 0 ? Txt.of("plan.no_undo", "Nothing to take back") : Txt.of("plan.undone_last", "Took back what you did last: %s blocks", n);
+    }
+
+    static Component marked(Ghosts.Marker m, int n) {
+        return switch (m) {
+            case TAKE_DOWN -> Txt.of("plan.marked_down", "%s blocks to take down", n);
+            case ERASE -> Txt.of("plan.erased", "Forgot %s planned blocks and marks", n);
+            default -> n == 0 ? Txt.of("plan.no_upgrade", "Nothing in there comes in another tier") : Txt.of("plan.marked_up", "%s blocks to change", n);
+        };
     }
 
     private static void mark(ServerPlayer p, ItemStack hand, BlockPos a, BlockPos b, int how) {
@@ -238,13 +253,9 @@ public final class PlanNet {
             say(p, Txt.of("plan.too_big", "That box is too big").withStyle(ChatFormatting.YELLOW));
             return;
         }
-        int n = Ghosts.of(p.serverLevel()).mark(p, a, b, m).done();
+        int n = Ghosts.of(p.serverLevel()).mark(p, a, b, m, true, false).done();
         worked(p, volume);
-        say(p, switch (m) {
-            case TAKE_DOWN -> Txt.of("plan.marked_down", "%s blocks to take down", n);
-            case ERASE -> Txt.of("plan.erased", "Forgot %s planned blocks and marks", n);
-            default -> n == 0 ? Txt.of("plan.no_upgrade", "Nothing in there comes in another tier") : Txt.of("plan.marked_up", "%s blocks to change", n);
-        });
+        say(p, marked(m, n));
         sound(p, 0.8f);
     }
 
@@ -377,14 +388,14 @@ public final class PlanNet {
 
     public static void copy(BlockPos a, BlockPos b) {
         CompoundTag tag = ask("copy");
-        tag.putLong("a", a.asLong());
-        tag.putLong("b", b.asLong());
+        Spot.put(tag, "a", a);
+        Spot.put(tag, "b", b);
         Net.sendToServer(ASK, tag);
     }
 
     public static void paste(BlockPos at, Turn turn) {
         CompoundTag tag = ask("paste");
-        tag.putLong("at", at.asLong());
+        Spot.put(tag, "at", at);
         tag.putInt("turn", turn.code());
         Net.sendToServer(ASK, tag);
     }
@@ -394,8 +405,8 @@ public final class PlanNet {
 
     public static void mark(BlockPos a, BlockPos b, int how) {
         CompoundTag tag = ask("mark");
-        tag.putLong("a", a.asLong());
-        tag.putLong("b", b.asLong());
+        Spot.put(tag, "a", a);
+        Spot.put(tag, "b", b);
         tag.putInt("how", how);
         Net.sendToServer(ASK, tag);
     }

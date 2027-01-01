@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.heat;
 import io.github.pirut.clamorworks.core.heat.HeatNet;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Spot;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
@@ -49,7 +50,7 @@ public final class HeatGrid {
 
     /** A machine with heat in it: {@code pos} is its controller. */
     public HeatNet.Node<BlockPos> add(BlockPos pos, double mass, double temp) {
-        long key = pos.asLong();
+        long key = Spot.key(pos);
         HeatNet.Node<BlockPos> old = nodes.get(key);
         if (old != null) net.remove(old);
         HeatNet.Node<BlockPos> n = net.add(pos.immutable(), mass, temp);
@@ -59,12 +60,12 @@ public final class HeatGrid {
     }
 
     HeatNet.Node<BlockPos> add(HeatPipeBlockEntity pipe, double mass, double temp) {
-        pipes.put(pipe.getBlockPos().asLong(), pipe);
+        pipes.put(Spot.key(pipe.getBlockPos()), pipe);
         return add(pipe.getBlockPos(), mass, temp);
     }
 
     public void remove(HeatNet.Node<BlockPos> n) {
-        long key = n.tag.asLong();
+        long key = Spot.key(n.tag);
         net.remove(n);
         if (!nodes.remove(key, n)) return;
         pipes.remove(key);
@@ -74,7 +75,7 @@ public final class HeatGrid {
 
     /** A side of this pipe opened or closed. */
     void touch(BlockPos pos) {
-        if (nodes.containsKey(pos.asLong())) stale.add(pos.asLong());
+        if (nodes.containsKey(Spot.key(pos))) stale.add(Spot.key(pos));
     }
 
     /** Runs something between two ticks of the block entities: a blast that breaks some of them, and the one that asks for it. */
@@ -88,7 +89,7 @@ public final class HeatGrid {
 
     /** Degrees of the pipe or machine at a position (any block of it); NaN if there is no heat here. */
     public double temp(BlockPos pos) {
-        HeatNet.Node<BlockPos> n = Chunks.there(level, pos) ? nodes.get(BigBlock.resolve(level, pos).asLong()) : null;
+        HeatNet.Node<BlockPos> n = Chunks.there(level, pos) ? nodes.get(Spot.key(BigBlock.resolve(level, pos))) : null;
         return n == null ? Double.NaN : n.temp();
     }
 
@@ -146,7 +147,7 @@ public final class HeatGrid {
     /** Joins a node to what is at a position next to it, on its side {@code d}, if that is open towards it. What isn't there yet joins when it comes. */
     private void join(HeatNet.Node<BlockPos> n, BlockPos at, Direction d) {
         if (!Chunks.there(level, at)) return;
-        long key = BigBlock.resolve(level, at).asLong();
+        long key = Spot.key(BigBlock.resolve(level, at));
         HeatNet.Node<BlockPos> other = nodes.get(key);
         if (other == null) return;
         HeatPipeBlockEntity pipe = pipes.get(key);

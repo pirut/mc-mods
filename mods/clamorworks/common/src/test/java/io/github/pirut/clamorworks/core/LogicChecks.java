@@ -66,12 +66,13 @@ final class LogicChecks {
 
     /** Block entities whose settings go along in plans and with the copy key; see world/Builder. */
     private static final Set<String> KEEP = Set.of("MachineBlockEntity", "ArmBlockEntity", "BeltBlockEntity", "StationPostBlockEntity", "LongGunBlockEntity",
-            "PostBlockEntity");
+            "PostBlockEntity", "GateBlockEntity");
     /** Those with nothing a player could set, but for a condition on a signal cable, which SignalWorld keeps for every block alike. */
     private static final Map<String, String> NOTHING_TO_SET = Map.ofEntries(Map.entry("TankBlockEntity", "holds fluid"),
             Map.entry("PipeBlockEntity", "holds fluid"), Map.entry("PipeDiveBlockEntity", "holds fluid"), Map.entry("HeatPipeBlockEntity", "holds heat"),
             Map.entry("TowerBlockEntity", "holds drones"), Map.entry("FlameTurretBlockEntity", "holds oil"), Map.entry("ListeningPostBlockEntity", "only listens"),
-            Map.entry("BoltTurretBlockEntity", "holds clips"), Map.entry("LensTurretBlockEntity", "holds power"), Map.entry("GeodeBlockEntity", "not ours to set"));
+            Map.entry("BoltTurretBlockEntity", "holds clips"), Map.entry("LensTurretBlockEntity", "holds power"), Map.entry("GeodeBlockEntity", "not ours to set"),
+            Map.entry("HowlerBlockEntity", "holds noise"), Map.entry("MotherSeamBlockEntity", "not ours to set"), Map.entry("RelayBlockEntity", "tied to its twin by hand, and there can only be one of those"));
 
     /** So that a new block can't be forgotten: whoever adds one has to say here whether it keeps settings. Needs the sources. */
     static void settings() {

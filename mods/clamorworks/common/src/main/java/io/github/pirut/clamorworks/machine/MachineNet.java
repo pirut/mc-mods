@@ -4,6 +4,8 @@ import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.core.Category;
 import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.logic.LogicLook;
+import io.github.pirut.clamorworks.team.Teams;
+import io.github.pirut.clamorworks.world.Spot;
 import io.github.pirut.lib.Net;
 import io.github.pirut.lib.ServerEvents;
 import java.util.Map;
@@ -43,10 +45,12 @@ public final class MachineNet {
     public static Runnable openDinMap = () -> {};
 
     static void init() {
+        Hands.init();
+        MachineFill.init();
         Net.toClient(TECH, tag -> clientTech.accept(tag));
         Net.toServer(LOOK, MachineNet::answerLook);
         Net.toClient(SEEN, tag -> {
-            BlockPos pos = BlockPos.of(tag.getLong("pos"));
+            BlockPos pos = Spot.get(tag, "pos");
             seen.accept(pos, tag.contains("text") ? Component.Serializer.fromJson(tag.getString("text"), RegistryAccess.EMPTY) : null);
         });
         Net.toServer(PICK, (player, tag) -> {
@@ -58,7 +62,11 @@ public final class MachineNet {
         });
         Net.toServer(START, (player, tag) -> {
             MachineMenu menu = menu(player, tag);
-            if (menu != null && menu.spec.category() == Category.RESEARCH) TechState.get(player.server).start(tag.getString("tech"));
+            if (menu == null || menu.owner() == null || menu.spec.category() != Category.RESEARCH) return;
+            TechState desk = Teams.research(menu.owner());
+            // The board shows one's own team's research: at somebody else's desk that would pick the wrong thing
+            if (desk == Teams.research(player)) desk.start(tag.getString("tech"));
+            else player.displayClientMessage(Txt.of("team.their_desk", "This desk works for %s", Teams.name(player.server, desk.team())), true);
         });
         Net.toServer(RING, (player, tag) -> {
             MachineMenu menu = menu(player, tag);
@@ -80,11 +88,11 @@ public final class MachineNet {
         Long last = LOOKED.get(player);
         if (last != null && Math.abs(now - last) < LOOK_EVERY) return;
         LOOKED.put(player, now);
-        BlockPos pos = BlockPos.of(ask.getLong("pos"));
+        BlockPos pos = Spot.get(ask, "pos");
         // The chunk check comes first: asking about a block must never load one
         if (player.blockPosition().distManhattan(pos) > 3 * LOOK_REACH || !level.isLoaded(pos)) return;
         CompoundTag tag = new CompoundTag();
-        tag.putLong("pos", pos.asLong());
+        Spot.put(tag, "pos", pos);
         Component text = LogicLook.add(level, pos, Look.now(level, pos));
         if (text != null) tag.putString("text", Component.Serializer.toJson(text, RegistryAccess.EMPTY));
         Net.send(player, SEEN, tag);
@@ -100,7 +108,7 @@ public final class MachineNet {
     /** Asks how the thing at a position is doing; the answer goes to {@link #seen}. */
     public static void lookAt(BlockPos pos) {
         CompoundTag tag = new CompoundTag();
-        tag.putLong("pos", pos.asLong());
+        Spot.put(tag, "pos", pos);
         Net.sendToServer(LOOK, tag);
     }
 

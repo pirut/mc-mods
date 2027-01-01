@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.core;
 
+import io.github.pirut.clamorworks.core.echo.Echo;
 import io.github.pirut.clamorworks.core.gear.Gun;
 import io.github.pirut.clamorworks.core.gear.Plug;
 import io.github.pirut.clamorworks.core.heat.Exchange;
@@ -32,6 +33,8 @@ public final class Ways {
         ON_TOP,
         /** At water. */
         AT_WATER,
+        /** At a lake of lava: fastest in the Nether. */
+        AT_LAVA,
         BURNS_FUEL,
         /** With the heat of a reactor. */
         NEEDS_HEAT,
@@ -56,6 +59,8 @@ public final class Ways {
     public enum Source {
         /** Patches of it at the surface; far out only; the same for oil. */
         GROUND, FAR_GROUND, WELL,
+        /** Patches of it in the Nether, and the same for what lies deep there and is scarce. */
+        NETHER_GROUND, NETHER_DEEP,
         /** Skarn nests themselves, and what they and the Skarn leave behind. */
         NEST, SKARN,
         /** Made by a recipe too, but the bell also gives some. */
@@ -64,7 +69,7 @@ public final class Ways {
     }
 
     /** What something is for besides being an ingredient. */
-    public enum Role { AMMO, RESEARCH, CASTING, PLATE, PLUG, MENDS, HOME, FEEDS }
+    public enum Role { AMMO, RESEARCH, CASTING, PLATE, PLUG, MENDS, HOME, FEEDS, PART }
 
     /** That role, and by whom. */
     public record Use(Role role, List<String> by) {}
@@ -103,10 +108,16 @@ public final class Ways {
         dig(MC + "emerald_ore", MC + "emerald");
         dig(MC + "nether_quartz_ore", MC + "quartz");
         dig(MC + "nether_gold_ore", MC + "gold_nugget");
+        dig("lode_quartz", MC + "quartz");
+        dig("lode_glow", MC + "glowstone_dust");
+        add(new Way(List.of(new Maker(NS + "bore", Echo.ANCIENT_TOIL * MachineSpec.DRILL_TICKS / MachineSpec.BORE.speed())), there("lode_ancient"),
+                List.of(), one(MC + "netherite_scrap"), null, null, null, Note.ON_TOP));
         add(new Way(List.of(new Maker(NS + "bore", MachineSpec.DRILL_TICKS / MachineSpec.BORE.speed())), there("lode_ember"),
                 List.of(new FluidAmount(Fluid.ACID, EMBER_ACID)), one("raw_ember"), null, null, null, Note.ON_TOP));
 
         flow(MachineSpec.INTAKE_PUMP, List.of(), null, Fluid.WATER, 1, Note.AT_WATER);
+        add(new Way(List.of(new Maker(NS + "intake_pump", GO)), List.of(), List.of(), List.of(), new FluidAmount(Fluid.LAVA, (int) Math.round(Echo.LAVA_NETHER * GO)),
+                null, null, Note.AT_LAVA));
         flow(MachineSpec.SEEP_JACK, there("seep"), null, Fluid.CRUDE, 1, Note.ON_TOP);
         flow(MachineSpec.BOILER, List.of(), Fluid.WATER, Fluid.STEAM, 1, Note.BURNS_FUEL);
         flow(MachineSpec.HEAT_EXCHANGER, there("ember_reactor"), Fluid.WATER, Fluid.DRY_STEAM, 1, Note.NEEDS_HEAT);
@@ -130,6 +141,9 @@ public final class Ways {
         for (String id : "lode_iron lode_copper lode_coal lode_stone".split(" ")) SOURCES.put(NS + id, Source.GROUND);
         SOURCES.put(NS + "lode_ember", Source.FAR_GROUND);
         SOURCES.put(NS + "seep", Source.WELL);
+        SOURCES.put(NS + "lode_quartz", Source.NETHER_GROUND);
+        SOURCES.put(NS + "lode_glow", Source.NETHER_GROUND);
+        SOURCES.put(NS + "lode_ancient", Source.NETHER_DEEP);
         SOURCES.put(NS + "geode", Source.NEST);
         SOURCES.put(NS + "skarn_shard", Source.SKARN);
         SOURCES.put(NS + "star_card", Source.BELL);
@@ -137,7 +151,7 @@ public final class Ways {
         for (MachineSpec m : MachineSpec.values()) if (m.fuel()) BURNERS.add(NS + m.id());
         Collections.addAll(BURNERS, NS + "burner_arm", NS + "engine", MC + "furnace", MC + "blast_furnace", MC + "smoker");
 
-        for (String card : "brass verdigris iron tar volt star".split(" ")) use(card + "_card", Role.RESEARCH, "reckoner");
+        for (String card : "brass verdigris iron tar volt star echo".split(" ")) use(card + "_card", Role.RESEARCH, "reckoner");
         use("bell_cast", Role.CASTING, "great_bell");
         for (Gun gun : Gun.values()) for (Gun.Load l : gun.loads) {
             use(l.item(), Role.AMMO, gun.id);
@@ -153,6 +167,9 @@ public final class Ways {
         use("carrier_drone", Role.HOME, "drone_tower");
         use("builder_drone", Role.HOME, "drone_tower");
         use(id(Fluid.STEAM), Role.FEEDS, "steam_engine");
+        use(id(Fluid.LAVA), Role.FEEDS, "lava_engine");
+        use("echo_crystal", Role.FEEDS, "hush_post");
+        use("crystal_clapper", Role.PART, "great_bell");
         for (Fluid oil : List.of(Fluid.CRUDE, Fluid.HEAVY, Fluid.LIGHT)) use(id(oil), Role.FEEDS, "flame_turret");
     }
 

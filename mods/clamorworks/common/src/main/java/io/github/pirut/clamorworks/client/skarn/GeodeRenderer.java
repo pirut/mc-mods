@@ -5,6 +5,7 @@ import com.mojang.math.Axis;
 import io.github.pirut.clamorworks.client.PartModel;
 import io.github.pirut.clamorworks.skarn.GeodeBlock;
 import io.github.pirut.clamorworks.skarn.GeodeBlockEntity;
+import io.github.pirut.clamorworks.skarn.SkarnEntity;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
@@ -19,8 +20,11 @@ import net.minecraft.world.phys.Vec3;
 /** The moving stones of a geode; the chunk draws its base. There are three shapes, and from far off a few faces do (docs/art/skarn.md). */
 public final class GeodeRenderer implements BlockEntityRenderer<GeodeBlockEntity> {
     private static final double FAR = 32;
-    private static final PartModel[] SHAPES = {PartModel.get("geode"), PartModel.get("geode_small"), PartModel.get("geode_tall")},
-            SHAPES_FAR = {PartModel.get("geode_far"), PartModel.get("geode_small_far"), PartModel.get("geode_tall_far")};
+    private static final PartModel[] SHAPES = shapes(""), SHAPES_FAR = shapes("_far"), CINDERS = shapes("_cinder"), CINDERS_FAR = shapes("_cinder_far");
+
+    private static PartModel[] shapes(String more) {
+        return new PartModel[] {PartModel.get("geode" + more), PartModel.get("geode_small" + more), PartModel.get("geode_tall" + more)};
+    }
 
     private final PartModel.Options options = new PartModel.Options();
 
@@ -37,8 +41,9 @@ public final class GeodeRenderer implements BlockEntityRenderer<GeodeBlockEntity
         if (!state.hasProperty(GeodeBlock.FACING)) return;
         BlockPos pos = be.getBlockPos();
         boolean far = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition().distanceToSqr(Vec3.atCenterOf(pos)) > FAR * FAR;
-        PartModel model = (far ? SHAPES_FAR : SHAPES)[shape(pos)];
-        options.grade = be.grade();
+        boolean cinder = be.grade() == SkarnEntity.CINDERS;
+        PartModel model = (cinder ? far ? CINDERS_FAR : CINDERS : far ? SHAPES_FAR : SHAPES)[shape(pos)];
+        options.grade = cinder ? 0 : be.grade();
         float idle = be.idleSeconds(partialTick), hurt = be.hurtSeconds(partialTick), hurtLength = model.length("hurt");
         boolean hit = hurt >= 0 && hurt < hurtLength;
         options.mixAnim = hit ? "hurt" : null;

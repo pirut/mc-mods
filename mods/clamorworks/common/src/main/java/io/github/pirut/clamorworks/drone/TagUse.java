@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.core.drone.DroneGrid.Net;
 import io.github.pirut.clamorworks.core.drone.Role;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Sounds;
 import java.util.Map;
 import java.util.function.ToIntFunction;
 import net.minecraft.ChatFormatting;
@@ -13,8 +14,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.player.Player;
@@ -105,11 +104,11 @@ public final class TagUse {
         ServerLevel level = p.serverLevel();
         if (had != 0) takeOff(p, pos);
         DroneLevel drones = DroneLevel.of(level);
-        drones.tag(pos, face, role);
+        DroneLevel.Tagged tag = drones.tag(pos, face, role, p.getUUID());
         stack.consume(1, p);
-        level.playSound(null, pos, SoundEvents.ITEM_FRAME_ADD_ITEM, SoundSource.BLOCKS, 0.8f, 1);
+        Sounds.TAG_ON.at(level, pos);
         if (role.wants()) open(p, pos);
-        else p.displayClientMessage(drones.covers(pos) ? what(role) : Txt.of("drone.no_tower", "No Drone Tower reaches this chest yet").withStyle(ChatFormatting.YELLOW), true);
+        else p.displayClientMessage(drones.net(tag) != null ? what(role) : Txt.of("drone.no_tower", "No Drone Tower reaches this chest yet").withStyle(ChatFormatting.YELLOW), true);
     }
 
     private static void takeOff(ServerPlayer p, BlockPos pos) {
@@ -119,7 +118,7 @@ public final class TagUse {
         DroneLevel.Tagged t = drones.tagged(pos);
         if (t == null || !drones.untag(t.pos)) return;
         if (!p.hasInfiniteMaterials()) p.getInventory().placeItemBackInInventory(new ItemStack(DroneContent.tag(t.role)));
-        level.playSound(null, pos, SoundEvents.ITEM_FRAME_REMOVE_ITEM, SoundSource.BLOCKS, 0.8f, 1);
+        Sounds.TAG_OFF.at(level, pos);
     }
 
     private static void open(ServerPlayer p, BlockPos at) {
@@ -158,7 +157,7 @@ public final class TagUse {
         DroneLevel drones = DroneLevel.of(level);
         DroneLevel.Tagged t = drones.tagged(pos);
         if (t == null) return null;
-        Net<ItemKey> net = drones.net(t.pos);
+        Net<ItemKey> net = drones.net(t);
         if (net == null) return Txt.of("drone.no_tower", "No Drone Tower reaches this chest yet").withStyle(ChatFormatting.YELLOW);
         if (!t.role.wants()) {
             return t.wishes.on() && t.role == Role.SUPPLY ? Txt.of("tag.now.emptied", "Being emptied into Store chests")

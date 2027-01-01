@@ -6,6 +6,7 @@ import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.clamorworks.heat.EmberLodeBlock;
 import io.github.pirut.clamorworks.logistics.Ports;
 import io.github.pirut.clamorworks.skarn.LodeBlock;
+import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.ItemPort;
 import io.github.pirut.clamorworks.world.Works;
 import java.util.ArrayList;
@@ -61,6 +62,8 @@ final class DrillWork extends Work {
                     BlockPos at = base.offset(x, -y, z);
                     BlockState s = level.getBlockState(at);
                     if (!LodeBlock.isLode(s) || s.getBlock() instanceof EmberLodeBlock && spec.tank() == 0) continue;
+                    // What sits that fast is nothing for a burner drill
+                    if (spec.fuel() && s.getBlock() instanceof LodeBlock l && l.toil() > 1) continue;
                     out.add(at);
                     break;
                 }
@@ -98,11 +101,12 @@ final class DrillWork extends Work {
             return;
         }
         m.run(power);
-        progress += m.speed() * power / MachineSpec.DRILL_TICKS;
+        BlockState under = level.getBlockState(lodes.get(at));
+        progress += m.speed() * power / MachineSpec.DRILL_TICKS / (under.getBlock() instanceof LodeBlock l ? l.toil() : 1);
         if (progress < 1) return;
         progress -= 1;
         next = at + 1;
-        if (level.getBlockState(lodes.get(at)).getBlock() instanceof EmberLodeBlock) {
+        if (under.getBlock() instanceof EmberLodeBlock) {
             tanks[0].amount -= EmberLodeBlock.ACID;
             Works.used(level, Fluid.ACID, EmberLodeBlock.ACID);
         }
@@ -112,7 +116,7 @@ final class DrillWork extends Work {
             return;
         }
         // Better crowns: now and then a unit more that the lode doesn't feel
-        extra = Math.min(2, extra + TechState.get(level.getServer()).bonus(TechTree.BORE_YIELD) + m.extra());
+        extra = Math.min(2, extra + Teams.research(m).bonus(TechTree.BORE_YIELD) + m.extra());
         if (extra >= 1 && got.getCount() < got.getMaxStackSize()) {
             extra -= 1;
             got.grow(1);

@@ -5,6 +5,7 @@ import io.github.pirut.clamorworks.core.rail.RailGraph;
 import io.github.pirut.clamorworks.core.rail.Stop;
 import io.github.pirut.clamorworks.core.rail.Train;
 import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Spot;
 import io.github.pirut.lib.Net;
 import java.util.Collection;
 import java.util.function.BiConsumer;
@@ -62,7 +63,7 @@ public final class RailMsg {
                 else w.net.stop(t);
             }
             CompoundTag out = new CompoundTag();
-            out.putLong("pos", post.getBlockPos().asLong());
+            Spot.put(out, "pos", post.getBlockPos());
             out.put("trains", trains(w, w.net.trains()));
             Net.send(player, LIST, out);
         });
@@ -72,7 +73,7 @@ public final class RailMsg {
     @Nullable
     private static StationPostBlockEntity post(ServerPlayer player, CompoundTag tag) {
         ServerLevel level = player.serverLevel();
-        BlockPos pos = BlockPos.of(tag.getLong("pos"));
+        BlockPos pos = Spot.get(tag, "pos");
         if (player.isSpectator() || !player.canInteractWithBlock(pos, 4) || !Chunks.there(level, pos)) return null;
         return level.getBlockEntity(pos) instanceof StationPostBlockEntity post ? post : null;
     }
@@ -95,7 +96,7 @@ public final class RailMsg {
         RailWorld w = RailWorld.of(player.serverLevel());
         RailGraph.Station s = w.stationAt(post.getBlockPos());
         CompoundTag tag = new CompoundTag();
-        tag.putLong("pos", post.getBlockPos().asLong());
+        Spot.put(tag, "pos", post.getBlockPos());
         tag.putBoolean("open", open);
         tag.putString("name", post.name());
         tag.putInt("color", post.color().getId());
@@ -114,7 +115,9 @@ public final class RailMsg {
             RailGraph.Cell at = t.stepCell(t.noseStep());
             c.putInt("id", t.id);
             c.putString("name", t.name);
-            c.putString("status", json(RailWords.status(t)));
+            RailWorld there = w.rails.world(at.w);
+            Component status = RailWords.status(t);
+            c.putString("status", json(there == w ? status : RailWords.in(there).append(". ").append(status)));
             c.putBoolean("auto", t.auto());
             c.putBoolean("trouble", t.mood().trouble());
             c.putInt("cars", t.cars().size());
@@ -146,7 +149,7 @@ public final class RailMsg {
 
     public static void ask(BlockPos post, @Nullable Integer train, @Nullable Boolean go, boolean open) {
         CompoundTag tag = new CompoundTag();
-        tag.putLong("pos", post.asLong());
+        Spot.put(tag, "pos", post);
         if (train != null) tag.putInt("train", train);
         if (go != null) tag.putBoolean("go", go);
         if (open) tag.putBoolean("open", true);

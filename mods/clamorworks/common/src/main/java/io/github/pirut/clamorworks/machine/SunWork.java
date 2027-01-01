@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.machine;
 
 import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.team.Teams;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 
@@ -17,7 +18,7 @@ final class SunWork extends Work {
     void tick(ServerLevel level) {
         if (--look <= 0) {
             look = 20;
-            more = TechState.get(level.getServer()).bonus(TechTree.SUN);
+            more = Teams.research(m).bonus(TechTree.SUN);
             sun = light(level, m.getBlockPos().above());
         }
         if (sun <= 0) m.halt(Status.DARK, 0);

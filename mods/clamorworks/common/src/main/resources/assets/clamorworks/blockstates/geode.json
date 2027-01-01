@@ -44,6 +44,17 @@
         "model": "clamorworks:block/geode_tall_g3"
       }
     ],
+    "facing=north,grade=4": [
+      {
+        "model": "clamorworks:block/geode_cinder"
+      },
+      {
+        "model": "clamorworks:block/geode_small_cinder"
+      },
+      {
+        "model": "clamorworks:block/geode_tall_cinder"
+      }
+    ],
     "facing=east,grade=0": [
       {
         "model": "clamorworks:block/geode_g0",
@@ -97,6 +108,20 @@
       },
       {
         "model": "clamorworks:block/geode_tall_g3",
+        "y": 90
+      }
+    ],
+    "facing=east,grade=4": [
+      {
+        "model": "clamorworks:block/geode_cinder",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/geode_small_cinder",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/geode_tall_cinder",
         "y": 90
       }
     ],
@@ -156,6 +181,20 @@
         "y": 180
       }
     ],
+    "facing=south,grade=4": [
+      {
+        "model": "clamorworks:block/geode_cinder",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/geode_small_cinder",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/geode_tall_cinder",
+        "y": 180
+      }
+    ],
     "facing=west,grade=0": [
       {
         "model": "clamorworks:block/geode_g0",
@@ -209,6 +248,20 @@
       },
       {
         "model": "clamorworks:block/geode_tall_g3",
+        "y": 270
+      }
+    ],
+    "facing=west,grade=4": [
+      {
+        "model": "clamorworks:block/geode_cinder",
+        "y": 270
+      },
+      {
+        "model": "clamorworks:block/geode_small_cinder",
+        "y": 270
+      },
+      {
+        "model": "clamorworks:block/geode_tall_cinder",
         "y": 270
       }
     ]

@@ -8,6 +8,8 @@ import java.util.Arrays;
  *
  * <p>Every step a chunk loses {@link #FADE} of its Din, {@link #HUSH} on top, and what its blocks soak up. The flat loss is what
  * keeps the loud area bounded: Din dies out a few dozen chunks away at most, however long the works run.
+ *
+ * <p>In the Nether ({@link #DinField(boolean)}) there is an echo: Din fades slowly, goes much farther, and comes through the rock louder.
  */
 public final class DinField {
     /** Share of the Din that fades each step. */
@@ -20,6 +22,8 @@ public final class DinField {
     public static final double FAINT = 0.5;
     /** Through the rock sound goes much farther than through the air: how much of it, and at how many chunks that has fallen to half. */
     public static final double CARRY = 0.016, HALF = 5;
+    /** The same in the Nether. As loud at the works themselves, near enough, but it lingers and travels. */
+    public static final double ECHO_FADE = 0.005, ECHO_HUSH = 0.04, ECHO_SPREAD = 0.22, ECHO_CARRY = 0.03, ECHO_HALF = 9;
     /** No new chunks are reached beyond this many. */
     public static final int MAX_CHUNKS = 20_000;
 
@@ -31,6 +35,20 @@ public final class DinField {
     private final Map din = new Map();
     private final Map soak = new Map();
     private final Map next = new Map();
+    private final double fade, hush, spread, carry, half;
+
+    public DinField() {
+        this(false);
+    }
+
+    /** @param nether for land that echoes */
+    public DinField(boolean nether) {
+        fade = nether ? ECHO_FADE : FADE;
+        hush = nether ? ECHO_HUSH : HUSH;
+        spread = nether ? ECHO_SPREAD : SPREAD;
+        carry = nether ? ECHO_CARRY : CARRY;
+        half = nether ? ECHO_HALF : HALF;
+    }
 
     /** Makes noise in a chunk. */
     public void add(int cx, int cz, double amount) {
@@ -50,9 +68,9 @@ public final class DinField {
         for (int i = 0; i < din.cap; i++) {
             if (!din.used[i]) continue;
             double dx = din.xs[i] - cx, dz = din.zs[i] - cz;
-            sum += din.values[i] / (1 + (dx * dx + dz * dz) / (HALF * HALF));
+            sum += din.values[i] / (1 + (dx * dx + dz * dz) / (half * half));
         }
-        return sum * CARRY;
+        return sum * carry;
     }
 
     /** Replaces the Din of a chunk (load, sync). */
@@ -83,10 +101,10 @@ public final class DinField {
             if (!din.used[i]) continue;
             int x = din.xs[i], z = din.zs[i];
             double v = din.values[i];
-            v -= v * FADE + HUSH + (soak.size == 0 ? 0 : soak.get(x, z));
+            v -= v * fade + hush + (soak.size == 0 ? 0 : soak.get(x, z));
             if (v <= 0) continue;
             if (v > FAINT) {
-                double share = v * SPREAD;
+                double share = v * spread;
                 v -= flow(x + 1, z, share) + flow(x - 1, z, share) + flow(x, z + 1, share) + flow(x, z - 1, share);
             }
             next.add(x, z, v);

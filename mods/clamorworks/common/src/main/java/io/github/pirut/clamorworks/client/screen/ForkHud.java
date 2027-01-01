@@ -44,6 +44,7 @@ public final class ForkHud {
     /** Over the game's own HUD: both loaders call this one, so the label at the crosshair goes along. */
     public static void render(GuiGraphics g, float partial) {
         LookHud.render(g);
+        HandsHud.render(g);
         GearHud.render(g, partial);
         SpeedHud.render(g);
         Minecraft mc = Minecraft.getInstance();
@@ -78,7 +79,7 @@ public final class ForkHud {
         if (all.isEmpty()) return;
         if (icons == null) {
             icons = new ItemStack[] {new ItemStack(Items.RAW_IRON), new ItemStack(Items.RAW_COPPER), new ItemStack(Items.COAL), new ItemStack(Items.COBBLESTONE),
-                    ModItems.stack("raw_ember", 1), ModItems.stack("seep", 1)};
+                    ModItems.stack("raw_ember", 1), ModItems.stack("seep", 1), new ItemStack(Items.QUARTZ), new ItemStack(Items.GLOWSTONE_DUST), new ItemStack(Items.NETHERITE_SCRAP)};
         }
         int x = g.guiWidth() - WIDE - 4, y = g.guiHeight() - H - 8 - ROW * all.size();
         Ui.fill(g, x - 2, y - 2, WIDE + 4, ROW * all.size() + 2, 0x90000000);

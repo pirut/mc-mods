@@ -9,7 +9,9 @@ import io.github.pirut.clamorworks.drone.DroneLevel;
 import io.github.pirut.clamorworks.drone.ItemKey;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Spot;
 import io.github.pirut.clamorworks.world.Works;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -29,28 +31,28 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.state.BlockState;
 
-/** Trouble in the works, told to everyone in that dimension. Which of it a player wants to hear is up to their own client. */
+/** Trouble in the works, told to everyone of the team they belong to in that dimension. Which of it a player wants to hear is up to their own client. */
 final class Alerts {
     private static final Map<ServerLevel, AlertBook> BOOKS = new IdentityHashMap<>();
     /** Ticks a network has to be short of power before it is worth telling. */
     private static final int SHORT = 100;
 
-    static void raise(ServerLevel level, BlockPos at, Works.Alert kind, Component what) {
-        if (kind == Works.Alert.DESTROYED) LedgerData.of(level.getServer()).stat(Ledger.LOST, 1);
+    static void raise(ServerLevel level, BlockPos at, Works.Alert kind, Component what, int team) {
+        if (kind == Works.Alert.DESTROYED) LedgerData.of(level.getServer(), team).stat(Ledger.LOST, 1);
         AlertBook book = BOOKS.computeIfAbsent(level, l -> new AlertBook());
-        AlertBook.Entry e = book.raise(kind.ordinal(), at.getX(), at.getY(), at.getZ(), what.getString(), level.getGameTime());
+        AlertBook.Entry e = book.raise(team, kind.ordinal(), at.getX(), at.getY(), at.getZ(), what.getString(), level.getGameTime());
         if (e == null) return;
         CompoundTag t = new CompoundTag();
         t.putInt("kind", kind.ordinal());
-        t.putLong("pos", at.asLong());
+        Spot.put(t, "pos", at);
         t.putString("what", Component.Serializer.toJson(what, RegistryAccess.EMPTY));
-        for (ServerPlayer p : level.players()) LogicNet.alert(p, t);
+        for (ServerPlayer p : Teams.online(level.getServer(), team)) if (p.level() == level) LogicNet.alert(p, t);
     }
 
-    /** What is going on right now, for the map. */
-    static List<AlertBook.Entry> going(ServerLevel level) {
+    /** What is going on right now, for the map of somebody of this team. */
+    static List<AlertBook.Entry> going(ServerLevel level, int team) {
         AlertBook book = BOOKS.get(level);
-        return book == null ? List.of() : book.going(level.getGameTime());
+        return book == null ? List.of() : book.going(team, level.getGameTime());
     }
 
     /** Ticks drones have to look for something in vain before it is worth telling, and until the same is told again. */
@@ -82,7 +84,7 @@ final class Alerts {
             MutableComponent what = Component.empty().append(names.get(0));
             if (names.size() > 1) what.append(", ").append(names.get(1));
             if (more > 0) what.append(", ").append(Txt.of("look.now.more", "%s more", more));
-            raise(level, BlockPos.of(t.id), Works.Alert.DRONES_SHORT, what);
+            raise(level, Spot.of(t.id), Works.Alert.DRONES_SHORT, what, Teams.team(level, Spot.of(t.id)));
         }
         MISSING.keySet().removeIf(k -> k.startsWith(here) && !still.contains(k));
     }
@@ -94,7 +96,7 @@ final class Alerts {
         for (ServerLevel level : server.getAllLevels()) {
             PowerGrid.forShort(level, SHORT, at -> {
                 BlockState s = Chunks.state(level, at);
-                if (s != null) raise(level, at, Works.Alert.NO_POWER, s.getBlock().getName());
+                if (s != null) raise(level, at, Works.Alert.NO_POWER, s.getBlock().getName(), Teams.about(level, at));
             });
         }
     }

@@ -1,9 +1,11 @@
 package io.github.pirut.clamorworks.rail;
 
+import io.github.pirut.clamorworks.core.Spots;
 import io.github.pirut.clamorworks.core.rail.CarKind;
-import io.github.pirut.clamorworks.core.rail.RailCurve;
+import io.github.pirut.clamorworks.core.rail.Course;
 import io.github.pirut.clamorworks.core.rail.RailGraph;
 import io.github.pirut.clamorworks.core.rail.Train;
+import io.github.pirut.clamorworks.world.Spot;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -19,16 +21,17 @@ import net.minecraft.util.Mth;
  * What a client knows of a train it can see: the track under it and a little ahead, where its front is and how fast it goes. The train rolls on by itself
  * between two messages and is nudged to where the server says it should be, so its cars run smoothly along the very curve of the rails.
  */
-public final class TrainView {
+public final class TrainView extends Course {
     /** Train id to view: one world at a time. */
     private static final Map<Integer, TrainView> ALL = new HashMap<>();
     private static final double B = RailGraph.BLOCK;
     /** Counts client ticks, so a train moves once a tick whichever of its cars asks first. */
     private static long clock;
 
-    // Steps of track, oldest first: where, in | out << 2 | climb << 4, and where on the train's way each begins
+    // Steps of track, oldest first: where, which way as Course has it, whether in this world, and where on the train's way each begins
     private final List<BlockPos> cells = new ArrayList<>();
-    private final List<Byte> ways = new ArrayList<>();
+    private final List<Integer> ways = new ArrayList<>();
+    private final List<Boolean> here = new ArrayList<>();
     private final List<Long> starts = new ArrayList<>();
     private long end, first;
     private int relaid;
@@ -59,8 +62,12 @@ public final class TrainView {
 
     // ------------------------------------------------------------------ messages
 
-    /** Everything about a train for somebody who doesn't know it yet, or what is new for somebody who does. */
-    static CompoundTag write(Train t, boolean all, long from, long to) {
+    /**
+     * Everything about a train for somebody who doesn't know it yet, or what is new for somebody who does.
+     *
+     * @param world the one that player is in
+     */
+    static CompoundTag write(Train t, boolean all, long from, long to, int world) {
         CompoundTag tag = new CompoundTag();
         tag.putInt("i", t.id);
         tag.putInt("k", t.relaid());
@@ -69,13 +76,18 @@ public final class TrainView {
         tag.putFloat("a", t.speed() > 0 ? (float) t.gain() : 0);
         if (from < to) {
             long[] cells = new long[(int) (to - from)];
-            byte[] ways = new byte[cells.length];
+            byte[] ways = new byte[cells.length], away = new byte[cells.length];
+            boolean any = false;
             for (int i = 0; i < cells.length; i++) {
                 RailGraph.Cell c = t.stepCell(from + i);
-                cells[i] = BlockPos.asLong(c.x, c.y, c.z);
-                ways[i] = (byte) t.stepWay(from + i);
+                cells[i] = Spots.key(c.x, c.y, c.z);
+                ways[i] = (byte) Course.way(c, t.stepWay(from + i));
+                away[i] = (byte) (c.w == world ? 0 : 1);
+                any |= c.w != world;
             }
-            tag.putLongArray("c", cells);
+            // Hardly ever
+            if (any) tag.putByteArray("o", away);
+            tag.putLongArray("c", Spots.out(cells));
             tag.putByteArray("w", ways);
             tag.putLong("f", from);
             if (all) tag.putLong("s", t.stepStart(from));
@@ -112,6 +124,7 @@ public final class TrainView {
             boolean jump = v.relaid != tag.getInt("k") || v.cells.isEmpty() || Math.abs(v.nose - at) > (4 + 5 * tag.getFloat("v")) * B;
             v.cells.clear();
             v.ways.clear();
+            v.here.clear();
             v.starts.clear();
             v.first = tag.getLong("f");
             v.end = tag.getLong("s");
@@ -122,17 +135,17 @@ public final class TrainView {
         } else if (v.relaid != tag.getInt("k")) {
             return;
         }
-        long[] cells = tag.getLongArray("c");
-        byte[] ways = tag.getByteArray("w");
+        long[] cells = Spots.in(tag.getLongArray("c"));
+        byte[] ways = tag.getByteArray("w"), away = tag.getByteArray("o");
         long next = v.first + v.cells.size(), from = tag.getLong("f");
         for (int i = 0; i < Math.min(cells.length, ways.length); i++) {
             if (from + i != next) continue;
             next++;
-            v.cells.add(BlockPos.of(cells[i]));
-            v.ways.add(ways[i]);
+            v.cells.add(Spot.of(cells[i]));
+            v.ways.add(ways[i] & 255);
+            v.here.add(i >= away.length || away[i] == 0);
             v.starts.add(v.end);
-            int in = ways[i] & 3, out = ways[i] >> 2 & 3;
-            v.end += (in ^ out) != 2 ? RailGraph.CURVE : ways[i] >> 4 != 0 ? RailGraph.SLOPE : RailGraph.BLOCK;
+            v.end += Course.length(ways[i] & 255);
         }
         v.speed = tag.getFloat("v");
         // Messages come early and late by a tick or two, which is some blocks at high speed: only a part of the difference is believed at once
@@ -165,6 +178,7 @@ public final class TrainView {
         while (starts.size() > 1 && starts.get(1) < tail) {
             cells.remove(0);
             ways.remove(0);
+            here.remove(0);
             starts.remove(0);
             first++;
         }
@@ -176,13 +190,17 @@ public final class TrainView {
         return n;
     }
 
+    /** Blocks a tick it gets faster by in every tick; below 0 it brakes. */
+    double gain() {
+        return speed > 0 ? gain : 0;
+    }
+
     /** Blocks it went this tick. */
     double moved() {
         return moved;
     }
 
     private static final double[] FRONT = new double[3], BACK = new double[3];
-    private static final float[] INSIDE = new float[3];
 
     /** Puts a car where it is on the track now. False if this train has no such car. */
     boolean place(CarEntity e) {
@@ -194,8 +212,11 @@ public final class TrainView {
             if (cars[i] == id) {
                 if (cells.isEmpty()) return false;
                 long middle = at - kind.length / 2, axle = (long) ((kind.vanilla() ? CarEntity.CART_AXLE : CarEntity.AXLE) * B);
-                point(middle + axle, FRONT);
-                point(middle - axle, BACK);
+                // The server says when a car comes to this world or leaves it. A little early or late, it goes on straight
+                long step = step(middle, 0);
+                if (step < 0) return false;
+                point(step, middle + axle, FRONT);
+                point(step, middle - axle, BACK);
                 e.put(FRONT, BACK, e.flipped());
                 return true;
             }
@@ -204,23 +225,46 @@ public final class TrainView {
         return false;
     }
 
-    private void point(long at, double[] to) {
-        int i = starts.size() - 1;
-        while (i > 0 && starts.get(i) > at) i--;
-        int way = ways.get(i), in = way & 3, out = way >> 2 & 3, climb = way >> 4 & 3;
-        double length = (in ^ out) != 2 ? RailGraph.CURVE : climb != 0 ? RailGraph.SLOPE : RailGraph.BLOCK;
-        sample(cells.get(i).getX(), cells.get(i).getY(), cells.get(i).getZ(), in, out, climb, (at - starts.get(i)) / length, to);
+    // ------------------------------------------------------------------ as a course
+
+    @Override
+    protected long first() {
+        return first;
     }
 
-    /** A point of one rail, in the world. For the client's thread. */
-    private static void sample(int x, int y, int z, int in, int out, int climb, double t, double[] to) {
-        sample(x, y, z, in, out, climb, t, INSIDE, to);
+    @Override
+    protected long end() {
+        return first + starts.size();
     }
 
-    static void sample(int x, int y, int z, int in, int out, int climb, double t, float[] inside, double[] to) {
-        RailCurve.sample(in, out, climb, (float) Mth.clamp(t, 0, 1), inside);
-        to[0] = x + inside[0];
-        to[1] = y + inside[1];
-        to[2] = z + inside[2];
+    @Override
+    protected long start(long step) {
+        return starts.get((int) (step - first));
+    }
+
+    @Override
+    protected int way(long step) {
+        return ways.get((int) (step - first));
+    }
+
+    /** 0 is this world. */
+    @Override
+    protected int world(long step) {
+        return here.get((int) (step - first)) ? 0 : 1;
+    }
+
+    @Override
+    protected int x(long step) {
+        return cells.get((int) (step - first)).getX();
+    }
+
+    @Override
+    protected int y(long step) {
+        return cells.get((int) (step - first)).getY();
+    }
+
+    @Override
+    protected int z(long step) {
+        return cells.get((int) (step - first)).getZ();
     }
 }

@@ -168,7 +168,8 @@ def arc_kiln():
 
 # ------------------------------------------------------------------------------------------------------- fabricators
 WORKSHOP = {  # tier: corner posts, front and sides, hammer head, its bands, loop length
-    'stone': ('stone_bricks', 'cobble', 'cobble', 'stone', 2.4), 'iron': ('iron', 'deep_bricks', 'iron', 'iron', 1.8), 'diamond': ('diamond', 'deep_bricks', 'diamond', 'diamond', 1.2)}
+    'stone': ('stone_bricks', 'cobble', 'cobble', 'stone', 2.4), 'iron': ('iron', 'deep_bricks', 'iron', 'iron', 1.8), 'diamond': ('diamond', 'deep_bricks', 'diamond', 'diamond', 1.2),
+    'netherite': ('netherite', 'netherite', 'netherite', 'gilt', 1.2)}
 
 
 def fabricator(tier):
@@ -180,18 +181,25 @@ def fabricator(tier):
     m.box(b, (-13, 0, -12), (29, 9, 28), wall, 'ud', edge='d')
     for x in (-16, 24):
         for z in (-15, 24): m.box(b, (x, 0, z), (x + 8, 13, z + 8), post)
-    top = {'side': 'beam', 'd': 'planks'}
+    best = tier == 'netherite'                                     # gold edges, glowing grooves, and a hammer on either side
+    top = {'side': 'gilt' if best else 'beam', 'd': 'planks'}
     m.box(b, (-16, 9, -7), (32, 12, 24), top, 'u'); m.box(b, (-8, 9, -15), (24, 12, -7), top, 'us'); m.box(b, (-8, 9, 24), (24, 12, 32), top, 'un')
-    m.box(b, (-11, 12, -11), (27, 12.25, 27), {'u': 'workbench'}, 'dnswe')
-    m.box(b, (-16, 12, -7), (32, 12, 24), {'u': 'planks'}, 'dnswe'); m.box(b, (-8, 12, -15), (24, 12, -7), {'u': 'planks'}, 'dnswe'); m.box(b, (-8, 12, 24), (24, 12, 32), {'u': 'planks'}, 'dnswe')
-    m.box(b, (1, 0, -16), (15, 14, -14), {'n': 'sign_blank', 'all': 'beam'}); m.bone('sign', 'root', (8, 7, -16.2))
+    m.box(b, (-11, 12, -11), (27, 12.25, 27), {'u': 'workbench_hot' if best else 'workbench'}, 'dnswe')
+    lid = 'netherite' if best else 'planks'
+    m.box(b, (-16, 12, -7), (32, 12, 24), {'u': lid}, 'dnswe'); m.box(b, (-8, 12, -15), (24, 12, -7), {'u': lid}, 'dnswe'); m.box(b, (-8, 12, 24), (24, 12, 32), {'u': lid}, 'dnswe')
+    m.box(b, (1, 0, -16), (15, 14, -14), {'n': 'sign_blank', 'all': 'gilt' if best else 'beam'}); m.bone('sign', 'root', (8, 7, -16.2))
     for x in (-7, 19): m.lamp(x, 3, -12)
     m.bone('item', 'root', (8, 12.8, 8), (90, 0, 0))
     # bracket and hammer
-    for z in (2, 10): m.box(b, (26, 12, z), (32, 24, z + 4), 'stone_bricks' if tier == 'stone' else 'iron' if tier == 'iron' else 'deep', 'd')
-    h = m.bone('hammer', 'root', (29, 19, 8), (0, 0, -22.5))      # at rest it is half raised
-    m.box(h, (10, 17, 6), (31, 21, 10), 'beam')
-    m.box(h, (3, 15, 1), (13, 23, 15), head, 'ud', edge='lr'); m.box(h, (2, 13, 0), (14, 16, 16), band); m.box(h, (2, 22, 0), (14, 25, 16), band)
+    stand = {'stone': 'stone_bricks', 'iron': 'iron', 'netherite': 'netherite'}.get(tier, 'deep')
+    hammers = []
+    for s in (1, -1)[:1 + best]:                                   # s = -1: the same from the other side
+        X = (lambda a, c: (a, c)) if s > 0 else (lambda a, c: (16 - c, 16 - a))
+        for z in (2, 10): x0, x1 = X(26, 32); m.box(b, (x0, 12, z), (x1, 24, z + 4), stand, 'd')
+        h = m.bone('hammer' if s > 0 else 'hammer_2', 'root', (8 + 21 * s, 19, 8), (0, 0, -22.5 * s)); hammers.append((h, s))      # at rest it is half raised
+        bar = lambda x0, x1, y0, y1, z0, z1, *k, **e: m.box(h, (X(x0, x1)[0], y0, z0), (X(x0, x1)[1], y1, z1), *k, **e)
+        bar(10, 31, 17, 21, 6, 10, 'gilt' if best else 'beam')
+        bar(3, 13, 15, 23, 1, 15, head, 'ud', edge='lr'); bar(2, 14, 13, 16, 0, 16, band); bar(2, 14, 22, 25, 0, 16, band)
     # saw
     m.box(b, (-15, 12.3, 17), (4, 12.3, 19), {'u': 'dark'}, 'dnswe')
     w = m.bone('saw', 'root', (-6, 12, 18))
@@ -199,9 +207,12 @@ def fabricator(tier):
     for k in range(12):                                            # teeth: little squares standing on a corner
         x, y = -6 - 9 * math.sin(math.radians(30 * k)), 12 + 9 * math.cos(math.radians(30 * k))
         m.box(w, (x - 1.6, y - 1.6, 17.6), (x + 1.6, y + 1.6, 18.4), 'plate', rot=('z', 45 + 30 * k))
-    up, hit = -9.5, 22.5                                           # on top of that
-    m.anim('work', length, [(w, 'rot', [(0, 0, 0, 0), (length, 0, 0, -720)], 'linear'),
-                            (h, 'rot', [(0, 0, 0, up), (length * .3, 0, 0, up), (length * .42, 0, 0, hit), (length * .5, 0, 0, hit - 4), (length * .56, 0, 0, hit), (length, 0, 0, up)], 'smooth')])
+    up, hit = (-26.5 if best else -9.5), 22.5                      # on top of that
+    blows = [(h, 'rot', [(0, 0, 0, up), (length * .3, 0, 0, up), (length * .42, 0, 0, hit), (length * .5, 0, 0, hit - 4), (length * .56, 0, 0, hit), (length, 0, 0, up)], 'smooth') for h, s in hammers]
+    if best:                                                       # two hammers, turn and turn about: one is up before the other comes down
+        beat = ((0, up), (.06, up), (.16, hit), (.2, hit - 3), (.24, hit), (.44, up), (.5, up), (1, up))
+        blows = [(h, 'rot', [(round(length * t, 3), 0, 0, s * a) for t, a in (beat if s > 0 else [(0, up), (.5, up), *[(t + .5, a) for t, a in beat[1:6]], (1, up)])], 'smooth') for h, s in hammers]
+    m.anim('work', length, [(w, 'rot', [(0, 0, 0, 0), (length, 0, 0, -720)], 'linear')] + blows)
     m.done(particle=wall)
 
 
@@ -212,6 +223,9 @@ def iron_fabricator(): fabricator('iron')
 
 
 def diamond_fabricator(): fabricator('diamond')
+
+
+def netherite_fabricator(): fabricator('netherite')
 
 
 # ------------------------------------------------------------------------------------------------------- fluids
@@ -465,7 +479,7 @@ def reckoner():
     m.done(particle='planks')
 
 
-ALL = [burner_drill, bore, arc_kiln, stone_fabricator, iron_fabricator, diamond_fabricator, mixer, still, intake_pump, seep_jack,
+ALL = [burner_drill, bore, arc_kiln, stone_fabricator, iron_fabricator, diamond_fabricator, netherite_fabricator, mixer, still, intake_pump, seep_jack,
        boiler, steam_engine, sunplate, flywheel, reckoner]
 
 

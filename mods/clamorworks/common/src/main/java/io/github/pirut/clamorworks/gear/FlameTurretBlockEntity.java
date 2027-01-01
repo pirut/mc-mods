@@ -6,6 +6,10 @@ import io.github.pirut.clamorworks.logistics.FluidGrid;
 import io.github.pirut.clamorworks.machine.Status;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.Din;
+import io.github.pirut.clamorworks.skarn.SkarnEntity;
+import io.github.pirut.clamorworks.team.Teams;
+import io.github.pirut.clamorworks.world.Hum;
+import io.github.pirut.clamorworks.world.Sounds;
 import io.github.pirut.clamorworks.world.Works;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
@@ -13,8 +17,6 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -41,6 +43,8 @@ public final class FlameTurretBlockEntity extends DefenceBlockEntity {
     private LivingEntity foe;
     private int foeId = -1, shownOil;
     private double bonus = 1;
+    /** There are only such about as it can't hurt. */
+    private boolean cinders;
 
     // Client
     private float flare, flareO;
@@ -67,7 +71,7 @@ public final class FlameTurretBlockEntity extends DefenceBlockEntity {
     @Override
     protected void serve(ServerLevel level) {
         if (age % 10 == 1) drink(level);
-        if (age % 40 == 1) bonus = GearDamage.turrets(level);
+        if (age % 40 == 1) bonus = GearDamage.turrets(Teams.research(this));
         if (age % 6 == 0) look(level);
         boolean on = foe != null && foe.isAlive() && turnTo(pivot(), Targets.middle(foe), 11, 9) && oil >= OIL && allowed();
         if (on != firing) {
@@ -76,11 +80,10 @@ public final class FlameTurretBlockEntity extends DefenceBlockEntity {
         }
         if (!firing || age % 4 != 0) return;
         oil -= OIL;
-        if (kind != null) Works.used(level, kind, OIL);
+        if (kind != null) Works.used(level, kind, OIL, Teams.team(this));
         setChanged();
         double heat = heat();
         GunPlay.flame(level, null, worldPosition.hashCode(), pivot().add(way().scale(0.9)), way(), RANGE, HALF, DAMAGE * heat * bonus, MOST);
-        if (age % 12 == 0) level.playSound(null, worldPosition, SoundEvents.FIRECHARGE_USE, SoundSource.BLOCKS, 0.6f, 0.5f + level.random.nextFloat() * 0.1f);
         if (age % 20 == 0) Din.emit(level, worldPosition, 1.4);
     }
 
@@ -114,13 +117,19 @@ public final class FlameTurretBlockEntity extends DefenceBlockEntity {
         return d < 1.5 || Targets.clear(level, from.add(way.scale(1.2 / d)), to);
     }
 
+    private static boolean burns(LivingEntity e) {
+        return !(e instanceof SkarnEntity s && s.cinder());
+    }
+
     private void look(ServerLevel level) {
         Vec3 from = pivot();
         LivingEntity t = foe;
         if (t == null || !t.isAlive() || t.level() != level || Targets.gap(from, t.getBoundingBox()) > RANGE - 0.5 || !sees(level, from, t)) {
-            t = oil < OIL || !allowed() ? null : Targets.nearest(level, from, RANGE - 0.5, e -> sees(level, from, e));
+            t = oil < OIL || !allowed() ? null : Targets.nearest(level, from, RANGE - 0.5, e -> burns(e) && sees(level, from, e));
         }
-        if (oil < OIL && age % 60 == 0 && Targets.nearest(level, from, RANGE, e -> true) != null) {
+        // Nobody it could hurt, but some it can't: it says why it stands still
+        if (age % 30 == 0) cinders = t == null && Targets.nearest(level, from, RANGE, e -> !burns(e)) != null;
+        if (oil < OIL && age % 60 == 0 && Targets.nearest(level, from, RANGE, FlameTurretBlockEntity::burns) != null) {
             Works.alert(level, worldPosition, Works.Alert.NO_AMMO, getBlockState().getBlock().getName());
         }
         if (t == foe) return;
@@ -132,6 +141,7 @@ public final class FlameTurretBlockEntity extends DefenceBlockEntity {
     @Override
     public Component status() {
         if (oil < OIL) return todo(Txt.of("flame_turret.dry", "No oil. Lead a pipe to it"));
+        if (cinders) return todo(Txt.of("flame_turret.cinders", "Cinder Skarn don't burn. Crossbow and beam turrets hurt them"));
         if (firing) return Txt.of("flame_turret.firing", "Burning, %s%% oil left", oil * 100 / TANK);
         return Txt.of("flame_turret.ready", "Ready: %s%% full of %s", oil * 100 / TANK, kind == null ? "" : Status.fluid(kind));
     }
@@ -156,6 +166,7 @@ public final class FlameTurretBlockEntity extends DefenceBlockEntity {
         Entity t = foeId < 0 ? null : level.getEntity(foeId);
         if (t != null) turnTo(pivot(), Targets.middle(t), 11, 9);
         else pitch = Mth.approach(pitch, 0, 2);
+        if (firing) Hum.block(level, worldPosition, Sounds.TURRET_FLAME, 1, 1);
         if (firing && t != null) Flames.jet(level, mouth(), way(), RANGE, HALF, 5);
     }
 

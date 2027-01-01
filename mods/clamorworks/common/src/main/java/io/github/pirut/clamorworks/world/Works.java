@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.world;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.logic.Sig;
+import io.github.pirut.clamorworks.team.Teams;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -23,14 +24,45 @@ import net.minecraft.world.level.block.Block;
 public final class Works {
     // ------------------------------------------------------------------ the ledger
 
+    // Each team has a ledger of its own. A MachineBlockEntity says by itself whose it is, so what is counted in its tick goes to the right one. Whatever else
+    // counts something calls it with the team as the last number: Teams.team(blockEntity), or Teams.team(server, uuid) for a train.
+
+    /** The machine at work, or null. */
+    private static BlockPos at;
+
+    /** What is counted from now until {@link #done} is that of whoever built what stands here. */
+    public static void from(BlockPos pos) {
+        at = pos;
+    }
+
+    public static void done() {
+        at = null;
+    }
+
+    private static int team(ServerLevel level) {
+        return at == null ? Teams.EVERYONE : Teams.team(level, at);
+    }
+
     /** A machine made this. Only count things once, where they are made; players' own crafting isn't counted. */
     public static void made(Level level, Item item, long n) {
-        if (level instanceof ServerLevel s && n > 0) hooks.count(s, ModItems.id(item), n, true);
+        if (level instanceof ServerLevel s && n > 0) hooks.count(s, team(s), ModItems.id(item), n, true);
     }
 
     /** A machine (or a turret, an engine, a reactor) used this up. */
     public static void used(Level level, Item item, long n) {
-        if (level instanceof ServerLevel s && n > 0) hooks.count(s, ModItems.id(item), n, false);
+        if (level instanceof ServerLevel s && n > 0) hooks.count(s, team(s), ModItems.id(item), n, false);
+    }
+
+    public static void made(Level level, Item item, long n, int team) {
+        if (level instanceof ServerLevel s && n > 0) hooks.count(s, team, ModItems.id(item), n, true);
+    }
+
+    public static void used(Level level, Item item, long n, int team) {
+        if (level instanceof ServerLevel s && n > 0) hooks.count(s, team, ModItems.id(item), n, false);
+    }
+
+    public static void used(Level level, Fluid fluid, long n, int team) {
+        if (level instanceof ServerLevel s && n > 0) hooks.count(s, team, FLUIDS[fluid.ordinal()], n, false);
     }
 
     public static void made(Level level, ItemStack stack) {
@@ -45,16 +77,16 @@ public final class Works {
     private static final String[] FLUIDS = Arrays.stream(Fluid.values()).map(f -> Sig.fluid(f.name())).toArray(String[]::new);
 
     public static void made(Level level, Fluid fluid, long n) {
-        if (level instanceof ServerLevel s && n > 0) hooks.count(s, FLUIDS[fluid.ordinal()], n, true);
+        if (level instanceof ServerLevel s && n > 0) hooks.count(s, team(s), FLUIDS[fluid.ordinal()], n, true);
     }
 
     public static void used(Level level, Fluid fluid, long n) {
-        if (level instanceof ServerLevel s && n > 0) hooks.count(s, FLUIDS[fluid.ordinal()], n, false);
+        if (level instanceof ServerLevel s && n > 0) hooks.count(s, team(s), FLUIDS[fluid.ordinal()], n, false);
     }
 
     /** Noise made, in Din. Called by {@code skarn.Din} for everything that is emitted: nobody else has to. */
-    public static void noise(Level level, double amount) {
-        if (level instanceof ServerLevel s && amount > 0) hooks.noise(s, amount);
+    public static void noise(Level level, BlockPos pos, double amount) {
+        if (level instanceof ServerLevel s && amount > 0) hooks.noise(s, pos, amount);
     }
 
     /**
@@ -72,13 +104,22 @@ public final class Works {
     public enum Alert {
         /** Something of ours is being hit, or was broken by the Skarn. */
         ATTACKED, DESTROYED,
-        NO_POWER, NO_AMMO, NO_FUEL,
+        NO_POWER,
+        /** A turret or a Gun Wagon without clips, a long gun without shells. */
+        NO_AMMO,
+        NO_FUEL,
         /** A train that has not been able to go on for a while, or can't find its way. */
         TRAIN_STUCK,
         /** A player's own: a note block on a signal cable. */
         ALARM,
         /** Drones are asked for something that nobody has. */
-        DRONES_SHORT
+        DRONES_SHORT,
+        /** The Skarn are at a train. */
+        TRAIN_ATTACKED,
+        /** About to break: a car of a train, or whatever else can be hurt and mended. */
+        BADLY_HURT,
+        /** A train has been waiting at a portal for a while. */
+        AT_PORTAL
     }
 
     /**
@@ -88,7 +129,12 @@ public final class Works {
      * @param what the thing it is about, as a name: the block's, or the train's
      */
     public static void alert(Level level, BlockPos at, Alert kind, Component what) {
-        if (level instanceof ServerLevel s) hooks.alert(s, at, kind, what);
+        if (level instanceof ServerLevel s) hooks.alert(s, at, kind, what, Teams.about(s, at));
+    }
+
+    /** The same for something that moves about, so that the place doesn't say whose it is. @param team whose players are told */
+    public static void alert(Level level, BlockPos at, Alert kind, Component what, int team) {
+        if (level instanceof ServerLevel s) hooks.alert(s, at, kind, what, team);
     }
 
     // ------------------------------------------------------------------ the map
@@ -103,6 +149,11 @@ public final class Works {
 
         /** Whether the player asking sees this place at all: no need to send the rest. */
         boolean sees(double x, double z);
+
+        /** The team of the player asking. Trains, drones and machines are only shown to those they belong to: {@code if (out.team() == Teams.team(...))}. */
+        default int team() {
+            return Teams.EVERYONE;
+        }
     }
 
     /** Lists a layer's marks, now and then while somebody has the map open. Works from what it knows by itself: loads no chunks. */
@@ -144,24 +195,24 @@ public final class Works {
     // ------------------------------------------------------------------ filled in by the logic package
 
     public interface Hooks {
-        void count(ServerLevel level, String what, long n, boolean made);
+        void count(ServerLevel level, int team, String what, long n, boolean made);
 
-        void noise(ServerLevel level, double amount);
+        void noise(ServerLevel level, BlockPos at, double amount);
 
-        void alert(ServerLevel level, BlockPos at, Alert kind, Component what);
+        void alert(ServerLevel level, BlockPos at, Alert kind, Component what, int team);
 
         void runs(ServerLevel level, BlockPos at, Block block, int status, int arg, double rate);
     }
 
     private static Hooks hooks = new Hooks() {
         @Override
-        public void count(ServerLevel level, String what, long n, boolean made) {}
+        public void count(ServerLevel level, int team, String what, long n, boolean made) {}
 
         @Override
-        public void noise(ServerLevel level, double amount) {}
+        public void noise(ServerLevel level, BlockPos at, double amount) {}
 
         @Override
-        public void alert(ServerLevel level, BlockPos at, Alert kind, Component what) {}
+        public void alert(ServerLevel level, BlockPos at, Alert kind, Component what, int team) {}
 
         @Override
         public void runs(ServerLevel level, BlockPos at, Block block, int status, int arg, double rate) {}

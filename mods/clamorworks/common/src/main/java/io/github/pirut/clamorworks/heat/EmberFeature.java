@@ -2,6 +2,8 @@ package io.github.pirut.clamorworks.heat;
 
 import io.github.pirut.clamorworks.skarn.LodeBlock;
 import io.github.pirut.clamorworks.skarn.LodeFeature;
+import io.github.pirut.clamorworks.skarn.SkarnWorld;
+import io.github.pirut.clamorworks.world.Lands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
@@ -25,7 +27,8 @@ public final class EmberFeature extends Feature<NoneFeatureConfiguration> {
     @Override
     public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context) {
         WorldGenLevel level = context.level();
-        BlockPos at = context.origin(), spawn = level.getLevelData().getSpawnPos();
+        if (level.getLevel() == null) return false;
+        BlockPos at = context.origin(), spawn = Lands.cubic(level.getLevel()) ? SkarnWorld.start(level.getLevel(), at) : level.getLevelData().getSpawnPos();
         double far = Math.sqrt(Mth.square((double) at.getX() - spawn.getX()) + Mth.square((double) at.getZ() - spawn.getZ()));
         return far >= FAR && grow(level, at, 3 + context.random().nextInt(3), Math.min(LodeBlock.MAX_RICHNESS, 3 + (int) (far / 1500)), context.random()) > 0;
     }

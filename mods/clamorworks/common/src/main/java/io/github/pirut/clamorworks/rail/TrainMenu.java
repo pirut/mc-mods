@@ -50,6 +50,8 @@ public final class TrainMenu extends AbstractContainerMenu {
         public Component status = Component.empty();
         /** 0..1, or below 0 if it has no such cars. */
         public float cargo = -1, tanks = -1, heat;
+        /** How whole the car is that is hurt most, 0..1. */
+        public float health = 1;
     }
 
     /** Client. */
@@ -92,7 +94,7 @@ public final class TrainMenu extends AbstractContainerMenu {
         if (t == null || !t.hasEngine()) return false;
         for (Car c : t.cars()) {
             CarEntity e = CarBox.of(c).entity;
-            if (e != null && !e.isRemoved() && e.distanceToSqr(player) < 100) return true;
+            if (e != null && !e.isRemoved() && e.level() == player.level() && e.distanceToSqr(player) < 100) return true;
         }
         return false;
     }
@@ -146,6 +148,9 @@ public final class TrainMenu extends AbstractContainerMenu {
         tag.putFloat("cargo", boxes == 0 ? -1 : (float) (cargo / boxes));
         tag.putFloat("tanks", barrels == 0 ? -1 : (float) (tanks / barrels));
         tag.putFloat("heat", (float) heat);
+        float health = 1;
+        for (Car c : t.cars()) health = Math.min(health, CarBox.of(c).health);
+        tag.putFloat("health", health);
         RailMsg.info(player, tag);
     }
 
@@ -172,6 +177,7 @@ public final class TrainMenu extends AbstractContainerMenu {
         i.cargo = tag.getFloat("cargo");
         i.tanks = tag.getFloat("tanks");
         i.heat = tag.getFloat("heat");
+        i.health = tag.getFloat("health");
         info = i;
     }
 
@@ -202,9 +208,10 @@ public final class TrainMenu extends AbstractContainerMenu {
     /** Server: whether a player may change what this train does. */
     boolean mayEdit(ServerPlayer player) {
         Train t = train();
-        if (t == null) return false;
+        if (t == null || world == null) return false;
         var c = t.stepCell(t.noseStep());
-        return RailWorld.may(player, new BlockPos(c.x, c.y, c.z));
+        RailWorld at = world.rails.world(c.w);
+        return at != null && RailWorld.may(player, at.level, new BlockPos(c.x, c.y, c.z));
     }
 
     /** Server: what a player did on the screen. */
@@ -237,7 +244,7 @@ public final class TrainMenu extends AbstractContainerMenu {
             else world.net.stop(t);
         }
         if (tag.contains("send")) world.net.send(t, tag.getInt("send"));
-        world.setDirty();
+        world.rails.setDirty();
     }
 
     // ------------------------------------------------------------------ slots

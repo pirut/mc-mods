@@ -4,15 +4,15 @@ import com.mojang.blaze3d.platform.InputConstants;
 import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.client.screen.Theme;
 import io.github.pirut.clamorworks.client.screen.Ui;
+import io.github.pirut.clamorworks.core.settings.AllSettings;
+import io.github.pirut.clamorworks.core.settings.Setting;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.settings.SettingsFiles;
+import io.github.pirut.clamorworks.world.Sounds;
+import io.github.pirut.clamorworks.world.Spot;
 import io.github.pirut.clamorworks.world.Works;
-import io.github.pirut.lib.Loader;
-import io.github.pirut.mcmods.lib.PropertiesFile;
-import java.nio.file.Path;
-import java.util.EnumSet;
 import java.util.Locale;
-import java.util.Properties;
-import java.util.Set;
+import java.util.Map;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -25,7 +25,6 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -38,7 +37,6 @@ public final class AlertView {
             MAP = new KeyMapping("key.clamorworks.map", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_M, "key.categories.clamorworks");
 
     private static final Works.Alert[] KINDS = Works.Alert.values();
-    private static Set<Works.Alert> muted;
 
     static Component name(Works.Alert a) {
         return switch (a) {
@@ -50,12 +48,15 @@ public final class AlertView {
             case TRAIN_STUCK -> Txt.of("alert.train_stuck", "Train stuck");
             case ALARM -> Txt.of("alert.alarm", "Alarm");
             case DRONES_SHORT -> Txt.of("alert.drones_short", "Drones can't find");
+            case TRAIN_ATTACKED -> Txt.of("alert.train_attacked", "Train under attack");
+            case BADLY_HURT -> Txt.of("alert.badly_hurt", "About to break");
+            case AT_PORTAL -> Txt.of("alert.at_portal", "Waiting at a portal");
         };
     }
 
     static int color(Works.Alert a) {
         return switch (a) {
-            case ATTACKED, DESTROYED -> 0xFFE0523A;
+            case ATTACKED, DESTROYED, TRAIN_ATTACKED, BADLY_HURT -> 0xFFE0523A;
             case ALARM -> 0xFFF6D24A;
             default -> Theme.FIRE;
         };
@@ -71,38 +72,32 @@ public final class AlertView {
             case TRAIN_STUCK -> Items.MINECART;
             case ALARM -> Items.NOTE_BLOCK;
             case DRONES_SHORT -> Items.CHEST;
+            case TRAIN_ATTACKED -> Items.SHIELD;
+            case BADLY_HURT -> Items.ANVIL;
+            case AT_PORTAL -> Items.OBSIDIAN;
         };
     }
 
     // ------------------------------------------------------------------ which ones are told
 
-    private static Path file() {
-        return Loader.get().configDir().resolve("clamorworks-client.properties");
-    }
-
-    private static Set<Works.Alert> mutedSet() {
-        if (muted == null) {
-            muted = EnumSet.noneOf(Works.Alert.class);
-            Properties p = PropertiesFile.read(file(), (path, e) -> Clamorworks.LOG.warn("Could not read {}", path, e));
-            for (Works.Alert a : KINDS) if (PropertiesFile.bool(p, key(a), false)) muted.add(a);
-        }
-        return muted;
-    }
-
+    /** Its row in {@link AllSettings}. */
     private static String key(Works.Alert a) {
-        return "mute_" + a.name().toLowerCase(Locale.ROOT);
+        return "tell_" + a.name().toLowerCase(Locale.ROOT);
+    }
+
+    /** Every kind has to be there, or nobody could switch it off. */
+    public static void checkSettings() {
+        for (Works.Alert a : KINDS) if (AllSettings.find(key(a)) == null) Clamorworks.LOG.error("There is no setting {}", key(a));
     }
 
     static boolean muted(Works.Alert a) {
-        return mutedSet().contains(a);
+        Setting tell = AllSettings.find(key(a));
+        return tell != null && !tell.on();
     }
 
     static void mute(Works.Alert a, boolean mute) {
-        if (mute) mutedSet().add(a);
-        else mutedSet().remove(a);
-        StringBuilder text = new StringBuilder("# Clamorworks, this player's own settings. true: no note in the corner about it.\n");
-        for (Works.Alert k : KINDS) text.append(key(k)).append('=').append(muted(k)).append('\n');
-        PropertiesFile.writeText(file(), text.toString(), (path, e) -> Clamorworks.LOG.warn("Could not write {}", path, e));
+        AllSettings.change(Setting.Side.OWN, Map.of(key(a), String.valueOf(!mute)));
+        SettingsFiles.save(Setting.Side.OWN);
     }
 
     // ------------------------------------------------------------------ notes
@@ -112,8 +107,16 @@ public final class AlertView {
         if (k < 0 || k >= KINDS.length || muted(KINDS[k])) return;
         Component what = Component.Serializer.fromJson(tag.getString("what"), RegistryAccess.EMPTY);
         Minecraft mc = Minecraft.getInstance();
-        mc.getToasts().addToast(new Note(KINDS[k], BlockPos.of(tag.getLong("pos")), what == null ? Component.empty() : what));
-        mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BELL.value(), KINDS[k] == Works.Alert.ALARM ? 1.2f : 0.7f));
+        mc.getToasts().addToast(new Note(KINDS[k], Spot.get(tag, "pos"), what == null ? Component.empty() : what));
+        mc.getSoundManager().play(SimpleSoundInstance.forUI((urgent(KINDS[k]) ? Sounds.NOTICE_ALARM : Sounds.NOTICE_ALERT).get(), 1, 1));
+    }
+
+    /** What can't wait. */
+    private static boolean urgent(Works.Alert a) {
+        return switch (a) {
+            case ATTACKED, DESTROYED, ALARM, TRAIN_ATTACKED, BADLY_HURT -> true;
+            default -> false;
+        };
     }
 
     private record Note(Works.Alert kind, BlockPos at, Component what) implements Toast {

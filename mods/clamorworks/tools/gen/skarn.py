@@ -72,8 +72,10 @@ RAMPS = {
     'iron': ['55555c', '7e7e80', 'a8a8a8', 'c9c9c9', 'e6e6e6', 'f7f7f3'], 'copper': ['50241f', '7a3b28', 'a3543a', 'c56f4e', 'e08f68', 'f3b58d'],
     'green': ['35635a', '4f8f78', '6fb093', '93cbae'], 'planks': ['281a10', '3d2a18', '553b22', '6f4f2f', '86643d', 'a07c4e'],
     'lamp': ['8a3d14', 'c8641e', 'f09a32', 'ffd070', 'fff2c0'], 'void': ['0c0b10', '15141a', '201f27'],
+    'teal': ['0d4a4c', '17807c', '2fb5ab', '8ff0df', 'dcfff7'],      # the Seam Heart and everything of it
     'bed': ['47463f', '5b5b54', '6e6f67', '80817a', '93938a', 'a8a79c'], 'oil': ['07070b', '101017', '1b1b26', '2b2c3d', '4a4d68', '8a8fb5'],
     'gold': ['5a3410', '8a571a', 'bd8226', 'e0ad3f', 'f6d672', 'fff3b8'], 'red': ['5e1416', '9c2320', 'd03a2c'], 'glass': ['1d4453', '2f6f86', '57a5b8', '8fd2da', 'c4f0ee', 'ffffff'], 'string': ['8a8471', 'c3bda4', 'e8e2cb'],
+    'ash': ['2a2625', '423b39', '5d5450', '7c726c', 'a0958d', 'cbc1b7'],
     'o_iron': ['54302c', '8b5345', 'b97c62', 'd9a384', 'f4d3b6'], 'o_copper': ['5a2a1c', '9c4b2d', 'cf7040', 'f0a066', 'ffd09a'],
     'o_coal': ['0c0c12', '1b1c24', '2d2f39', '484c57', '7a808b'], 'o_stone': ['5a5a5e', '85858a', 'aaaaab', 'cbcbc8', 'ebebe4'],
 }
@@ -82,6 +84,7 @@ GRADES = [
     (['381a1e', '532825', '713c2f', '8c513a', 'a96b4b', 'c98d66'], ['a59a8c', 'd9d2c4', 'f6f1e6', 'ffffff']),   # clay, white
     (['766b66', '978c80', 'b5ab9a', 'cdc4b1', 'e0d9c8', 'f4f0e3'], ['74081f', 'c41537', 'f03e58', 'ffa3a6']),   # chalk, crimson
     (['07060d', '110f1d', '1c1a2d', '2a2840', '3f3c58', '605c7c'], ['0e6734', '20bf5b', '60f38b', 'd6ffd9']),   # obsidian, green
+    (['0c0908', '171211', '241c1a', '352a27', '4f413c', '75655d'], ['a31c04', 'f04a08', 'ffa01e', 'ffee8c']),   # cinder: charred blackstone, lava. Models of its own, see CINDER
 ]
 
 # Master tiles, drawn by hand, 0 dark to 5 light; they wrap. ROCK has one old crack, GRIT is the quiet version.
@@ -281,24 +284,105 @@ MATS = {
     'under': (m_under,) * 3, 'planks': (m_planks,) * 3, 'string': (m_string,) * 3, 'fletch': (m_fletch,) * 3, 'shaft': (m_shaft,) * 3, 'limb': (m_limb,) * 3, 'posts': (m_planks_up, m_planks, m_planks), 'void': (m_void,) * 3, 'lamp': (m_lamp,) * 3, 'bore': (m_bore,) * 3,
 }
 GLOWING = {'seam', 'crystal', 'lamp'}      # materials drawn full-bright, and the ramps that are
-LIT = {'glow', 'lamp'}
+LIT = {'glow', 'lamp', 'teal'}
 
+
+# Cinder, the Skarn of the Nether: coal that still burns. Lava runs in a net of cracks; a face that shows any is drawn bright as a whole
+# (its rock is so dark that this only reads as heat). Backs and tops lie under pale ash, so it stands out from basalt and obsidian alike.
+VEINS_ = ('.....b..........', '.....cb......a..', '......c......b..', '.....bc.....bb..', 'b...bd......c...', 'cb.bcdcb...bc...', '.ccc...ccbbcd...', '..........cdccb.',
+          '..........b...cc', '.........bb....c', 'b........c......', 'cb......bc......', '.cb.....c.......', '..cbbccd........', '.....bc.........', '.....b..........')
+
+
+def veined(t, w, h, v, all_=False):
+    """Draws the net of cracks over a face; faces too small for it stay plain rock."""
+    if not w or not all_ and (w * h < 24 or min(w, h) < 3): return t
+    ox, oy = ((3, 4), (9, 0), (0, 8), (6, 11))[(v + w) % 4]
+    for y in range(h):
+        for x in range(w):
+            c = VEINS_[(y + oy) % 16][(x + ox) % 16]
+            if c != '.': t[y][x] = f'glow:{"abcd".index(c)}'
+            elif VEINS_[(y + oy - 1) % 16][(x + ox) % 16] in 'cd': t[y][x] = 'rock:0'
+            elif VEINS_[(y + oy + 1) % 16][(x + ox) % 16] in 'cd' and t[y][x].startswith('rock'): t[y][x] = 'rock:3'
+    return t
+
+
+def c_char(w, h, v): return veined(toned('rock', edges([[max(0, k - 1) for k in row] for row in crop(GRIT, w, h, v)])), w, h, v)
+def c_ash(w, h, v): return [[f'ash:{k}' if k > 1 else f'rock:{k + 2}' for k in row] for row in edges([[min(5, k + 1) for k in row] for row in crop(GRIT, w, h, v)])]
+def c_belly(w, h, v): return [[c if c.startswith('glow') and c < 'glow:2' else 'glow:1' if c.startswith('glow') else f'rock:{min(1, int(c[-1]))}' for c in row] for row in c_char(w, h, v)]
+
+
+def c_basalt(w, h, v):
+    """Columns three or four pixels wide, lit on their left, broken off at different heights; embers deep in some of the gaps."""
+    t, x, n = [[None] * w for _ in range(h)], -(v % 2), v
+    while x < w:
+        cw = (4, 3, 4, 3, 5)[n % 5]; tone = (2, 1, 3, 2)[n % 4]; hot = n % 2 == 0 and h > 5
+        for i in range(cw):
+            if not 0 <= x + i < w: continue
+            for y in range(h):
+                k = 'rock:0' if i == cw - 1 else f'ash:{min(5, max(0, tone + (1 if i == 0 else -1 if i == cw - 2 and cw > 3 else 0) + (1 if y == 0 else -1 if (y * 3 + n * 5) % 11 == 0 else 0)))}'
+                if i == cw - 1 and hot and y > h * .3: k = f'glow:{0 if y < h * .55 else 1 if y < h * .85 or h < 8 else 2}'
+                t[y][x + i] = k
+        x += cw; n += 1
+    return t
+
+
+def c_lava(w, h, v):
+    """Running lava: bright streams, a few rafts of black crust."""
+    g, k = crop(GRIT, w, h, v), crop(ROCK, w, h, v + 1); return [['rock:1' if k[y][x] < 1 else f'glow:{min(3, max(1, g[y][x]))}' for x in range(w)] for y in range(h)]
+
+
+def c_eye(w, h, v): return [[f'glow:{3 if y < h - 1 else 2}' for x in range(w)] for y in range(h)]
+
+
+def c_magma(w, h, v, crust=.5):
+    """A lance of lava with a skin of black crust that has burst open."""
+    t = m_crystal(w, h, v); gone = lambda x, y: int(GRIT[((y + (x % 2)) // 2 + v * 5) % 16][(x // 2 + v * 3) % 16]) + 2.2 * (1 - (y + .5) / h)      # bare at the tip, whole at the root
+    for y in range(h):
+        for x in range(w):
+            if gone(x, y) < 1.3 + 2 * crust: t[y][x] = f'rock:{1 + (x + 2 * y) % 2 * (gone(x, y - 1) >= 1.3 + 2 * crust)}'
+    return t
+
+
+def c_hot(w, h, v):
+    """A basalt horn whose tip has been in the fire."""
+    t = c_basalt(w, h, v); d = lambda x, y: y + (x * 5 + v * 3) % 3 - (2 if h < 6 else 0)
+    if h == 4: return t
+    return [[f'glow:{3 if d(x, y) < 1 else 2 if d(x, y) < 3 else 1 if d(x, y) < 4 else 0}' if d(x, y) < 5 else t[y][x] for x in range(w)] for y in range(h)]
+
+
+def c_den(w, h, v): k = crop(ROCK, w, h, v); return [['glow:0' if k[y][x] < 1 and (x * 7 + y * 3) % 4 == 0 else f'void:{1 if k[y][x] > 2 else 0}' for x in range(w)] for y in range(h)]
+
+
+CINDER = {**MATS, 'rock': (c_char, c_ash, c_belly), 'plain': (c_char, c_ash, c_belly), 'strata': (c_basalt, c_ash, c_belly), 'under': (c_belly,) * 3, 'pale': (lambda w, h, v: veined(c_basalt(w, h, v), w, h, v), c_ash, c_belly),
+          'chalky': (lambda w, h, v: veined(c_char(w, h, v), w, h, v + 1, True),) * 3, 'face': (lambda w, h, v: toned('rock', edges([[max(0, k - 1) for k in row] for row in crop(GRIT, w, h, v)])),) * 3, 'horn': (c_hot, c_hot, c_basalt), 'seam': (c_lava,) * 3, 'eye': (c_eye,) * 3, 'crystal': (c_magma,) * 3, 'tip': (lambda w, h, v: c_magma(w, h, v, 0),) * 3, 'void': (c_den,) * 3}
+SPARK = ('..b..', '.b...', '.bc.b', 'bccb.', 'bcdcb', '.cdc.')
+FLAME = ('...b...', '..b....', '..bb.b.', '.bcb.b.', '.bccbb.', 'bbcdcb.', 'bcddccb', 'bcdddcb', '.cdddc.')
 
 def colour(token, grade):
     ramp, k = token.split(':'); return (GRADES[grade][0] if ramp == 'rock' else GRADES[grade][1] if ramp == 'glow' else RAMPS[ramp])[int(k)]
 
 
+BIG_SHEETS = True       # a set is one sheet of up to 256 x 256 px a grade, not hundreds of files of 16 x 16. The game shows the same
+                        # either way; the mock page (tools/mock/build.py) cuts the sheets into tiles for itself.
+
+
 class Sheets:
-    """Packs painted faces into 16x16 block textures: equal pieces are stored once. Graded ones are written four times.
-    A tone of None is a hole (alpha 0): entities are drawn cut out, so a thin thing can be one drawing instead of many boxes."""
-    def __init__(self, works='ward'): self.works, self.sheets, self.seen = works, {}, {}
+    """Packs painted faces into 16 px cells: equal pieces are stored once. Graded ones are written four times.
+    A tone of None is a hole (alpha 0): entities are drawn cut out, so a thin thing can be one drawing instead of many boxes.
+    side: cells along one side of a big sheet."""
+    def __init__(self, works='ward', side=4): self.works, self.side, self.sheets, self.seen = works, side, {}, {}
+
+    def kind(self, px):
+        if self.works.startswith('skarn_'): return self.works      # sets with one look, no grades
+        ramps = [c.split(':')[0] for row in px for c in row if c]
+        if 'rock' in ramps or 'glow' in ramps: return 'skarn' if 'rock' in ramps or BIG_SHEETS else 'skarn_light'
+        return self.works + '_light' if ramps[0] == 'lamp' and not BIG_SHEETS else self.works
 
     def put(self, px):
+        """Stores a piece: (texture, x, y, size of the texture in px)."""
         key = tuple(map(tuple, px))
         if key in self.seen: return self.seen[key]
-        h, w = len(px), len(px[0]); ramps = [c.split(':')[0] for row in px for c in row if c]
-        kind = 'skarn' if 'rock' in ramps else 'skarn_light' if 'glow' in ramps else self.works + '_light' if ramps[0] == 'lamp' else self.works
-        pages = self.sheets.setdefault(kind, [])
+        h, w = len(px), len(px[0]); kind = self.kind(px); pages = self.sheets.setdefault(kind, [])
         for n, page in enumerate(pages + [None]):
             if page is None: page = {'px': {}, 'rows': []}; pages.append(page)
             spot = None
@@ -310,23 +394,34 @@ class Sheets:
             if spot: break
         for y in range(h):
             for x in range(w): page['px'][spot[0] + x, spot[1] + y] = px[y][x]
-        self.seen[key] = out = (f'{kind}_{n:02d}' + ('_g0' if kind.startswith('skarn') else ''), *spot); return out
+        g = '_g0' if kind in ('skarn', 'skarn_light') else ''
+        if BIG_SHEETS: N = self.side; k, c = divmod(n, N * N); out = (f'{kind}_sheet{k + 1 if k else ""}{g}', c % N * 16 + spot[0], c // N * 16 + spot[1], N * 16)
+        else: out = (f'{kind}_{n:02d}{g}', *spot, 16)
+        self.seen[key] = out; return out
 
     def tone(self, tex, u, v):
-        """The tone painted at a point of a page."""
+        """The tone painted at a point of a texture."""
+        if BIG_SHEETS:
+            kind, k = re.fullmatch(r'(.+)_sheet(\d*)(?:_g0)?', tex).groups(); N = self.side; x, y = int(u * N), int(v * N); return self.sheets[kind][(int(k or 1) - 1) * N * N + y // 16 * N + x // 16]['px'].get((x % 16, y % 16))
         kind, n = re.fullmatch(r'(.+)_(\d+)(?:_g0)?', tex).groups(); return self.sheets[kind][int(n)]['px'].get((int(u), int(v)))
 
     def write(self):
-        for old in glob.glob(os.path.join(ASSETS, 'textures/block/*.png')):      # pages from an earlier, longer run
-            if re.fullmatch(('(skarn|skarn_light|ward|ward_light)' if self.works == 'ward' else f'{self.works}(_light)?') + r'_\d\d+(_g\d)?\.png', os.path.basename(old)): os.remove(old)
+        names = {'ward': 'skarn|skarn_light|ward|ward_light', 'skarn_cinder': 'skarn_cinder'}.get(self.works, f'{self.works}|{self.works}_light')
+        for old in glob.glob(os.path.join(ASSETS, 'textures/block/*.png')):      # from an earlier run
+            if re.fullmatch(rf'({names})_(\d\d+|sheet\d*)(_g\d)?\.png', os.path.basename(old)): os.remove(old)
         for kind, pages in self.sheets.items():
-            for n, page in enumerate(pages):
-                fill = next(c for c in page['px'].values() if c)
-                def dot_(x, y, g): c = page['px'].get((x, y), fill); return colour(c, g) if c else colour(fill, g) + '-'      # '-': a hole
-                for g in range(4 if kind.startswith('skarn') else 1):
-                    save_tex(f'{kind}_{n:02d}' + (f'_g{g}' if kind.startswith('skarn') else ''), paint(lambda x, y: dot_(x, y, g)))
+            graded = kind in ('skarn', 'skarn_light'); N = self.side if BIG_SHEETS else 1
+            for k in range(0, len(pages), N * N):
+                for g in range(4) if graded else (4,):
+                    img = Image.new('RGBA', (N * 16, N * 16))
+                    for c, page in enumerate(pages[k:k + N * N]):
+                        fill = next(c_ for c_ in page['px'].values() if c_)      # a hole keeps its neighbours' colour: no dark fringes from afar
+                        for y in range(16):
+                            for x in range(16): t = page['px'].get((x, y), fill); img.putpixel((c % N * 16 + x, c // N * 16 + y), rgb(colour(t or fill, g), 255 if t else 0))
+                    save_tex(f'{kind}_' + (f'sheet{k // (N * N) + 1 if k else ""}' if BIG_SHEETS else f'{k:02d}') + (f'_g{g}' if graded else ''), img)
 
-SHEETS = Sheets()
+SHEETS = Sheets(side=16)
+CINDERS = Sheets('skarn_cinder', side=16)
 
 
 def paint(fn, h=16):
@@ -340,9 +435,31 @@ def paint(fn, h=16):
 class Art(Model):
     """A model of whole-pixel boxes, every face painted at 16 px a block for exactly its size."""
     sheets = SHEETS
+    skin = ''        # 'cinder' while the Nether's models are made: the same builders, other materials, a few shapes more
 
     def __init__(self, id, size=(1, 1, 1)):
-        super().__init__(id, size); self.at = {}
+        self.base = id
+        if self.skin and isinstance(self.sheets, Sheets) and self.sheets is SHEETS: self.sheets = CINDERS
+        super().__init__(id.removesuffix('_far') + '_cinder' + ('_far' if id.endswith('_far') else '') if self.skin and not id.removesuffix('_far').endswith('_cinder') else id, size); self.at = {}
+
+    def _quad(self, bone, tex, n, pts, g):
+        r = lambda k, d=3: int(k) if float(k).is_integer() else round(float(k), d)
+        bone.quads.append({'t': tex, 'n': [r(k) for k in n], 'g': g, 'v': [k for p, u, v in pts for k in (*map(r, p), r(u, 5), r(v, 5))]})
+
+    # ---- what only Cinder has
+    def columns(self, bone, at, mat='strata'):
+        """Basalt columns of different heights: at = [(x, z, width, depth, from y, to y)]."""
+        for x, z, w, d, y0, y1 in at: self.box(bone, (x, y0, z), (x + w, y1, z + d), mat, skip='d')
+
+    def flame(self, parent, at, up=True, small=False):
+        """A tongue of fire: two crossed drawings. up False: it streams back from `at` (to the south). motion() lets it flicker."""
+        x, y, z = at; n = sum(b.name.startswith('flame') for b in self.bones) + 1; b = self.bone(f'flame{n}', parent, at); F = SPARK if small else FLAME; W, H = len(F[0]), len(F)
+        if up: self.card(b, F, (x - W / 2, y, z - .05), 'z', .1, g=1); self.card(b, F, (x - .05, y, z - W / 2), 'x', .1, g=1)
+        else: back = [''.join(r[i] for r in F[::-1]) for i in range(W)]; self.card(b, back, (x - .05, y - W / 2, z), 'x', .1, g=1); self.card(b, F[::-1], (x - W / 2, y - .05, z), 'y', .1, g=1)
+
+    def marks_(self, **at):
+        """Bones without quads where smoke rises and embers fall: smoke1=('parent', (x, y, z))."""
+        for n, (parent, p) in at.items(): self.bone(n, parent, p)
 
     def bone(self, name, parent=None, pivot=(8, 0, 8), rot=(0, 0, 0), baked=False):
         b = self.at[name] = super().bone(name, parent, pivot, rot, baked); b.planes = []      # faces for block and item models
@@ -354,10 +471,12 @@ class Art(Model):
         a, b = tuple(map(float, a)), tuple(map(float, b))
         for f in FACES:
             if f[0] in skip: continue
-            k = (faces or {}).get(f, mat); n, c, (w, h) = _face(f, a, b); w, h = max(1, round(w)), max(1, round(h))
-            px = MATS[k][1 if f == 'up' else 2 if f == 'down' else 0](w, h, v + (1 if f in ('west', 'east') else 0))
+            k = (faces or {}).get(f, mat)
+            if getattr(self, 'skin', '') and k in ('plain', 'rock') and any(len(row.strip('.')) > 5 for _, _, rows in (marks or {}).get(f, ()) for row in rows): k = 'face'
+            n, c, (w, h) = _face(f, a, b); w, h = max(1, round(w)), max(1, round(h))
+            px = (CINDER if getattr(self, 'skin', '') else MATS)[k][1 if f == 'up' else 2 if f == 'down' else 0](w, h, v + (1 if f in ('west', 'east') else 0))
             for mx, my, rows in (marks or {}).get(f, ()):
-                ramp = px[0][0].split(':')[0]
+                ramp = 'rock' if getattr(self, 'skin', '') else px[0][0].split(':')[0]
                 for y, row in enumerate(rows):
                     for x, t in enumerate(row):
                         if t != '.' and my + y < h and mx + x < w: px[my + y][mx + x] = f'{ramp}:{t}' if t.isdigit() else {'a': 'glow:0', 'b': 'glow:1', 'c': 'glow:2', 'd': 'glow:3', 'x': 'void:0'}[t]
@@ -366,13 +485,14 @@ class Art(Model):
     def _paint(self, bone, f, a, b, px, g=0):
         """Lays a painted tone grid on face f of the box a..b, cut into pieces of at most 16 dots."""
         n, c, _ = _face(f, a, b); h, w = len(px), len(px[0])
+        if getattr(self, 'skin', ''): g = g or int(any(c_ and c_[:4] == 'glow' for row in px for c_ in row))
         for y0 in range(0, h, 16):
             for x0 in range(0, w, 16):
                 w1, h1 = min(16, w - x0), min(16, h - y0); part = [row[x0:x0 + w1] for row in px[y0:y0 + h1]]
                 if not any(map(any, part)): continue
-                t, u, t_v = self.sheets.put(part)
+                t, u, t_v, size = self.sheets.put(part); z = 16 / size
                 q = lambda s, r: mix(mix(c[0], c[1], s / w), mix(c[3], c[2], s / w), 1 - r / h); e = .01
-                p = [q(x0, y0 + h1), q(x0 + w1, y0 + h1), q(x0 + w1, y0), q(x0, y0)]; uv = (u + e, t_v + e, u + w1 - e, t_v + h1 - e)
+                p = [q(x0, y0 + h1), q(x0 + w1, y0 + h1), q(x0 + w1, y0), q(x0, y0)]; uv = ((u + e) * z, (t_v + e) * z, (u + w1 - e) * z, (t_v + h1 - e) * z)
                 self._quad(bone, t, n, [(p[0], uv[0], uv[3]), (p[1], uv[2], uv[3]), (p[2], uv[2], uv[1]), (p[3], uv[0], uv[1])], g)
                 lo, hi = [tuple(fn(k_[i] for k_ in p) for i in range(3)) for fn in (min, max)]; bone.planes.append((f, lo, hi, t, uv, g))
 
@@ -411,7 +531,7 @@ class Art(Model):
 
     def card(self, bone, rows, at, axis='z', thick=1, ramp='rock', legend=None, back=True, g=0):
         """A drawing with holes as two sheets `thick` px apart, two quads in all. Same rows and sides as picture(); moving bones only."""
-        legend = {**{'a': 'glow:0', 'b': 'glow:1', 'c': 'glow:2', 'd': 'glow:3', 'x': 'void:0', '.': None}, **(legend or {})}
+        legend = {**{'a': 'glow:0', 'b': 'glow:1', 'c': 'glow:2', 'd': 'glow:3', 'x': 'void:0', '.': None}, **({'5': 'glow:2', '4': 'ash:1', '3': 'glow:0', '1': 'glow:1'} if self.skin and ramp == 'rock' else {}), **(legend or {})}
         px = [[legend[t] if t in legend else f'{ramp}:{t}' for t in row] for row in rows]; h, w = len(px), len(px[0])
         size = {'z': (w, h, thick), 'x': (thick, h, w), 'y': (w, thick, h)}[axis]; b = add(at, size); one, two = {'z': ('north', 'south'), 'x': ('west', 'east'), 'y': ('up', 'down')}[axis]
         self._paint(bone, one, at, b, px, g)
@@ -446,12 +566,12 @@ class Art(Model):
                 for a in range(w):
                     for b in range(h): del todo[go(q, a, b)]
                 lo, hi = add(at, mul(q, c)), add(at, mul(add(go(q, w - 1, h - 1), (1, 1, 1)), c)); _, _, (pw, ph) = _face(f, lo, hi); pw, ph = round(pw), round(ph)
-                self._paint(bone, f, lo, hi, MATS[m][1 if f == 'up' else 2 if f == 'down' else 0](pw, ph, (q[0] + q[1] + q[2]) % 2), 1 if m in GLOWING else 0)
+                self._paint(bone, f, lo, hi, (CINDER if self.skin else MATS)[m][1 if f == 'up' else 2 if f == 'down' else 0](pw, ph, (q[0] + q[1] + q[2]) % 2), 1 if m in GLOWING else 0)
 
     def spike(self, name, at, lean, sizes, parent=None):
         """A crystal spike: stepped boxes along its own axis, leaning `lean` degrees (x, y, z) from upright."""
         b = self.bone(name, parent, at, lean); x, y, z = at; h = -2
-        for w, l in sizes: self.box(b, (x - w / 2, y + h, z - w / 2), (x + w / 2, y + h + l, z + w / 2), 'crystal', skip='d'); h += l
+        for i, (w, l) in enumerate(sizes): self.box(b, (x - w / 2, y + h, z - w / 2), (x + w / 2, y + h + l, z + w / 2), 'tip' if self.skin and i and i == len(sizes) - 1 else 'crystal', skip='d'); h += l
         return b
 
     def ride(self, pose, name, on, turn=(0, 0, 0), k=1.):
@@ -460,10 +580,21 @@ class Art(Model):
         self.place(pose, name, mm(M, rot(turn)), add(o, mv(M, sub(b.pivot, self.at[on].pivot))))
         if k < 1: now = pose[name]; pose[name] = {q: mix(tuple(was[q]), tuple(now[q]), max(0., k)) for q in ('rot', 'pos')}
 
+    def spin(self, pose, deg, centre):
+        """Turns the whole pose about an upright line through centre."""
+        M = rot((0, deg, 0))
+        for b in self.bones:
+            if b.parent or not b.quads and not self.kids(b.name): continue
+            m, o = self.world(pose, b.name); self.place(pose, b.name, mm(M, m), add(centre, mv(M, sub(o, centre))))
+
+    def hanging(self, length, pose, n):
+        """Three loops on a train's side: `hang` (it stands or creeps), `hang_left` and `hang_right` (it runs; the body trails to that side)."""
+        for name, side in (('hang', 0), ('hang_left', -1), ('hang_right', 1)): self.motion(name, length, lambda t: pose(t, side), n)
+
     def eyes(self, bone, z, y, xs, rows=('##.', '###'), mat='seam'):
         """Two glowing slots on a north face: xs = their low x; rows drawn for the eye on the viewer's left and mirrored."""
         for i, x0 in enumerate(xs):
-            h, w = len(rows), len(rows[0]); px = MATS[mat][0](w, h, i)
+            h, w = len(rows), len(rows[0]); px = CINDER['eye'][0](w, h, i) if self.skin else MATS[mat][0](w, h, i)
             self._paint(bone, 'north', (x0, y, z - .05), (x0 + w, y + h, z), [[c if k == '#' else None for c, k in zip(a, b if i else b[::-1])] for a, b in zip(px, rows)], 1)
 
     def _elements(self, bones):
@@ -471,7 +602,7 @@ class Art(Model):
         out, texs = [], {}
         for bone in bones:
             for f, lo, hi, t, uv, g in bone.planes:
-                e = {'from': [round(k, 3) for k in lo], 'to': [round(k, 3) for k in hi], 'faces': {f: {'uv': [round(k, 3) for k in uv], 'texture': '#' + texs.setdefault(t, f't{len(texs)}')}}}
+                e = {'from': [round(k, 3) for k in lo], 'to': [round(k, 3) for k in hi], 'faces': {f: {'uv': [round(k, 5) for k in uv], 'texture': '#' + texs.setdefault(t, f't{len(texs)}')}}}
                 if g: e['shade'] = False
                 out.append(e)
         return out, {v: f'clamorworks:block/{k}' for k, v in texs.items()}
@@ -531,6 +662,8 @@ class Art(Model):
         """Samples pose(t), keeps the channels that move, and thins keys that a straight line already hits."""
         ts = [length * i / n for i in range(n + 1)]
         poses = [pose(t) for t in ts]
+        for i, f in enumerate(b.name for b in self.bones if b.name.startswith('flame')):
+            for t, p in zip(ts, poses): k = max(1, round(length * (3 + i % 2))); q = TAU * k * t / length + i * 2; a = max(.01, 1 - t / length * 1.6) if name == 'death' else ease((t - 2) / .5) + .01 if name == 'grow' else 1; p[f] = {**p.get(f, {}), 'scale': (a * (1 + .1 * math.sin(q * 2)), a * (1 + .22 * math.sin(q)), a * (1 + .1 * math.sin(q * 2)))}
         ch = []
         for b in self.bones:
             for prop, rest, tol in (('rot', (0, 0, 0), .35), ('pos', (0, 0, 0), .05), ('scale', (1, 1, 1), .01)):
@@ -592,13 +725,21 @@ class Art(Model):
         off, on = (.01,) * 3, (1, 1, 1); keys = lambda p, q: [(0, *p), (L / 2 - .001, *p), (L / 2, *q), (L - .001, *q), (L, *p)]
         f.anim('walk', L, [('step1', 'scale', keys(on, off), 'linear'), ('step2', 'scale', keys(off, on), 'linear'), ('body', 'pos', [(0, 0, 0, 0), (L / 4, 0, .8, 0), (L / 2, 0, 0, 0), (3 * L / 4, 0, .8, 0), (L, 0, 0, 0)], 'smooth')])
         f.anims['walk']['stride'] = self.anims['walk']['stride']
-        f.anim('idle', 1., [('step2', 'scale', [(0, *off), (1, *off)], 'linear')]); f.save(block_model=False)
+        f.anim('idle', 1., [('step2', 'scale', [(0, *off), (1, *off)], 'linear')]); b0 = self.at['body']
+        for n in ('hang', 'hang_left', 'hang_right'):
+            if n not in self.anims: continue
+            T = self.anims[n]['length']; keys = {'body': ([], []), 'step1': ([], [])}
+            for t in (0, T / 2, T):
+                p = {}; m, o = self.world(self.moment(n, t % T), 'body')
+                for k, c in (('body', f.at['body'].pivot), ('step1', f.at['step1'].pivot)): f.place(p, k, m, add(o, mv(m, sub(c, b0.pivot)))); keys[k][0].append((t, *p[k]['rot'])); keys[k][1].append((t, *p[k]['pos']))
+            f.anim(n, T, [(k, c, v, 'linear') for k, (r_, q_) in keys.items() for c, v in (('rot', r_), ('pos', q_))] + [('step2', 'scale', [(0, *off), (T, *off)], 'linear')])
+        f.save(block_model=False)
 
     def collapse(self, length, order, spread=6., pop=4., snuff=(), flat=None, n=30, stagger=.25, g=420., delay=None, also=None):
         """Death: each stone in `order` (parents first) lets go in turn, drops, knocks on the ground and lies still.
         snuff: glowing bones that go out. flat: {bone: final world rotation}. delay: {bone: seconds before it lets go}.
         also(t): a pose for bones outside `order`."""
-        r = rng('death:' + self.id); plan = {}; loose = set(order)
+        r = rng('death:' + self.base); plan = {}; loose = set(order)
         for i, name in enumerate(order):
             m0, o0 = self.world({}, name); pts = self.cloud(name, loose)
             mid = mv(m0, mul(tuple(map(sum, zip(*pts))), 1 / len(pts))); cx, cz = o0[0] + mid[0] - 8, o0[2] + mid[2] - 8
@@ -667,6 +808,10 @@ def chipper():
     for x in (4, 10): m.box(head, (x, 14, -3), (x + 2, 17, -1), 'plain', skip='d')
     tail = m.bone('tail', body, (8, 8, 17)); m.box(tail, (7, 7, 16), (9, 9, 21), 'plain', skip='n'); m.box(tail, (7, 9, 19), (9, 14, 21), 'pale', skip='d')
 
+    if m.skin:      # a mane of basalt, a tail that burns
+        m.columns(body, ((3, 11, 3, 3, 10, 13), (10, 12, 3, 3, 10, 14))); m.flame(tail, (8, 13, 20), small=True)
+        m.marks_(smoke1=(body, (8, 12, 8)), smoke2=(body, (8, 11, 2)), ember1=(body, (8, 4, 5)), ember2=(body, (8, 4, 14)))
+
     def idle(t):
         a = TAU * t / 2.4; p = {'body': {'pos': (0, .25 * math.sin(a), 0), 'rot': (1.2 * math.sin(a), 0, 0)}, 'disc': {'rot': (-150 * t, 0, 0)}}
         p['head'] = {'rot': (-3 * math.sin(a + .6), 14 * track(t, (0, 0), (.5, 1), (1.1, 1), (1.5, -1), (2.0, -1), (2.4, 0)), 0)}; p['tail'] = {'rot': (0, 16 * math.sin(2 * a), 0)}
@@ -691,6 +836,18 @@ def chipper():
         for n in ('leg3', 'leg4'): m.ride(p, n, 'body', (track(t, (0, 0), (.3, 0), (.42, -35), (.6, -20), (.8, 0)), 0, 0), k)
         return p
     m.motion('attack', .9, attack, 36, loop=False, hit=.42)
+
+    def hang(t, side):      # jaws shut on the car's edge, fore paws against its side; it tugs like a dog while the saw runs
+        a = TAU * t / .6; p = {'disc': {'rot': (-1800 * t, 0, 0)}}; tug = math.sin(2 * a); lift = 20 if not side else 10
+        B = rot((lift + 3 * tug, (0 if side else 5) * math.sin(a), 4 * math.sin(a) - 9 * side)); H = (-lift * .8 - 3 * tug, 7 * math.sin(a), 8 * math.sin(a)); hp = m.at['head'].pivot; P = m.at['body'].pivot
+        rel = mv(B, add(sub(hp, P), mv(rot(H), sub((8, 7, -9), hp)))); m.place(p, 'body', B, sub((8, 14, -8.5), rel)); p['head'] = {'rot': H}; p['tail'] = {'rot': (-20 * side * side + 14 * math.sin(a - 1), 18 * math.sin(a), 0)}
+        for i in (0, 1): m.ride(p, f'leg{i + 1}', 'body', (62 - lift + 14 * math.sin(a + math.pi * i), 0, 0))
+        for i in (2, 3):
+            m.ride(p, f'leg{i + 1}', 'body', (-62 + 26 * math.sin(a + math.pi * i), 0, 0))
+            if not side: y = p[f'leg{i + 1}']['pos'][1] + 5.5; w = math.degrees(math.acos(clamp(y / 6.2, .2, 1))); k = math.sin(a + math.pi * i); m.ride(p, f'leg{i + 1}', 'body', (-lift + (-w if k < 0 else -w - 30 * k), 0, 0))
+        if side: m.spin(p, 38 * side + 5 * math.sin(a), (8, 0, -8.5))
+        return p
+    m.hanging(.6, hang, 24)
     m.collapse(1.3, ['body', 'disc', 'head', 'tail', 'leg1', 'leg2', 'leg3', 'leg4'], 5, 4, snuff=('core', 'eyes'), stagger=.25, g=330.,
                flat={'body': (4, 12, 9), 'disc': (0, 25, 86), 'head': (-8, -40, 70), 'tail': (0, 60, 88), 'leg1': (86, 30, 0), 'leg2': (84, -50, 0), 'leg3': (-88, 20, 0), 'leg4': (-86, -35, 0)})
     m.save(block_model=False); near = ['body', 'head', 'tail', 'core']; legs = ['leg1', 'leg2', 'leg3', 'leg4']
@@ -718,6 +875,10 @@ def ram():
         for x0, x1, a, b, off in ((8, 12, (18, -12), (22, -8), 'we'), (12, 16, (18, -12), (28, -8), ''), (13, 16, (28, -16), (31, -9), '')):
             x = sorted((8 + s * x0, 8 + s * x1)); m.box(slab, (x[0], *a), (x[1], *b), 'horn', skip=off)
 
+    if m.skin:      # a ridge of basalt where the plain one has a hump
+        m.columns(body, ((1, 3, 5, 5, 25, 30), (6, 5, 5, 4, 25, 33), (11, 3, 4, 5, 25, 28)))
+        m.flame(body, (8.5, 32, 7)); m.marks_(smoke1=(body, (8, 20, 14)), smoke2=('head', (8, 7, -12)), ember1=(body, (8, 9, 6)), ember2=(body, (8, 9, 19)))
+
     def idle(t):
         a = TAU * t / 3.2; p = {'body': {'pos': (0, -.3 + .3 * math.sin(a), 0), 'rot': (.7 * math.sin(a), 0, 0)}, 'head': {'rot': (-4 + 3 * math.sin(a - .8), 9 * math.sin(a), 0)}, 'tail': {'rot': (0, 0, 20 * math.sin(3 * a))}}
         p['eyes'] = {'scale': (1, .1 if 2.2 < t < 2.34 else 1, 1)}; return p
@@ -738,6 +899,17 @@ def ram():
         paw = math.sin(math.pi * clamp((t - .12) / .26)); m.ride(p, 'leg2', 'body', (30 * paw, 0, 0), ease(paw * 1.4)) if 0 < paw and t < .4 else None      # one hoof scrapes the ground
         return p
     m.motion('attack', 1.3, attack, 52, loop=False, hit=.64)
+
+    def hang(t, side):      # horns hooked under the frame: it heaves, lets go, and heaves again, as if to tip the car over
+        T = 1.1; q = t / T; a = TAU * q; h = track(t, (0, 0), (.3, -.4, ease), (.45, 1, fall), (.62, .8), (T, 0)); p = {}
+        p['head'] = {'rot': (2 + 15 * h, 4 * math.sin(a), 5 * math.sin(a) * (h > 0))}; p['tail'] = {'rot': (25 * h, 0, 18 * math.sin(2 * a))}
+        p['body'] = {'rot': (-3 + 4 * h, 0, 2 * math.sin(a) - 3 * side), 'pos': (0, -1 + 1.2 * h, 1 - 1.6 * h)}
+        for i in range(4):
+            if side: m.step(p, f'leg{i + 1}', 2 * q + (0, .5, .5, 0)[i], .6, 10, 3, 29, kick=8)
+            else: m.foot(p, f'leg{i + 1}', -13 - 5 * h + (i % 2) * 5, 1.5 + (i % 2) * 2)
+        if side: m.spin(p, 24 * side + 4 * math.sin(a), (8, 0, -12))
+        return p
+    m.hanging(1.1, hang, 33)
     m.collapse(1.8, ['body', 'head', 'slab', 'rump', 'tail', 'leg1', 'leg2', 'leg3', 'leg4'], 8, 4, snuff=('core', 'eyes'), n=42, g=330.,
                delay={'slab': 0, 'head': .18, 'tail': .3, 'leg1': .36, 'leg2': .5, 'leg3': .58, 'leg4': .46, 'body': .5, 'rump': .56},
                flat={'slab': (80, 8, 0), 'head': (6, 30, 82), 'body': (6, 8, 7), 'rump': (-9, -12, 7), 'tail': (0, 50, 88), 'leg1': (86, 60, 0), 'leg2': (82, -40, 0), 'leg3': (-88, 30, 0), 'leg4': (-85, -70, 0)})
@@ -770,6 +942,10 @@ def lobber():
     boulder(m, m.bone('load', arm, (x, y + 17, z)), (x, y + 17, z), 6, sunk=True)
     ring = m.bone('ring', None, (8, 24, 6)); R = 21
     for i in range(3): x = 8 + R; m.box(m.bone(f'stone{i + 1}', ring, (8, 24, 6), (0, 120 * i + 50, 0)), (x - 1.5, 22.5, 4.5), (x + 1.5, 25.5, 7.5), 'pale')
+
+    if m.skin:      # columns on its hump, and the rock in its bowl is alight
+        m.columns(body, ((3, 5, 4, 4, 22, 27), (8, 7, 4, 4, 22, 25))); m.flame('load', (-3, 45, 5))
+        m.marks_(smoke1=('load', (-3, 46, 5)), smoke2=(body, (8, 20, 11)), ember1=(body, (8, 6, 6)), ember2=(body, (8, 5, 14)))
 
     def orbit(p, t, T, lift=0.):
         p['ring'] = {'pos': (0, lift, 0)}
@@ -824,6 +1000,11 @@ def monolith():
     m.box(m.bone('mouth', head, (8, 53, -6)), (2, 52, -6.1), (14, 54, -5), 'seam', skip='sud')
     m.box(m.bone('crest1', head, (3, 67, 3)), (-2, 67, -5), (8, 72, 7), 'rock', skip='d'); m.box(m.at['crest1'], (10, 67, -2), (18, 70, 8), 'plain', skip='d')
 
+    if m.skin:      # a crown of columns, more on its shoulders
+        m.columns(m.at['crest1'], ((-3, -5, 4, 5, 67, 76), (1, 0, 5, 5, 72, 80), (6, -3, 5, 5, 67, 78), (12, 1, 5, 5, 70, 75)))
+        for s in (-1, 1): x = 8 + 22 * s; m.columns(m.at['arm_l' if s < 0 else 'arm_r'], ((x - 4 + s, 4, 5, 5, 55, 61 + s),))
+        m.flame('head', (8, 78, 1)); m.marks_(smoke1=('head', (8, 78, 1)), smoke2=(body, (-9, 53, 8)), smoke3=(body, (25, 53, 8)), ember1=('arm_l', (-15, 8, 6)), ember2=('arm_r', (31, 8, 6)), ember3=(body, (8, 24, 1)))
+
     def idle(t):
         a = TAU * t / 4; p = {'body': {'pos': (0, -.6 + .4 * math.sin(a), 0), 'rot': (.8 * math.sin(a), 0, 0)}, 'head': {'rot': (-1.5 * math.sin(a), 9 * math.sin(a), 0)}, 'eyes': {'scale': (1, .1 if 2.6 < t < 2.8 else 1, 1)}}
         p['arm_l'] = {'rot': (2 * math.sin(a), 0, -1.5 + math.sin(a))}; p['arm_r'] = {'rot': (-2 * math.sin(a), 0, 1.5 - math.sin(a))}; k = 1 + .06 * math.sin(2 * a); p['core'] = {'scale': (k, k, 1)}; return p
@@ -874,6 +1055,9 @@ def spire():
     for x in (-2, 12): m.box(head, (x, 51, -4), (x + 6, 56, 8), 'pale', skip='d'); m.box(head, (x + (0 if x < 0 else 2), 56, 2), (x + (4 if x < 0 else 6), 59, 8), 'pale', skip='d')      # the cradle the shard lies in: low and broad, so it never looks like ears
     m.spike('shot', (8, 56, 18), (-85, 0, 0), ((5, 6), (8, 15), (6, 11), (4, 7), (2, 3)), head); m.bone('launch', head, (8, 59, -22))
     for i, (at, lean, k) in enumerate((((1, 46, 9), (34, 0, 32), 2), ((15, 46, 9), (34, 0, -32), 2), ((5, 46, 10), (56, 0, 10), 2), ((11, 46, 10), (56, 0, -12), 2))): m.spike(f'spare{i + 1}', at, lean, SPIKES[k], head)
+    if m.skin:      # it stands in a ring of basalt, and its spears burn at the butt
+        m.columns(col, ((-7, 1, 5, 5, 7, 13), (17, 5, 5, 5, 9, 16), (1, 18, 5, 4, 6, 12), (12, -8, 4, 4, 5, 9))); m.flame('shot', (8, 56, 18)); m.at['flame1'].rot = (85, 0, 0); m.flame(head, (8, 50, 10))
+        m.marks_(smoke1=(neck, (8, 30, 12)), smoke2=(neck, (8, 19, 13)), smoke3=(head, (8, 52, 9)), ember1=(neck, (2, 29, 5)), ember2=(neck, (14, 29, 5)))
     SP = [f'spare{i}' for i in range(1, 5)]; CR = ['crystal1', 'crystal2']; same = lambda k: {'scale': (k, k, k)}
 
     def idle(t):
@@ -926,12 +1110,14 @@ def spire():
     f.motion('death', D, lambda t: {'trunk': {'pos': (0, -68 * fall(t / 1.8), 0)}, 'neck': {'rot': (0, 0, 70 * fall(t / 1.5))}, 'shot': same(max(OFF, 1 - t / .4))}, 24, loop=False); f.save(block_model=False)
 
     q = Art('spire_shard', (1, 1, 2)); b = q.bone('shard', None, (8, 8, 8)); q.spike('point', (8, 8, 17), (-90, 0, 0), ((5, 5), (7, 9), (5, 6), (3, 5)), b)      # what it throws, tip to the north
+    if q.skin: q.flame(None, (8, 8, 15), up=False); q.marks_(smoke1=(None, (8, 8, 20)))
     q.motion('idle', .8, lambda t: {'shard': {'rot': (0, 0, 450 * t)}}, 8); q.save(block_model=False)
 
 
 def shot():
     """The flung boulder, a small one."""
     m = Art('skarn_shot'); boulder(m, m.bone('shard', None, (8, 4, 8)), (8, 4, 8), 4)
+    if m.skin: m.flame(None, (8, 4, 10), up=False); m.marks_(smoke1=(None, (8, 4, 16)))
     m.motion('idle', .6, lambda t: {'shard': {'rot': (-600 * t, 0, 25 * math.sin(TAU * t / .6))}}, 12)
     m.save(block_model=False)
 
@@ -971,8 +1157,13 @@ def geode(id):
     m.voxels(base, {q for q in egg if q[1] < LOOSE}, AT, mat); lid = []
     for n, side in enumerate((lambda i: i < 6, lambda i: i >= 6)): lid.append(m.bone(f'petal{n + 1}', None, (-4 + 24 * n, LOOSE * 4, 8)).name); m.voxels(m.at[lid[n]], {q for q in egg if q[1] >= LOOSE and side(q[0])}, AT, mat)
     for a, b in N['rubble']: m.box(base, a, b, 'plain', skip='d')
-    Z = deep * 4 - 16
+    Z = deep * 4 - 16; HOLE_TOP = max(HOLE) + 1
     for i, (x, y, w, rows) in enumerate(N['eyes']): m.eyes(m.bone(f'eyes{i + 1}', None, (x + w / 2, y + len(rows) / 2, Z)), Z, y, (x, x + w - len(rows[0])), rows)
+    if m.skin:      # basalt grows all round it, and lava has run out of the door
+        top = {'geode': ((-15, -2, 5, 5, 0, 15), (-16, 4, 5, 6, 0, 22), (27, 8, 5, 5, 0, 19), (26, 14, 5, 5, 0, 12), (21, -11, 5, 5, 0, 9)), 'geode_small': ((-12, 0, 5, 5, 0, 13), (-13, 6, 5, 5, 0, 18), (23, 9, 5, 5, 0, 14), (20, -8, 4, 4, 0, 7)),
+               'geode_tall': ((-16, -3, 5, 5, 0, 18), (-15, 3, 5, 6, 0, 27), (26, 7, 5, 5, 0, 30), (25, 13, 5, 5, 0, 16), (21, -11, 5, 5, 0, 10))}[id]
+        m.columns(base, top); m.box(base, (1, 0, -15), (13, 1, -6), 'seam', skip='d'); m.box(base, (4, 0, -16), (9, 1, -15), 'seam', skip='ds')
+        m.flame(None, (8, LOOSE * 4 + 5, 8)); m.marks_(smoke1=(None, (8, len(RAD) * 4, 8)), smoke2=(None, (8, HOLE_TOP * 4, -10)), ember1=(None, (8, 8, -8)))
     sp = [m.spike(f'crystal{i + 1}', at, lean, SPIKES[k]).name for i, (at, lean, k) in enumerate(N['spikes'])]; EY = [f'eyes{i + 1}' for i in range(len(N['eyes']))]
 
     def beat(t, T=1.6, lag=0.):   # lub-dub
@@ -990,9 +1181,10 @@ def geode(id):
     m.motion('hurt', .6, hurt, 30, loop=False)
     m.save(block_model=False)
     els, texs = m._elements([base])
-    for g in range(4):       # the still shell, one block model a grade
-        write_json(f'models/block/{id}_g{g}.json', {'parent': 'block/block', 'ambientocclusion': False, 'textures': {k: t.replace('_g0', f'_g{g}') for k, t in {'particle': 'clamorworks:block/skarn_rock_g0', **texs}.items()}, 'elements': els}, compact=True)
-    if id == 'geode': m.save_item()
+    for g in range(4) if not m.skin else ('cinder',):       # the still shell, one block model a grade
+        part = 'clamorworks:block/' + ('cinder_rock' if m.skin else 'skarn_rock_g0'); name = f'{id}_cinder' if m.skin else f'{id}_g{g}'
+        write_json(f'models/block/{name}.json', {'parent': 'block/block', 'ambientocclusion': False, 'textures': {k: t if m.skin else t.replace('_g0', f'_g{g}') for k, t in {'particle': part, **texs}.items()}, 'elements': els}, compact=True)
+    if id == 'geode' and not m.skin: m.save_item()
     # far away: the chunk still draws the shell (here a plain `base`, baked, for whoever draws the whole thing), so only the top, the eyes and the crystals are left
     f = Art(id + '_far', m.size); H, r, r2 = LOOSE * 4, RAD[1], RAD[LOOSE]; rest = m.moment('idle', 0); letter = {k[0]: k for k in FACES}; top = len(RAD) * 4; shell = f.bone('base', baked=True); live = f.bone('live')
     solid = lambda b, k, lo, hi, bones: f._paint(b, letter[k], lo, hi, [[c or 'rock:1' for c in row] for row in m.seen(rest, bones, letter[k], lo, hi)[0]])
@@ -1008,7 +1200,7 @@ def geode(id):
 def nests():
     for id in NESTS: geode(id)
     # which nest stands where is vanilla's own pick by position, so the chunk and the renderer agree (docs/art/skarn.md)
-    write_json('blockstates/geode.json', {'variants': {f'facing={d},grade={g}': [{'model': f'clamorworks:block/{id}_g{g}', **({'y': y} if y else {})} for id in NESTS] for d, y in TURN for g in range(4)}})
+    write_json('blockstates/geode.json', {'variants': {f'facing={d},grade={g}': [{'model': f'clamorworks:block/{id}_' + (f'g{g}' if g < 4 else 'cinder'), **({'y': y} if y else {})} for id in NESTS] for d, y in TURN for g in range(5)}})      # 4 is Cinder
 
 
 # ------------------------------------------------------------------ turrets and the bell: deep stone, iron, copper, planks
@@ -1210,12 +1402,23 @@ def icons():
             for x, c in enumerate(r):
                 if c != '.' and rows[4 + y][1 + x] != '.': rows[4 + y][1 + x] = c
         icon('spire_egg' if who == 'spire' else f'skarn_{who}_egg', rows, g % 4)
+        for x, y in ((3, 10), (4, 10), (4, 11), (5, 12), (5, 13), (11, 12), (12, 11), (12, 10), (10, 3), (11, 4)):      # Cinder: the same face in a cracked, glowing shell
+            if rows[y][x] not in '.0': rows[y][x] = 'b'
+        icon('spire_cinder_egg' if who == 'spire' else f'skarn_{who}_cinder_egg', rows, 4)
+    rows = [list(r) for r in egg]      # the Colossus: organ pipes on top, a seam of lava from brow to foot
+    for y, r in enumerate(('..0.4.0.5.0.4.', '.4.5.0.5.0.5..', '.3.4.0.4.0.4..', '.000000000000.', '..cd0.0.0dc...', '.0000.bb.0000.', '.....0cc0.....', '....0bdc0.....', '.....0cdb0....', '.....0bc0.....', '......cb0.....')):
+        for x, c in enumerate(r):
+            if c != '.' and rows[2 + y][1 + x] != '.': rows[2 + y][1 + x] = c
+    icon('colossus_egg', rows, 4)
 
 
 def build():
     for n, t in (('skarn_rock', m_rock(16, 16, 0)),):
         for g in range(4): save_tex(f'{n}_g{g}', paint(lambda x, y: GRADES[g][0][int(ROCK[y][x])]))      # whole tiles, for particles
-    bricks = [[f'deep:{k}' for k in row] for row in ashlar(16, 16, 0)]; save_tex('ward_bricks', paint(lambda x, y: colour(bricks[y][x], 0)))
-    chipper(); ram(); lobber(); monolith(); spire(); shot(); nests()
+    cinder = veined(toned('rock', crop(GRIT, 16, 16, 0, -1)), 16, 16, 0); bricks = [[f'deep:{k}' for k in row] for row in ashlar(16, 16, 0)]; save_tex('ward_bricks', paint(lambda x, y: colour(bricks[y][x], 0)))
+    save_tex('cinder_rock', paint(lambda x, y: colour(cinder[y][x], 4)))
+    for skin in ('', 'cinder'): Art.skin = skin; chipper(); ram(); lobber(); monolith(); spire(); shot(); nests()
+    Art.skin = ''
     bolt_turret(); lens_turret(); great_bell()
-    SHEETS.write(); lodes(); seep(); icons()
+    SHEETS.write(); CINDERS.write(); lodes(); seep(); icons()
+    import colossus; colossus.build()      # the Nether's great ones and the Stone Guards

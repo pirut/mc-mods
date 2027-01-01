@@ -30,7 +30,7 @@ import org.jetbrains.annotations.Nullable;
  * The invisible block in every cell of a {@link BigBlock} but the controller's. It remembers where in the footprint it
  * is, and hands everything on to the controller: using, mining, comparators, hoppers, picking.
  */
-public final class FillerBlock extends Block implements WorldlyContainerHolder {
+public class FillerBlock extends Block implements WorldlyContainerHolder {
     /** Offset from the controller, plus 2. */
     public static final IntegerProperty DX = IntegerProperty.create("dx", 0, 4);
     public static final IntegerProperty DZ = IntegerProperty.create("dz", 0, 4);
@@ -41,7 +41,12 @@ public final class FillerBlock extends Block implements WorldlyContainerHolder {
     static boolean clearing;
 
     public FillerBlock() {
-        super(MachineContent.properties().noLootTable());
+        this(MachineContent.properties().noLootTable());
+    }
+
+    /** For a big block whose cells are not all solid: see {@code logistics/GateFiller}. */
+    protected FillerBlock(Properties properties) {
+        super(properties);
         registerDefaultState(stateDefinition.any().setValue(DX, 2).setValue(DY, 1).setValue(DZ, 2));
     }
 

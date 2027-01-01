@@ -14,6 +14,7 @@ import io.github.pirut.clamorworks.drone.DroneLevel;
 import io.github.pirut.clamorworks.drone.ItemKey;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
 import io.github.pirut.clamorworks.rail.RailWorld;
+import io.github.pirut.clamorworks.world.Spot;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -155,7 +156,7 @@ final class VaultPart extends Tracks {
         }
         DroneGrid<ItemKey> grid = DroneLevel.of(level).grid();
         for (DroneGrid.Drone<ItemKey> d : grid.drones()) for (DroneGrid.Load<ItemKey> l : d.cargo()) if (l.item.item() == Items.REDSTONE) flown += l.n;
-        DroneGrid.Tower<ItemKey> tower = grid.tower(site.at(-20, 0, 24).asLong());
+        DroneGrid.Tower<ItemKey> tower = grid.tower(Spot.key(site.at(-20, 0, 24)));
         DroneGrid.Net<ItemKey> net = tower == null ? null : tower.net();
         if (net != null) drones = net.idle(DroneGrid.Kind.CARRIER) + net.flying(DroneGrid.Kind.CARRIER);
 

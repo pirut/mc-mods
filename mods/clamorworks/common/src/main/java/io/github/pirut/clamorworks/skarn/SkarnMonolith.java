@@ -7,7 +7,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -53,8 +52,8 @@ public class SkarnMonolith extends SkarnEntity {
 
     @Override
     void land(ServerLevel level) {
-        Swarm swarm = SkarnWorld.of(level).swarm();
-        for (LivingEntity e : swarm.victims(getBoundingBox().inflate(STAMP, 1, STAMP), foe)) {
+        Swarm swarm = world(level).swarm();
+        for (LivingEntity e : swarm.victims(this, getBoundingBox().inflate(STAMP, 1, STAMP), foe)) {
             double gap = gap(getBoundingBox(), e.getBoundingBox());
             // It runs through the ground: whoever is in the air at that moment is spared most of it
             if (gap <= STAMP) blow(e, (e.onGround() ? 1 : 0.35) * (1 - 0.6 * gap / STAMP), 1.1, e.onGround() ? 0.5 : 0);
@@ -71,13 +70,12 @@ public class SkarnMonolith extends SkarnEntity {
             if (!whole.equals(block) && done.add(whole)) breakBlock(level, whole, 0.5);
         }
         BlockState ground = level.getBlockState(blockPosition().below());
-        if (ground.isAir()) ground = rubble(grade());
+        if (ground.isAir()) ground = rubble(skin());
         for (int i = 0; i < 20; i++) {
             double a = i / 20.0 * Mth.TWO_PI, r = getBbWidth() * 0.5 + 1.6;
             level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, ground), getX() + Math.cos(a) * r, getY() + 0.1, getZ() + Math.sin(a) * r,
                     4, 0.3, 0.1, 0.3, 0.15);
         }
-        playSound(SoundEvents.DEEPSLATE_BREAK, 3, 0.5f);
-        playSound(SoundEvents.ANVIL_LAND, 0.7f, 0.5f);
+        voice().land().from(this, 1, getVoicePitch());
     }
 }

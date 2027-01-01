@@ -6,6 +6,9 @@ import io.github.pirut.clamorworks.machine.TuningForkItem;
 import io.github.pirut.clamorworks.skarn.GeodeBlockEntity;
 import io.github.pirut.clamorworks.skarn.SkarnEntity;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
+import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Lands;
+import io.github.pirut.clamorworks.world.Sounds;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
@@ -16,8 +19,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
@@ -43,6 +44,7 @@ final class LongShots {
         BlockPos at = BlockPos.containing(to);
         // The ticket of a portal: it lets go by itself after fifteen seconds
         level.getChunkSource().addRegionTicket(TicketType.PORTAL, new ChunkPos(at), 2, at);
+        Chunks.keep(level, List.of("clamorworks_shell", at), 300, at, 1);
         GearNet.longShot(level, from, to, ticks);
     }
 
@@ -74,19 +76,19 @@ final class LongShots {
         GeodeBlockEntity nest = Targets.nest(level, at);
         boolean hit = nest != null;
         // From the map only x and z are known: it goes off on the ground
-        Vec3 to = hit ? s.to : new Vec3(s.to.x, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, at.getX(), at.getZ()), s.to.z);
+        Vec3 to = hit ? s.to : new Vec3(s.to.x, Lands.surface(level, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, at.getX(), at.getZ(), s.to.y), s.to.z);
         // The burst hurts nests in its circle by itself
         Bursts.burst(level, to.add(0, 0.6, 0), RADIUS, s.damage, null, null);
         // Spires that nobody is near enough to see are only numbers
-        boolean spire = SkarnWorld.of(level).shelled(to, RADIUS, s.damage);
-        level.playSound(null, to.x, to.y, to.z, SoundEvents.DEEPSLATE_BREAK, SoundSource.BLOCKS, 4, 0.5f);
+        boolean spire = SkarnWorld.at(level, at).shelled(to, RADIUS, s.damage);
+        Sounds.LONG_GUN_LAND.at(level, to.x, to.y, to.z);
         s.gun.landed(level, at, hit || spire);
         if (hit || spire) answer(level, at, s.home);
     }
 
     /** They come to see who that was: all who stand round the nest, and if those are few some that it wakes. */
     private static void answer(ServerLevel level, BlockPos nest, BlockPos gun) {
-        SkarnWorld world = SkarnWorld.of(level);
+        SkarnWorld world = SkarnWorld.at(level, nest);
         // While the great bell holds them, in peaceful, or with the Skarn switched off, nobody gets up
         if (world.asleep()) return;
         int n = 0;
@@ -109,7 +111,7 @@ final class LongShots {
             p.displayClientMessage(Txt.of("long_gun.answer", "The nest answers: about %s Skarn are coming for the Long Gun, from the %s", n,
                     TuningForkItem.way(nest.getX() - gun.getX(), nest.getZ() - gun.getZ())), false);
         }
-        level.playSound(null, gun, SoundEvents.BELL_BLOCK, SoundSource.BLOCKS, 3, 0.7f);
+        Sounds.POST_WARN.at(level, gun, 1, 0.9f);
     }
 
     private LongShots() {}

@@ -1,14 +1,16 @@
 package io.github.pirut.clamorworks.machine;
 
+import io.github.pirut.clamorworks.core.Category;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.MachineSpec;
+import io.github.pirut.clamorworks.core.echo.Echo;
+import io.github.pirut.clamorworks.core.heat.Reactor;
+import io.github.pirut.clamorworks.world.Hum;
+import io.github.pirut.clamorworks.world.Sounds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.sounds.SoundEvent;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.Level;
@@ -112,7 +114,9 @@ public final class MachineClientState {
         level += (levelTarget - level) * 0.1f;
         if (ring >= 0) ring++;
         gauge += (gaugeTo - gauge) * 0.1f;
-        if (rate > 0.05f) effects(world);
+        if (rate <= 0.05f) return;
+        effects(world);
+        if ((world.getGameTime() + m.getBlockPos().hashCode() & 7) == 0) hum(world);
     }
 
     /** How fast the animation runs when the machine runs at full pace. */
@@ -120,7 +124,10 @@ public final class MachineClientState {
         return switch (spec) {
             case FLYWHEEL -> 3;
             case TURBINE -> 2.5f;
-            case STEAM_ENGINE -> 1.2f;
+            case STEAM_ENGINE, LAVA_ENGINE -> 1.2f;
+            // Full pace is four times what its recipes say
+            case ECHO_CHAMBER -> (float) Echo.FASTEST;
+            case DIN_DYNAMO -> 3;
             default -> 1;
         };
     }
@@ -135,7 +142,6 @@ public final class MachineClientState {
         int top = m.spec().height();
         switch (m.spec().category()) {
             case DRILL -> {
-                if (t % 46 == 0) sound(world, SoundEvents.GRINDSTONE_USE, 0.16f, 0.55f + 0.1f * r.nextFloat());
                 if (t % 16 == 0) {
                     BlockState under = world.getBlockState(p.below());
                     if (!under.isAir()) {
@@ -148,63 +154,72 @@ public final class MachineClientState {
             }
             case SMELT -> {
                 boolean arc = m.spec() == MachineSpec.ARC_KILN;
-                if (t % 52 == 0) sound(world, arc ? SoundEvents.BLASTFURNACE_FIRE_CRACKLE : SoundEvents.FURNACE_FIRE_CRACKLE, 0.5f, 0.9f + 0.2f * r.nextFloat());
                 if (arc ? t % 14 == 0 : t % 30 == 0) puff(world, arc ? ParticleTypes.ELECTRIC_SPARK : ParticleTypes.SMOKE, x, y + top, z, 0.06);
             }
-            case CRAFT -> {
-                if (t % 48 == 0) sound(world, SoundEvents.CRAFTER_CRAFT, 0.14f, 0.7f + 0.1f * r.nextFloat());
-            }
-            case CHEM -> {
-                if (t % 70 == 0) sound(world, SoundEvents.BREWING_STAND_BREW, 0.25f, 0.7f + 0.2f * r.nextFloat());
-            }
             case REFINE -> {
-                if (t % 60 == 0) sound(world, SoundEvents.LAVA_POP, 0.2f, 0.5f + 0.2f * r.nextFloat());
                 if (t % 24 == 0) puff(world, ParticleTypes.WHITE_SMOKE, x, y + top, z, 0.3);
             }
             case PUMP -> {
-                if (t % 90 == 0) sound(world, SoundEvents.WATER_AMBIENT, 0.15f, 1.2f);
                 if (t % 40 == 0) puff(world, ParticleTypes.SPLASH, x, y + 0.9, z, 0.3);
             }
-            case SEEP -> {
-                if (t % 60 == 0) sound(world, SoundEvents.PISTON_EXTEND, 0.1f, 0.45f);
-            }
             case BOIL -> {
-                if (t % 40 == 0) sound(world, SoundEvents.FIRE_AMBIENT, 0.2f, 0.8f + 0.2f * r.nextFloat());
                 if (t % 18 == 0) puff(world, ParticleTypes.WHITE_SMOKE, x, y + top, z, 0.5);
             }
+            case LAVA -> {
+                if (t % 12 == 0) puff(world, ParticleTypes.LAVA, x, y + top * 0.6, z, 0.6);
+            }
+            case DYNAMO -> {
+                if (r.nextFloat() < rate * 0.3f) puff(world, ParticleTypes.ELECTRIC_SPARK, x, y + top * 0.4, z, 1.2);
+            }
+            case DEEP -> {
+                if (t % 10 == 0) puff(world, ParticleTypes.CAMPFIRE_COSY_SMOKE, x, y + 0.3, z, 1.5);
+            }
             case ENGINE -> {
-                if (t % 20 == 0) sound(world, SoundEvents.PISTON_CONTRACT, 0.05f + 0.06f * rate, 0.4f + 0.2f * rate);
                 if (t % 30 == 0) puff(world, ParticleTypes.WHITE_SMOKE, x, y + top, z, 0.4);
             }
-            case MAST -> {
-                if (t % 60 == 0) sound(world, SoundEvents.AMETHYST_BLOCK_RESONATE, 0.35f, 0.5f);
-            }
-            case MOVE -> {
-                if (t % 26 == 0) sound(world, SoundEvents.PISTON_CONTRACT, 0.06f, 1.4f);
-            }
             case REACTOR -> {
-                // A low hum that climbs with the heat
-                if (t % 64 == 0) sound(world, SoundEvents.BEACON_AMBIENT, 0.6f + 1.2f * rate, 0.5f + Math.max(0, gauge));
                 if (t % 9 == 0) puff(world, gauge > 0.78f ? ParticleTypes.LAVA : ParticleTypes.FLAME, x, y + top, z, 0.5);
             }
             case EXCHANGE -> {
-                if (t % 50 == 0) sound(world, SoundEvents.LAVA_EXTINGUISH, 0.06f, 0.7f + 0.2f * r.nextFloat());
                 if (t % 14 == 0) puff(world, ParticleTypes.CLOUD, x, y + top, z, 0.3);
-            }
-            case TURBINE -> {
-                if (t % 56 == 0) sound(world, SoundEvents.BEACON_AMBIENT, 0.3f + 0.5f * rate, 1.4f + 0.5f * rate);
-            }
-            case RESEARCH -> {
-                if (t % 38 == 0) sound(world, SoundEvents.BOOK_PAGE_TURN, 0.3f, 1.3f + 0.3f * r.nextFloat());
             }
             default -> {
             }
         }
     }
 
-    private void sound(Level world, SoundEvent what, float volume, float pitch) {
-        BlockPos p = m.getBlockPos();
-        world.playLocalSound(p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5, what, SoundSource.BLOCKS, volume * (0.4f + 0.6f * rate), pitch, false);
+    /** It hums as long as it runs: slower and softer with little to do. */
+    private void hum(Level world) {
+        Sounds.Sound loop = Sounds.machine(m.spec());
+        if (loop == null) return;
+        // What runs at anything between a crawl and many times its pace is heard to do so; the others only run up and down
+        float pitch = switch (m.spec().category()) {
+            case ENGINE, LAVA -> 0.55f + 0.45f * rate;
+            case TURBINE -> 0.5f + 0.5f * rate;
+            case ECHO -> 0.7f + 0.8f * rate;
+            case DYNAMO -> 0.75f + 0.55f * rate;
+            case FLYWHEEL -> 0.9f + 0.2f * rate;
+            case REACTOR -> 0.8f + 0.5f * Math.max(0, gauge);
+            default -> 0.8f + 0.2f * Math.min(1.5f, rate);
+        };
+        Hum.block(world, m.getBlockPos(), loop, pitch, Math.min(1, 0.45f + 0.55f * rate));
+        if (m.spec().category() == Category.REACTOR) song(world);
+    }
+
+    private boolean tuned, known;
+
+    /** An ember reactor in tune sings, the fuller the closer it is to the middle of where it does. */
+    private void song(Level world) {
+        float heat = gauge * (float) Reactor.CRACK, off = Math.abs(heat - (float) (Reactor.SONG_LOW + Reactor.SONG_HIGH) / 2) / (float) (Reactor.SONG_HIGH - Reactor.SONG_LOW) * 2;
+        if (!tuned && off < 0.85f && rate > 0.1f) {
+            tuned = true;
+            // Not when one only comes near a reactor that has long been in tune
+            if (known) Sounds.REACTOR_TUNE.at(world, m.getBlockPos(), 1, 1);
+        } else if (off > 1.1f) {
+            tuned = false;
+        }
+        known = true;
+        if (tuned) Hum.block(world, m.getBlockPos(), Sounds.REACTOR_SONG, 1, Math.min(1, 1.3f - 0.7f * off));
     }
 
     private static void puff(Level world, ParticleOptions what, double x, double y, double z, double spread) {

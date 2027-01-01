@@ -4,9 +4,12 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
 import io.github.pirut.clamorworks.client.PartModel;
+import io.github.pirut.clamorworks.client.sound.Loops;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Act;
 import io.github.pirut.clamorworks.core.drone.Flight;
 import io.github.pirut.clamorworks.drone.DroneContent;
+import io.github.pirut.clamorworks.world.Hum;
+import io.github.pirut.clamorworks.world.Sounds;
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import java.util.ArrayList;
 import java.util.List;
@@ -56,6 +59,8 @@ final class Drones {
         /** On this client's clock. */
         double start;
         int fly, hold;
+        /** Which arc it flies: {@link Flight#ARCS}. */
+        double arc = 1;
         ItemStack cargo = ItemStack.EMPTY;
         /** How far it was from the start of this leg when that came, and when. */
         double offX, offY, offZ, offAt = -1000;
@@ -111,6 +116,7 @@ final class Drones {
             d.hold = in[i + 10];
             d.cargo = in[i + 11] == 0 ? ItemStack.EMPTY : new ItemStack(Item.byId(in[i + 11]), Math.max(1, Math.min(64, in[i + 12])));
             d.offAt = -1000;
+            d.arc = arc(d);
             if (fresh) {
                 d.yaw = (float) heading(d);
                 continue;
@@ -126,16 +132,56 @@ final class Drones {
 
     void tick() {
         clock++;
+        if (clock % 5 == 0) hum();
         if (clock % 100 == 0) all.values().removeIf(d -> clock - d.start > d.fly + d.hold + STALE);
+    }
+
+    /** Those in the air buzz, a loaded one lower; those on their pads make the tower hum. */
+    private void hum() {
+        for (Drone d : all.values()) {
+            where(d, clock, at);
+            double over = clock - d.start - d.fly;
+            if (d.act == Act.CHARGE && over >= 0) Loops.tell(Sounds.DRONE_TOWER, 0, d.id, at[0], at[1] - 1, at[2], 1, 0.6f);
+            else if (d.act != Act.LOST) Loops.tell(Sounds.DRONE_FLY, 0, d.id, at[0], at[1], at[2], d.id < 0 ? 1.35f : d.cargo.isEmpty() ? 1.06f : 0.92f, d.id < 0 ? 0.4f : 0.8f);
+            // It has just got there and reaches down
+            if (over >= 0 && over < 5 && (d.act == Act.FETCH || d.act == Act.BRING)) {
+                Level level = Minecraft.getInstance().level;
+                if (level != null) Hum.tap(level, BlockPos.containing(at[0], at[1], at[2]), Sounds.DRONE_CLAW, 1, 0.95f + 0.1f * level.random.nextFloat());
+            }
+        }
     }
 
     private static double heading(Drone d) {
         return Math.toDegrees(Math.atan2(d.x1 - d.x0, d.z0 - d.z1));
     }
 
+    /** The first arc that doesn't lead through rock or a roof, as in a cave; or the one with the least of it. */
+    private double arc(Drone d) {
+        Level level = Minecraft.getInstance().level;
+        double dx = d.x1 - d.x0, dy = d.y1 - d.y0, dz = d.z1 - d.z0;
+        int n = Mth.clamp((int) (Math.sqrt(dx * dx + dy * dy + dz * dz) * 0.8), 0, 24), least = Integer.MAX_VALUE;
+        if (level == null || n < 3) return 1;
+        double best = 1;
+        BlockPos.MutableBlockPos cell = new BlockPos.MutableBlockPos();
+        for (double arc : Flight.ARCS) {
+            int hits = 0;
+            // Not at the very ends: there are the chest, the tower and what is being built
+            for (int i = 1; i < n && hits < least; i++) {
+                Flight.sample(d.id, dx, dy, dz, (double) i / n, arc, at);
+                cell.set(Mth.floor(d.x0 + at[0]), Mth.floor(d.y0 + at[1] + 0.3), Mth.floor(d.z0 + at[2]));
+                if (level.getBlockState(cell).isSolidRender(level, cell)) hits++;
+            }
+            if (hits >= least) continue;
+            least = hits;
+            best = arc;
+            if (hits == 0) break;
+        }
+        return best;
+    }
+
     private void where(Drone d, double now, double[] out) {
         double t = (now - d.start) / d.fly;
-        Flight.sample(d.id, d.x1 - d.x0, d.y1 - d.y0, d.z1 - d.z0, t, out);
+        Flight.sample(d.id, d.x1 - d.x0, d.y1 - d.y0, d.z1 - d.z0, t, d.arc, out);
         out[0] += d.x0;
         out[1] += d.y0;
         out[2] += d.z0;

@@ -5,13 +5,12 @@ import io.github.pirut.clamorworks.skarn.GeodeBlock;
 import io.github.pirut.clamorworks.skarn.LodeBlock;
 import io.github.pirut.clamorworks.skarn.SeepBlock;
 import io.github.pirut.clamorworks.world.Packs;
+import io.github.pirut.clamorworks.world.Sounds;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -51,7 +50,7 @@ public final class SpannerItem extends TipItem {
         if (turned == state) return InteractionResult.PASS;
         if (!level.isClientSide) {
             level.setBlock(pos, turned, Block.UPDATE_ALL);
-            level.playSound(null, pos, SoundEvents.COPPER_BULB_TURN_ON, SoundSource.BLOCKS, 0.7f, 0.9f);
+            Sounds.TOOL_SPANNER.at(level, pos);
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
     }

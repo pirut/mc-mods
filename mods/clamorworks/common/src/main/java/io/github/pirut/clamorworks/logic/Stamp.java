@@ -33,6 +33,8 @@ import io.github.pirut.clamorworks.plan.Settings;
 import io.github.pirut.clamorworks.world.Builder;
 import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.SignalPort;
+import io.github.pirut.clamorworks.world.Sounds;
+import io.github.pirut.clamorworks.world.Spot;
 import io.github.pirut.clamorworks.world.Stacks;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -50,8 +52,6 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
@@ -100,7 +100,7 @@ public final class Stamp {
 
     static void asked(ServerPlayer player, CompoundTag ask) {
         ServerLevel level = player.serverLevel();
-        BlockPos at = BlockPos.of(ask.getLong("pos"));
+        BlockPos at = Spot.get(ask, "pos");
         Long last = LAST.put(player.getUUID(), level.getGameTime());
         if (last != null && last == level.getGameTime()) return;
         if (player.isSpectator() || !player.isAlive() || !Chunks.there(level, at) || !player.canInteractWithBlock(at, BEYOND)) return;
@@ -129,7 +129,7 @@ public final class Stamp {
         if (c.kind != null) knot(c.kind, c.set, words);
         if (words.size() == names) words.add(Txt.of("paste.as_new", "nothing set"));
         say(player, Txt.of("paste.copied", "Copied: %s. %s puts it on another block", list(words), Component.keybind(PASTE_KEY)));
-        player.playNotifySound(SoundEvents.BOOK_PAGE_TURN, SoundSource.PLAYERS, 0.8f, 1.2f);
+        Sounds.TOOL_COPY.to(player);
     }
 
     /** What is set on a block; null if there is nothing that could be. */
@@ -198,7 +198,7 @@ public final class Stamp {
         MutableComponent text = Txt.of("paste.pasted", "%s: %s", name, list(r.done));
         if (r.why != null) text.append(". ").append(r.why.copy().withStyle(ChatFormatting.YELLOW));
         say(player, text);
-        level.playSound(null, pos, SoundEvents.ITEM_FRAME_ADD_ITEM, SoundSource.BLOCKS, 0.8f, 1.3f);
+        Sounds.TOOL_PASTE.at(level, pos);
     }
 
     private static void pasteOwn(ServerPlayer player, ServerLevel level, Clip c, BlockEntity be, BlockState state, Result r) {
@@ -301,7 +301,7 @@ public final class Stamp {
             if (g.spread(from.node, SignalGraph.IN, color) == 0 || g.together(from.node, SignalGraph.IN, k.node, SignalGraph.IN, color)) continue;
             long[] best = {0, 0, Long.MAX_VALUE};
             g.along(from.node, SignalGraph.IN, color, (id, side) -> {
-                BlockPos o = BlockPos.of(id);
+                BlockPos o = Spot.of(id);
                 long d = (long) o.distSqr(k.pos);
                 if (d >= best[2] || !o.closerThan(k.pos, Cables.LONGEST + 0.5) && !Cables.posts(level, o, k.pos)) return;
                 best[0] = id;
@@ -309,7 +309,7 @@ public final class Stamp {
                 best[2] = d;
             });
             ItemStack cable = new ItemStack(LogicContent.cable(color));
-            SignalWorld.Knot o = best[2] == Long.MAX_VALUE ? null : w.knot(BlockPos.of(best[0]));
+            SignalWorld.Knot o = best[2] == Long.MAX_VALUE ? null : w.knot(Spot.of(best[0]));
             if (o == null) {
                 r.not(Txt.of("paste.cable_far", "Too far from the cable to tie it"));
             } else if (!player.hasInfiniteMaterials() && !pay(player.getInventory(), cable)) {
@@ -462,7 +462,7 @@ public final class Stamp {
 
     private static void no(ServerPlayer p, Component why) {
         say(p, why.copy().withStyle(ChatFormatting.YELLOW));
-        p.playNotifySound(SoundEvents.DISPENSER_FAIL, SoundSource.PLAYERS, 0.5f, 1.2f);
+        Sounds.TOOL_REFUSE.to(p);
     }
 
     private Stamp() {}

@@ -40,6 +40,42 @@ public final class HomeLodes {
         }
     }
 
+    /** The topmost block of something in a column; {@link #NONE} if there is none of it. */
+    public interface Column {
+        int top(int x, int z);
+    }
+
+    /**
+     * Land of tall worlds, such as the real Earth's: there dry land may lie below the sea and a lake high above it, so a column is under water where
+     * it has some, whatever its height.
+     */
+    public static Land tall(Column ground, Column water) {
+        return new Land() {
+            @Override
+            public int height(int x, int z) {
+                int g = ground.top(x, z), w = water.top(x, z);
+                if (g == NONE) throw new IllegalStateException("No land yet");
+                return w > g ? ABYSS - 1 - Math.min(w - g, 500) : g + 1;
+            }
+
+            @Override
+            public int sea() {
+                return ABYSS;
+            }
+        };
+    }
+
+    /** Lower than any world goes. */
+    private static final int ABYSS = -30_000;
+    /** What looks like ground so much higher than the ground planned is the roof of a house. */
+    private static final int ROOF = 6;
+
+    /** {@link #lay} for such land. {@code planned} and {@code water}: what the world has made there; {@link #NONE} if that isn't known, or if it is dry. */
+    public static int layTall(Spot s, int planned, int water, int found) {
+        if (planned == NONE) return found;
+        return lay(s, planned, found != NONE && found > planned + ROOF ? NONE : found, water == NONE ? ABYSS : water + 1);
+    }
+
     /**
      * @param kind {@link #IRON}, ...
      * @param dry  false: there was no land at all, it lies on the bed of the sea

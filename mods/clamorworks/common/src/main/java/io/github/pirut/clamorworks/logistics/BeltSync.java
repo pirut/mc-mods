@@ -1,7 +1,9 @@
 package io.github.pirut.clamorworks.logistics;
 
 import io.github.pirut.clamorworks.Clamorworks;
+import io.github.pirut.clamorworks.core.Spots;
 import io.github.pirut.clamorworks.core.belt.BeltGraph;
+import io.github.pirut.clamorworks.world.Spot;
 import io.github.pirut.lib.Net;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -58,7 +60,7 @@ final class BeltSync {
 
     void add(List<ServerPlayer> players, BlockPos pos, BeltGraph.Cell<ItemStack> cell) {
         if (messages == null) messages = new IdentityHashMap<>();
-        long key = pos.asLong();
+        long key = Spot.key(pos);
         for (ServerPlayer p : players) {
             Message m = messages.computeIfAbsent(p, k -> new Message());
             m.cells.add(key);
@@ -80,7 +82,7 @@ final class BeltSync {
     private void send(ServerPlayer player, Message m) {
         CompoundTag tag = new CompoundTag();
         tag.putLong("tick", tick);
-        tag.putLongArray("cells", m.cells.toLongArray());
+        tag.putLongArray("cells", Spots.out(m.cells.toLongArray()));
         tag.putIntArray("data", m.data.toIntArray());
         // Plain items by number, which client and server agree on; the rest in full, where the number is 0
         int[] ids = new int[m.kinds.size()];
@@ -105,11 +107,11 @@ final class BeltSync {
         BeltWorld world = BeltWorld.of(level);
         long tick = tag.getLong("tick");
         int at = 0;
-        for (long cell : tag.getLongArray("cells")) {
+        for (long cell : Spots.in(tag.getLongArray("cells"))) {
             if (at >= data.length) return;
             int head = data[at++], a = head >> 8 & 255, b = head >> 16 & 255;
             if (at + a + b > data.length) return;
-            world.arrive(BlockPos.of(cell), BeltLoad.read(head & 255, a, data, at, a + b, kinds), null, 0, tick);
+            world.arrive(Spot.of(cell), BeltLoad.read(head & 255, a, data, at, a + b, kinds), null, 0, tick);
             at += a + b;
         }
     }

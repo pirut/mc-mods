@@ -1,13 +1,13 @@
 package io.github.pirut.clamorworks.rail;
 
 import io.github.pirut.clamorworks.core.rail.CarKind;
+import io.github.pirut.clamorworks.core.rail.Car;
 import io.github.pirut.clamorworks.core.rail.Train;
 import io.github.pirut.clamorworks.machine.TipItem;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Sounds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.context.UseOnContext;
@@ -35,16 +35,18 @@ public final class CarItem extends TipItem {
         if (player != null && !RailWorld.may(player, pos)) return InteractionResult.FAIL;
         if (!(level instanceof ServerLevel server)) return InteractionResult.SUCCESS;
         RailWorld w = RailWorld.of(server);
-        Train t = w.put(pos, Sides.side(context.getHorizontalDirection()), w.net.newCar(kind));
+        Car car = w.net.newCar(kind);
+        Train t = w.put(pos, Sides.side(context.getHorizontalDirection()), car);
         if (t == null) {
             if (player != null) player.displayClientMessage(Txt.of("train.no_room", "No room there: a car needs two free rails"), true);
             return InteractionResult.FAIL;
         }
         if (player != null) {
+            CarBox.of(car).owner = player.getUUID();
             context.getItemInHand().consume(1, player);
             if (t.cars().size() > 1) player.displayClientMessage(Txt.of("train.hitched", "Hitched: %s cars now", t.cars().size()), true);
         }
-        level.playSound(null, pos, SoundEvents.ANVIL_PLACE, SoundSource.BLOCKS, 0.4f, 1.4f);
+        Sounds.TOOL_PLACE.at(level, pos);
         return InteractionResult.CONSUME;
     }
 }

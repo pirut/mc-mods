@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.skarn;
 import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.Platform;
 import io.github.pirut.clamorworks.Reg;
+import io.github.pirut.clamorworks.choir.ChoirContent;
 import io.github.pirut.clamorworks.machine.BigBlockItem;
 import io.github.pirut.lib.Net;
 import io.github.pirut.lib.ServerEvents;
@@ -105,8 +106,8 @@ public final class SkarnContent {
 
     /** Loading the class declares the content; this adds the server hooks. */
     public static void init() {
-        SkarnConfig.load();
         ServerEvents.onTick(SkarnWorld::tickAll);
+        ServerEvents.onTick(Sowing::tickAll);
         Net.toServer(DinMap.ASK, DinMap::answer);
         Net.toClient(DinMap.DATA, DinMap::receive);
         Net.toClient(DinMap.WAVE, DinMap::receiveWave);
@@ -119,6 +120,7 @@ public final class SkarnContent {
         out.accept(LOBBER.get(), SkarnEntity.attributes(SkarnKind.LOBBER));
         out.accept(MONOLITH.get(), SkarnEntity.attributes(SkarnKind.MONOLITH));
         out.accept(SPIRE.get(), SkarnEntity.attributes(SkarnKind.SPIRE));
+        ChoirContent.attributes(out);
     }
 
     public static EntityType<? extends SkarnEntity> type(SkarnKind kind) {
@@ -128,6 +130,7 @@ public final class SkarnContent {
             case LOBBER -> LOBBER.get();
             case MONOLITH -> MONOLITH.get();
             case SPIRE -> SPIRE.get();
+            case COLOSSUS -> ChoirContent.COLOSSUS.get();
         };
     }
 

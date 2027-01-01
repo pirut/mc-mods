@@ -119,7 +119,7 @@ final class HandWork {
             refused(p);
             return false;
         }
-        if (all.build(g) && !free) take(p, item, n);
+        if (all.build(g, p.getUUID()) && !free) take(p, item, n);
         // One that can't be placed must not keep the others from their turn
         return all.ghosts.get(g.pos) != g;
     }
@@ -134,8 +134,9 @@ final class HandWork {
         if (level.getGameTime() < m.refused) return 0;
         if (m.to != null) {
             if (m.site == null || !p.hasInfiniteMaterials() && count(p, m.site.item) < m.site.count || !may(p, all, m)) return 0;
-            if (BlockWork.swap(level, m.pos, m.to, out) && !p.hasInfiniteMaterials()) take(p, m.site.item, m.site.count);
-            all.unmark(m.pos);
+            ItemKey item = m.site.item;
+            int n = m.site.count;
+            if (all.change(m, out, p.getUUID()) && !p.hasInfiniteMaterials()) take(p, item, n);
             return 4;
         }
         if (!BlockWork.canTakeDown(level, m.pos)) {
@@ -145,7 +146,7 @@ final class HandWork {
         if (!may(p, all, m)) return 0;
         // As long as mining it with a good tool would take, more or less
         float hard = level.getBlockState(m.pos).getDestroySpeed(level, m.pos);
-        if (BlockWork.takeDown(level, m.pos, 4096, out, new ItemStack(Items.IRON_PICKAXE))) all.unmark(m.pos);
+        if (BlockWork.takeDown(level, m.pos, 4096, out, new ItemStack(Items.IRON_PICKAXE))) all.done(m);
         return p.hasInfiniteMaterials() ? 2 : Mth.clamp((int) (hard * 5), 3, 160);
     }
 

@@ -2,8 +2,10 @@ package io.github.pirut.clamorworks.client.logic;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import io.github.pirut.clamorworks.core.Spots;
 import io.github.pirut.clamorworks.logic.Cables;
 import io.github.pirut.clamorworks.logic.Knotted;
+import io.github.pirut.clamorworks.world.Spot;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -80,11 +82,11 @@ public final class CableView {
 
     public static void cables(CompoundTag tag) {
         if (!here()) return;
-        long[] ends = tag.getLongArray("ends");
+        long[] ends = Spots.in(tag.getLongArray("ends"));
         int[] data = tag.getIntArray("data");
         int n = Math.min(ends.length / 2, data.length / 3);
         Cable[] list = new Cable[n];
-        for (int i = 0; i < n; i++) list[i] = new Cable(BlockPos.of(ends[2 * i]), BlockPos.of(ends[2 * i + 1]), data[3 * i], data[3 * i + 1], data[3 * i + 2]);
+        for (int i = 0; i < n; i++) list[i] = new Cable(Spot.of(ends[2 * i]), Spot.of(ends[2 * i + 1]), data[3 * i], data[3 * i + 1], data[3 * i + 2]);
         if (n == 0) CHUNKS.remove(tag.getLong("chunk"));
         else CHUNKS.put(tag.getLong("chunk"), list);
     }
@@ -105,7 +107,7 @@ public final class CableView {
 
     public static void hold(CompoundTag tag) {
         if (!here()) return;
-        held = tag.contains("pos") ? spot(BlockPos.of(tag.getLong("pos")), tag.getInt("knob")) : null;
+        held = tag.contains("pos") ? spot(Spot.get(tag, "pos"), tag.getInt("knob")) : null;
         heldColor = tag.getInt("color") & 1;
     }
 

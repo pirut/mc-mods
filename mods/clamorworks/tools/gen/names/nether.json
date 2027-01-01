@@ -1,0 +1,23 @@
+{
+  "blocks": {
+    "lava_engine": ["Lava Engine", "Makes 150 power from 120 lava a second. Needs no water. Pump its lava out of a lake."],
+    "echo_chamber": ["Echo Chamber", "A quarter of its pace in silence, four times in the loudest yard. Only the Nether echoes."],
+    "hush_post": ["Hush Post", "Takes up to 400 noise a second out of its chunk and the eight around it. A crystal lasts for 16,000."],
+    "din_dynamo": ["Din Dynamo", "Up to 240 power in the loudest yard. It only listens: nothing gets quieter. Two within 24 blocks share what they hear."],
+    "deep_drill": ["Deep Drill", "Stands on bedrock, at the very bottom of the world. Pick the ore. Nothing but the bell is louder."],
+    "netherite_fabricator": ["Netherite Fabricator", "For recipes of up to 6 ingredients. Takes four tuning plates."],
+    "echo_relay": ["Echo Relay", "Use one on the other, then put it down where it should answer. If nobody is at its twin, it keeps the last numbers."],
+    "lode_quartz": ["Quartz Lode", null],
+    "lode_glow": ["Glowstone Lode", null],
+    "lode_ancient": ["Ancient Lode", "Each piece takes 16 times as long as iron. A pick only breaks it up."]
+  },
+  "items": {
+    "echo_crystal": ["Echo Crystal", "Grows in an echo chamber. The louder, the faster."],
+    "echo_card": ["Echo Card", "For research at a research desk."],
+    "crystal_clapper": ["Crystal Clapper", "Use it on the Great Bell. From then on every world hears it."],
+    "drum_lava": ["Drum of Lava", "Use it on a tank, by hand or with an arm, to empty it."]
+  },
+  "entities": {},
+  "no_loot": ["lode_quartz", "lode_glow", "lode_ancient"],
+  "axe": []
+}

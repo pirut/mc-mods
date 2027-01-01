@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.Ways;
+import io.github.pirut.clamorworks.core.works.Planner;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.ChatFormatting;
@@ -107,9 +108,11 @@ public final class Ui {
         }
     }
 
-    /** A magnifying glass, a question mark, an arrow back. */
+    /** A magnifying glass, a question mark, a tree lying on its side, a list, an arrow back. */
     public static final int[] LENS = {0b001110000, 0b010001000, 0b100000100, 0b100000100, 0b100000100, 0b010001000, 0b001111100, 0b000000110, 0b000000011},
             ASK = {0b001111100, 0b011000110, 0b000000110, 0b000001100, 0b000011000, 0b000110000, 0b000110000, 0b000000000, 0b000110000},
+            PLAN = {0b111000000, 0b111000000, 0b010000000, 0b011110111, 0b010000111, 0b010000000, 0b011110111, 0b000000111, 0b000000000},
+            LINES = {0b110111111, 0b110111111, 0b000000000, 0b110111111, 0b110111111, 0b000000000, 0b110111111, 0b110111111, 0b000000000},
             BACK = {0b000010000, 0b000110000, 0b001110000, 0b011111111, 0b111111111, 0b011111111, 0b001110000, 0b000110000, 0b000010000};
 
     /** A line scored into the panel. */
@@ -235,7 +238,17 @@ public final class Ui {
     public static void thing(GuiGraphics g, String id, int x, int y) {
         Fluid f = Ways.fluid(id);
         if (f != null) fluid(g, f, x, y);
+        else if (id.equals(Planner.HEAT)) flame(g, x + 1, y + 1, 1);
+        else if (id.equals(Planner.POWER)) bolt(g, x, y);
         else item(g, ModItems.stack(id, 1), x, y);
+    }
+
+    /** Power, which is no item either: a spark, 16 x 16. */
+    private static final int[][] BOLT = {{1, 8, 5}, {2, 7, 5}, {3, 7, 4}, {4, 6, 4}, {5, 5, 5}, {6, 5, 7}, {7, 4, 7}, {8, 7, 3}, {9, 7, 3}, {10, 6, 3}, {11, 6, 2}, {12, 5, 2}, {13, 5, 1}};
+
+    private static void bolt(GuiGraphics g, int x, int y) {
+        for (int[] r : BOLT) fill(g, x + r[1] - 1, y + r[0], r[2] + 2, 1, Theme.COPPER_DARK);
+        for (int[] r : BOLT) fill(g, x + r[1], y + r[0], r[2], 1, Theme.FIRE_CORE);
     }
 
     /** A fluid as a drop of it. */

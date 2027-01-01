@@ -13,13 +13,16 @@ import io.github.pirut.clamorworks.heat.Plates;
 import io.github.pirut.clamorworks.logistics.FluidGrid;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
 import io.github.pirut.clamorworks.skarn.Din;
+import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.Builder;
+import io.github.pirut.clamorworks.world.FluidPort;
 import io.github.pirut.clamorworks.world.ItemPort;
 import io.github.pirut.clamorworks.world.Packs;
 import io.github.pirut.clamorworks.world.PlateHolder;
 import io.github.pirut.clamorworks.world.PowerNode;
 import io.github.pirut.clamorworks.world.SignalPort;
 import io.github.pirut.clamorworks.world.Works;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
@@ -63,7 +66,7 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>Slots are the inputs, then fuel (if it burns any), then the outputs.
  */
-public final class MachineBlockEntity extends BlockEntity implements WorldlyContainer, ItemPort, PowerNode, PlateHolder, MenuProvider, Builder, SignalPort, Packs {
+public final class MachineBlockEntity extends BlockEntity implements WorldlyContainer, ItemPort, PowerNode, PlateHolder, MenuProvider, Builder, SignalPort, Packs, FluidPort {
     /** Numbers an open screen is sent; see {@link #data}. Each travels as 16 bits. */
     public static final int D_PROGRESS = 0, D_POWER = 1, D_STATUS = 2, D_ARG = 3, D_BURN = 4, D_TANKS = 5, D_RECIPE = 11, D_COUNT = 12, D_POS = 13,
             D_DEMAND = 18, D_SUPPLY = 19, D_BANK = 20,
@@ -166,8 +169,13 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
         if (time % FLOW_EVERY == 0) flow(level);
         rate = 0;
         // A reactor can't just stand still: it sees to being switched off by itself
-        if (allowed || spec.category() == Category.REACTOR) work.tick(level);
-        else halt(Status.HELD, 0);
+        if (allowed || spec.category() == Category.REACTOR) {
+            Works.from(worldPosition);
+            work.tick(level);
+            Works.done();
+        } else {
+            halt(Status.HELD, 0);
+        }
         din += work.din() * hush * rate;
         if (time % 20 == 0) {
             if (din > 0) Din.emit(level, worldPosition, din);
@@ -181,7 +189,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
             }
             switch (spec.category()) {
                 // Nothing that could stand still
-                case BELL, FLYWHEEL, MAST, NONE -> {
+                case BELL, FLYWHEEL, MAST, HUSH, DYNAMO, NONE -> {
                 }
                 default -> Works.runs(level, worldPosition, getBlockState().getBlock(), status.ordinal(), statusArg, rate);
             }
@@ -391,7 +399,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     }
 
     private void tune(ServerLevel level) {
-        TechState r = TechState.get(level.getServer());
+        TechState r = Teams.research(this);
         tuning = Plates.tune(level, worldPosition, spec, plates, r.bonus(TechTree.PLATES));
         // Only what can be tuned gets faster by research too: engines and the like have their own numbers
         speed = spec.speed() * tuning.speed() * (spec.plates() > 0 ? 1 + r.bonus(TechTree.WORK_SPEED) : 1);
@@ -437,7 +445,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     /** Everything but the bell, which is rung by hand, and what makes or keeps power by itself. */
     public static boolean takesCondition(MachineSpec spec) {
         return switch (spec.category()) {
-            case BELL, SUN, FLYWHEEL -> false;
+            case BELL, SUN, FLYWHEEL, DYNAMO -> false;
             default -> true;
         };
     }
@@ -483,7 +491,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     public int powerTurn() {
         return switch (spec.category()) {
             case TURBINE -> PowerNet.TURBINES;
-            case SUN -> PowerNet.SUN;
+            case SUN, LAVA, DYNAMO -> PowerNet.SUN;
             default -> PowerNet.ENGINES;
         };
     }
@@ -550,6 +558,43 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
             setChanged();
         }
         return n == stack.getCount() ? ItemStack.EMPTY : stack.copyWithCount(stack.getCount() - n);
+    }
+
+    // ------------------------------------------------------------------ pipes of other mods, which reach into its tanks; ours go by the grid
+
+    @Override
+    public List<Content> contents() {
+        List<Content> out = new ArrayList<>();
+        for (Tank t : work.tanks()) out.add(new Content(t.fluid, t.amount, t.capacity));
+        return out;
+    }
+
+    /** Into what it uses: only what it is set to, or works on. */
+    @Override
+    public int fill(Fluid f, int n, boolean simulate) {
+        int in = 0;
+        for (Tank t : work.tanks()) {
+            int part = t.out || t.fluid != f ? 0 : Math.min(n - in, t.room());
+            if (part <= 0) continue;
+            in += part;
+            if (!simulate) t.amount += part;
+        }
+        if (!simulate && in > 0) setChanged();
+        return in;
+    }
+
+    /** Out of what it makes. */
+    @Override
+    public int drain(Fluid f, int n, boolean simulate) {
+        int out = 0;
+        for (Tank t : work.tanks()) {
+            int part = t.out && t.fluid == f ? Math.min(n - out, t.amount) : 0;
+            if (part <= 0) continue;
+            out += part;
+            if (!simulate) t.amount -= part;
+        }
+        if (!simulate && out > 0) setChanged();
+        return out;
     }
 
     // ------------------------------------------------------------------ container: menus, hoppers, comparators
@@ -749,6 +794,15 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     }
 
     /** Sets the recipe of a fabricator, mixer or still, whoever asks (demo world). False if it can't make that. */
+    /** One of the numbers only its kind has ({@link Work#dial}), and what it has counted, as on its screen: for tests and other packages. */
+    public int reading(int i) {
+        return work.dial(i);
+    }
+
+    public int tally() {
+        return work.count();
+    }
+
     public boolean choose(String recipeId) {
         return choose(level == null ? Recipes.byId(recipeId) : Crafts.recipe(level, recipeId), null);
     }
@@ -765,7 +819,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     /** Whether a player chooses what it makes. */
     public static boolean picks(MachineSpec spec) {
         return switch (spec.category()) {
-            case CRAFT, CHEM, REFINE -> true;
+            case CRAFT, CHEM, REFINE, ECHO, DEEP, TUNE -> true;
             default -> false;
         };
     }
@@ -781,7 +835,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
         if (!(level instanceof ServerLevel server) || !picks(spec)) return Txt.of("paste.no_recipes", "%s has no recipes", getDisplayName());
         Recipe r = Crafts.recipe(server, recipeId);
         if (r == null) return Txt.of("paste.recipe_gone", "That recipe no longer exists");
-        if (!TechState.get(server.getServer()).unlocked(r)) return Txt.of("paste.not_researched", "That recipe is not researched");
+        if (!Teams.research(this).unlocked(r)) return Txt.of("paste.not_researched", "That recipe is not researched");
         if (choose(r, by)) return null;
         return r.category() == spec.category() ? Txt.of("paste.too_many", "%s has too few slots for that recipe", getDisplayName())
                 : Txt.of("paste.cant_make", "%s can't make that", getDisplayName());
@@ -799,7 +853,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
         work.pasteSettings(in);
         if (!(level instanceof ServerLevel server) || !in.contains("recipe")) return;
         Recipe r = Crafts.recipe(server, in.getString("recipe"));
-        if (r != null && r != work.recipe() && TechState.get(server.getServer()).unlocked(r)) choose(r, null);
+        if (r != null && r != work.recipe() && Teams.research(this).unlocked(r)) choose(r, null);
     }
 
     // ------------------------------------------------------------------ telling clients

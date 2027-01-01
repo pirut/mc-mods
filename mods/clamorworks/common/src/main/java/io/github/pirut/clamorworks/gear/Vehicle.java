@@ -11,6 +11,8 @@ import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.Din;
 import io.github.pirut.clamorworks.world.ItemPort;
 import io.github.pirut.clamorworks.world.Looked;
+import io.github.pirut.clamorworks.world.Sounds;
+import io.github.pirut.clamorworks.world.Spot;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -28,8 +30,6 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.ContainerHelper;
@@ -72,13 +72,13 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
     private static final EntityDataAccessor<Integer> FUEL = SynchedEntityData.defineId(Vehicle.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Byte> FLAGS = SynchedEntityData.defineId(Vehicle.class, EntityDataSerializers.BYTE);
     /** Shots for the gun, and for the sprayer. */
-    private static final EntityDataAccessor<Integer> SHOTS = SynchedEntityData.defineId(Vehicle.class, EntityDataSerializers.INT),
+    static final EntityDataAccessor<Integer> SHOTS = SynchedEntityData.defineId(Vehicle.class, EntityDataSerializers.INT),
             LICKS = SynchedEntityData.defineId(Vehicle.class, EntityDataSerializers.INT);
     /** What the gun follows by itself, or -1. */
     private static final EntityDataAccessor<Integer> TARGET = SynchedEntityData.defineId(Vehicle.class, EntityDataSerializers.INT);
     private static final int ARMED = 1, ORDERED = 2;
     /** Which of the gun's loads it fires next. */
-    private static final EntityDataAccessor<Byte> LOADED = SynchedEntityData.defineId(Vehicle.class, EntityDataSerializers.BYTE);
+    static final EntityDataAccessor<Byte> LOADED = SynchedEntityData.defineId(Vehicle.class, EntityDataSerializers.BYTE);
     /** How far the guns can turn up and down. */
     private static final float UP = 60, DOWN = 25;
 
@@ -185,9 +185,9 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         entityData.set(FLAGS, (byte) (on ? b | f : b & ~f));
     }
 
-    /** It has a gun. Only the buggy has to be given one. */
+    /** It has a gun that the one at the wheel or behind it fires. Only the buggy has to be given one; the Skyship's two look after themselves. */
     public boolean armed() {
-        return rig != Rig.BUGGY || flag(ARMED);
+        return rig == Rig.BUGGY ? flag(ARMED) : rig != Rig.SKYSHIP;
     }
 
     /** It is on its way somewhere by itself. */
@@ -200,7 +200,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
     }
 
     /** Ticks between two shots of its gun. */
-    public int pace() {
+    public int every() {
         return rig == Rig.CRAWLER ? 30 : 3;
     }
 
@@ -237,11 +237,11 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         if (!(passenger instanceof ServerPlayer p)) return;
         aboard = p;
         greet = 5;
-        level().playSound(null, getX(), getY(), getZ(), rig == Rig.BUGGY ? SoundEvents.WOODEN_TRAPDOOR_CLOSE : SoundEvents.IRON_TRAPDOOR_CLOSE, SoundSource.NEUTRAL, 0.6f, 0.9f);
+        Sounds.VEHICLE_GET_IN.from(this, 1, rig == Rig.BUGGY ? 1.2f : 0.95f);
     }
 
     /** What somebody who got in has to know: why it won't go, or what the keys do. */
-    private Component greeting(Player p) {
+    protected Component greeting(Player p) {
         if (broken()) return Txt.of("vehicle.is_broken", "It is broken down. Get out and use a Repair Kit on it").withStyle(ChatFormatting.YELLOW);
         if (p == getFirstPassenger() && burn + stock() <= 0) return noFuel();
         Component out = Component.keybind("key.sneak"), fire = Component.keybind("key.use"), jump = Component.keybind("key.jump");
@@ -254,7 +254,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         return guns ? Txt.of("vehicle.keys_gun", "%s: fire. %s: get out", fire, out) : Txt.of("vehicle.keys_out", "%s: get out", out);
     }
 
-    private static Component noFuel() {
+    protected Component noFuel() {
         return Txt.of("vehicle.no_fuel", "No fuel. Put coal or anything else that burns in the trunk").withStyle(ChatFormatting.YELLOW);
     }
 
@@ -264,6 +264,8 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
             case BUGGY -> new Vec3(i == 0 ? -0.375 : 0.375, 0.62, 0.125);
             case CRAWLER -> i == 0 ? new Vec3(0, 2.1, 0.5) : new Vec3(0, 1.62, 1.5);
             case WALKER -> new Vec3(0, 1.0, i == 0 ? -0.6 : 0.5);
+            // See Skyship: they depend on how it hangs
+            case SKYSHIP -> Vec3.ZERO;
         };
     }
 
@@ -280,11 +282,15 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
     @Override
     protected void positionRider(Entity passenger, Entity.MoveFunction callback) {
         super.positionRider(passenger, callback);
-        // In the open car one looks where it goes; from a turret one looks where one looks
-        if (rig != Rig.BUGGY || drive.turned == 0) return;
+        if (!turnsAlong(passenger) || drive.turned == 0) return;
         float by = (float) drive.turned;
         passenger.setYRot(passenger.getYRot() + by);
         passenger.setYHeadRot(passenger.getYHeadRot() + by);
+    }
+
+    /** In the open car one looks where it goes; from a turret one looks where one looks. */
+    protected boolean turnsAlong(Entity passenger) {
+        return rig == Rig.BUGGY;
     }
 
     @Override
@@ -320,7 +326,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
             if (server) {
                 flag(ARMED, true);
                 held.consume(1, player);
-                level().playSound(null, getX(), getY(), getZ(), SoundEvents.METAL_PLACE, SoundSource.NEUTRAL, 1, 0.8f);
+                Sounds.TURRET_LOAD.from(this);
             }
             return InteractionResult.sidedSuccess(!server);
         }
@@ -347,8 +353,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
     @Override
     public void tick() {
         lagO = lag;
-        lag *= 0.62f;
-        if (Math.abs(lag) < 0.01f) lag = 0;
+        lag = settles(lag);
         super.tick();
         if (isControlledByLocalInstance()) {
             ownWay();
@@ -366,6 +371,11 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         else look();
     }
 
+    /** How far the picture of it hangs beside its place a tick later. */
+    protected float settles(float lag) {
+        return Math.abs(lag) < 0.016f ? 0 : lag * 0.62f;
+    }
+
     /** One tick of driving, on whichever side moves it. */
     protected void drive() {
         wish();
@@ -381,7 +391,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         double went = Math.hypot(getX() - x, getZ() - z), wanted = Math.hypot(want.x, want.z);
         if (wanted > 0.01 && went < wanted * 0.98) {
             if (wanted > 0.3 && went < wanted * 0.5) {
-                level().playSound(getControllingPassenger() instanceof Player p ? p : null, getX(), getY(), getZ(), SoundEvents.ZOMBIE_ATTACK_IRON_DOOR, SoundSource.NEUTRAL, 0.5f, 0.7f);
+                Sounds.VEHICLE_BUMP.butFor(getControllingPassenger() instanceof Player p ? p : null, level(), getX(), getY(), getZ(), 1, 1);
             }
             drive.bumped(went / wanted);
         }
@@ -445,7 +455,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
             Vec3 wheel = position().add(turned(new Vec3(s * 0.8, 0.1, 0.9)));
             level().addParticle(new BlockParticleOption(ParticleTypes.BLOCK, ground), wheel.x, wheel.y, wheel.z, 0, 0.12, 0);
         }
-        if (tickCount % 4 == 0) level().playLocalSound(getX(), getY(), getZ(), ground.getSoundType().getHitSound(), SoundSource.NEUTRAL, 0.5f, 0.6f, false);
+        if (tickCount % 6 == 0) Sounds.VEHICLE_SKID.from(this);
     }
 
     public float lean(float partial) {
@@ -482,7 +492,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         Vec3 now = position();
         double went = Math.hypot(now.x - was.x, now.z - was.z);
         ServerPlayer driver = getControllingPassenger() instanceof ServerPlayer p ? p : null;
-        boolean pulls = driver != null && (driver.zza != 0 || driver.xxa != 0) || order != null;
+        boolean pulls = pulls(driver);
         burn(pulls);
         if (pulls && running() && tickCount % 10 == 0) {
             double loud = driver == null ? 1 : Kits.of(driver).suit.loud();
@@ -500,26 +510,46 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         if (tickCount % 10 == 0) count();
     }
 
+    /** Whether the engine has to work right now. */
+    protected boolean pulls(@Nullable ServerPlayer driver) {
+        return driver != null && (driver.zza != 0 || driver.xxa != 0) || order != null;
+    }
+
+    /** What its fire makes of an item, in ticks of burning; 0 if it takes no such thing. */
+    protected int heat(ItemStack stack) {
+        return Fuel.ticks(stack);
+    }
+
+    /** What is left of one: the bucket that the lava came in. */
+    protected ItemStack ashes(ItemStack stack) {
+        Item leaves = stack.getItem().getCraftingRemainingItem();
+        return leaves == null ? ItemStack.EMPTY : new ItemStack(leaves);
+    }
+
+    /** What the fire takes in a tick while somebody sits there and nothing has to be moved. */
+    protected double idles() {
+        return 0.05;
+    }
+
     private void burn(boolean pulls) {
         if (broken()) return;
-        if (burn > 0) burn = Math.max(0, burn - (pulls ? rig.fuel : isVehicle() ? 0.05 : 0));
+        if (burn > 0) burn = Math.max(0, burn - (pulls ? rig.fuel : isVehicle() ? idles() : 0));
         if (burn <= 0 && (isVehicle() || order != null)) {
             for (int i = 0; i < trunk.getContainerSize(); i++) {
                 ItemStack s = trunk.getItem(i);
-                int ticks = Fuel.ticks(s);
+                int ticks = heat(s);
                 if (ticks <= 0) continue;
                 burn = ticks;
-                Item leaves = s.getItem().getCraftingRemainingItem();
+                ItemStack left = ashes(s);
                 trunk.removeItem(i, 1);
-                // The bucket that the lava came in
-                if (leaves != null) Containers.dropItemStack(level(), getX(), getY() + 1, getZ(), trunk.addItem(new ItemStack(leaves)));
+                if (!left.isEmpty()) Containers.dropItemStack(level(), getX(), getY() + 1, getZ(), trunk.addItem(left));
                 stock = stock();
-                if (!lit) level().playSound(null, getX(), getY(), getZ(), SoundEvents.FIRECHARGE_USE, SoundSource.NEUTRAL, 0.5f, 0.7f);
+                if (!lit) Sounds.VEHICLE_START.from(this, 1, rig == Rig.BUGGY ? 1.25f : 0.9f);
                 break;
             }
             boolean out = lit && burn <= 0;
             lit = burn > 0;
-            if (out) level().playSound(null, getX(), getY(), getZ(), SoundEvents.FIRE_EXTINGUISH, SoundSource.NEUTRAL, 0.8f, 0.7f);
+            if (out) Sounds.VEHICLE_STALL.from(this, 1, rig == Rig.BUGGY ? 1.25f : 0.9f);
             // At once when it goes out, and again whenever somebody tries to drive without
             if (out || burn <= 0 && pulls && tickCount % 40 == 0) tell(noFuel());
         }
@@ -530,7 +560,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
 
     private double stock() {
         double sum = 0;
-        for (int i = 0; i < trunk.getContainerSize(); i++) sum += (double) Fuel.ticks(trunk.getItem(i)) * trunk.getItem(i).getCount();
+        for (int i = 0; i < trunk.getContainerSize(); i++) sum += (double) heat(trunk.getItem(i)) * trunk.getItem(i).getCount();
         return sum;
     }
 
@@ -541,7 +571,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         List<LivingEntity> hit = Targets.foes(level, box);
         if (hit.isEmpty()) return;
         DamageSource source = GearDamage.of(level, GearDamage.CRUSH, this, driver);
-        float damage = (float) (rig.crushes() * k * GearDamage.guns(level));
+        float damage = (float) (rig.crushes() * k * GearDamage.guns(level, driver));
         int kills = 0;
         for (LivingEntity e : hit) {
             e.hurt(source, damage);
@@ -551,7 +581,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         }
         if (rig == Rig.BUGGY) wear(0.15f * hit.size());
         if (driver instanceof ServerPlayer p) GearNet.hit(p, hit.size(), kills);
-        level.playSound(null, getX(), getY(), getZ(), SoundEvents.DEEPSLATE_BREAK, SoundSource.NEUTRAL, 0.7f, 0.6f);
+        Sounds.VEHICLE_CRUSH.from(this);
     }
 
     /** Once a second: a driver can't have gone farther than the vehicle can. The game itself only stops what is faster than an arrow. */
@@ -559,12 +589,17 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         long clock = System.nanoTime();
         double seconds = Mth.clamp((clock - checked) / 1e9, 0, 5);
         checked = clock;
-        if (leash.passes(seconds, Math.hypot(now.x - good.x, now.z - good.z), (fuelSeconds() > 0 ? rig.top : rig.top * 0.5) * 20) || driver.isCreative()) {
+        if (honest(seconds, now.subtract(good)) || driver.isCreative()) {
             good = now;
             return;
         }
         setPos(good);
         driver.connection.send(new ClientboundMoveVehiclePacket(this));
+    }
+
+    /** Whether it can have gone that way in that time, with a driver whose own client says so. Asked about once a second. */
+    protected boolean honest(double seconds, Vec3 way) {
+        return leash.passes(seconds, Math.hypot(way.x, way.z), (fuelSeconds() > 0 ? rig.top : rig.top * 0.5) * 20);
     }
 
     protected final void tell(Component line) {
@@ -588,6 +623,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
             case BUGGY -> turned(new Vec3(0, 31 / 16.0, 0.5));
             case CRAWLER -> turned(new Vec3(0, 2, 0.125));
             case WALKER -> new Vec3(0, -0.31, 0);
+            case SKYSHIP -> Vec3.ZERO;
         });
     }
 
@@ -611,7 +647,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         return pivot().add(dir.scale(switch (rig) {
             case BUGGY -> 1.15;
             case CRAWLER -> 2.15;
-            case WALKER -> 1;
+            case WALKER, SKYSHIP -> 1;
         }));
     }
 
@@ -648,8 +684,8 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
             if (self != null || manual) main.press();
             else main.release();
         }
-        double rate = GearDamage.pace(level);
-        for (int n = main.tick(pace(), rate); n > 0; n--) fire(level, g, self);
+        double rate = GearDamage.pace(level, g);
+        for (int n = main.tick(every(), rate); n > 0; n--) fire(level, g, self);
         if (rig != Rig.CRAWLER || g == null) return;
         for (int n = second.tick(Gun.LANCE.every, 1); n > 0; n--) spray(level, g);
     }
@@ -659,7 +695,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         Gun.Load load = next(gun, mainClip);
         if (load == null) {
             main.dry(30);
-            level.playSound(null, getX(), getY(), getZ(), SoundEvents.DISPENSER_FAIL, SoundSource.NEUTRAL, 0.7f, 1.2f);
+            Sounds.GUN_EMPTY.from(this);
             if (g != null) g.displayClientMessage(noAmmo(gun), true);
             return;
         }
@@ -667,7 +703,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         Vec3 mouth = muzzle(a[0], a[1], false);
         Vec3 dir = self != null || g == null ? Vec3.directionFromRotation(a[1], a[0]) : converge(level, g, mouth, gun.range);
         float roll = level.random.nextFloat();
-        double power = GearDamage.guns(level);
+        double power = GearDamage.guns(level, g != null ? g : getControllingPassenger());
         ServerPlayer shooter = g instanceof ServerPlayer p && self == null ? p : null;
         if (gun == Gun.REPEATER) {
             GunPlay.Result r = GunPlay.bolts(level, g != null ? g : this, mouth, dir, gun, load, 1.3, roll, power * (rig == Rig.WALKER ? 1.5 : 1));
@@ -682,8 +718,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
             level.addFreshEntity(s);
         }
         float[] shown = angles(dir);
-        level.playSound(shooter, mouth.x, mouth.y, mouth.z, rig == Rig.CRAWLER ? SoundEvents.FIREWORK_ROCKET_LARGE_BLAST : GunPlay.sound(gun), SoundSource.NEUTRAL,
-                rig == Rig.CRAWLER ? 3 : 0.9f, rig == Rig.CRAWLER ? 0.5f : GunPlay.pitch(gun, roll));
+        (rig == Rig.CRAWLER ? Sounds.VEHICLE_CANNON : GunPlay.sound(gun)).butFor(shooter, level, mouth.x, mouth.y, mouth.z, 1, GunPlay.pitch(gun, roll));
         GearNet.shot(level, shooter, getId(), gun, 1, load.pellets(), roll, getX(), getY(), getZ(), shown[0], shown[1]);
         Din.emit(level, blockPosition(), gun.din);
     }
@@ -692,18 +727,18 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         Gun.Load load = next(Gun.LANCE, secondClip);
         if (load == null) {
             second.dry(30);
-            level.playSound(null, getX(), getY(), getZ(), SoundEvents.DISPENSER_FAIL, SoundSource.NEUTRAL, 0.5f, 1.5f);
+            Sounds.GUN_EMPTY.from(this);
             g.displayClientMessage(noAmmo(Gun.LANCE), true);
             return;
         }
         // The nozzle sits on the nose and turns a third of the way round
         float yaw = getYRot() + Mth.clamp(Mth.wrapDegrees(g.getYRot() - getYRot()), -75, 75);
         Vec3 mouth = muzzle(yaw, 0, true), dir = Vec3.directionFromRotation(Mth.clamp(g.getXRot(), -15, 20), yaw);
-        int n = GunPlay.flame(level, g, getId(), mouth, dir, Gun.LANCE.range + 2, 20, load.damage() * 1.2 * GearDamage.guns(level), 40);
+        int n = GunPlay.flame(level, g, getId(), mouth, dir, Gun.LANCE.range + 2, 20, load.damage() * 1.2 * GearDamage.guns(level, g), 40);
         float roll = level.random.nextFloat();
         ServerPlayer shooter = g instanceof ServerPlayer p ? p : null;
         if (shooter != null && n > 0) GearNet.hit(shooter, n, 0);
-        level.playSound(shooter, mouth.x, mouth.y, mouth.z, GunPlay.sound(Gun.LANCE), SoundSource.NEUTRAL, 0.5f, GunPlay.pitch(Gun.LANCE, roll));
+        GunPlay.sound(Gun.LANCE).butFor(shooter, level, mouth.x, mouth.y, mouth.z, 1, GunPlay.pitch(Gun.LANCE, roll));
         GearNet.shot(level, shooter, getId(), Gun.LANCE, 2, 1, roll, getX(), getY(), getZ(), yaw, Mth.clamp(g.getXRot(), -15, 20));
         Din.emit(level, blockPosition(), Gun.LANCE.din);
     }
@@ -756,6 +791,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
             case BUGGY -> Txt.of("look.buggy", "Two seats, and fast. Use it to get in, sneak and use it for its trunk");
             case CRAWLER -> Txt.of("look.crawler", "Drives over Skarn. Use it to get in, sneak and use it for its trunk");
             case WALKER -> Txt.of("look.walker", "Steps over everything. Use it to get in, sneak and use it for its trunk");
+            case SKYSHIP -> Txt.of("look.skyship", "Flies, with a crew of four. Use it to get on, sneak and use it for its hold");
         };
     }
 
@@ -794,7 +830,11 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         return blow - part;
     }
 
-    private void wear(float damage) {
+    protected Component brokenLine() {
+        return Txt.of("vehicle.broken", "It has broken down. Use a Repair Kit on it");
+    }
+
+    final void wear(float damage) {
         if (broken() || damage <= 0) return;
         float h = Math.max(0, health() - damage / (float) rig.health);
         entityData.set(HEALTH, h);
@@ -802,13 +842,16 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         main.drop();
         second.drop();
         order(null);
-        level().playSound(null, getX(), getY(), getZ(), SoundEvents.ANVIL_LAND, SoundSource.NEUTRAL, 1, 0.5f);
-        tell(Txt.of("vehicle.broken", "It has broken down. Use a Repair Kit on it"));
+        Sounds.VEHICLE_BREAK.from(this);
+        tell(brokenLine());
     }
 
     void mend(float share) {
         entityData.set(HEALTH, Math.min(1, health() + share));
     }
+
+    /** It is about to be gone for good: what it holds outside its trunk goes into that or on the ground. */
+    protected void unload() {}
 
     @Override
     public boolean hurt(DamageSource source, float amount) {
@@ -816,12 +859,13 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         if (source.getEntity() instanceof Player p) {
             // In creative a punch clears it away, as with boats
             if (!p.getAbilities().instabuild || p.getVehicle() == this) return false;
+            unload();
             Containers.dropContents(level(), this, trunk);
             discard();
             return true;
         }
         wear(amount);
-        level().playSound(null, getX(), getY(), getZ(), SoundEvents.METAL_HIT, SoundSource.NEUTRAL, 0.8f, 0.7f);
+        Sounds.VEHICLE_HIT.from(this);
         return true;
     }
 
@@ -904,6 +948,11 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         }
     };
 
+    /** Whether it has room where it is, to be put down there. */
+    protected boolean fits() {
+        return level().noCollision(this, getBoundingBox().deflate(0.05));
+    }
+
     /** For {@code world.EntityPorts}: the vehicle that stands at a block, if one does. */
     @Nullable
     static ItemPort portAt(Level level, BlockPos pos) {
@@ -926,7 +975,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         CompoundTag tag = new CompoundTag();
         addAdditionalSaveData(tag);
         VehicleItem.pack(s, tag);
-        level().playSound(null, getX(), getY(), getZ(), SoundEvents.ITEM_PICKUP, SoundSource.PLAYERS, 0.6f, 0.7f);
+        Sounds.VEHICLE_STOW.from(this);
         player.getInventory().placeItemBackInInventory(s);
         discard();
     }
@@ -942,7 +991,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         tag.putFloat("health", health());
         tag.putDouble("burn", burn);
         tag.putBoolean("armed", flag(ARMED));
-        if (order != null) tag.putLong("order", order.asLong());
+        if (order != null) Spot.put(tag, "order", order);
         clip(tag, "main", mainClip);
         clip(tag, "second", secondClip);
         ContainerHelper.saveAllItems(tag, trunk.getItems(), registryAccess());
@@ -961,7 +1010,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         lit = burn > 0;
         entityData.set(FUEL, Mth.ceil(burn / rig.fuel / 20));
         flag(ARMED, tag.getBoolean("armed"));
-        order = tag.contains("order") ? BlockPos.of(tag.getLong("order")) : null;
+        order = tag.contains("order") ? Spot.get(tag, "order") : null;
         flag(ORDERED, order != null);
         unclip(tag, "main", mainClip, gun());
         unclip(tag, "second", secondClip, Gun.LANCE);

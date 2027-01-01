@@ -15,7 +15,9 @@
   "environment": "*",
   "entrypoints": {
     "main": ["io.github.pirut.clamorworks.fabric.ClamorworksFabric"],
-    "client": ["io.github.pirut.clamorworks.fabric.ClamorworksFabricClient"]
+    "client": ["io.github.pirut.clamorworks.fabric.ClamorworksFabricClient"],
+    "modmenu": ["io.github.pirut.clamorworks.fabric.ClamorworksModMenu"],
+    "jei_mod_plugin": ["io.github.pirut.clamorworks.client.jei.ClamorworksJei"]
   },
   "mixins": ["clamorworks.mixins.json"],
   "depends": {
@@ -24,5 +26,9 @@
     "pirutlib": "${pirutlib_fabric_range}",
     "minecraft": "${minecraft_version}",
     "java": ">=21"
+  },
+  "suggests": {
+    "modmenu": "*",
+    "jei": "*"
   }
 }

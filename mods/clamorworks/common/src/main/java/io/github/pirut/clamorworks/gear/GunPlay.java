@@ -5,6 +5,8 @@ import io.github.pirut.clamorworks.core.gear.Gun;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.Din;
 import io.github.pirut.clamorworks.skarn.GeodeBlockEntity;
+import io.github.pirut.clamorworks.skarn.SkarnEntity;
+import io.github.pirut.clamorworks.world.Sounds;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
@@ -12,13 +14,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import javax.annotation.Nullable;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvent;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
@@ -44,7 +44,7 @@ public final class GunPlay {
         static final Result NONE = new Result(0, 0);
     }
 
-    /** From a client: {m: 0 hand, 1 the vehicle's gun, 2 its sprayer; on}. */
+    /** From a client: {m: 0 hand, 1 the vehicle's gun, 2 its sprayer, 3 the gun of a wagon, 4 a Skyship's rack, 5 another seat of it; on; for 3 also what it points at}. */
     static void trigger(ServerPlayer player, CompoundTag tag) {
         boolean on = tag.getBoolean("on");
         int which = tag.getByte("m");
@@ -52,6 +52,13 @@ public final class GunPlay {
             Kits.Kit kit = Kits.of(player);
             if (on) kit.trigger.press();
             else kit.trigger.release();
+        } else if (which == 3) {
+            WagonGun gun = player.getVehicle() instanceof WagonGun.Seat s ? s.wagonGun(player) : null;
+            if (gun != null) gun.trigger(player, tag);
+        } else if (which == 4 || which == 5) {
+            if (!(player.getVehicle() instanceof Skyship ship)) return;
+            if (which == 4) ship.drop(player, on);
+            else if (on) ship.move(player);
         } else if (player.getVehicle() instanceof Vehicle v) {
             v.trigger(player, which, on);
         }
@@ -66,7 +73,7 @@ public final class GunPlay {
         if (gun == null) return;
         if (!player.isAlive() || player.isSpectator() || player.isUsingItem() && player.getUsedItemHand() == InteractionHand.MAIN_HAND) kit.trigger.drop();
         ServerLevel level = player.serverLevel();
-        int shots = kit.trigger.tick(gun.every, GearDamage.pace(level));
+        int shots = kit.trigger.tick(gun.every, GearDamage.pace(level, player));
         for (int i = 0; i < shots; i++) if (!fire(level, player, kit, gun)) return;
         // In a quiet moment it loads itself, so that the first pull of the next fight is a shot
         if (player.tickCount % 10 == 0 && !kit.trigger.wants() && kit.chamber(gun).left <= 0 && !player.hasInfiniteMaterials()) {
@@ -88,7 +95,7 @@ public final class GunPlay {
             load = load(gun, next);
             if (load == null) {
                 kit.trigger.dry(16);
-                level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.DISPENSER_FAIL, SoundSource.PLAYERS, 0.6f, 1.4f);
+                Sounds.GUN_EMPTY.from(player);
                 player.displayClientMessage(Txt.of("gun.empty", "Out of ammunition. Takes %s", GunItem.ammo(gun)), true);
                 GearNet.hud(player, kit, true);
                 return false;
@@ -102,7 +109,7 @@ public final class GunPlay {
         if (!free) c.left--;
         Vec3 from = player.getEyePosition(), dir = player.getLookAngle();
         float roll = level.random.nextFloat();
-        double power = GearDamage.guns(level), loud = kit.suit.loud();
+        double power = GearDamage.guns(level, player), loud = kit.suit.loud();
         switch (gun) {
             case REPEATER, SCATTER -> {
                 // Crouched and still, it shoots straighter
@@ -119,7 +126,7 @@ public final class GunPlay {
             }
             case LANCE -> kit.hits += flame(level, player, player.getId(), from, dir, gun.range, gun.spread, load.damage() * power, 32);
         }
-        level.playSound(player, player.getX(), player.getY(), player.getZ(), sound(gun), SoundSource.PLAYERS, loudness(gun), pitch(gun, roll));
+        sound(gun).butFor(player, level, player.getX(), player.getY(), player.getZ(), 1, pitch(gun, roll));
         GearNet.shot(level, player, player.getId(), gun, 0, load.pellets(), roll, player);
         Din.emit(level, player.blockPosition(), gun.din * loud);
         if (gun != Gun.LANCE || level.getGameTime() % 20 < gun.every) GearNet.hud(player, kit, false);
@@ -148,7 +155,7 @@ public final class GunPlay {
         take(player, next, load, kit.chamber(gun));
         kit.trigger.dry(CHANGE);
         kit.opening = CHANGE;
-        level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.METAL_PLACE, SoundSource.PLAYERS, 0.7f, 1.6f);
+        Sounds.GUN_LOAD.from(player);
         GearNet.hud(player, kit, true);
     }
 
@@ -253,10 +260,13 @@ public final class GunPlay {
     static int flame(ServerLevel level, @Nullable Entity owner, int seed, Vec3 from, Vec3 dir, double range, double half, double damage, int most) {
         DamageSource source = GearDamage.of(level, GearDamage.FLAME, null, owner);
         int n = 0;
+        boolean cold = false;
         for (LivingEntity e : Targets.cone(level, from, dir, range, half, most)) {
             if (e.hurt(source, (float) damage)) n++;
+            else if (e instanceof SkarnEntity s && s.cinder()) cold = true;
             if (!e.fireImmune()) e.igniteForSeconds(4);
         }
+        if (cold && n == 0 && owner instanceof ServerPlayer p) cold(p);
         if ((level.getGameTime() + seed) / 4 % 3 == 0) {
             BlockHitResult end = Targets.sight(level, from, dir, range * (0.55 + 0.4 * level.random.nextDouble()));
             Spill.drop(level, end.getLocation().subtract(dir.scale(0.3)), Spill.Kind.FIRE, 1.6f, 90, damage * 0.5, owner);
@@ -264,33 +274,30 @@ public final class GunPlay {
         return n;
     }
 
+    /** They are made of what one burns them with. Said now and then, not with every lick. */
+    private static void cold(ServerPlayer player) {
+        Kits.Kit kit = Kits.of(player);
+        long now = player.level().getGameTime();
+        if (now - kit.coldTold < 60 && now >= kit.coldTold) return;
+        kit.coldTold = now;
+        player.displayClientMessage(Txt.of("gun.cinder", "Fire does nothing to Cinder Skarn. Bolts do, and beams twice as much").withStyle(ChatFormatting.YELLOW), true);
+    }
+
     // ------------------------------------------------------------------ sounds: the shooter's client plays them at once, the server to everyone else
 
-    public static SoundEvent sound(Gun gun) {
+    /** As loud as the gun is already: play it at 1. */
+    public static Sounds.Sound sound(Gun gun) {
         return switch (gun) {
-            case REPEATER -> SoundEvents.CROSSBOW_SHOOT;
-            case SCATTER -> SoundEvents.FIREWORK_ROCKET_BLAST;
-            case LAUNCHER -> SoundEvents.DISPENSER_LAUNCH;
-            case LANCE -> SoundEvents.FIRECHARGE_USE;
+            case REPEATER -> Sounds.GUN_REPEATER;
+            case SCATTER -> Sounds.GUN_SCATTER;
+            case LAUNCHER -> Sounds.GUN_LAUNCHER;
+            case LANCE -> Sounds.GUN_LANCE;
         };
     }
 
-    public static float loudness(Gun gun) {
-        return switch (gun) {
-            case REPEATER -> 0.55f;
-            case SCATTER -> 1.6f;
-            case LAUNCHER -> 1.5f;
-            case LANCE -> 0.35f;
-        };
-    }
-
+    /** No two shots quite the same. */
     public static float pitch(Gun gun, float roll) {
-        return roll * 0.15f + switch (gun) {
-            case REPEATER -> 1.45f;
-            case SCATTER -> 0.6f;
-            case LAUNCHER -> 0.5f;
-            case LANCE -> 0.55f;
-        };
+        return (gun == Gun.LANCE ? 0.9f : 0.94f) + roll * 0.12f;
     }
 
     private GunPlay() {}

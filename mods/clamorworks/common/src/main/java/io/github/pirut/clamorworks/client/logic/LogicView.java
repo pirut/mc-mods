@@ -4,10 +4,12 @@ import io.github.pirut.clamorworks.client.screen.MachineScreen;
 import io.github.pirut.clamorworks.core.logic.Tie;
 import io.github.pirut.clamorworks.logic.KnotKind;
 import io.github.pirut.clamorworks.logic.LogicNet;
+import io.github.pirut.clamorworks.logic.MapPlans;
 import io.github.pirut.clamorworks.logic.Names;
 import io.github.pirut.clamorworks.machine.MachineBlockEntity;
 import io.github.pirut.clamorworks.machine.MachineMenu;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Spot;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -53,7 +55,7 @@ public final class LogicView {
     }
 
     public static void live(CompoundTag tag) {
-        BlockPos pos = BlockPos.of(tag.getLong("pos"));
+        BlockPos pos = Spot.get(tag, "pos");
         if (pos.equals(machine)) {
             Tie.Settings set = tag.contains("set") ? Tie.Settings.parse(tag.getString("set")) : null;
             when = set == null || set.when() == null ? null : Txt.of("screen.runs_while", "Runs while %s", Names.of(set.when()));
@@ -77,8 +79,22 @@ public final class LogicView {
     }
 
     public static void marks(CompoundTag tag) {
-        MapStore.here();
-        MapStore.marks = tag;
+        MapStore.marks(tag);
+    }
+
+    /** About building from the map, and the library: see {@link MapPlans}. */
+    public static void built(CompoundTag tag) {
+        Screen now = Minecraft.getInstance().screen;
+        switch (tag.getString("do")) {
+            case "have" -> Chosen.have(tag);
+            case "look" -> MapBuild.look(tag);
+            case "said" -> {
+                if (now instanceof LibraryScreen s) s.said(MapBuild.read(tag, "text"));
+                else MapBuild.said(MapBuild.read(tag, "text"));
+            }
+            default -> {
+            }
+        }
     }
 
     // ------------------------------------------------------------------ the line on a machine's screen

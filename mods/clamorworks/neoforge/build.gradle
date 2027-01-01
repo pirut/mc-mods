@@ -2,6 +2,15 @@ plugins {
     id 'mcmods.neoforge'
 }
 
+dependencies {
+    // Recipes in its list. The whole mod, as on Fabric; only mezz.jei.api is for us
+    compileOnly("maven.modrinth:jei:${jei_neoforge_version}") { transitive = false }
+    // Next to ours in the runs of this folder, for CI's checks: CLAMORWORKS_WITH=jei. Without it we run alone.
+    if (providers.environmentVariable('CLAMORWORKS_WITH').getOrElse('').split(',')*.trim().contains('jei')) {
+        runtimeOnly("maven.modrinth:jei:${jei_neoforge_version}") { transitive = false }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // CI-only screenshots and checks (.github/workflows/clamorworks-screenshots.yml). The driver is its own mod
 // (clamorworksshots) in its own source set: never in the release jar (`jar` packages sourceSets.main only), loaded only

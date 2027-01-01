@@ -1,13 +1,12 @@
 package io.github.pirut.clamorworks.gear;
 
+import io.github.pirut.clamorworks.world.Sounds;
 import java.util.UUID;
 import javax.annotation.Nullable;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -61,7 +60,7 @@ public final class TinHopper extends Glide {
         }
         if (++age > RUNS) {
             level.sendParticles(ParticleTypes.POOF, getX(), getY() + 0.2, getZ(), 5, 0.1, 0.1, 0.1, 0.02);
-            level.playSound(null, getX(), getY(), getZ(), SoundEvents.METAL_PLACE, SoundSource.PLAYERS, 0.4f, 1.9f);
+            Sounds.HOPPER_DONE.from(this);
             discard();
             return;
         }
@@ -89,7 +88,7 @@ public final class TinHopper extends Glide {
             butt = 9;
             if (foe.hurt(GearDamage.of(level, GearDamage.BOLT, this, owner(level)), (float) damage)) Bursts.push(foe, position(), 0.12);
             setDeltaMovement(getDeltaMovement().multiply(-0.5, 1, -0.5).add(0, 0.12, 0));
-            level.playSound(null, getX(), getY(), getZ(), SoundEvents.METAL_HIT, SoundSource.PLAYERS, 0.4f, 1.7f);
+            Sounds.HOPPER_BUTT.from(this);
         }
     }
 

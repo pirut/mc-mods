@@ -8,6 +8,7 @@ import io.github.pirut.clamorworks.client.logic.MapScreen;
 import io.github.pirut.clamorworks.client.logic.StampKeys;
 import io.github.pirut.clamorworks.client.screen.MachineScreen;
 import io.github.pirut.clamorworks.logic.LogicNet;
+import io.github.pirut.clamorworks.logic.MapPlans;
 import io.github.pirut.lib.ClientHooks;
 import net.minecraft.client.Minecraft;
 
@@ -23,6 +24,7 @@ public final class LogicClient {
         LogicNet.onAlert = AlertView::alert;
         LogicNet.onTiles = LogicView::tiles;
         LogicNet.onMarks = LogicView::marks;
+        MapPlans.onAnswer = LogicView::built;
         LogicNet.openLedger = () -> Minecraft.getInstance().setScreen(new LedgerScreen(null));
         MachineScreen.condition = LogicView::condition;
         MachineScreen.editCondition = LogicView::edit;

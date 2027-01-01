@@ -1,9 +1,10 @@
 package io.github.pirut.clamorworks.skarn;
 
 import io.github.pirut.clamorworks.core.TechTree;
-import io.github.pirut.clamorworks.machine.BigBlock;
-import io.github.pirut.clamorworks.machine.TechState;
+import io.github.pirut.clamorworks.gear.Sights;
+import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.SignalPort;
+import io.github.pirut.clamorworks.world.Spot;
 import java.util.List;
 import java.util.Objects;
 import javax.annotation.Nullable;
@@ -154,14 +155,8 @@ public abstract class TurretBlockEntity extends BlockEntity implements SignalPor
         return Mth.lerp(partialTick, pitchO, pitch);
     }
 
-    /** Those in range, to choose from; shared, as turrets look one after the other. */
-    private static final SkarnEntity[] IN_RANGE = new SkarnEntity[1200];
-    private static final SkarnEntity[] FIRST = new SkarnEntity[4];
-    private static final double[] FIRST_D = new double[FIRST.length];
-
     /**
-     * Picks whom to shoot: the nearest awake Skarn in sight, since those are at the wall, but not one that other turrets have already
-     * promised enough to kill. Guards asleep round a nest are left to sleep.
+     * Picks whom to shoot: see {@link Sights#pick}, or else a nest in sight.
      */
     protected void choose(ServerLevel level) {
         if (!able() || !SignalPort.allowed(level, worldPosition)) {
@@ -169,68 +164,15 @@ public abstract class TurretBlockEntity extends BlockEntity implements SignalPor
             return;
         }
         Vec3 from = pivot();
-        long now = level.getGameTime();
-        SkarnWorld world = SkarnWorld.of(level);
-        int n = world.swarm().near(from.x, from.z, range(), IN_RANGE), found = 0;
-        for (int i = 0; i < n; i++) {
-            SkarnEntity e = IN_RANGE[i];
-            IN_RANGE[i] = null;
-            if (e != creature && e.spoken(now) <= 0) continue;
-            double d = e.distanceToSqr(from);
-            if (d > range() * range()) continue;
-            // The few nearest, in order: looking along a line is the dear part
-            int at = found < FIRST.length ? found++ : FIRST.length;
-            for (; at > 0 && FIRST_D[at - 1] > d; at--) {
-                if (at == FIRST.length) continue;
-                FIRST[at] = FIRST[at - 1];
-                FIRST_D[at] = FIRST_D[at - 1];
-            }
-            if (at == FIRST.length) continue;
-            FIRST[at] = e;
-            FIRST_D[at] = d;
-        }
-        SkarnEntity best = null;
-        for (int i = 0; i < found; i++) {
-            if (best == null && valid(level, FIRST[i], from)) best = FIRST[i];
-            FIRST[i] = null;
-        }
+        SkarnEntity best = Sights.pick(level, from, range(), Vec3.ZERO, creature, null);
         if (best != null) {
-            // Not from one to the other and back: the one it is on will do unless it is much farther off
-            boolean stay = creature != null && best != creature && creature.spoken(now) > 0 && creature.distanceToSqr(from) < 2 * best.distanceToSqr(from)
-                    && valid(level, creature, from);
-            if (!stay) target(best, null);
+            target(best, null);
             return;
         }
-        BlockPos nest = world.nearestGeode(worldPosition);
+        BlockPos nest = SkarnWorld.of(level).nearestGeode(worldPosition);
         boolean sees = nest != null && nest.closerToCenterThan(from, range()) && level.isLoaded(nest)
-                && level.getBlockState(nest).getBlock() instanceof GeodeBlock && clear(level, from, Vec3.atBottomCenterOf(nest).add(0, 1.1, 0), nest);
+                && level.getBlockState(nest).getBlock() instanceof GeodeBlock && Sights.clear(level, from, Vec3.atBottomCenterOf(nest).add(0, 1.1, 0), nest);
         target(null, sees ? nest : null);
-    }
-
-    private boolean valid(ServerLevel level, SkarnEntity e, Vec3 from) {
-        if (!e.isAlive() || e.level() != level || e.distanceToSqr(from) > range() * range()) return false;
-        // The middle, or for tall ones the top
-        return clear(level, from, e.position().add(0, e.getBbHeight() * 0.55, 0), null)
-                || e.getBbHeight() > 1 && clear(level, from, e.position().add(0, e.getBbHeight() * 0.9, 0), null);
-    }
-
-    /** Nothing solid between. {@code end}: a geode whose own blocks don't count. */
-    private static boolean clear(ServerLevel level, Vec3 from, Vec3 to, @Nullable BlockPos end) {
-        Vec3 way = to.subtract(from);
-        double far = way.length();
-        if (far < 1.2) return true;
-        // From outside the turret's own upper block
-        Vec3 start = from.add(way.scale(0.9 / far));
-        for (int walls = 0; walls < 4; walls++) {
-            BlockHitResult hit = level.clip(new ClipContext(start, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
-            if (hit.getType() == HitResult.Type.MISS || end != null && BigBlock.resolve(level, hit.getBlockPos()).equals(end)) return true;
-            // Fences and walls stop feet half a block above what there is to see of them: bolts go over
-            double over = hit.getBlockPos().getY() + 1, beyond = hit.getLocation().distanceTo(from) + 1.1;
-            if (hit.getLocation().y < over || beyond >= far) return false;
-            start = from.add(way.scale(beyond / far));
-            if (start.y < over) return false;
-        }
-        return false;
     }
 
     private void target(@Nullable SkarnEntity e, @Nullable BlockPos nest) {
@@ -254,10 +196,15 @@ public abstract class TurretBlockEntity extends BlockEntity implements SignalPor
     // ------------------------------------------------------------------ hurting
 
     /** What an amount of damage is with what research adds. */
+    /** What research adds to this kind of turret alone, as a fraction. */
+    protected double moreDamage() {
+        return 0;
+    }
+
     protected float raised(ServerLevel level, double amount) {
         if (--bonusIn <= 0) {
             bonusIn = 20;
-            bonus = 1 + Math.max(0, TechState.get(level.getServer()).research().bonus(TechTree.TURRET_DAMAGE));
+            bonus = 1 + Math.max(0, Teams.research(this).bonus(TechTree.TURRET_DAMAGE) + moreDamage());
         }
         return (float) (amount * bonus);
     }
@@ -276,7 +223,11 @@ public abstract class TurretBlockEntity extends BlockEntity implements SignalPor
 
     /** Hurts the target. */
     protected void damage(ServerLevel level, double amount) {
-        float dealt = raised(level, amount);
+        hit(level, raised(level, amount));
+    }
+
+    /** The same with everything in it already. */
+    protected void hit(ServerLevel level, float dealt) {
         if (creature != null && creature.isAlive()) {
             shoot(level, creature, dealt);
         } else if (geode != null && level.getBlockEntity(geode) instanceof GeodeBlockEntity nest) {
@@ -311,7 +262,7 @@ public abstract class TurretBlockEntity extends BlockEntity implements SignalPor
         tag.putFloat("yaw", yaw);
         tag.putFloat("pitch", pitch);
         tag.putInt("target", targetId);
-        if (geode != null) tag.putLong("nest", geode.asLong());
+        if (geode != null) Spot.put(tag, "nest", geode);
         writeShown(tag);
         return tag;
     }
@@ -339,7 +290,7 @@ public abstract class TurretBlockEntity extends BlockEntity implements SignalPor
         }
         if (!shown) return;
         targetId = tag.getInt("target");
-        geode = tag.contains("nest") ? BlockPos.of(tag.getLong("nest")) : null;
+        geode = tag.contains("nest") ? Spot.get(tag, "nest") : null;
         readShown(tag);
     }
 }

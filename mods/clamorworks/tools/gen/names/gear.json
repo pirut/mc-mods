@@ -2,7 +2,7 @@
  "blocks": {
   "flame_turret": [
    "Flame Turret",
-   "Reaches 11 blocks and hurts everything in its cone. Any oil will do; light oil burns hottest."
+   "Reaches 11 blocks and hurts everything in its cone. Any oil will do; light oil burns hottest. Does nothing to Cinder Skarn."
   ],
   "long_gun": [
    "Long Gun",
@@ -32,7 +32,7 @@
   ],
   "flame_lance": [
    "Flame Lance",
-   "Burns everything in front of you, and leaves the ground burning."
+   "Burns everything in front of you, and leaves the ground burning. Does nothing to Cinder Skarn."
   ],
   "scatter_shell": [
    "Scatter Shell",
@@ -82,6 +82,10 @@
    "Walker",
    "Steps over everything and shoots by itself. Crouch and click through a spyglass: it walks there alone."
   ],
+  "skyship": [
+   "Skyship",
+   "Flies anywhere. One at the wheel, two at the guns, one to mend it on the way. Burns lava drums or ember cells. Left beside a fence, it ties itself up."
+  ],
   "plug_cell": [
    "Cell Plug-in",
    "Holds 160 charge for the other plug-ins."
@@ -121,6 +125,14 @@
   "plug_hush": [
    "Hush Plug-in",
    "Your guns and engines make half the noise."
+  ],
+  "plug_echo": [
+   "Echo Plug-in",
+   "Strike a tuning fork: for some seconds you see Skarn, nests and lodes within 48 blocks through rock. Marks show where more Skarn are."
+  ],
+  "plug_cinder": [
+   "Cinder Lining",
+   "Walk on lava and through fire while your cells last. It counts down, and warns you before the end."
   ]
  },
  "entities": {
@@ -129,7 +141,8 @@
   "tin_hopper": "Tin Hopper",
   "buggy": "Buggy",
   "crawler": "Crawler",
-  "walker": "Walker"
+  "walker": "Walker",
+  "skyship": "Skyship"
  },
  "no_loot": [],
  "axe": [],

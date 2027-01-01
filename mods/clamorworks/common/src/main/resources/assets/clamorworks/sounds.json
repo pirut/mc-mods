@@ -1,0 +1,2723 @@
+{
+ "machine.burner_drill": {
+  "subtitle": "subtitles.clamorworks.machine.burner_drill",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/burner_drill",
+    "attenuation_distance": 20
+   }
+  ]
+ },
+ "machine.bore": {
+  "subtitle": "subtitles.clamorworks.machine.bore",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/bore",
+    "attenuation_distance": 28
+   }
+  ]
+ },
+ "machine.arc_kiln": {
+  "subtitle": "subtitles.clamorworks.machine.arc_kiln",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/arc_kiln",
+    "attenuation_distance": 18
+   }
+  ]
+ },
+ "machine.stone_fabricator": {
+  "subtitle": "subtitles.clamorworks.machine.stone_fabricator",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/stone_fabricator",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "machine.iron_fabricator": {
+  "subtitle": "subtitles.clamorworks.machine.iron_fabricator",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/iron_fabricator",
+    "attenuation_distance": 20
+   }
+  ]
+ },
+ "machine.diamond_fabricator": {
+  "subtitle": "subtitles.clamorworks.machine.diamond_fabricator",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/diamond_fabricator",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "machine.mixer": {
+  "subtitle": "subtitles.clamorworks.machine.mixer",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/mixer",
+    "attenuation_distance": 20
+   }
+  ]
+ },
+ "machine.still": {
+  "subtitle": "subtitles.clamorworks.machine.still",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/still",
+    "attenuation_distance": 22
+   }
+  ]
+ },
+ "machine.intake_pump": {
+  "subtitle": "subtitles.clamorworks.machine.intake_pump",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/intake_pump",
+    "attenuation_distance": 10
+   }
+  ]
+ },
+ "machine.seep_jack": {
+  "subtitle": "subtitles.clamorworks.machine.seep_jack",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/seep_jack",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "machine.boiler": {
+  "subtitle": "subtitles.clamorworks.machine.boiler",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/boiler",
+    "attenuation_distance": 18
+   }
+  ]
+ },
+ "machine.steam_engine": {
+  "subtitle": "subtitles.clamorworks.machine.steam_engine",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/steam_engine",
+    "attenuation_distance": 22
+   }
+  ]
+ },
+ "machine.flywheel": {
+  "subtitle": "subtitles.clamorworks.machine.flywheel",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/flywheel",
+    "attenuation_distance": 12
+   }
+  ]
+ },
+ "machine.reckoner": {
+  "subtitle": "subtitles.clamorworks.machine.reckoner",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/reckoner",
+    "attenuation_distance": 12
+   }
+  ]
+ },
+ "machine.tuning_mast": {
+  "subtitle": "subtitles.clamorworks.machine.tuning_mast",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/tuning_mast",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "machine.pump": {
+  "subtitle": "subtitles.clamorworks.machine.pump",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/pump",
+    "attenuation_distance": 11
+   }
+  ]
+ },
+ "machine.ember_reactor": {
+  "subtitle": "subtitles.clamorworks.machine.ember_reactor",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/ember_reactor",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "machine.heat_exchanger": {
+  "subtitle": "subtitles.clamorworks.machine.heat_exchanger",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/heat_exchanger",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "machine.turbine": {
+  "subtitle": "subtitles.clamorworks.machine.turbine",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/turbine",
+    "attenuation_distance": 32
+   }
+  ]
+ },
+ "machine.great_bell": {
+  "subtitle": "subtitles.clamorworks.machine.great_bell",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/great_bell",
+    "attenuation_distance": 40
+   }
+  ]
+ },
+ "machine.lava_engine": {
+  "subtitle": "subtitles.clamorworks.machine.lava_engine",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/lava_engine",
+    "attenuation_distance": 32
+   }
+  ]
+ },
+ "machine.echo_chamber": {
+  "subtitle": "subtitles.clamorworks.machine.echo_chamber",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/echo_chamber",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "machine.hush_post": {
+  "subtitle": "subtitles.clamorworks.machine.hush_post",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/hush_post",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "machine.echo_relay": {
+  "subtitle": "subtitles.clamorworks.machine.echo_relay",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/echo_relay",
+    "attenuation_distance": 12
+   }
+  ]
+ },
+ "machine.netherite_fabricator": {
+  "subtitle": "subtitles.clamorworks.machine.netherite_fabricator",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/netherite_fabricator",
+    "attenuation_distance": 28
+   }
+  ]
+ },
+ "machine.din_dynamo": {
+  "subtitle": "subtitles.clamorworks.machine.din_dynamo",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/din_dynamo",
+    "attenuation_distance": 22
+   }
+  ]
+ },
+ "machine.deep_drill": {
+  "subtitle": "subtitles.clamorworks.machine.deep_drill",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/deep_drill",
+    "attenuation_distance": 48
+   }
+  ]
+ },
+ "machine.tuner": {
+  "subtitle": "subtitles.clamorworks.machine.tuner",
+  "sounds": [
+   {
+    "name": "clamorworks:machine/tuner",
+    "attenuation_distance": 20
+   }
+  ]
+ },
+ "reactor.song": {
+  "subtitle": "subtitles.clamorworks.reactor.song",
+  "sounds": [
+   {
+    "name": "clamorworks:reactor/song",
+    "attenuation_distance": 28
+   }
+  ]
+ },
+ "reactor.tune": {
+  "subtitle": "subtitles.clamorworks.reactor.tune",
+  "sounds": [
+   {
+    "name": "clamorworks:reactor/tune",
+    "attenuation_distance": 32
+   }
+  ]
+ },
+ "reactor.alarm": {
+  "subtitle": "subtitles.clamorworks.reactor.alarm",
+  "sounds": [
+   {
+    "name": "clamorworks:reactor/alarm1",
+    "attenuation_distance": 48
+   },
+   {
+    "name": "clamorworks:reactor/alarm2",
+    "attenuation_distance": 48
+   }
+  ]
+ },
+ "reactor.crack": {
+  "subtitle": "subtitles.clamorworks.reactor.crack",
+  "sounds": [
+   {
+    "name": "clamorworks:reactor/crack",
+    "attenuation_distance": 96
+   }
+  ]
+ },
+ "reactor.mend": {
+  "subtitle": "subtitles.clamorworks.reactor.mend",
+  "sounds": [
+   {
+    "name": "clamorworks:reactor/mend1",
+    "attenuation_distance": 18
+   },
+   {
+    "name": "clamorworks:reactor/mend2",
+    "attenuation_distance": 18
+   }
+  ]
+ },
+ "bell.ring": {
+  "subtitle": "subtitles.clamorworks.bell.ring",
+  "sounds": [
+   {
+    "name": "clamorworks:bell/ring",
+    "attenuation_distance": 192
+   }
+  ]
+ },
+ "bell.far": {
+  "subtitle": "subtitles.clamorworks.bell.far",
+  "sounds": [
+   {
+    "name": "clamorworks:bell/far",
+    "attenuation_distance": 32
+   }
+  ]
+ },
+ "bell.echo": {
+  "subtitle": "subtitles.clamorworks.bell.echo",
+  "sounds": [
+   {
+    "name": "clamorworks:bell/echo",
+    "attenuation_distance": 32
+   }
+  ]
+ },
+ "bell.cast": {
+  "subtitle": "subtitles.clamorworks.bell.cast",
+  "sounds": [
+   {
+    "name": "clamorworks:bell/cast1",
+    "attenuation_distance": 20
+   },
+   {
+    "name": "clamorworks:bell/cast2",
+    "attenuation_distance": 20
+   }
+  ]
+ },
+ "echo.ring": {
+  "subtitle": "subtitles.clamorworks.echo.ring",
+  "sounds": [
+   {
+    "name": "clamorworks:echo/ring1",
+    "attenuation_distance": 20
+   },
+   {
+    "name": "clamorworks:echo/ring2",
+    "attenuation_distance": 20
+   }
+  ]
+ },
+ "echo.send": {
+  "subtitle": "subtitles.clamorworks.echo.send",
+  "sounds": [
+   {
+    "name": "clamorworks:echo/send1",
+    "attenuation_distance": 18
+   },
+   {
+    "name": "clamorworks:echo/send2",
+    "attenuation_distance": 18
+   }
+  ]
+ },
+ "belt.run": {
+  "subtitle": "subtitles.clamorworks.belt.run",
+  "sounds": [
+   {
+    "name": "clamorworks:belt/run",
+    "attenuation_distance": 9
+   }
+  ]
+ },
+ "belt.rush": {
+  "subtitle": "subtitles.clamorworks.belt.rush",
+  "sounds": [
+   {
+    "name": "clamorworks:belt/rush",
+    "attenuation_distance": 12
+   }
+  ]
+ },
+ "belt.put": {
+  "subtitle": "subtitles.clamorworks.belt.put",
+  "sounds": [
+   {
+    "name": "clamorworks:belt/put1",
+    "attenuation_distance": 10
+   },
+   {
+    "name": "clamorworks:belt/put2",
+    "attenuation_distance": 10
+   }
+  ]
+ },
+ "belt.take": {
+  "subtitle": "subtitles.clamorworks.belt.take",
+  "sounds": [
+   {
+    "name": "clamorworks:belt/take1",
+    "attenuation_distance": 10
+   },
+   {
+    "name": "clamorworks:belt/take2",
+    "attenuation_distance": 10
+   }
+  ]
+ },
+ "arm.burner": {
+  "subtitle": "subtitles.clamorworks.arm.burner",
+  "sounds": [
+   {
+    "name": "clamorworks:arm/burner1",
+    "attenuation_distance": 18
+   },
+   {
+    "name": "clamorworks:arm/burner2",
+    "attenuation_distance": 18
+   },
+   {
+    "name": "clamorworks:arm/burner3",
+    "attenuation_distance": 18
+   }
+  ]
+ },
+ "arm.swing": {
+  "subtitle": "subtitles.clamorworks.arm.swing",
+  "sounds": [
+   {
+    "name": "clamorworks:arm/swing1",
+    "attenuation_distance": 12
+   },
+   {
+    "name": "clamorworks:arm/swing2",
+    "attenuation_distance": 12
+   },
+   {
+    "name": "clamorworks:arm/swing3",
+    "attenuation_distance": 12
+   }
+  ]
+ },
+ "arm.long": {
+  "subtitle": "subtitles.clamorworks.arm.long",
+  "sounds": [
+   {
+    "name": "clamorworks:arm/long1",
+    "attenuation_distance": 14
+   },
+   {
+    "name": "clamorworks:arm/long2",
+    "attenuation_distance": 14
+   },
+   {
+    "name": "clamorworks:arm/long3",
+    "attenuation_distance": 14
+   }
+  ]
+ },
+ "arm.quick": {
+  "subtitle": "subtitles.clamorworks.arm.quick",
+  "sounds": [
+   {
+    "name": "clamorworks:arm/quick1",
+    "attenuation_distance": 11
+   },
+   {
+    "name": "clamorworks:arm/quick2",
+    "attenuation_distance": 11
+   },
+   {
+    "name": "clamorworks:arm/quick3",
+    "attenuation_distance": 11
+   },
+   {
+    "name": "clamorworks:arm/quick4",
+    "attenuation_distance": 11
+   }
+  ]
+ },
+ "arm.bulk": {
+  "subtitle": "subtitles.clamorworks.arm.bulk",
+  "sounds": [
+   {
+    "name": "clamorworks:arm/bulk1",
+    "attenuation_distance": 16
+   },
+   {
+    "name": "clamorworks:arm/bulk2",
+    "attenuation_distance": 16
+   },
+   {
+    "name": "clamorworks:arm/bulk3",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "pole.on": {
+  "subtitle": "subtitles.clamorworks.pole.on",
+  "sounds": [
+   {
+    "name": "clamorworks:pole/on1",
+    "attenuation_distance": 14
+   },
+   {
+    "name": "clamorworks:pole/on2",
+    "attenuation_distance": 14
+   }
+  ]
+ },
+ "pole.off": {
+  "subtitle": "subtitles.clamorworks.pole.off",
+  "sounds": [
+   {
+    "name": "clamorworks:pole/off1",
+    "attenuation_distance": 14
+   },
+   {
+    "name": "clamorworks:pole/off2",
+    "attenuation_distance": 14
+   }
+  ]
+ },
+ "wire.join": {
+  "subtitle": "subtitles.clamorworks.wire.join",
+  "sounds": [
+   {
+    "name": "clamorworks:wire/join1",
+    "attenuation_distance": 12
+   },
+   {
+    "name": "clamorworks:wire/join2",
+    "attenuation_distance": 12
+   }
+  ]
+ },
+ "wire.cut": {
+  "subtitle": "subtitles.clamorworks.wire.cut",
+  "sounds": [
+   {
+    "name": "clamorworks:wire/cut1",
+    "attenuation_distance": 12
+   },
+   {
+    "name": "clamorworks:wire/cut2",
+    "attenuation_distance": 12
+   }
+  ]
+ },
+ "seep.bubble": {
+  "subtitle": "subtitles.clamorworks.seep.bubble",
+  "sounds": [
+   {
+    "name": "clamorworks:seep/bubble1",
+    "attenuation_distance": 10
+   },
+   {
+    "name": "clamorworks:seep/bubble2",
+    "attenuation_distance": 10
+   },
+   {
+    "name": "clamorworks:seep/bubble3",
+    "attenuation_distance": 10
+   }
+  ]
+ },
+ "tool.place": {
+  "subtitle": "subtitles.clamorworks.tool.place",
+  "sounds": [
+   {
+    "name": "clamorworks:tool/place1",
+    "attenuation_distance": 16
+   },
+   {
+    "name": "clamorworks:tool/place2",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "tool.spanner": {
+  "subtitle": "subtitles.clamorworks.tool.spanner",
+  "sounds": [
+   {
+    "name": "clamorworks:tool/spanner1",
+    "attenuation_distance": 14
+   },
+   {
+    "name": "clamorworks:tool/spanner2",
+    "attenuation_distance": 14
+   }
+  ]
+ },
+ "tool.copy": {
+  "subtitle": "subtitles.clamorworks.tool.copy",
+  "sounds": [
+   {
+    "name": "clamorworks:tool/copy1",
+    "attenuation_distance": 8
+   },
+   {
+    "name": "clamorworks:tool/copy2",
+    "attenuation_distance": 8
+   }
+  ]
+ },
+ "tool.paste": {
+  "subtitle": "subtitles.clamorworks.tool.paste",
+  "sounds": [
+   {
+    "name": "clamorworks:tool/paste1",
+    "attenuation_distance": 12
+   },
+   {
+    "name": "clamorworks:tool/paste2",
+    "attenuation_distance": 12
+   }
+  ]
+ },
+ "tool.refuse": {
+  "subtitle": "subtitles.clamorworks.tool.refuse",
+  "sounds": [
+   {
+    "name": "clamorworks:tool/refuse1",
+    "attenuation_distance": 8
+   },
+   {
+    "name": "clamorworks:tool/refuse2",
+    "attenuation_distance": 8
+   }
+  ]
+ },
+ "tool.plate": {
+  "subtitle": "subtitles.clamorworks.tool.plate",
+  "sounds": [
+   {
+    "name": "clamorworks:tool/plate1",
+    "attenuation_distance": 12
+   },
+   {
+    "name": "clamorworks:tool/plate2",
+    "attenuation_distance": 12
+   }
+  ]
+ },
+ "tool.repair": {
+  "subtitle": "subtitles.clamorworks.tool.repair",
+  "sounds": [
+   {
+    "name": "clamorworks:tool/repair1",
+    "attenuation_distance": 18
+   },
+   {
+    "name": "clamorworks:tool/repair2",
+    "attenuation_distance": 18
+   }
+  ]
+ },
+ "tool.fork": {
+  "subtitle": "subtitles.clamorworks.tool.fork",
+  "sounds": [
+   {
+    "name": "clamorworks:tool/fork",
+    "attenuation_distance": 14
+   }
+  ]
+ },
+ "plan.rustle": {
+  "subtitle": "subtitles.clamorworks.plan.rustle",
+  "sounds": [
+   {
+    "name": "clamorworks:plan/rustle1",
+    "attenuation_distance": 8
+   },
+   {
+    "name": "clamorworks:plan/rustle2",
+    "attenuation_distance": 8
+   }
+  ]
+ },
+ "tag.on": {
+  "subtitle": "subtitles.clamorworks.tag.on",
+  "sounds": [
+   {
+    "name": "clamorworks:tag/on1",
+    "attenuation_distance": 10
+   },
+   {
+    "name": "clamorworks:tag/on2",
+    "attenuation_distance": 10
+   }
+  ]
+ },
+ "tag.off": {
+  "subtitle": "subtitles.clamorworks.tag.off",
+  "sounds": [
+   {
+    "name": "clamorworks:tag/off1",
+    "attenuation_distance": 10
+   },
+   {
+    "name": "clamorworks:tag/off2",
+    "attenuation_distance": 10
+   }
+  ]
+ },
+ "notice.research": {
+  "subtitle": "subtitles.clamorworks.notice.research",
+  "sounds": [
+   {
+    "name": "clamorworks:notice/research",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "notice.craft": {
+  "subtitle": "subtitles.clamorworks.notice.craft",
+  "sounds": [
+   {
+    "name": "clamorworks:notice/craft",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "notice.craft_step": {
+  "subtitle": "subtitles.clamorworks.notice.craft_step",
+  "sounds": [
+   {
+    "name": "clamorworks:notice/craft_step1",
+    "attenuation_distance": 16
+   },
+   {
+    "name": "clamorworks:notice/craft_step2",
+    "attenuation_distance": 16
+   },
+   {
+    "name": "clamorworks:notice/craft_step3",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "notice.alert": {
+  "subtitle": "subtitles.clamorworks.notice.alert",
+  "sounds": [
+   {
+    "name": "clamorworks:notice/alert",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "notice.alarm": {
+  "subtitle": "subtitles.clamorworks.notice.alarm",
+  "sounds": [
+   {
+    "name": "clamorworks:notice/alarm",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "turret.shoot": {
+  "subtitle": "subtitles.clamorworks.turret.shoot",
+  "sounds": [
+   {
+    "name": "clamorworks:turret/shoot1",
+    "attenuation_distance": 32
+   },
+   {
+    "name": "clamorworks:turret/shoot2",
+    "attenuation_distance": 32
+   },
+   {
+    "name": "clamorworks:turret/shoot3",
+    "attenuation_distance": 32
+   },
+   {
+    "name": "clamorworks:turret/shoot4",
+    "attenuation_distance": 32
+   }
+  ]
+ },
+ "turret.load": {
+  "subtitle": "subtitles.clamorworks.turret.load",
+  "sounds": [
+   {
+    "name": "clamorworks:turret/load1",
+    "attenuation_distance": 14
+   },
+   {
+    "name": "clamorworks:turret/load2",
+    "attenuation_distance": 14
+   }
+  ]
+ },
+ "turret.beam": {
+  "subtitle": "subtitles.clamorworks.turret.beam",
+  "sounds": [
+   {
+    "name": "clamorworks:turret/beam",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "turret.beam_start": {
+  "subtitle": "subtitles.clamorworks.turret.beam_start",
+  "sounds": [
+   {
+    "name": "clamorworks:turret/beam_start1",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:turret/beam_start2",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "turret.flame": {
+  "subtitle": "subtitles.clamorworks.turret.flame",
+  "sounds": [
+   {
+    "name": "clamorworks:turret/flame",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "turret.wagon": {
+  "subtitle": "subtitles.clamorworks.turret.wagon",
+  "sounds": [
+   {
+    "name": "clamorworks:turret/wagon1",
+    "attenuation_distance": 40
+   },
+   {
+    "name": "clamorworks:turret/wagon2",
+    "attenuation_distance": 40
+   },
+   {
+    "name": "clamorworks:turret/wagon3",
+    "attenuation_distance": 40
+   }
+  ]
+ },
+ "long_gun.load": {
+  "subtitle": "subtitles.clamorworks.long_gun.load",
+  "sounds": [
+   {
+    "name": "clamorworks:long_gun/load1",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:long_gun/load2",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "long_gun.fire": {
+  "subtitle": "subtitles.clamorworks.long_gun.fire",
+  "sounds": [
+   {
+    "name": "clamorworks:long_gun/fire1",
+    "attenuation_distance": 160
+   },
+   {
+    "name": "clamorworks:long_gun/fire2",
+    "attenuation_distance": 160
+   }
+  ]
+ },
+ "long_gun.fall": {
+  "subtitle": "subtitles.clamorworks.long_gun.fall",
+  "sounds": [
+   {
+    "name": "clamorworks:long_gun/fall1",
+    "attenuation_distance": 80
+   },
+   {
+    "name": "clamorworks:long_gun/fall2",
+    "attenuation_distance": 80
+   }
+  ]
+ },
+ "long_gun.land": {
+  "subtitle": "subtitles.clamorworks.long_gun.land",
+  "sounds": [
+   {
+    "name": "clamorworks:long_gun/land1",
+    "attenuation_distance": 96
+   },
+   {
+    "name": "clamorworks:long_gun/land2",
+    "attenuation_distance": 96
+   }
+  ]
+ },
+ "post.warn": {
+  "subtitle": "subtitles.clamorworks.post.warn",
+  "sounds": [
+   {
+    "name": "clamorworks:post/warn",
+    "attenuation_distance": 64
+   }
+  ]
+ },
+ "gun.repeater": {
+  "subtitle": "subtitles.clamorworks.gun.repeater",
+  "sounds": [
+   {
+    "name": "clamorworks:gun/repeater1",
+    "attenuation_distance": 32
+   },
+   {
+    "name": "clamorworks:gun/repeater2",
+    "attenuation_distance": 32
+   },
+   {
+    "name": "clamorworks:gun/repeater3",
+    "attenuation_distance": 32
+   },
+   {
+    "name": "clamorworks:gun/repeater4",
+    "attenuation_distance": 32
+   }
+  ]
+ },
+ "gun.scatter": {
+  "subtitle": "subtitles.clamorworks.gun.scatter",
+  "sounds": [
+   {
+    "name": "clamorworks:gun/scatter1",
+    "attenuation_distance": 48
+   },
+   {
+    "name": "clamorworks:gun/scatter2",
+    "attenuation_distance": 48
+   },
+   {
+    "name": "clamorworks:gun/scatter3",
+    "attenuation_distance": 48
+   }
+  ]
+ },
+ "gun.launcher": {
+  "subtitle": "subtitles.clamorworks.gun.launcher",
+  "sounds": [
+   {
+    "name": "clamorworks:gun/launcher1",
+    "attenuation_distance": 40
+   },
+   {
+    "name": "clamorworks:gun/launcher2",
+    "attenuation_distance": 40
+   }
+  ]
+ },
+ "gun.lance": {
+  "subtitle": "subtitles.clamorworks.gun.lance",
+  "sounds": [
+   {
+    "name": "clamorworks:gun/lance1",
+    "attenuation_distance": 20
+   },
+   {
+    "name": "clamorworks:gun/lance2",
+    "attenuation_distance": 20
+   },
+   {
+    "name": "clamorworks:gun/lance3",
+    "attenuation_distance": 20
+   }
+  ]
+ },
+ "gun.empty": {
+  "subtitle": "subtitles.clamorworks.gun.empty",
+  "sounds": [
+   {
+    "name": "clamorworks:gun/empty1",
+    "attenuation_distance": 10
+   },
+   {
+    "name": "clamorworks:gun/empty2",
+    "attenuation_distance": 10
+   }
+  ]
+ },
+ "gun.load": {
+  "subtitle": "subtitles.clamorworks.gun.load",
+  "sounds": [
+   {
+    "name": "clamorworks:gun/load1",
+    "attenuation_distance": 12
+   },
+   {
+    "name": "clamorworks:gun/load2",
+    "attenuation_distance": 12
+   }
+  ]
+ },
+ "hit.mark": {
+  "subtitle": "subtitles.clamorworks.hit.mark",
+  "sounds": [
+   {
+    "name": "clamorworks:hit/mark1",
+    "attenuation_distance": 8
+   },
+   {
+    "name": "clamorworks:hit/mark2",
+    "attenuation_distance": 8
+   }
+  ]
+ },
+ "hit.kill": {
+  "subtitle": "subtitles.clamorworks.hit.kill",
+  "sounds": [
+   {
+    "name": "clamorworks:hit/kill1",
+    "attenuation_distance": 8
+   },
+   {
+    "name": "clamorworks:hit/kill2",
+    "attenuation_distance": 8
+   }
+  ]
+ },
+ "charge.throw": {
+  "subtitle": "subtitles.clamorworks.charge.throw",
+  "sounds": [
+   {
+    "name": "clamorworks:charge/throw1",
+    "attenuation_distance": 14
+   },
+   {
+    "name": "clamorworks:charge/throw2",
+    "attenuation_distance": 14
+   }
+  ]
+ },
+ "charge.set": {
+  "subtitle": "subtitles.clamorworks.charge.set",
+  "sounds": [
+   {
+    "name": "clamorworks:charge/set1",
+    "attenuation_distance": 14
+   },
+   {
+    "name": "clamorworks:charge/set2",
+    "attenuation_distance": 14
+   }
+  ]
+ },
+ "charge.take": {
+  "subtitle": "subtitles.clamorworks.charge.take",
+  "sounds": [
+   {
+    "name": "clamorworks:charge/take1",
+    "attenuation_distance": 10
+   },
+   {
+    "name": "clamorworks:charge/take2",
+    "attenuation_distance": 10
+   }
+  ]
+ },
+ "goo.splash": {
+  "subtitle": "subtitles.clamorworks.goo.splash",
+  "sounds": [
+   {
+    "name": "clamorworks:goo/splash1",
+    "attenuation_distance": 22
+   },
+   {
+    "name": "clamorworks:goo/splash2",
+    "attenuation_distance": 22
+   }
+  ]
+ },
+ "blast.small": {
+  "subtitle": "subtitles.clamorworks.blast.small",
+  "sounds": [
+   {
+    "name": "clamorworks:blast/small1",
+    "attenuation_distance": 48
+   },
+   {
+    "name": "clamorworks:blast/small2",
+    "attenuation_distance": 48
+   },
+   {
+    "name": "clamorworks:blast/small3",
+    "attenuation_distance": 48
+   }
+  ]
+ },
+ "blast.big": {
+  "subtitle": "subtitles.clamorworks.blast.big",
+  "sounds": [
+   {
+    "name": "clamorworks:blast/big1",
+    "attenuation_distance": 80
+   },
+   {
+    "name": "clamorworks:blast/big2",
+    "attenuation_distance": 80
+   }
+  ]
+ },
+ "blast.ember": {
+  "subtitle": "subtitles.clamorworks.blast.ember",
+  "sounds": [
+   {
+    "name": "clamorworks:blast/ember",
+    "attenuation_distance": 192
+   }
+  ]
+ },
+ "suit.zap": {
+  "subtitle": "subtitles.clamorworks.suit.zap",
+  "sounds": [
+   {
+    "name": "clamorworks:suit/zap1",
+    "attenuation_distance": 18
+   },
+   {
+    "name": "clamorworks:suit/zap2",
+    "attenuation_distance": 18
+   }
+  ]
+ },
+ "suit.pulse": {
+  "subtitle": "subtitles.clamorworks.suit.pulse",
+  "sounds": [
+   {
+    "name": "clamorworks:suit/pulse1",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:suit/pulse2",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "suit.lava_step": {
+  "subtitle": "subtitles.clamorworks.suit.lava_step",
+  "sounds": [
+   {
+    "name": "clamorworks:suit/lava_step1",
+    "attenuation_distance": 14
+   },
+   {
+    "name": "clamorworks:suit/lava_step2",
+    "attenuation_distance": 14
+   },
+   {
+    "name": "clamorworks:suit/lava_step3",
+    "attenuation_distance": 14
+   }
+  ]
+ },
+ "suit.echo_sight": {
+  "subtitle": "subtitles.clamorworks.suit.echo_sight",
+  "sounds": [
+   {
+    "name": "clamorworks:suit/echo_sight",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "suit.shield": {
+  "subtitle": "subtitles.clamorworks.suit.shield",
+  "sounds": [
+   {
+    "name": "clamorworks:suit/shield1",
+    "attenuation_distance": 16
+   },
+   {
+    "name": "clamorworks:suit/shield2",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "suit.shield_break": {
+  "subtitle": "subtitles.clamorworks.suit.shield_break",
+  "sounds": [
+   {
+    "name": "clamorworks:suit/shield_break1",
+    "attenuation_distance": 20
+   },
+   {
+    "name": "clamorworks:suit/shield_break2",
+    "attenuation_distance": 20
+   }
+  ]
+ },
+ "suit.plug_in": {
+  "subtitle": "subtitles.clamorworks.suit.plug_in",
+  "sounds": [
+   {
+    "name": "clamorworks:suit/plug_in1",
+    "attenuation_distance": 10
+   },
+   {
+    "name": "clamorworks:suit/plug_in2",
+    "attenuation_distance": 10
+   }
+  ]
+ },
+ "suit.plug_out": {
+  "subtitle": "subtitles.clamorworks.suit.plug_out",
+  "sounds": [
+   {
+    "name": "clamorworks:suit/plug_out1",
+    "attenuation_distance": 10
+   },
+   {
+    "name": "clamorworks:suit/plug_out2",
+    "attenuation_distance": 10
+   }
+  ]
+ },
+ "hopper.butt": {
+  "subtitle": "subtitles.clamorworks.hopper.butt",
+  "sounds": [
+   {
+    "name": "clamorworks:hopper/butt1",
+    "attenuation_distance": 12
+   },
+   {
+    "name": "clamorworks:hopper/butt2",
+    "attenuation_distance": 12
+   }
+  ]
+ },
+ "hopper.done": {
+  "subtitle": "subtitles.clamorworks.hopper.done",
+  "sounds": [
+   {
+    "name": "clamorworks:hopper/done",
+    "attenuation_distance": 12
+   }
+  ]
+ },
+ "vehicle.buggy": {
+  "subtitle": "subtitles.clamorworks.vehicle.buggy",
+  "sounds": [
+   {
+    "name": "clamorworks:vehicle/buggy",
+    "attenuation_distance": 32
+   }
+  ]
+ },
+ "vehicle.crawler": {
+  "subtitle": "subtitles.clamorworks.vehicle.crawler",
+  "sounds": [
+   {
+    "name": "clamorworks:vehicle/crawler",
+    "attenuation_distance": 40
+   }
+  ]
+ },
+ "vehicle.walker": {
+  "subtitle": "subtitles.clamorworks.vehicle.walker",
+  "sounds": [
+   {
+    "name": "clamorworks:vehicle/walker",
+    "attenuation_distance": 28
+   }
+  ]
+ },
+ "vehicle.get_in": {
+  "subtitle": "subtitles.clamorworks.vehicle.get_in",
+  "sounds": [
+   {
+    "name": "clamorworks:vehicle/get_in1",
+    "attenuation_distance": 14
+   },
+   {
+    "name": "clamorworks:vehicle/get_in2",
+    "attenuation_distance": 14
+   }
+  ]
+ },
+ "vehicle.stow": {
+  "subtitle": "subtitles.clamorworks.vehicle.stow",
+  "sounds": [
+   {
+    "name": "clamorworks:vehicle/stow",
+    "attenuation_distance": 14
+   }
+  ]
+ },
+ "vehicle.start": {
+  "subtitle": "subtitles.clamorworks.vehicle.start",
+  "sounds": [
+   {
+    "name": "clamorworks:vehicle/start1",
+    "attenuation_distance": 20
+   },
+   {
+    "name": "clamorworks:vehicle/start2",
+    "attenuation_distance": 20
+   }
+  ]
+ },
+ "vehicle.stall": {
+  "subtitle": "subtitles.clamorworks.vehicle.stall",
+  "sounds": [
+   {
+    "name": "clamorworks:vehicle/stall1",
+    "attenuation_distance": 20
+   },
+   {
+    "name": "clamorworks:vehicle/stall2",
+    "attenuation_distance": 20
+   }
+  ]
+ },
+ "vehicle.skid": {
+  "subtitle": "subtitles.clamorworks.vehicle.skid",
+  "sounds": [
+   {
+    "name": "clamorworks:vehicle/skid1",
+    "attenuation_distance": 18
+   },
+   {
+    "name": "clamorworks:vehicle/skid2",
+    "attenuation_distance": 18
+   }
+  ]
+ },
+ "vehicle.bump": {
+  "subtitle": "subtitles.clamorworks.vehicle.bump",
+  "sounds": [
+   {
+    "name": "clamorworks:vehicle/bump1",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:vehicle/bump2",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "vehicle.hit": {
+  "subtitle": "subtitles.clamorworks.vehicle.hit",
+  "sounds": [
+   {
+    "name": "clamorworks:vehicle/hit1",
+    "attenuation_distance": 22
+   },
+   {
+    "name": "clamorworks:vehicle/hit2",
+    "attenuation_distance": 22
+   }
+  ]
+ },
+ "vehicle.break": {
+  "subtitle": "subtitles.clamorworks.vehicle.break",
+  "sounds": [
+   {
+    "name": "clamorworks:vehicle/break",
+    "attenuation_distance": 36
+   }
+  ]
+ },
+ "vehicle.crush": {
+  "subtitle": "subtitles.clamorworks.vehicle.crush",
+  "sounds": [
+   {
+    "name": "clamorworks:vehicle/crush1",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:vehicle/crush2",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:vehicle/crush3",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "vehicle.cannon": {
+  "subtitle": "subtitles.clamorworks.vehicle.cannon",
+  "sounds": [
+   {
+    "name": "clamorworks:vehicle/cannon1",
+    "attenuation_distance": 80
+   },
+   {
+    "name": "clamorworks:vehicle/cannon2",
+    "attenuation_distance": 80
+   }
+  ]
+ },
+ "vehicle.step": {
+  "subtitle": "subtitles.clamorworks.vehicle.step",
+  "sounds": [
+   {
+    "name": "clamorworks:vehicle/step1",
+    "attenuation_distance": 28
+   },
+   {
+    "name": "clamorworks:vehicle/step2",
+    "attenuation_distance": 28
+   },
+   {
+    "name": "clamorworks:vehicle/step3",
+    "attenuation_distance": 28
+   }
+  ]
+ },
+ "train.roll": {
+  "subtitle": "subtitles.clamorworks.train.roll",
+  "sounds": [
+   {
+    "name": "clamorworks:train/roll",
+    "attenuation_distance": 40
+   }
+  ]
+ },
+ "train.rush": {
+  "subtitle": "subtitles.clamorworks.train.rush",
+  "sounds": [
+   {
+    "name": "clamorworks:train/rush",
+    "attenuation_distance": 56
+   }
+  ]
+ },
+ "train.brake": {
+  "subtitle": "subtitles.clamorworks.train.brake",
+  "sounds": [
+   {
+    "name": "clamorworks:train/brake",
+    "attenuation_distance": 32
+   }
+  ]
+ },
+ "train.burn": {
+  "subtitle": "subtitles.clamorworks.train.burn",
+  "sounds": [
+   {
+    "name": "clamorworks:train/burn",
+    "attenuation_distance": 22
+   }
+  ]
+ },
+ "train.chuff": {
+  "subtitle": "subtitles.clamorworks.train.chuff",
+  "sounds": [
+   {
+    "name": "clamorworks:train/chuff1",
+    "attenuation_distance": 40
+   },
+   {
+    "name": "clamorworks:train/chuff2",
+    "attenuation_distance": 40
+   },
+   {
+    "name": "clamorworks:train/chuff3",
+    "attenuation_distance": 40
+   },
+   {
+    "name": "clamorworks:train/chuff4",
+    "attenuation_distance": 40
+   }
+  ]
+ },
+ "train.clack": {
+  "subtitle": "subtitles.clamorworks.train.clack",
+  "sounds": [
+   {
+    "name": "clamorworks:train/clack1",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:train/clack2",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:train/clack3",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:train/clack4",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "train.steam": {
+  "subtitle": "subtitles.clamorworks.train.steam",
+  "sounds": [
+   {
+    "name": "clamorworks:train/steam1",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:train/steam2",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "train.whistle": {
+  "subtitle": "subtitles.clamorworks.train.whistle",
+  "sounds": [
+   {
+    "name": "clamorworks:train/whistle1",
+    "attenuation_distance": 128
+   },
+   {
+    "name": "clamorworks:train/whistle2",
+    "attenuation_distance": 128
+   }
+  ]
+ },
+ "train.couple": {
+  "subtitle": "subtitles.clamorworks.train.couple",
+  "sounds": [
+   {
+    "name": "clamorworks:train/couple1",
+    "attenuation_distance": 18
+   },
+   {
+    "name": "clamorworks:train/couple2",
+    "attenuation_distance": 18
+   }
+  ]
+ },
+ "train.uncouple": {
+  "subtitle": "subtitles.clamorworks.train.uncouple",
+  "sounds": [
+   {
+    "name": "clamorworks:train/uncouple1",
+    "attenuation_distance": 18
+   },
+   {
+    "name": "clamorworks:train/uncouple2",
+    "attenuation_distance": 18
+   }
+  ]
+ },
+ "train.hit": {
+  "subtitle": "subtitles.clamorworks.train.hit",
+  "sounds": [
+   {
+    "name": "clamorworks:train/hit1",
+    "attenuation_distance": 26
+   },
+   {
+    "name": "clamorworks:train/hit2",
+    "attenuation_distance": 26
+   },
+   {
+    "name": "clamorworks:train/hit3",
+    "attenuation_distance": 26
+   }
+  ]
+ },
+ "train.break": {
+  "subtitle": "subtitles.clamorworks.train.break",
+  "sounds": [
+   {
+    "name": "clamorworks:train/break1",
+    "attenuation_distance": 64
+   },
+   {
+    "name": "clamorworks:train/break2",
+    "attenuation_distance": 64
+   }
+  ]
+ },
+ "train.portal": {
+  "subtitle": "subtitles.clamorworks.train.portal",
+  "sounds": [
+   {
+    "name": "clamorworks:train/portal1",
+    "attenuation_distance": 40
+   },
+   {
+    "name": "clamorworks:train/portal2",
+    "attenuation_distance": 40
+   }
+  ]
+ },
+ "rail.signal": {
+  "subtitle": "subtitles.clamorworks.rail.signal",
+  "sounds": [
+   {
+    "name": "clamorworks:rail/signal1",
+    "attenuation_distance": 14
+   },
+   {
+    "name": "clamorworks:rail/signal2",
+    "attenuation_distance": 14
+   }
+  ]
+ },
+ "rail.switch": {
+  "subtitle": "subtitles.clamorworks.rail.switch",
+  "sounds": [
+   {
+    "name": "clamorworks:rail/switch1",
+    "attenuation_distance": 14
+   },
+   {
+    "name": "clamorworks:rail/switch2",
+    "attenuation_distance": 14
+   }
+  ]
+ },
+ "drone.fly": {
+  "subtitle": "subtitles.clamorworks.drone.fly",
+  "sounds": [
+   {
+    "name": "clamorworks:drone/fly",
+    "attenuation_distance": 20
+   }
+  ]
+ },
+ "drone.tower": {
+  "subtitle": "subtitles.clamorworks.drone.tower",
+  "sounds": [
+   {
+    "name": "clamorworks:drone/tower",
+    "attenuation_distance": 18
+   }
+  ]
+ },
+ "drone.claw": {
+  "subtitle": "subtitles.clamorworks.drone.claw",
+  "sounds": [
+   {
+    "name": "clamorworks:drone/claw1",
+    "attenuation_distance": 12
+   },
+   {
+    "name": "clamorworks:drone/claw2",
+    "attenuation_distance": 12
+   }
+  ]
+ },
+ "drone.give": {
+  "subtitle": "subtitles.clamorworks.drone.give",
+  "sounds": [
+   {
+    "name": "clamorworks:drone/give1",
+    "attenuation_distance": 12
+   },
+   {
+    "name": "clamorworks:drone/give2",
+    "attenuation_distance": 12
+   }
+  ]
+ },
+ "drone.tower_put": {
+  "subtitle": "subtitles.clamorworks.drone.tower_put",
+  "sounds": [
+   {
+    "name": "clamorworks:drone/tower_put1",
+    "attenuation_distance": 12
+   },
+   {
+    "name": "clamorworks:drone/tower_put2",
+    "attenuation_distance": 12
+   }
+  ]
+ },
+ "skarn.chipper.step": {
+  "subtitle": "subtitles.clamorworks.skarn.chipper.step",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/chipper/step1",
+    "attenuation_distance": 14
+   },
+   {
+    "name": "clamorworks:skarn/chipper/step2",
+    "attenuation_distance": 14
+   },
+   {
+    "name": "clamorworks:skarn/chipper/step3",
+    "attenuation_distance": 14
+   },
+   {
+    "name": "clamorworks:skarn/chipper/step4",
+    "attenuation_distance": 14
+   }
+  ]
+ },
+ "skarn.chipper.idle": {
+  "subtitle": "subtitles.clamorworks.skarn.chipper.idle",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/chipper/idle1",
+    "attenuation_distance": 16
+   },
+   {
+    "name": "clamorworks:skarn/chipper/idle2",
+    "attenuation_distance": 16
+   },
+   {
+    "name": "clamorworks:skarn/chipper/idle3",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "skarn.chipper.strike": {
+  "subtitle": "subtitles.clamorworks.skarn.chipper.strike",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/chipper/strike1",
+    "attenuation_distance": 16
+   },
+   {
+    "name": "clamorworks:skarn/chipper/strike2",
+    "attenuation_distance": 16
+   },
+   {
+    "name": "clamorworks:skarn/chipper/strike3",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "skarn.chipper.land": {
+  "subtitle": "subtitles.clamorworks.skarn.chipper.land",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/chipper/land1",
+    "attenuation_distance": 16
+   },
+   {
+    "name": "clamorworks:skarn/chipper/land2",
+    "attenuation_distance": 16
+   },
+   {
+    "name": "clamorworks:skarn/chipper/land3",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "skarn.chipper.hurt": {
+  "subtitle": "subtitles.clamorworks.skarn.chipper.hurt",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/chipper/hurt1",
+    "attenuation_distance": 18
+   },
+   {
+    "name": "clamorworks:skarn/chipper/hurt2",
+    "attenuation_distance": 18
+   },
+   {
+    "name": "clamorworks:skarn/chipper/hurt3",
+    "attenuation_distance": 18
+   }
+  ]
+ },
+ "skarn.chipper.death": {
+  "subtitle": "subtitles.clamorworks.skarn.chipper.death",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/chipper/death1",
+    "attenuation_distance": 20
+   },
+   {
+    "name": "clamorworks:skarn/chipper/death2",
+    "attenuation_distance": 20
+   },
+   {
+    "name": "clamorworks:skarn/chipper/death3",
+    "attenuation_distance": 20
+   }
+  ]
+ },
+ "skarn.ram.step": {
+  "subtitle": "subtitles.clamorworks.skarn.ram.step",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/ram/step1",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:skarn/ram/step2",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:skarn/ram/step3",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:skarn/ram/step4",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "skarn.ram.idle": {
+  "subtitle": "subtitles.clamorworks.skarn.ram.idle",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/ram/idle1",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:skarn/ram/idle2",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:skarn/ram/idle3",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "skarn.ram.strike": {
+  "subtitle": "subtitles.clamorworks.skarn.ram.strike",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/ram/strike1",
+    "attenuation_distance": 32
+   },
+   {
+    "name": "clamorworks:skarn/ram/strike2",
+    "attenuation_distance": 32
+   }
+  ]
+ },
+ "skarn.ram.land": {
+  "subtitle": "subtitles.clamorworks.skarn.ram.land",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/ram/land1",
+    "attenuation_distance": 36
+   },
+   {
+    "name": "clamorworks:skarn/ram/land2",
+    "attenuation_distance": 36
+   },
+   {
+    "name": "clamorworks:skarn/ram/land3",
+    "attenuation_distance": 36
+   }
+  ]
+ },
+ "skarn.ram.hurt": {
+  "subtitle": "subtitles.clamorworks.skarn.ram.hurt",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/ram/hurt1",
+    "attenuation_distance": 26
+   },
+   {
+    "name": "clamorworks:skarn/ram/hurt2",
+    "attenuation_distance": 26
+   },
+   {
+    "name": "clamorworks:skarn/ram/hurt3",
+    "attenuation_distance": 26
+   }
+  ]
+ },
+ "skarn.ram.death": {
+  "subtitle": "subtitles.clamorworks.skarn.ram.death",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/ram/death1",
+    "attenuation_distance": 32
+   },
+   {
+    "name": "clamorworks:skarn/ram/death2",
+    "attenuation_distance": 32
+   }
+  ]
+ },
+ "skarn.lobber.step": {
+  "subtitle": "subtitles.clamorworks.skarn.lobber.step",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/lobber/step1",
+    "attenuation_distance": 20
+   },
+   {
+    "name": "clamorworks:skarn/lobber/step2",
+    "attenuation_distance": 20
+   },
+   {
+    "name": "clamorworks:skarn/lobber/step3",
+    "attenuation_distance": 20
+   },
+   {
+    "name": "clamorworks:skarn/lobber/step4",
+    "attenuation_distance": 20
+   }
+  ]
+ },
+ "skarn.lobber.idle": {
+  "subtitle": "subtitles.clamorworks.skarn.lobber.idle",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/lobber/idle1",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:skarn/lobber/idle2",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "skarn.lobber.strike": {
+  "subtitle": "subtitles.clamorworks.skarn.lobber.strike",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/lobber/strike1",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:skarn/lobber/strike2",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "skarn.lobber.land": {
+  "subtitle": "subtitles.clamorworks.skarn.lobber.land",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/lobber/land1",
+    "attenuation_distance": 28
+   },
+   {
+    "name": "clamorworks:skarn/lobber/land2",
+    "attenuation_distance": 28
+   }
+  ]
+ },
+ "skarn.lobber.hurt": {
+  "subtitle": "subtitles.clamorworks.skarn.lobber.hurt",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/lobber/hurt1",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:skarn/lobber/hurt2",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:skarn/lobber/hurt3",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "skarn.lobber.death": {
+  "subtitle": "subtitles.clamorworks.skarn.lobber.death",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/lobber/death1",
+    "attenuation_distance": 28
+   },
+   {
+    "name": "clamorworks:skarn/lobber/death2",
+    "attenuation_distance": 28
+   }
+  ]
+ },
+ "skarn.monolith.step": {
+  "subtitle": "subtitles.clamorworks.skarn.monolith.step",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/monolith/step1",
+    "attenuation_distance": 56
+   },
+   {
+    "name": "clamorworks:skarn/monolith/step2",
+    "attenuation_distance": 56
+   },
+   {
+    "name": "clamorworks:skarn/monolith/step3",
+    "attenuation_distance": 56
+   },
+   {
+    "name": "clamorworks:skarn/monolith/step4",
+    "attenuation_distance": 56
+   }
+  ]
+ },
+ "skarn.monolith.idle": {
+  "subtitle": "subtitles.clamorworks.skarn.monolith.idle",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/monolith/idle1",
+    "attenuation_distance": 48
+   },
+   {
+    "name": "clamorworks:skarn/monolith/idle2",
+    "attenuation_distance": 48
+   }
+  ]
+ },
+ "skarn.monolith.strike": {
+  "subtitle": "subtitles.clamorworks.skarn.monolith.strike",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/monolith/strike1",
+    "attenuation_distance": 56
+   },
+   {
+    "name": "clamorworks:skarn/monolith/strike2",
+    "attenuation_distance": 56
+   }
+  ]
+ },
+ "skarn.monolith.land": {
+  "subtitle": "subtitles.clamorworks.skarn.monolith.land",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/monolith/land1",
+    "attenuation_distance": 72
+   },
+   {
+    "name": "clamorworks:skarn/monolith/land2",
+    "attenuation_distance": 72
+   }
+  ]
+ },
+ "skarn.monolith.hurt": {
+  "subtitle": "subtitles.clamorworks.skarn.monolith.hurt",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/monolith/hurt1",
+    "attenuation_distance": 36
+   },
+   {
+    "name": "clamorworks:skarn/monolith/hurt2",
+    "attenuation_distance": 36
+   },
+   {
+    "name": "clamorworks:skarn/monolith/hurt3",
+    "attenuation_distance": 36
+   }
+  ]
+ },
+ "skarn.monolith.death": {
+  "subtitle": "subtitles.clamorworks.skarn.monolith.death",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/monolith/death1",
+    "attenuation_distance": 72
+   },
+   {
+    "name": "clamorworks:skarn/monolith/death2",
+    "attenuation_distance": 72
+   }
+  ]
+ },
+ "skarn.spire.idle": {
+  "subtitle": "subtitles.clamorworks.skarn.spire.idle",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/spire/idle1",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:skarn/spire/idle2",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "skarn.spire.strike": {
+  "subtitle": "subtitles.clamorworks.skarn.spire.strike",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/spire/strike1",
+    "attenuation_distance": 40
+   },
+   {
+    "name": "clamorworks:skarn/spire/strike2",
+    "attenuation_distance": 40
+   }
+  ]
+ },
+ "skarn.spire.land": {
+  "subtitle": "subtitles.clamorworks.skarn.spire.land",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/spire/land1",
+    "attenuation_distance": 48
+   },
+   {
+    "name": "clamorworks:skarn/spire/land2",
+    "attenuation_distance": 48
+   }
+  ]
+ },
+ "skarn.spire.hurt": {
+  "subtitle": "subtitles.clamorworks.skarn.spire.hurt",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/spire/hurt1",
+    "attenuation_distance": 28
+   },
+   {
+    "name": "clamorworks:skarn/spire/hurt2",
+    "attenuation_distance": 28
+   }
+  ]
+ },
+ "skarn.spire.death": {
+  "subtitle": "subtitles.clamorworks.skarn.spire.death",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/spire/death1",
+    "attenuation_distance": 56
+   },
+   {
+    "name": "clamorworks:skarn/spire/death2",
+    "attenuation_distance": 56
+   }
+  ]
+ },
+ "skarn.cinder.idle": {
+  "subtitle": "subtitles.clamorworks.skarn.cinder.idle",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/cinder/idle1",
+    "attenuation_distance": 20
+   },
+   {
+    "name": "clamorworks:skarn/cinder/idle2",
+    "attenuation_distance": 20
+   }
+  ]
+ },
+ "skarn.cinder.strike": {
+  "subtitle": "subtitles.clamorworks.skarn.cinder.strike",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/cinder/strike1",
+    "attenuation_distance": 26
+   },
+   {
+    "name": "clamorworks:skarn/cinder/strike2",
+    "attenuation_distance": 26
+   }
+  ]
+ },
+ "skarn.cinder.death": {
+  "subtitle": "subtitles.clamorworks.skarn.cinder.death",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/cinder/death1",
+    "attenuation_distance": 28
+   },
+   {
+    "name": "clamorworks:skarn/cinder/death2",
+    "attenuation_distance": 28
+   }
+  ]
+ },
+ "skarn.crumble": {
+  "subtitle": "subtitles.clamorworks.skarn.crumble",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/crumble1",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:skarn/crumble2",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:skarn/crumble3",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "skarn.shard": {
+  "subtitle": "subtitles.clamorworks.skarn.shard",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/shard1",
+    "attenuation_distance": 36
+   },
+   {
+    "name": "clamorworks:skarn/shard2",
+    "attenuation_distance": 36
+   },
+   {
+    "name": "clamorworks:skarn/shard3",
+    "attenuation_distance": 36
+   }
+  ]
+ },
+ "skarn.grow": {
+  "subtitle": "subtitles.clamorworks.skarn.grow",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/grow1",
+    "attenuation_distance": 36
+   },
+   {
+    "name": "clamorworks:skarn/grow2",
+    "attenuation_distance": 36
+   }
+  ]
+ },
+ "skarn.quake": {
+  "subtitle": "subtitles.clamorworks.skarn.quake",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/quake1",
+    "attenuation_distance": 72
+   },
+   {
+    "name": "clamorworks:skarn/quake2",
+    "attenuation_distance": 72
+   }
+  ]
+ },
+ "skarn.rise": {
+  "subtitle": "subtitles.clamorworks.skarn.rise",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/rise1",
+    "attenuation_distance": 112
+   },
+   {
+    "name": "clamorworks:skarn/rise2",
+    "attenuation_distance": 112
+   }
+  ]
+ },
+ "skarn.horn": {
+  "subtitle": "subtitles.clamorworks.skarn.horn",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/horn1",
+    "attenuation_distance": 192
+   },
+   {
+    "name": "clamorworks:skarn/horn2",
+    "attenuation_distance": 192
+   }
+  ]
+ },
+ "skarn.heard": {
+  "subtitle": "subtitles.clamorworks.skarn.heard",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/heard",
+    "attenuation_distance": 64
+   }
+  ]
+ },
+ "skarn.horde": {
+  "subtitle": "subtitles.clamorworks.skarn.horde",
+  "sounds": [
+   {
+    "name": "clamorworks:skarn/horde",
+    "attenuation_distance": 96
+   }
+  ]
+ },
+ "nest.hum": {
+  "subtitle": "subtitles.clamorworks.nest.hum",
+  "sounds": [
+   {
+    "name": "clamorworks:nest/hum",
+    "attenuation_distance": 18
+   }
+  ]
+ },
+ "nest.stir": {
+  "subtitle": "subtitles.clamorworks.nest.stir",
+  "sounds": [
+   {
+    "name": "clamorworks:nest/stir1",
+    "attenuation_distance": 32
+   },
+   {
+    "name": "clamorworks:nest/stir2",
+    "attenuation_distance": 32
+   }
+  ]
+ },
+ "nest.hit": {
+  "subtitle": "subtitles.clamorworks.nest.hit",
+  "sounds": [
+   {
+    "name": "clamorworks:nest/hit1",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:nest/hit2",
+    "attenuation_distance": 24
+   },
+   {
+    "name": "clamorworks:nest/hit3",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "nest.break": {
+  "subtitle": "subtitles.clamorworks.nest.break",
+  "sounds": [
+   {
+    "name": "clamorworks:nest/break1",
+    "attenuation_distance": 56
+   },
+   {
+    "name": "clamorworks:nest/break2",
+    "attenuation_distance": 56
+   }
+  ]
+ },
+ "nest.grow": {
+  "subtitle": "subtitles.clamorworks.nest.grow",
+  "sounds": [
+   {
+    "name": "clamorworks:nest/grow1",
+    "attenuation_distance": 32
+   },
+   {
+    "name": "clamorworks:nest/grow2",
+    "attenuation_distance": 32
+   }
+  ]
+ },
+ "nest.beaten": {
+  "subtitle": "subtitles.clamorworks.nest.beaten",
+  "sounds": [
+   {
+    "name": "clamorworks:nest/beaten",
+    "attenuation_distance": 64
+   }
+  ]
+ },
+ "gate.open": {
+  "subtitle": "subtitles.clamorworks.gate.open",
+  "sounds": [
+   {
+    "name": "clamorworks:gate/open",
+    "attenuation_distance": 32
+   }
+  ]
+ },
+ "gate.close": {
+  "subtitle": "subtitles.clamorworks.gate.close",
+  "sounds": [
+   {
+    "name": "clamorworks:gate/close",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "gate.pass": {
+  "subtitle": "subtitles.clamorworks.gate.pass",
+  "sounds": [
+   {
+    "name": "clamorworks:gate/pass1",
+    "attenuation_distance": 40
+   },
+   {
+    "name": "clamorworks:gate/pass2",
+    "attenuation_distance": 40
+   }
+  ]
+ },
+ "gate.veil": {
+  "subtitle": "subtitles.clamorworks.gate.veil",
+  "sounds": [
+   {
+    "name": "clamorworks:gate/veil",
+    "attenuation_distance": 18
+   }
+  ]
+ },
+ "howl.drink": {
+  "subtitle": "subtitles.clamorworks.howl.drink",
+  "sounds": [
+   {
+    "name": "clamorworks:howl/drink",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "howl.full": {
+  "subtitle": "subtitles.clamorworks.howl.full",
+  "sounds": [
+   {
+    "name": "clamorworks:howl/full",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "howl.shout": {
+  "subtitle": "subtitles.clamorworks.howl.shout",
+  "sounds": [
+   {
+    "name": "clamorworks:howl/shout1",
+    "attenuation_distance": 160
+   },
+   {
+    "name": "clamorworks:howl/shout2",
+    "attenuation_distance": 160
+   }
+  ]
+ },
+ "seam.beat": {
+  "subtitle": "subtitles.clamorworks.seam.beat",
+  "sounds": [
+   {
+    "name": "clamorworks:seam/beat1",
+    "attenuation_distance": 48
+   },
+   {
+    "name": "clamorworks:seam/beat2",
+    "attenuation_distance": 48
+   }
+  ]
+ },
+ "seam.hit": {
+  "subtitle": "subtitles.clamorworks.seam.hit",
+  "sounds": [
+   {
+    "name": "clamorworks:seam/hit1",
+    "attenuation_distance": 32
+   },
+   {
+    "name": "clamorworks:seam/hit2",
+    "attenuation_distance": 32
+   }
+  ]
+ },
+ "seam.shut": {
+  "subtitle": "subtitles.clamorworks.seam.shut",
+  "sounds": [
+   {
+    "name": "clamorworks:seam/shut",
+    "attenuation_distance": 48
+   }
+  ]
+ },
+ "seam.break": {
+  "subtitle": "subtitles.clamorworks.seam.break",
+  "sounds": [
+   {
+    "name": "clamorworks:seam/break",
+    "attenuation_distance": 96
+   }
+  ]
+ },
+ "colossus.rise": {
+  "subtitle": "subtitles.clamorworks.colossus.rise",
+  "sounds": [
+   {
+    "name": "clamorworks:colossus/rise",
+    "attenuation_distance": 192
+   }
+  ]
+ },
+ "colossus.step": {
+  "subtitle": "subtitles.clamorworks.colossus.step",
+  "sounds": [
+   {
+    "name": "clamorworks:colossus/step1",
+    "attenuation_distance": 64
+   },
+   {
+    "name": "clamorworks:colossus/step2",
+    "attenuation_distance": 64
+   },
+   {
+    "name": "clamorworks:colossus/step3",
+    "attenuation_distance": 64
+   }
+  ]
+ },
+ "colossus.stomp_up": {
+  "subtitle": "subtitles.clamorworks.colossus.stomp_up",
+  "sounds": [
+   {
+    "name": "clamorworks:colossus/stomp_up",
+    "attenuation_distance": 48
+   }
+  ]
+ },
+ "colossus.stomp": {
+  "subtitle": "subtitles.clamorworks.colossus.stomp",
+  "sounds": [
+   {
+    "name": "clamorworks:colossus/stomp1",
+    "attenuation_distance": 96
+   },
+   {
+    "name": "clamorworks:colossus/stomp2",
+    "attenuation_distance": 96
+   }
+  ]
+ },
+ "colossus.sweep_up": {
+  "subtitle": "subtitles.clamorworks.colossus.sweep_up",
+  "sounds": [
+   {
+    "name": "clamorworks:colossus/sweep_up",
+    "attenuation_distance": 48
+   }
+  ]
+ },
+ "colossus.sweep": {
+  "subtitle": "subtitles.clamorworks.colossus.sweep",
+  "sounds": [
+   {
+    "name": "clamorworks:colossus/sweep1",
+    "attenuation_distance": 72
+   },
+   {
+    "name": "clamorworks:colossus/sweep2",
+    "attenuation_distance": 72
+   }
+  ]
+ },
+ "colossus.rain_up": {
+  "subtitle": "subtitles.clamorworks.colossus.rain_up",
+  "sounds": [
+   {
+    "name": "clamorworks:colossus/rain_up",
+    "attenuation_distance": 64
+   }
+  ]
+ },
+ "colossus.rain": {
+  "subtitle": "subtitles.clamorworks.colossus.rain",
+  "sounds": [
+   {
+    "name": "clamorworks:colossus/rain1",
+    "attenuation_distance": 48
+   },
+   {
+    "name": "clamorworks:colossus/rain2",
+    "attenuation_distance": 48
+   },
+   {
+    "name": "clamorworks:colossus/rain3",
+    "attenuation_distance": 48
+   }
+  ]
+ },
+ "colossus.roar_up": {
+  "subtitle": "subtitles.clamorworks.colossus.roar_up",
+  "sounds": [
+   {
+    "name": "clamorworks:colossus/roar_up",
+    "attenuation_distance": 96
+   }
+  ]
+ },
+ "colossus.roar": {
+  "subtitle": "subtitles.clamorworks.colossus.roar",
+  "sounds": [
+   {
+    "name": "clamorworks:colossus/roar",
+    "attenuation_distance": 192
+   }
+  ]
+ },
+ "colossus.stagger": {
+  "subtitle": "subtitles.clamorworks.colossus.stagger",
+  "sounds": [
+   {
+    "name": "clamorworks:colossus/stagger",
+    "attenuation_distance": 72
+   }
+  ]
+ },
+ "colossus.sink": {
+  "subtitle": "subtitles.clamorworks.colossus.sink",
+  "sounds": [
+   {
+    "name": "clamorworks:colossus/sink",
+    "attenuation_distance": 64
+   }
+  ]
+ },
+ "colossus.gather": {
+  "subtitle": "subtitles.clamorworks.colossus.gather",
+  "sounds": [
+   {
+    "name": "clamorworks:colossus/gather",
+    "attenuation_distance": 64
+   }
+  ]
+ },
+ "colossus.hurt": {
+  "subtitle": "subtitles.clamorworks.colossus.hurt",
+  "sounds": [
+   {
+    "name": "clamorworks:colossus/hurt1",
+    "attenuation_distance": 32
+   },
+   {
+    "name": "clamorworks:colossus/hurt2",
+    "attenuation_distance": 32
+   }
+  ]
+ },
+ "colossus.death": {
+  "subtitle": "subtitles.clamorworks.colossus.death",
+  "sounds": [
+   {
+    "name": "clamorworks:colossus/death",
+    "attenuation_distance": 192
+   }
+  ]
+ },
+ "guard.wake": {
+  "subtitle": "subtitles.clamorworks.guard.wake",
+  "sounds": [
+   {
+    "name": "clamorworks:guard/wake",
+    "attenuation_distance": 24
+   }
+  ]
+ },
+ "guard.order": {
+  "subtitle": "subtitles.clamorworks.guard.order",
+  "sounds": [
+   {
+    "name": "clamorworks:guard/order",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "guard.idle": {
+  "subtitle": "subtitles.clamorworks.guard.idle",
+  "sounds": [
+   {
+    "name": "clamorworks:guard/idle1",
+    "attenuation_distance": 20
+   },
+   {
+    "name": "clamorworks:guard/idle2",
+    "attenuation_distance": 20
+   }
+  ]
+ },
+ "guard.strike": {
+  "subtitle": "subtitles.clamorworks.guard.strike",
+  "sounds": [
+   {
+    "name": "clamorworks:guard/strike1",
+    "attenuation_distance": 28
+   },
+   {
+    "name": "clamorworks:guard/strike2",
+    "attenuation_distance": 28
+   }
+  ]
+ },
+ "ship.burner": {
+  "subtitle": "subtitles.clamorworks.ship.burner",
+  "sounds": [
+   {
+    "name": "clamorworks:ship/burner",
+    "attenuation_distance": 40
+   }
+  ]
+ },
+ "ship.props": {
+  "subtitle": "subtitles.clamorworks.ship.props",
+  "sounds": [
+   {
+    "name": "clamorworks:ship/props",
+    "attenuation_distance": 56
+   }
+  ]
+ },
+ "ship.wind": {
+  "subtitle": "subtitles.clamorworks.ship.wind",
+  "sounds": [
+   {
+    "name": "clamorworks:ship/wind",
+    "attenuation_distance": 16
+   }
+  ]
+ },
+ "ship.creak": {
+  "subtitle": "subtitles.clamorworks.ship.creak",
+  "sounds": [
+   {
+    "name": "clamorworks:ship/creak1",
+    "attenuation_distance": 20
+   },
+   {
+    "name": "clamorworks:ship/creak2",
+    "attenuation_distance": 20
+   }
+  ]
+ },
+ "ship.moor": {
+  "subtitle": "subtitles.clamorworks.ship.moor",
+  "sounds": [
+   {
+    "name": "clamorworks:ship/moor",
+    "attenuation_distance": 36
+   }
+  ]
+ },
+ "ship.drop": {
+  "subtitle": "subtitles.clamorworks.ship.drop",
+  "sounds": [
+   {
+    "name": "clamorworks:ship/drop1",
+    "attenuation_distance": 28
+   },
+   {
+    "name": "clamorworks:ship/drop2",
+    "attenuation_distance": 28
+   }
+  ]
+ }
+}

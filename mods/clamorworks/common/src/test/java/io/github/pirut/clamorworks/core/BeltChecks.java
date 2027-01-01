@@ -23,7 +23,7 @@ import java.util.Set;
 
 final class BeltChecks {
     static final int N = 0, E = 1, S = 2, W = 3;
-    static final int[] SPEEDS = {16, 32, 64};
+    static final int[] SPEEDS = {16, 32, 64, 128};
     private static int serial;
 
     // ---- helpers ----
@@ -33,7 +33,12 @@ final class BeltChecks {
     }
 
     static Cell<Integer> put(BeltGraph<Integer> g, int x, int y, int z, Kind k, int dir, Slope s, int speed) {
-        return g.put(x, y, z, new Spec(k, dir, s, speed, speed == 16 ? 4 : speed == 32 ? 6 : 8));
+        return g.put(x, y, z, new Spec(k, dir, s, speed, reach(speed)));
+    }
+
+    /** Of a tier's tunnels. */
+    static int reach(int speed) {
+        return speed == 16 ? 4 : speed == 32 ? 6 : speed == 64 ? 8 : 10;
     }
 
     /** Packs a cell: 4 items a lane. */
@@ -150,7 +155,7 @@ final class BeltChecks {
     }
 
     private static void flowsFully(BeltGraph<Integer> g, Cell<Integer> first, Cell<Integer> last, int speed, String what) {
-        int ticks = 50 * UNIT / speed, block = 64 / speed;
+        int ticks = 50 * UNIT / speed, block = Math.max(1, 64 / speed);
         List<List<Integer>> in = List.of(new ArrayList<>(), new ArrayList<>()), out = List.of(new ArrayList<>(), new ArrayList<>());
         for (int t = 0; t < 2 * ticks; t++) {
             for (int lane = 0; lane < 2; lane++) {
@@ -159,8 +164,8 @@ final class BeltChecks {
                 for (int i = from; i < serial; i++) in.get(lane).add(i);
             }
             if (t >= ticks && (t - ticks) % block == 0) {
-                Check.equal((t - ticks) / block, out.get(LEFT).size(), what + " at speed " + speed + ", left lane");
-                Check.equal((t - ticks) / block, out.get(RIGHT).size(), what + " at speed " + speed + ", right lane");
+                Check.equal((t - ticks) * speed / 64, out.get(LEFT).size(), what + " at speed " + speed + ", left lane");
+                Check.equal((t - ticks) * speed / 64, out.get(RIGHT).size(), what + " at speed " + speed + ", right lane");
             }
             g.tick();
             sane(g, true, what);
@@ -256,6 +261,60 @@ final class BeltChecks {
         Check.that(b.insert(LEFT, 191, 2), "just enough room");
         Check.that(!a.insert(LEFT, 250, 3) == (191 + 256 - 250 < 64), "room over the edge");
         Check.equal(127, b.fit(LEFT, 128), "the nearest gap");
+
+        // Two steps a tick, and one way for the eye: over an edge, from a slower belt onto a faster one, and up against what is in the way
+        BeltGraph<Integer> q = new BeltGraph<>();
+        Cell<Integer> slow = belt(q, 0, 0, 2, N, 32), fast = belt(q, 0, 0, 1, N, 128), end = belt(q, 0, 0, 0, N, 128);
+        fast.insert(LEFT, 200, 1);
+        slow.insert(LEFT, 240, 2);
+        q.tick();
+        Check.equal(72, end.pos(LEFT, 0), "128 on");
+        Check.equal(-56, end.prevPos(LEFT, 0), "all of it in one");
+        Check.equal(80, fast.pos(LEFT, 0), "32 to get there and 64 more");
+        Check.equal(-16, fast.prevPos(LEFT, 0), "from where it was on the slow one");
+        q.tick();
+        q.tick();
+        Check.equal(255, end.pos(LEFT, 0), "the first waits at the end");
+        Check.equal(200, end.prevPos(LEFT, 0), "where it got to before");
+        for (int i = 0; i < 5; i++) q.tick();
+        Check.equal(191, end.pos(LEFT, 1), "the other behind it");
+        Check.that(end.prevPos(LEFT, 1) == 191 && end.prevPos(LEFT, 0) == 255 && !q.busy(), "and both stand still");
+
+        // In any works: what stays on its belt, or goes on to the next, is drawn from where it was
+        for (int seed = 0; seed < 40; seed++) {
+            Random r = new Random(seed);
+            BeltGraph<Integer> w = new BeltGraph<>();
+            for (int i = 0; i < 50; i++) w.put(r.nextInt(SIZE), 0, r.nextInt(SIZE), randomSpec(r));
+            for (int t = 0; t < 300; t++) {
+                for (int k = 0; k < 5; k++) {
+                    Cell<Integer> c = randomCell(w, r);
+                    if (c == null) continue;
+                    int lane = r.nextInt(2), at = c.fit(lane, r.nextInt(UNIT));
+                    if (at >= 0) c.insert(lane, at, serial++);
+                }
+                Map<Integer, Cell<Integer>> cells = new HashMap<>();
+                Map<Integer, Integer> was = new HashMap<>();
+                w.forEach(c -> {
+                    for (int lane = 0; lane < 2; lane++) for (int i = 0; i < c.count(lane); i++) {
+                        cells.put(c.item(lane, i), c);
+                        was.put(c.item(lane, i), c.pos(lane, i));
+                    }
+                });
+                w.tick();
+                String when = "seed " + seed + " tick " + t;
+                w.forEach(c -> {
+                    for (int lane = 0; lane < 2; lane++) for (int i = 0; i < c.count(lane); i++) {
+                        int id = c.item(lane, i), before = was.get(id);
+                        Cell<Integer> from = cells.get(id);
+                        if (from == c) Check.equal(before, c.prevPos(lane, i), when + ", the same belt " + c);
+                        else if (from.next() == c && through(from, c) && from.spec.kind() != Kind.DIVIDER && before < from.length()) {
+                            Check.equal(before - from.length(), c.prevPos(lane, i), when + ", from " + from + " to " + c);
+                        }
+                        Check.that(c.pos(lane, i) - c.prevPos(lane, i) <= 128, when + ": too far in one tick");
+                    }
+                });
+            }
+        }
     }
 
     /** Takes and inserts in the middle of a belt. */
@@ -340,7 +399,7 @@ final class BeltChecks {
 
     static void dives() {
         for (int speed : SPEEDS) {
-            int reach = speed == 16 ? 4 : speed == 32 ? 6 : 8;
+            int reach = reach(speed);
             for (int hidden = 0; hidden <= reach + 1; hidden++) {
                 BeltGraph<Integer> g = new BeltGraph<>();
                 Cell<Integer> in = put(g, 0, 0, 0, Kind.DIVE_IN, E, Slope.FLAT, speed);
@@ -609,7 +668,7 @@ final class BeltChecks {
 
         // Mixed speeds: as fast as the slowest part, and never stuck.
         BeltGraph<Integer> mixed = new BeltGraph<>();
-        for (Cell<Integer> c : ring(mixed, 0, 0, 6, 5, 64, 16, 32)) pack(c);
+        for (Cell<Integer> c : ring(mixed, 0, 0, 6, 5, 64, 16, 128, 32)) pack(c);
         int n = total(mixed);
         for (int t = 0; t < 500; t++) {
             mixed.tick();
@@ -672,7 +731,7 @@ final class BeltChecks {
             List<Cell<Integer>> feeders = new ArrayList<>();
             for (int[] c : ring) {
                 int dx = c[2] == E ? -1 : c[2] == W ? 1 : 0, dz = c[2] == S ? -1 : c[2] == N ? 1 : 0;
-                feeders.add(belt(g, c[0] + dx, 0, c[1] + dz, c[2], SPEEDS[r.nextInt(3)]));
+                feeders.add(belt(g, c[0] + dx, 0, c[1] + dz, c[2], SPEEDS[r.nextInt(SPEEDS.length)]));
                 belt(g, c[0], 0, c[1], c[2], speed);
             }
             int in = 0, out = 0;
@@ -700,7 +759,7 @@ final class BeltChecks {
     static final int SIZE = 9;
 
     static Spec randomSpec(Random r) {
-        int speed = SPEEDS[r.nextInt(3)];
+        int speed = SPEEDS[r.nextInt(SPEEDS.length)];
         int k = r.nextInt(20);
         Kind kind = k < 15 ? Kind.BELT : k < 17 ? Kind.DIVIDER : k == 17 ? Kind.DIVE_OUT : Kind.DIVE_IN;
         int s = r.nextInt(12);
@@ -790,7 +849,7 @@ final class BeltChecks {
             if (r.nextInt(2) == 0) {
                 // Lay a few loops over it.
                 for (int k = 0; k < 2; k++) {
-                    int x = r.nextInt(4), z = r.nextInt(4), w = 2 + r.nextInt(4), h = 2 + r.nextInt(4), speed = SPEEDS[r.nextInt(3)];
+                    int x = r.nextInt(4), z = r.nextInt(4), w = 2 + r.nextInt(4), h = 2 + r.nextInt(4), speed = SPEEDS[r.nextInt(SPEEDS.length)];
                     for (int i = 0; i < w - 1; i++) {
                         plan.put((x + i) * 100 + z * 10, Spec.belt(E, speed));
                         plan.put((x + w - 1 - i) * 100 + (z + h - 1) * 10, Spec.belt(W, speed));

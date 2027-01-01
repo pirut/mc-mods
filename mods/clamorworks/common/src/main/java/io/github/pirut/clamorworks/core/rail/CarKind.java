@@ -4,7 +4,8 @@ package io.github.pirut.clamorworks.core.rail;
 public enum CarKind {
     ENGINE("engine", 2, 40, 40), CARGO("cargo_car", 2, 12, 34), TANK("tank_car", 2, 13, 36),
     CHEST_CART("chest_cart", 1.5, 7, 20), HOPPER_CART("hopper_cart", 1.5, 8, 12), CART("cart", 1.5, 5, 5),
-    GUN("gun_car", 2, 50, 50);
+    /** The Long Gun Wagon, and the Gun Wagon. */
+    GUN("gun_car", 2, 50, 50), WAGON("gun_wagon", 2, 24, 30);
 
     public final String id;
     /** How much track it takes, in {@link RailGraph#BLOCK}ths of a block. */
@@ -25,7 +26,7 @@ public enum CarKind {
 
     /** Whether it carries goods, and so counts for "full" and "empty". */
     public boolean carries() {
-        return this != ENGINE && this != CART && this != GUN;
+        return this != ENGINE && this != CART && this != GUN && this != WAGON;
     }
 
     private static final CarKind[] ALL = values();

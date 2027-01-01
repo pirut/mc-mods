@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.gear;
 
 import io.github.pirut.clamorworks.skarn.SkarnEntity;
+import io.github.pirut.clamorworks.world.Sounds;
 import java.util.UUID;
 import javax.annotation.Nullable;
 import net.minecraft.core.particles.ParticleTypes;
@@ -9,8 +10,6 @@ import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
@@ -77,7 +76,7 @@ public final class Spill extends Entity {
         s.owner = owner == null ? null : owner.getUUID();
         s.ownerNow = owner;
         level.addFreshEntity(s);
-        if (kind == Kind.GOO) level.playSound(null, to.x, to.y, to.z, SoundEvents.SLIME_SQUISH, SoundSource.PLAYERS, 1.4f, 0.6f);
+        if (kind == Kind.GOO) Sounds.GOO_SPLASH.at(level, to.x, to.y, to.z);
     }
 
     @Override

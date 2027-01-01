@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.logic;
 
+import io.github.pirut.clamorworks.world.Lands;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -23,13 +24,16 @@ final class MapRegion extends SavedData {
         final byte ore;
         /** When it was looked at, in seconds of the level's game time; goes up with each look. */
         final int seen;
+        /** Land under a roof: the height from which it was looked down to the floor. */
+        final int from;
 
-        Tile(byte[] colors, long[] belts, byte[] turrets, byte ore, int seen) {
+        Tile(byte[] colors, long[] belts, byte[] turrets, byte ore, int seen, int from) {
             this.colors = colors;
             this.belts = belts;
             this.turrets = turrets;
             this.ore = ore;
             this.seen = seen;
+            this.from = from;
         }
 
         /** Somebody builds here, so it is looked at more often. */
@@ -40,13 +44,27 @@ final class MapRegion extends SavedData {
 
     final Tile[] tiles = new Tile[SIZE * SIZE];
 
-    static MapRegion of(ServerLevel level, int rx, int rz) {
-        return level.getDataStorage().computeIfAbsent(new SavedData.Factory<>(MapRegion::new, MapRegion::load, DataFixTypes.LEVEL), "clamorworks_map_" + rx + "_" + rz);
+    /** @param land one of {@link Lands}: where several lie over one another in a level, each has a map of its own */
+    private static String name(int land, int rx, int rz) {
+        return (land == Lands.BELOW ? "clamorworks_map_below_" : land == Lands.ABOVE ? "clamorworks_map_above_" : "clamorworks_map_") + rx + "_" + rz;
+    }
+
+    static MapRegion of(ServerLevel level, int land, int rx, int rz) {
+        return level.getDataStorage().computeIfAbsent(new SavedData.Factory<>(MapRegion::new, MapRegion::load, DataFixTypes.LEVEL), name(land, rx, rz));
     }
 
     /** Without making one: null where nobody has been. */
+    static MapRegion find(ServerLevel level, int land, int rx, int rz) {
+        return level.getDataStorage().get(new SavedData.Factory<>(MapRegion::new, MapRegion::load, DataFixTypes.LEVEL), name(land, rx, rz));
+    }
+
+    /** The land as it is seen from the open sky, or the only land there is. */
     static MapRegion find(ServerLevel level, int rx, int rz) {
-        return level.getDataStorage().get(new SavedData.Factory<>(MapRegion::new, MapRegion::load, DataFixTypes.LEVEL), "clamorworks_map_" + rx + "_" + rz);
+        return find(level, Lands.OPEN, rx, rz);
+    }
+
+    Tile tile(int cx, int cz) {
+        return tiles[(cz & SIZE - 1) * SIZE + (cx & SIZE - 1)];
     }
 
     @Override
@@ -62,6 +80,7 @@ final class MapRegion extends SavedData {
             if (t.turrets.length > 0) c.putByteArray("turrets", t.turrets);
             if (t.ore != 0) c.putByte("ore", t.ore);
             c.putInt("seen", t.seen);
+            if (t.from != 0) c.putInt("from", t.from);
             list.add(c);
         }
         tag.put("tiles", list);
@@ -77,7 +96,7 @@ final class MapRegion extends SavedData {
             byte[] colors = c.getByteArray("colors");
             long[] belts = c.getLongArray("belts");
             if (at < 0 || at >= r.tiles.length || colors.length != 256) continue;
-            r.tiles[at] = new Tile(colors, belts.length == 4 ? belts : new long[4], c.getByteArray("turrets"), c.getByte("ore"), c.getInt("seen"));
+            r.tiles[at] = new Tile(colors, belts.length == 4 ? belts : new long[4], c.getByteArray("turrets"), c.getByte("ore"), c.getInt("seen"), c.getInt("from"));
         }
         return r;
     }

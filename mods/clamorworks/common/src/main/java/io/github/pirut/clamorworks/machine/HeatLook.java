@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.machine;
 
 import io.github.pirut.clamorworks.core.Category;
 import io.github.pirut.clamorworks.core.Fluid;
+import io.github.pirut.clamorworks.core.echo.Echo;
 import io.github.pirut.clamorworks.core.heat.Reactor;
 import io.github.pirut.clamorworks.core.plate.Tuning;
 import io.github.pirut.clamorworks.logistics.FluidGrid;
@@ -35,11 +36,15 @@ final class HeatLook {
             case NEEDS_FLUID -> needs(level, m, arg);
             case HOLDING_BACK -> todo(Txt.of("look.now.holding_back", "Holds back at %s degrees: too little of its heat is used. Use more power, or turn it down", arg));
             case FLARING -> flaring(level, m, arg);
+            case NO_LAKE -> todo(Txt.of("look.now.no_lake", "Too little lava. Put it at a lake of at least %s blocks", Echo.LAKE));
+            case NO_FLOOR -> todo(Txt.of("look.now.no_floor", "Put it down at the very bottom of the world, on bedrock"));
+            case QUIET -> m.spec().category() == Category.DYNAMO ? todo(Txt.of("look.now.dynamo_quiet", "Too quiet here. Put it among loud machines"))
+                    : Txt.of("look.now.hush_quiet", "All quiet. Waiting for noise");
             case WORKING -> working(m, arg);
             case IDLE -> switch (m.spec().category()) {
                 case MOVE -> Txt.of("look.now.pump_idle", "Nothing to pump");
                 case REACTOR -> todo(Txt.of("look.now.drive_off", "Off. Open it and turn it up"));
-                case TURBINE -> Txt.of("look.now.engine_idle", "Ready. Nothing needs its power");
+                case TURBINE, LAVA, DYNAMO -> Txt.of("look.now.engine_idle", "Ready. Nothing needs its power");
                 default -> null;
             };
             default -> null;
@@ -58,6 +63,15 @@ final class HeatLook {
             case EXCHANGE -> Txt.of("look.now.exchange", "Making dry steam at %s degrees", arg);
             case TURBINE, ENGINE -> arg == Work.SHORT ? Txt.of("look.now.power_short", "Making %s of %s power. With more steam it would make more", power(m), full(m))
                     : Txt.of("look.now.power_enough", "Making %s of %s power: all that is wanted", power(m), full(m));
+            case LAVA -> arg == Work.SHORT ? Txt.of("look.now.lava_short", "Making %s of %s power. With more lava it would make more", power(m), full(m))
+                    : Txt.of("look.now.power_enough", "Making %s of %s power: all that is wanted", power(m), full(m));
+            case DYNAMO -> arg > 0 ? Txt.of("look.now.dynamo_shared", "Making %s power from %s noise, shared with %s other dynamos close by", power(m), m.work().dial(0), arg)
+                    : Txt.of("look.now.dynamo", "Making %s power from %s noise", power(m), m.work().dial(0));
+            case HUSH -> Txt.of("look.now.hush", "Swallowing %s noise a second", m.work().count());
+            // While it works by what it hears, that is what matters most about it
+            case ECHO -> m.work().dial(2) == 0 ? todo(Txt.of("look.now.echo_none", "Very slow: there is no echo here. Put it in the Nether"))
+                    : Txt.of("look.now.echo", "Making %s: %s%%. At %s noise it works at %s%% pace", m.work().product().getHoverName(), (int) (100 * m.work().progress()),
+                    m.work().dial(0), m.work().dial(1));
             default -> null;
         };
     }

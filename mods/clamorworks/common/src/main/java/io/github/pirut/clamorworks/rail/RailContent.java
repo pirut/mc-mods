@@ -5,6 +5,7 @@ import io.github.pirut.clamorworks.Reg;
 import io.github.pirut.clamorworks.core.rail.CarKind;
 import io.github.pirut.clamorworks.machine.BigBlockItem;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.skarn.Mending;
 import io.github.pirut.clamorworks.world.EntityPorts;
 import io.github.pirut.clamorworks.world.Works;
 import io.github.pirut.lib.ServerEvents;
@@ -32,6 +33,7 @@ public final class RailContent {
     public static final Reg<EntityType<BoxCarEntity>> CARGO_CAR = car("cargo_car", BoxCarEntity::new, 1.15f);
     public static final Reg<EntityType<CarEntity>> TANK_CAR = car("tank_car", CarEntity::new, 1.3f);
     public static final Reg<EntityType<GunCarEntity>> GUN_CAR = car("gun_car", GunCarEntity::new, 1.6f);
+    public static final Reg<EntityType<WagonEntity>> GUN_WAGON = car("gun_wagon", WagonEntity::new, 1.3f);
     /** One of the game's own minecarts while it is part of a train. */
     public static final Reg<EntityType<BoxCarEntity>> COUPLED_CART = car("coupled_cart", BoxCarEntity::new, 0.9f);
 
@@ -39,6 +41,7 @@ public final class RailContent {
     public static final Reg<Item> CARGO_CAR_ITEM = item("cargo_car", () -> new CarItem(CarKind.CARGO, new Item.Properties().stacksTo(16)));
     public static final Reg<Item> TANK_CAR_ITEM = item("tank_car", () -> new CarItem(CarKind.TANK, new Item.Properties().stacksTo(16)));
 
+    public static final Reg<Item> GUN_WAGON_ITEM = item("gun_wagon", () -> new CarItem(CarKind.WAGON, new Item.Properties().stacksTo(16)));
     public static final Reg<Item> GUN_CAR_ITEM = item("gun_car", () -> new CarItem(CarKind.GUN, new Item.Properties().stacksTo(16)));
 
     public static final Reg<HighSpeedRailBlock> HIGH_SPEED_RAIL = Reg.of(Registries.BLOCK, "high_speed_rail", () -> new HighSpeedRailBlock(
@@ -57,11 +60,12 @@ public final class RailContent {
     public static void init() {
         RailConfig.load();
         RailMsg.init();
-        ServerEvents.onStarted(RailWorld::started);
-        ServerEvents.onTick(RailWorld::tickAll);
-        ServerEvents.onStopped(server -> RailWorld.clear());
+        ServerEvents.onStarted(Railway::started);
+        ServerEvents.onTick(Railway::tickAll);
+        ServerEvents.onStopped(server -> Railway.clear());
         EntityPorts.add(RailWorld::portAt);
-        Works.mapLayer("trains", Txt.of("map.trains", "Trains"), "minecraft:rail", RailWorld::marks);
+        Mending.add(RailWorld.PATIENTS);
+        Works.mapLayer("trains", Txt.of("map.trains", "Trains"), "minecraft:rail", Railway::marks);
     }
 
     static EntityType<? extends CarEntity> type(CarKind kind) {
@@ -70,6 +74,7 @@ public final class RailContent {
             case CARGO -> CARGO_CAR.get();
             case TANK -> TANK_CAR.get();
             case GUN -> GUN_CAR.get();
+            case WAGON -> GUN_WAGON.get();
             case CHEST_CART, HOPPER_CART, CART -> COUPLED_CART.get();
         };
     }

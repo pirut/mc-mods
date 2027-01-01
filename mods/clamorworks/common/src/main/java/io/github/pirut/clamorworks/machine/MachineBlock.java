@@ -4,11 +4,11 @@ import com.mojang.serialization.MapCodec;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
+import io.github.pirut.clamorworks.nether.NetherContent;
+import io.github.pirut.clamorworks.world.Sounds;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Containers;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -143,8 +143,20 @@ public final class MachineBlock extends BaseEntityBlock implements BigBlock {
                 int n = bell.add(stack.getCount());
                 if (n > 0) {
                     stack.consume(n, player);
-                    level.playSound(null, pos, SoundEvents.ANVIL_PLACE, SoundSource.BLOCKS, 0.4f, 0.6f);
+                    Sounds.BELL_CAST.at(level, pos);
                 }
+            }
+            return ItemInteractionResult.sidedSuccess(level.isClientSide);
+        }
+        if (spec == MachineSpec.GREAT_BELL && stack.is(NetherContent.CRYSTAL_CLAPPER.get()) && level.getBlockEntity(pos) instanceof MachineBlockEntity m
+                && m.work() instanceof BellWork bell) {
+            if (!level.isClientSide) {
+                boolean hung = bell.hang();
+                if (hung) {
+                    stack.consume(1, player);
+                    Sounds.ECHO_RING.at(level, pos);
+                }
+                player.displayClientMessage(hung ? Txt.of("bell.hung", "A crystal hangs in the bell now. Both worlds will hear it") : Txt.of("bell.hangs", "It has one already"), true);
             }
             return ItemInteractionResult.sidedSuccess(level.isClientSide);
         }

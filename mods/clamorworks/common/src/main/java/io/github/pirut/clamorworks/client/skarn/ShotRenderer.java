@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.client.skarn;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import io.github.pirut.clamorworks.client.PartModel;
+import io.github.pirut.clamorworks.skarn.SkarnEntity;
 import io.github.pirut.clamorworks.skarn.SkarnShot;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderer;
@@ -14,7 +15,7 @@ import net.minecraft.world.inventory.InventoryMenu;
 
 /** The thrown stone, tumbling the way it flies; and the spire's shard, point first. */
 public final class ShotRenderer extends EntityRenderer<SkarnShot> {
-    private final PartModel model;
+    private final PartModel model, cinder;
     private final boolean straight;
     private final PartModel.Options options = new PartModel.Options();
 
@@ -26,6 +27,7 @@ public final class ShotRenderer extends EntityRenderer<SkarnShot> {
     public ShotRenderer(EntityRendererProvider.Context context, String model, boolean straight) {
         super(context);
         this.model = PartModel.get(model);
+        cinder = PartModel.get(model + "_cinder");
         this.straight = straight;
         shadowRadius = 0.25f;
     }
@@ -40,8 +42,9 @@ public final class ShotRenderer extends EntityRenderer<SkarnShot> {
             ps.mulPose(Axis.XP.rotationDegrees(Mth.lerp(partialTick, shot.xRotO, shot.getXRot())));
         }
         ps.translate(-0.5, straight ? -0.5 : 0, -0.5);
-        options.grade = shot.grade();
-        model.render(ps, buf, light, OverlayTexture.NO_OVERLAY, "idle", (shot.tickCount + partialTick) / 20f, options);
+        boolean burns = shot.skin() == SkarnEntity.CINDERS;
+        options.grade = burns ? 0 : shot.skin();
+        (burns ? cinder : model).render(ps, buf, light, OverlayTexture.NO_OVERLAY, "idle", (shot.tickCount + partialTick) / 20f, options);
         ps.popPose();
         super.render(shot, entityYaw, partialTick, ps, buf, light);
     }

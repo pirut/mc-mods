@@ -39,6 +39,9 @@ public final class Shots {
     /** Fewer pictures, for the second loader: one or two of each system and every screen. All checks are the same. */
     final boolean few = "few".equals(System.getenv("CLAMORWORKS_SHOTS"));
 
+    /** Only what a list of recipes from another mod shows of ours: a run with that mod in it (CLAMORWORKS_WITH=jei). */
+    final boolean list = "jei".equals(System.getenv("CLAMORWORKS_SHOTS"));
+
     private Shots(Path out) {
         this.out = out;
         ServerEvents.onDeath((entity, source) -> {

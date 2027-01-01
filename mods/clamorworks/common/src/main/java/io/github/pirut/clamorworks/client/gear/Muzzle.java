@@ -67,11 +67,12 @@ final class Muzzle {
             Vec3 dir = Vec3.directionFromRotation(pitch, yaw), right = GunPlay.right(dir), up = right.cross(dir);
             return e.getEyePosition().add(dir.scale(d)).add(right.scale(m.x() * k)).add(up.scale(m.y() * k));
         }
-        // At the hip, as the arm holds it, and a little up or down with the eye
-        float turned = e instanceof LivingEntity l ? l.yBodyRot : yaw;
+        // In others' hands, as GunArm holds it: out from the shoulder, which turns with the body, along the way they look
+        float body = e instanceof LivingEntity l ? l.yBodyRot : yaw, turned = body + GunArm.side(Mth.wrapDegrees(yaw - body)), down = GunArm.pitch(pitch) * Mth.DEG_TO_RAD;
         boolean left = e instanceof LivingEntity l && l.getMainArm() == HumanoidArm.LEFT;
-        Vec3 dir = Vec3.directionFromRotation(0, turned), right = GunPlay.right(dir);
-        return e.position().add(dir.scale(0.83 - mouth(gun) * 0.05)).add(right.scale(left ? -0.35 : 0.35)).add(0, e.isCrouching() ? 0.45 : 0.98, 0);
+        double out = 0.83 - mouth(gun) * 0.05, low = 0.31, c = Math.cos(down), s = Math.sin(down);
+        Vec3 side = GunPlay.right(Vec3.directionFromRotation(0, body)), ahead = Vec3.directionFromRotation(0, turned);
+        return e.position().add(side.scale(left ? -0.35 : 0.35)).add(ahead.scale(out * c - low * s)).add(0, (e.isCrouching() ? 0.98 : 1.29) - low * c - out * s, 0);
     }
 
     /** The player's own gun has fired. */

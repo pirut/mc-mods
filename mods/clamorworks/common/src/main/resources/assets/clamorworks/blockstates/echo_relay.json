@@ -1,0 +1,49 @@
+{
+  "variants": {
+    "facing=north,link=none": {
+      "model": "clamorworks:block/echo_relay_none"
+    },
+    "facing=north,link=away": {
+      "model": "clamorworks:block/echo_relay_away"
+    },
+    "facing=north,link=on": {
+      "model": "clamorworks:block/echo_relay_on"
+    },
+    "facing=east,link=none": {
+      "model": "clamorworks:block/echo_relay_none",
+      "y": 90
+    },
+    "facing=east,link=away": {
+      "model": "clamorworks:block/echo_relay_away",
+      "y": 90
+    },
+    "facing=east,link=on": {
+      "model": "clamorworks:block/echo_relay_on",
+      "y": 90
+    },
+    "facing=south,link=none": {
+      "model": "clamorworks:block/echo_relay_none",
+      "y": 180
+    },
+    "facing=south,link=away": {
+      "model": "clamorworks:block/echo_relay_away",
+      "y": 180
+    },
+    "facing=south,link=on": {
+      "model": "clamorworks:block/echo_relay_on",
+      "y": 180
+    },
+    "facing=west,link=none": {
+      "model": "clamorworks:block/echo_relay_none",
+      "y": 270
+    },
+    "facing=west,link=away": {
+      "model": "clamorworks:block/echo_relay_away",
+      "y": 270
+    },
+    "facing=west,link=on": {
+      "model": "clamorworks:block/echo_relay_on",
+      "y": 270
+    }
+  }
+}

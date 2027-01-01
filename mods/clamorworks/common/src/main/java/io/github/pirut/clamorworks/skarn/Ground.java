@@ -1,9 +1,11 @@
 package io.github.pirut.clamorworks.skarn;
 
 import io.github.pirut.clamorworks.core.HomeLodes;
+import io.github.pirut.clamorworks.world.Lands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -17,9 +19,8 @@ final class Ground {
 
     /** The height of the topmost natural ground block at a column, seen through plants, snow and trees; or {@link #NONE}. */
     static int find(WorldGenLevel level, int x, int z) {
-        Heightmap.Types type = level instanceof WorldGenRegion ? Heightmap.Types.WORLD_SURFACE_WG : Heightmap.Types.WORLD_SURFACE;
-        BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos(x, level.getHeight(type, x, z) - 1, z);
-        for (int i = 0; i < 32 && at.getY() > level.getMinBuildHeight(); i++) {
+        BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos(x, top(level, Heightmap.Types.WORLD_SURFACE_WG, Heightmap.Types.WORLD_SURFACE, x, z), z);
+        for (int i = 0, low = low(level); i < 32 && at.getY() > low; i++) {
             BlockState s = level.getBlockState(at);
             if (!s.getFluidState().isEmpty()) return NONE;
             if (isGround(s)) return at.getY();
@@ -31,9 +32,22 @@ final class Ground {
 
     /** The same under water: the bed of a lake or the sea. For columns that are known to be wet. */
     static int bed(WorldGenLevel level, int x, int z) {
-        Heightmap.Types type = level instanceof WorldGenRegion ? Heightmap.Types.OCEAN_FLOOR_WG : Heightmap.Types.OCEAN_FLOOR;
-        int y = level.getHeight(type, x, z) - 1;
-        return y > level.getMinBuildHeight() && isGround(level.getBlockState(new BlockPos(x, y, z))) ? y : NONE;
+        int y = top(level, Heightmap.Types.OCEAN_FLOOR_WG, Heightmap.Types.OCEAN_FLOOR, x, z);
+        return y > low(level) && isGround(level.getBlockState(new BlockPos(x, y, z))) ? y : NONE;
+    }
+
+    private static int top(WorldGenLevel level, Heightmap.Types making, Heightmap.Types live, int x, int z) {
+        if (level instanceof WorldGenRegion || !(level instanceof Level l)) return level.getHeight(making, x, z) - 1;
+        return (Lands.cubic(l) ? Lands.surface(l, live, x, z, Lands.height(l, Lands.OPEN)) : level.getHeight(live, x, z)) - 1;
+    }
+
+    private static int low(WorldGenLevel level) {
+        return level instanceof Level l ? Lands.bottom(l) : level.getMinBuildHeight();
+    }
+
+    /** The first height above all blocks. */
+    static int high(WorldGenLevel level) {
+        return level instanceof Level l ? Lands.top(l) : level.getMaxBuildHeight();
     }
 
     static boolean isGround(BlockState s) {
@@ -57,8 +71,8 @@ final class Ground {
      * of a few blocks.
      */
     static void prop(WorldGenLevel level, BlockPos pos) {
-        int deep = 1;
-        while (deep < DEEP && pos.getY() - deep > level.getMinBuildHeight() && isOpen(level.getBlockState(pos.below(deep)))) deep++;
+        int deep = 1, low = low(level);
+        while (deep < DEEP && pos.getY() - deep > low && isOpen(level.getBlockState(pos.below(deep)))) deep++;
         if (deep == DEEP) deep = BRIDGE + 1;
         for (int i = 1; i < deep; i++) level.setBlock(pos.below(i), Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
     }

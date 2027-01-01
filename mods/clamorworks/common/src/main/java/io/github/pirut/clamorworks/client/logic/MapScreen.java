@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.client.logic;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.client.screen.Theme;
 import io.github.pirut.clamorworks.client.screen.Ui;
@@ -9,6 +10,7 @@ import io.github.pirut.clamorworks.logic.LogicNet;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.SkarnSpire;
 import io.github.pirut.clamorworks.world.Works;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -23,18 +25,22 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
 import org.jetbrains.annotations.Nullable;
 
-/** The Works Map: the land as the game's own maps show it, and on it what the works are about. Drag to move, turn the wheel to zoom. */
+/**
+ * The Works Map: the land as the game's own maps show it, and on it what the works are about. Drag to move, turn the wheel to zoom. Each
+ * world has a sheet of its own, and {@link MapBuild} plans on it.
+ */
 public final class MapScreen extends Screen {
     private static final double[] ZOOMS = {0.25, 0.5, 1, 2, 4};
     private static final int EDGE = 6, MAP_X = 7, MAP_Y = 20, NARROW = 26, FOOT = 18;
     /** From this width on the layers have their names beside them. */
     private static final int ROOMY = 480;
     private static final int UNKNOWN = 0xFF3A342B, UNKNOWN_2 = 0xFF40392F;
-    private static final int[] ORE = {0xFFD8AF93, 0xFFC56F4E, 0xFF2B2B31, 0xFF9A9A9A, 0xFFF09A32, 0xFF17131C};
+    private static final int[] ORE = {0xFFD8AF93, 0xFFC56F4E, 0xFF2B2B31, 0xFF9A9A9A, 0xFFF09A32, 0xFF17131C, 0xFFEDE4DC, 0xFFFFD873, 0xFF6B4A3E};
     private static final int ASK_EVERY = 5;
 
     /** A layer with a button. */
@@ -54,6 +60,11 @@ public final class MapScreen extends Screen {
     /** The open list of orders: its corner on the screen and the place on the map it is about. */
     private boolean ordering;
     private int orderX, orderY, orderW, placeX, placeZ;
+    private final MapBuild build = new MapBuild(this);
+    /** Pixels the mouse went with a button down. */
+    private double moved;
+    private double mouseX, mouseY;
+    private List<Component> panelNote = List.of();
 
     public MapScreen(@Nullable Screen back) {
         super(Txt.of("map.title", "Works Map"));
@@ -64,6 +75,8 @@ public final class MapScreen extends Screen {
         layers.add(new Layer("noise", Txt.of("map.noise", "Noise"), "minecraft:bell"));
         layers.add(new Layer("nests", Txt.of("map.nests", "Skarn nests"), "geode"));
         layers.add(new Layer("lodes", Txt.of("map.lodes", "Lodes and oil"), "minecraft:raw_iron"));
+        layers.add(new Layer("plans", Txt.of("map.plans", "Planned blocks"), "plan"));
+        layers.add(new Layer("teams", Txt.of("map.teams", "Whose works"), "minecraft:white_banner"));
         for (Works.Layer l : Works.mapLayers().values()) layers.add(new Layer(l.id(), l.name(), l.icon()));
     }
 
@@ -76,8 +89,22 @@ public final class MapScreen extends Screen {
         return !OFF.contains(layer);
     }
 
-    private double scale() {
+    double scale() {
         return ZOOMS[zoom];
+    }
+
+    int mapX() {
+        return EDGE + MAP_X;
+    }
+
+    int mapY() {
+        return EDGE + MAP_Y;
+    }
+
+    /** A plan to be placed, from a screen that leads here. */
+    void place(Chosen plan) {
+        show("plans");
+        build.choose(plan);
     }
 
     // ------------------------------------------------------------------ asking
@@ -85,6 +112,7 @@ public final class MapScreen extends Screen {
     private void ask() {
         MapStore.here();
         CompoundTag t = new CompoundTag();
+        t.putString("world", MapStore.wanted);
         t.putInt("x", Mth.floor(viewX) >> 4);
         t.putInt("z", Mth.floor(viewZ) >> 4);
         t.putInt("w", Mth.ceil(w / scale() / 32) + 1);
@@ -100,6 +128,17 @@ public final class MapScreen extends Screen {
     @Override
     public void tick() {
         if (++age % ASK_EVERY == 0) ask();
+        build.tick(mouseX, mouseY);
+    }
+
+    /** Turns to another world's sheet, to the place there that belongs to the one that is seen now. */
+    private void turnTo(CompoundTag world) {
+        double from = 1, to = Math.max(0.001, world.getDouble("scale"));
+        for (Tag t : MapStore.marks.getList("worlds", Tag.TAG_COMPOUND)) if (t instanceof CompoundTag c && c.getString("id").equals(MapStore.shown)) from = c.getDouble("scale");
+        viewX *= from / to;
+        viewZ *= from / to;
+        MapStore.pick(world.getString("id"));
+        ask();
     }
 
     // ------------------------------------------------------------------ widgets
@@ -112,18 +151,25 @@ public final class MapScreen extends Screen {
         h = height - 2 * EDGE - MAP_Y - FOOT - 6;
         if (!placed && minecraft.player != null) {
             placed = true;
+            MapStore.pick("");
             viewX = minecraft.player.getX();
             viewZ = minecraft.player.getZ();
+            if (back == null && !build.open()) build.hand(minecraft.player.getMainHandItem());
         }
         int y = height - EDGE - FOOT - 2;
         addRenderableWidget(Button.builder(Txt.of("map.here", "To me"), b -> {
             if (minecraft.player == null) return;
+            MapStore.pick("");
             viewX = minecraft.player.getX();
             viewZ = minecraft.player.getZ();
             ask();
         }).bounds(EDGE + MAP_X, y, 50, 16).build());
         addRenderableWidget(Button.builder(Component.literal("-"), b -> zoom(-1, EDGE + MAP_X + w / 2.0, EDGE + MAP_Y + h / 2.0)).bounds(EDGE + MAP_X + 54, y, 16, 16).build());
         addRenderableWidget(Button.builder(Component.literal("+"), b -> zoom(1, EDGE + MAP_X + w / 2.0, EDGE + MAP_Y + h / 2.0)).bounds(EDGE + MAP_X + 72, y, 16, 16).build());
+        addRenderableWidget(Button.builder(Txt.of("map.build", "Build"), b -> {
+            show("plans");
+            build.toggle();
+        }).bounds(EDGE + MAP_X + 92, y, 42, 16).build());
         if (!(back instanceof LedgerScreen)) {
             addRenderableWidget(Button.builder(Txt.of("map.ledger", "Ledger"), b -> minecraft.setScreen(new LedgerScreen(this))).bounds(width - EDGE - 57, y, 50, 16).build());
         }
@@ -141,20 +187,20 @@ public final class MapScreen extends Screen {
         ask();
     }
 
-    private double blockX(double sx) {
+    double blockX(double sx) {
         return viewX + (sx - EDGE - MAP_X - w / 2.0) / scale();
     }
 
-    private double blockZ(double sy) {
+    double blockZ(double sy) {
         return viewZ + (sy - EDGE - MAP_Y - h / 2.0) / scale();
     }
 
     /** On the screen. */
-    private double screenX(double x) {
+    double screenX(double x) {
         return EDGE + MAP_X + w / 2.0 + (x - viewX) * scale();
     }
 
-    private double screenY(double z) {
+    double screenY(double z) {
         return EDGE + MAP_Y + h / 2.0 + (z - viewZ) * scale();
     }
 
@@ -175,6 +221,8 @@ public final class MapScreen extends Screen {
         g.enableScissor(EDGE + MAP_X, EDGE + MAP_Y, EDGE + MAP_X + w, EDGE + MAP_Y + h);
         unknown(g);
         ground(g);
+        Component whose = on("teams") ? teams(g, over, mouseX, mouseY) : null;
+        if (on("plans")) works(g, over, mouseX, mouseY);
         if (on("power")) power(g);
         if (on("noise")) noise(g);
         if (on("lodes")) lodes(g, over, mouseX, mouseY);
@@ -183,21 +231,100 @@ public final class MapScreen extends Screen {
         more(g, over, mouseX, mouseY);
         players(g, over, mouseX, mouseY, partial);
         alerts(g, over, mouseX, mouseY);
+        if (whose != null && note.isEmpty()) note.add(whose);
+        build.draw(g, mouseX, mouseY);
         g.disableScissor();
+        worlds(g, mouseX, mouseY);
         buttons(g, mouseX, mouseY);
         if (over) {
             Component at = Component.literal(Mth.floor(blockX(mouseX)) + ", " + Mth.floor(blockZ(mouseY)));
-            Ui.text(g, at, EDGE + MAP_X + 94, height - EDGE - FOOT + 2, Theme.SOFT);
-            int x = EDGE + MAP_X + 104 + Math.max(80, Ui.font().width(at)), room = width - EDGE - 62 - x;
-            if (room > 60 && !Works.mapOrders().isEmpty()) Ui.clipped(g, Txt.of("map.order", "Right-click: give an order"), x, height - EDGE - FOOT + 2, room, Theme.SOFT);
+            Ui.text(g, at, EDGE + MAP_X + 138, height - EDGE - FOOT + 2, Theme.SOFT);
+            int x = EDGE + MAP_X + 148 + Math.max(80, Ui.font().width(at)), room = width - EDGE - 62 - x;
+            if (room > 60 && MapStore.home() && !build.open() && !Works.mapOrders().isEmpty()) Ui.clipped(g, Txt.of("map.order", "Right-click: give an order"), x, height - EDGE - FOOT + 2, room, Theme.SOFT);
         }
     }
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
+        this.mouseX = mouseX;
+        this.mouseY = mouseY;
         super.render(g, mouseX, mouseY, partial);
+        if (build.open()) {
+            g.enableScissor(EDGE + MAP_X, EDGE + MAP_Y, EDGE + MAP_X + w, EDGE + MAP_Y + h);
+            Ui.over(g, () -> panelNote = build.panel(g, mouseX, mouseY));
+            g.disableScissor();
+            if (build.covers(mouseX, mouseY)) note = panelNote;
+        }
         if (ordering) Ui.over(g, () -> orders(g, mouseX, mouseY));
-        else if (!dragging) Ui.note(g, note, mouseX, mouseY);
+        else if (!dragging) Ui.over(g, () -> Ui.note(g, note, mouseX, mouseY));
+    }
+
+    // ------------------------------------------------------------------ worlds
+
+    private static final int TAB_H = 13;
+
+    /** The worlds that have a sheet, beside the title; only if there is more than one. */
+    private void worlds(GuiGraphics g, int mx, int my) {
+        ListTag all = MapStore.marks.getList("worlds", Tag.TAG_COMPOUND);
+        if (all.size() < 2) return;
+        int x = EDGE + 8 + font.width(title) + 10, y = EDGE + 4;
+        for (int i = 0; i < all.size(); i++) {
+            Component name = MapBuild.read(all.getCompound(i), "name");
+            int wide = font.width(name) + 8;
+            if (x + wide > width - EDGE - 6) return;
+            boolean on = all.getCompound(i).getString("id").equals(MapStore.shown) || Ui.in(mx, my, x, y, wide, TAB_H);
+            Ui.raised(g, x, y, wide, TAB_H, on ? Theme.COPPER : Theme.DIM, on ? Theme.COPPER_LIGHT : Theme.DIM_LIGHT, on ? Theme.COPPER_DARK : Theme.DIM_DARK);
+            Ui.text(g, name, x + 4, y + 3, Theme.WHITE);
+            x += wide + 2;
+        }
+    }
+
+    private boolean clickWorlds(double mx, double my) {
+        ListTag all = MapStore.marks.getList("worlds", Tag.TAG_COMPOUND);
+        if (all.size() < 2) return false;
+        int x = EDGE + 8 + font.width(title) + 10;
+        for (int i = 0; i < all.size(); i++) {
+            int wide = font.width(MapBuild.read(all.getCompound(i), "name")) + 8;
+            if (x + wide > width - EDGE - 6) return false;
+            if (Ui.in(mx, my, x, EDGE + 4, wide, TAB_H)) {
+                Ui.click();
+                if (!all.getCompound(i).getString("id").equals(MapStore.shown)) turnTo(all.getCompound(i));
+                return true;
+            }
+            x += wide + 2;
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------ plans
+
+    private static final int[] PLANNED = {0xFF8FC8FF, 0xFFD0563A, 0xFF6FB093};
+
+    /** What was ordered: a frame around each, with how far it is. */
+    private void works(GuiGraphics g, boolean over, int mx, int my) {
+        ListTag all = MapStore.marks.getList("works", Tag.TAG_COMPOUND);
+        for (int i = 0; i < all.size(); i++) {
+            CompoundTag t = all.getCompound(i);
+            int[] b = t.getIntArray("box");
+            if (b.length != 4) continue;
+            int x0 = Mth.floor(screenX(b[0])) - 1, y0 = Mth.floor(screenY(b[1])) - 1, wide = Math.max(7, Mth.ceil(screenX(b[2] + 1)) + 1 - x0), high = Math.max(7, Mth.ceil(screenY(b[3] + 1)) + 1 - y0);
+            if (x0 > EDGE + MAP_X + w || y0 > EDGE + MAP_Y + h || x0 + wide < EDGE + MAP_X || y0 + high < EDGE + MAP_Y) continue;
+            int look = Mth.clamp(t.getInt("look"), 0, 2), total = t.getInt("total"), left = t.getInt("left"), done = Math.max(0, total - left);
+            boolean going = t.getBoolean("going");
+            // Built right now: it glows a little
+            int color = left == 0 ? 0xFF9BE08A : going && age / 10 % 2 == 0 ? Theme.shade(PLANNED[look], 0.5f) : PLANNED[look];
+            Ui.outline(g, x0 - 1, y0 - 1, wide + 2, high + 2, Theme.EDGE);
+            Ui.outline(g, x0, y0, wide, high, color);
+            if (left > 0 && total > 0) {
+                Ui.fill(g, x0, y0 + high + 1, wide, 3, Theme.EDGE);
+                Ui.fill(g, x0 + 1, y0 + high + 2, Math.round((wide - 2) * Mth.clamp(done / (float) total, 0, 1)), 1, color);
+            }
+            if (!over || note.size() > 8 || !Ui.in(mx, my, x0, y0, wide, high)) continue;
+            String name = t.getString("name");
+            note.add(!name.isEmpty() ? Component.literal(name) : look == 0 ? Txt.of("map.work_build", "To be built") : look == 1 ? Txt.of("map.work_down", "To be taken down") : Txt.of("map.work_change", "To be changed"));
+            note.add(left == 0 ? Txt.of("map.work_done", "Done") : going ? Txt.of("map.work_going", "%s of %s done", done, total) : Txt.of("map.work_waits", "%s of %s done, nobody is at it", done, total));
+            if (!t.getString("by").isEmpty()) note.add(Txt.of("map.work_by", "Planned by %s", t.getString("by")));
+        }
     }
 
     // ------------------------------------------------------------------ orders
@@ -241,7 +368,7 @@ public final class MapScreen extends Screen {
         return true;
     }
 
-    private boolean onMap(double x, double y) {
+    boolean onMap(double x, double y) {
         return Ui.in(x, y, EDGE + MAP_X, EDGE + MAP_Y, w, h);
     }
 
@@ -260,22 +387,29 @@ public final class MapScreen extends Screen {
 
     private void ground(GuiGraphics g) {
         int x0 = Mth.floor(blockX(EDGE + MAP_X)) >> 7, x1 = Mth.floor(blockX(EDGE + MAP_X + w)) >> 7, z0 = Mth.floor(blockZ(EDGE + MAP_Y)) >> 7, z1 = Mth.floor(blockZ(EDGE + MAP_Y + h)) >> 7;
-        boolean belts = on("belts");
+        boolean belts = on("belts"), plans = on("plans");
         float s = (float) scale();
-        for (int pass = 0; pass < (belts ? 2 : 1); pass++) {
+        g.flush();
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        for (int pass = 0; pass < 3; pass++) {
+            if (pass == 1 && !belts || pass == 2 && !plans) continue;
             for (int z = z0; z <= z1; z++) {
                 for (int x = x0; x <= x1; x++) {
                     MapStore.Sheet sheet = MapStore.SHEETS.get(ChunkPos.asLong(x, z));
                     if (sheet == null) continue;
                     sheet.ready();
+                    ResourceLocation picture = pass == 0 ? sheet.ground : pass == 1 ? sheet.belts : sheet.planned();
+                    if (picture == null) continue;
                     g.pose().pushPose();
                     g.pose().translate(screenX(x * 128.0), screenY(z * 128.0), 0);
                     g.pose().scale(s, s, 1);
-                    g.blit(pass == 0 ? sheet.ground : sheet.belts, 0, 0, 0, 0, MapStore.SHEET, MapStore.SHEET, MapStore.SHEET, MapStore.SHEET);
+                    g.blit(picture, 0, 0, 0, 0, MapStore.SHEET, MapStore.SHEET, MapStore.SHEET, MapStore.SHEET);
                     g.pose().popPose();
                 }
             }
         }
+        RenderSystem.disableBlend();
     }
 
     private void power(GuiGraphics g) {
@@ -287,6 +421,36 @@ public final class MapScreen extends Screen {
                 Ui.fill(g, x0, y0, x1 - x0, y1 - y0, color);
             }
         });
+    }
+
+    /**
+     * A tint in its team's colour over each chunk with works, and a line where another's begin. Only if there are teams at all. Returns whose
+     * the land under the pointer is, or null.
+     */
+    @Nullable
+    private Component teams(GuiGraphics g, boolean over, int mx, int my) {
+        int[] n = MapStore.marks.getIntArray("whose");
+        ListTag teams = MapStore.marks.getList("teams", Tag.TAG_COMPOUND);
+        if (n.length == 0) return null;
+        Long2IntOpenHashMap whose = new Long2IntOpenHashMap();
+        whose.defaultReturnValue(-1);
+        for (int i = 0; i + 2 < n.length; i += 3) whose.put(ChunkPos.asLong(n[i], n[i + 1]), n[i + 2]);
+        int[] colors = new int[teams.size()];
+        for (int i = 0; i < colors.length; i++) colors[i] = teams.getCompound(i).getInt("color") & 0xFFFFFF;
+        g.drawManaged(() -> {
+            for (int i = 0; i + 2 < n.length; i += 3) {
+                int x = n[i], z = n[i + 1], t = n[i + 2];
+                if (t < 0 || t >= colors.length) continue;
+                int x0 = Mth.floor(screenX(x * 16.0)), x1 = Mth.floor(screenX(x * 16.0 + 16)), y0 = Mth.floor(screenY(z * 16.0)), y1 = Mth.floor(screenY(z * 16.0 + 16)), line = colors[t] | 0xD0000000;
+                Ui.fill(g, x0, y0, x1 - x0, y1 - y0, colors[t] | 0x38000000);
+                if (whose.get(ChunkPos.asLong(x, z - 1)) != t) Ui.fill(g, x0, y0, x1 - x0, 1, line);
+                if (whose.get(ChunkPos.asLong(x, z + 1)) != t) Ui.fill(g, x0, y1 - 1, x1 - x0, 1, line);
+                if (whose.get(ChunkPos.asLong(x - 1, z)) != t) Ui.fill(g, x0, y0, 1, y1 - y0, line);
+                if (whose.get(ChunkPos.asLong(x + 1, z)) != t) Ui.fill(g, x1 - 1, y0, 1, y1 - y0, line);
+            }
+        });
+        int here = over ? whose.get(ChunkPos.asLong(Mth.floor(blockX(mx)) >> 4, Mth.floor(blockZ(my)) >> 4)) : -1;
+        return here >= 0 && here < colors.length ? Txt.of("map.whose", "Works of %s", MapBuild.read(teams.getCompound(here), "name")) : null;
     }
 
     private void noise(GuiGraphics g) {
@@ -424,10 +588,10 @@ public final class MapScreen extends Screen {
             CompoundTag p = list.getCompound(i);
             if (me != null && p.hasUUID("id") && p.getUUID("id").equals(me.getUUID())) continue;
             int x = Mth.floor(screenX(p.getDouble("x"))), y = Mth.floor(screenY(p.getDouble("z")));
-            pointer(g, x, y, AlertView.way(p.getFloat("yaw")), 0xFF79A6F0);
+            pointer(g, x, y, AlertView.way(p.getFloat("yaw")), p.contains("color") ? p.getInt("color") | 0xFF000000 : 0xFF79A6F0);
             if (over && Math.abs(mx - x) <= 4 && Math.abs(my - y) <= 4) note.add(Component.literal(p.getString("name")));
         }
-        if (me != null) pointer(g, Mth.floor(screenX(me.getX())), Mth.floor(screenY(me.getZ())), AlertView.way(me.getViewYRot(partial)), Theme.WHITE);
+        if (me != null && MapStore.home()) pointer(g, Mth.floor(screenX(me.getX())), Mth.floor(screenY(me.getZ())), AlertView.way(me.getViewYRot(partial)), Theme.WHITE);
     }
 
     private void alerts(GuiGraphics g, boolean over, int mx, int my) {
@@ -476,7 +640,9 @@ public final class MapScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double x, double y, int button) {
-        if (clickOrders(x, y)) return true;
+        if (clickOrders(x, y) || clickWorlds(x, y)) return true;
+        moved = 0;
+        if (build.pressed(x, y, button)) return true;
         for (int i = 0; i < layers.size(); i++) {
             if (!Ui.in(x, y, buttonX() - 1, buttonY(i) - 1, side - 6, 18)) continue;
             Ui.click();
@@ -489,7 +655,9 @@ public final class MapScreen extends Screen {
             return true;
         }
         if (onMap(x, y) && button == 1) {
-            openOrders(x, y);
+            // With a tool it drags too, for the left button may be drawing a box; a mere click puts the tool away
+            if (build.open()) dragging = true;
+            else if (MapStore.home()) openOrders(x, y);
             return true;
         }
         return super.mouseClicked(x, y, button);
@@ -497,6 +665,8 @@ public final class MapScreen extends Screen {
 
     @Override
     public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
+        moved += Math.abs(dx) + Math.abs(dy);
+        if (build.dragged(x, y)) return true;
         if (!dragging) return super.mouseDragged(x, y, button, dx, dy);
         viewX -= dx / scale();
         viewZ -= dy / scale();
@@ -507,12 +677,14 @@ public final class MapScreen extends Screen {
     public boolean mouseReleased(double x, double y, int button) {
         if (dragging) ask();
         dragging = false;
+        if (build.released(x, y, button, moved < 3)) return true;
         return super.mouseReleased(x, y, button);
     }
 
     @Override
     public boolean mouseScrolled(double x, double y, double dx, double dy) {
         ordering = false;
+        if (dy != 0 && build.scrolled(x, y, dy)) return true;
         if (dy == 0 || !onMap(x, y)) return super.mouseScrolled(x, y, dx, dy);
         zoom((int) Math.signum(dy), x, y);
         return true;
@@ -520,7 +692,7 @@ public final class MapScreen extends Screen {
 
     @Override
     public boolean keyPressed(int key, int scan, int modifiers) {
-        if (super.keyPressed(key, scan, modifiers)) return true;
+        if (build.key(key, scan) || super.keyPressed(key, scan, modifiers)) return true;
         if (!minecraft.options.keyInventory.matches(key, scan) && !AlertView.MAP.matches(key, scan)) return false;
         onClose();
         return true;

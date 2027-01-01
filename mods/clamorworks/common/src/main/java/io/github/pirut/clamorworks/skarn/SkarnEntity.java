@@ -1,8 +1,14 @@
 package io.github.pirut.clamorworks.skarn;
 
 import io.github.pirut.clamorworks.ModItems;
+import io.github.pirut.clamorworks.gear.GearDamage;
+import io.github.pirut.clamorworks.world.Hum;
+import io.github.pirut.clamorworks.world.Lands;
+import io.github.pirut.clamorworks.world.Nether;
+import io.github.pirut.clamorworks.world.Sounds;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
@@ -11,10 +17,12 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
-import net.minecraft.sounds.SoundEvents;
+import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
@@ -30,6 +38,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BaseFireBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
@@ -43,8 +52,10 @@ import net.minecraft.world.phys.Vec3;
 public abstract class SkarnEntity extends Monster {
     private static final EntityDataAccessor<Integer> GRADE = SynchedEntityData.defineId(SkarnEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Boolean> ASLEEP = SynchedEntityData.defineId(SkarnEntity.class, EntityDataSerializers.BOOLEAN);
-    /** Entity event: a strike begins. */
-    private static final byte STRIKE = 4;
+    private static final EntityDataAccessor<Boolean> CINDER = SynchedEntityData.defineId(SkarnEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Boolean> TUNED = SynchedEntityData.defineId(SkarnEntity.class, EntityDataSerializers.BOOLEAN);
+    /** Entity events: a strike begins; it is thrown off its feet, and is on them again. */
+    private static final byte STRIKE = 4, DOWN = 61, UP = 62;
     /** Ticks a client takes to close the gap to where the server says it is; the server tells every {@link SkarnContent#TELL_EVERY}. */
     private static final int GLIDE = SkarnContent.TELL_EVERY + 1;
 
@@ -58,6 +69,9 @@ public abstract class SkarnEntity extends Monster {
     Swarm.Attack attack;
     @Nullable
     NestField nest;
+    /** Who tells it what to do if it is on nobody's list: see {@link Mind}. */
+    @Nullable
+    public Mind mind;
     /** Its number in the nest, and its place there. */
     int berth = -1;
     double postX, postZ;
@@ -92,11 +106,16 @@ public abstract class SkarnEntity extends Monster {
     int crumbleIn = -1;
     private float drag = 1;
     private long dragUntil;
+    /** Until when it lies on the ground; 0: it stands. */
+    private long downUntil;
 
     // ------------------------------------------------------------------ client
 
     /** {@code tickCount} when the last strike began. */
     private int strikeSeen = -1000;
+    private boolean down;
+    /** How far it lies, 0 to 1. */
+    private float lying, lyingO;
     /** Blocks walked, and how much of a walk it is. */
     private float walked, walkedO, stir, stirO;
     private int glide;
@@ -110,17 +129,60 @@ public abstract class SkarnEntity extends Monster {
             case RAM, LOBBER -> 6;
             case MONOLITH -> 50;
             case SPIRE -> 25;
+            case COLOSSUS -> 500;
         };
     }
 
     /** A constant of the class: the constructor already needs it. */
     public abstract SkarnKind kind();
 
-    /** Makes one of a kind and a grade, ready to add to the level. */
+    /**
+     * For one that belongs to neither a nest nor an attack: asked every {@link Swarm#THINK} ticks where it wants to go and whom to hit. What it does
+     * about it (steps, walls in the way, blows and their timing, the crowd round it) is the swarm's work as with all others.
+     */
+    public interface Mind {
+        /** Calls {@link #walk}, {@link #fight}, or neither to stand still. With somebody to fight it goes for him by itself. */
+        void think(SkarnEntity self, ServerLevel level);
+
+        /** A player uses a hand on it. */
+        default InteractionResult touched(SkarnEntity self, Player player, InteractionHand hand) {
+            return InteractionResult.PASS;
+        }
+
+        /** It was killed. */
+        default void died(SkarnEntity self, DamageSource source) {}
+    }
+
+    /** For a {@link Mind}: goes straight for a place, {@code briskly} 0 to 1. */
+    public void walk(double x, double z, float briskly) {
+        double dx = x - getX(), dz = z - getZ(), d = Math.sqrt(dx * dx + dz * dz);
+        pace = briskly;
+        wantX = d < 0.05 ? 0 : (float) (dx / d);
+        wantZ = d < 0.05 ? 0 : (float) (dz / d);
+    }
+
+    /** For a {@link Mind}: whom to go for and hit from now on; null for nobody. */
+    public void fight(@Nullable LivingEntity who) {
+        foe = who;
+    }
+
+    /** Whom it goes for now. */
+    @Nullable
+    public LivingEntity foe() {
+        return foe;
+    }
+
+    /** Makes one of a kind and a grade, ready to add to the level: a Cinder Skarn in nether land. */
     @Nullable
     public static SkarnEntity create(ServerLevel level, SkarnKind kind, int grade, double x, double y, double z, float yaw) {
+        return create(level, kind, grade, Nether.at(level, BlockPos.containing(x, y, z)), x, y, z, yaw);
+    }
+
+    @Nullable
+    public static SkarnEntity create(ServerLevel level, SkarnKind kind, int grade, boolean cinder, double x, double y, double z, float yaw) {
         SkarnEntity e = SkarnContent.type(kind).create(level);
         if (e == null) return null;
+        e.entityData.set(CINDER, cinder);
         e.moveTo(x, y, z, yaw, 0);
         // The head is never turned again: each turn would be a packet of its own
         e.yBodyRot = e.yHeadRot = yaw;
@@ -149,10 +211,44 @@ public abstract class SkarnEntity extends Monster {
         super.defineSynchedData(builder);
         builder.define(GRADE, 0);
         builder.define(ASLEEP, false);
+        builder.define(CINDER, false);
+        builder.define(TUNED, false);
     }
 
     public int grade() {
         return Mth.clamp(entityData.get(GRADE), 0, 3);
+    }
+
+    /** One of the Nether: fire does nothing to it, and what it hits burns. */
+    public boolean cinder() {
+        return entityData.get(CINDER);
+    }
+
+    /** What it looks like: its grade, or 4 for a Cinder Skarn of any grade. */
+    public int skin() {
+        return cinder() ? CINDERS : grade();
+    }
+
+    /** The look of the Cinder Skarn, of their shots and their nests. */
+    public static final int CINDERS = 4;
+
+    /** On the players' side: wild ones are its enemies, turrets leave it alone, and it hurts nobody else. */
+    public boolean tuned() {
+        return entityData.get(TUNED);
+    }
+
+    public void tune(boolean tuned) {
+        entityData.set(TUNED, tuned);
+    }
+
+    /** Whether the two would fight. */
+    public boolean against(SkarnEntity other) {
+        return tuned() != other.tuned();
+    }
+
+    /** Those it lives with. */
+    final SkarnWorld world(ServerLevel level) {
+        return SkarnWorld.of(level, cinder());
     }
 
     /** 0 slate, 1 clay, 2 chalk, 3 obsidian. Also restores full health. */
@@ -180,12 +276,13 @@ public abstract class SkarnEntity extends Monster {
         entityData.set(ASLEEP, asleep);
     }
 
-    /** What its chips look like, for particles. */
-    static BlockState rubble(int grade) {
-        return (switch (grade) {
+    /** What its chips look like, for particles. {@code skin}: see {@link #skin}. */
+    static BlockState rubble(int skin) {
+        return (switch (skin) {
             case 1 -> Blocks.TERRACOTTA;
             case 2 -> Blocks.CALCITE;
             case 3 -> Blocks.OBSIDIAN;
+            case CINDERS -> Blocks.BLACKSTONE;
             default -> Blocks.STONE;
         }).defaultBlockState();
     }
@@ -193,12 +290,12 @@ public abstract class SkarnEntity extends Monster {
     void chips(int count) {
         if (!(level() instanceof ServerLevel level)) return;
         double w = getBbWidth() * 0.35, h = getBbHeight() * 0.3;
-        level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, rubble(grade())), getX(), getY(0.5), getZ(), count, w, h, w, 0.05);
+        level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, rubble(skin())), getX(), getY(0.5), getZ(), count, w, h, w, 0.05);
     }
 
     /** Sends it to wreck what stands at a place and around it, along the swarm's shared way there. */
     public void march(BlockPos target) {
-        if (level() instanceof ServerLevel level) SkarnWorld.of(level).swarm().join(this, target);
+        if (level() instanceof ServerLevel level) world(level).swarm().join(this, target);
     }
 
     /** Slows it for some ticks, to {@code to} of its pace (0..1): goo, mud. Vanilla's slowness does nothing to it. */
@@ -211,10 +308,26 @@ public abstract class SkarnEntity extends Monster {
         return now < dragUntil ? drag : 1;
     }
 
+    /** Throws it off its feet for some ticks: it breaks off its strike, and neither walks nor hits till it is up again. */
+    public void topple(int ticks) {
+        long now = level().getGameTime();
+        if (ticks <= 0 || level().isClientSide || isDeadOrDying()) return;
+        if (downUntil == 0) level().broadcastEntityEvent(this, DOWN);
+        downUntil = Math.max(downUntil, now + ticks);
+        if (strike >= 0) rest = kind().restTicks;
+        strike = -1;
+        strikeBlock = null;
+        runX = runZ = wantX = wantZ = 0;
+    }
+
+    boolean lies() {
+        return downUntil != 0;
+    }
+
     /** Goes back to rubble, with no reward. */
     public void crumble() {
         chips(10);
-        if (kind() != SkarnKind.CHIPPER || random.nextInt(6) == 0) playSound(SoundEvents.STONE_BREAK, 1, 0.6f);
+        if (kind() != SkarnKind.CHIPPER || random.nextInt(6) == 0) Sounds.SKARN_CRUMBLE.from(this);
         discard();
     }
 
@@ -228,12 +341,16 @@ public abstract class SkarnEntity extends Monster {
             return;
         }
         long began = System.nanoTime();
-        if (!listed && !isNoAi() && !isDeadOrDying()) SkarnWorld.of(level).swarm().enlist(this);
+        if (!listed && !isNoAi() && !isDeadOrDying()) world(level).swarm().enlist(this);
         if (hurtTime > 0) hurtTime--;
         if (invulnerableTime > 0) invulnerableTime--;
         if (lastHurtByPlayerTime > 0) lastHurtByPlayerTime--;
+        if (downUntil != 0 && level.getGameTime() >= downUntil) {
+            downUntil = 0;
+            level.broadcastEntityEvent(this, UP);
+        }
         if (isDeadOrDying()) tickDeath();
-        else if (getY() < level.getMinBuildHeight() - 32) discard();
+        else if (getY() < Lands.bottom(level) - 32) discard();
         else if (!getActiveEffects().isEmpty()) tickEffects();
         Swarm.spent += System.nanoTime() - began;
     }
@@ -242,8 +359,9 @@ public abstract class SkarnEntity extends Monster {
     @Override
     protected void tickDeath() {
         deathTime++;
+        if (deathTime == 1 && cinder() && !level().isClientSide() && (kind() != SkarnKind.CHIPPER || random.nextInt(4) == 0)) Sounds.SKARN_CINDER_DEATH.from(this);
         if (deathTime >= kind().deathTicks && !level().isClientSide() && !isRemoved()) {
-            if (kind() != SkarnKind.CHIPPER) chips(kind() == SkarnKind.MONOLITH || kind() == SkarnKind.SPIRE ? 40 : 8);
+            if (kind() != SkarnKind.CHIPPER) chips(big() ? 40 : 8);
             remove(Entity.RemovalReason.KILLED);
         }
     }
@@ -267,11 +385,11 @@ public abstract class SkarnEntity extends Monster {
 
     /**
      * Those of a nest or an attack are remembered by {@link SkarnWorld}, as numbers, not one by one in the chunks. And those that are about to lie
-     * down are not remembered at all: loaded again, they would have forgotten that and stay for good.
+     * down are not remembered at all: loaded again, they would have forgotten that and stay for good. Who gives one a {@link Mind} remembers it himself.
      */
     @Override
     public boolean shouldBeSaved() {
-        return attack == null && nest == null && crumbleIn < 0 && super.shouldBeSaved();
+        return attack == null && nest == null && mind == null && crumbleIn < 0 && super.shouldBeSaved();
     }
 
     // ------------------------------------------------------------------ striking
@@ -281,7 +399,7 @@ public abstract class SkarnEntity extends Monster {
     }
 
     boolean readyToStrike() {
-        return strike < 0 && rest <= 0;
+        return strike < 0 && rest <= 0 && downUntil == 0;
     }
 
     /** Starts the attack animation. {@code block}: what to hit, or null for its foe. */
@@ -290,7 +408,7 @@ public abstract class SkarnEntity extends Monster {
         strikeBlock = block;
         runX = runZ = 0;
         level().broadcastEntityEvent(this, STRIKE);
-        if (kind() != SkarnKind.CHIPPER) playSound(SoundEvents.GRINDSTONE_USE, 0.5f * loudness(), getVoicePitch() * 0.8f);
+        if (kind() != SkarnKind.CHIPPER || random.nextInt(4) == 0) voice().strike().from(this, 1, getVoicePitch());
     }
 
     /** One tick of striking or resting; the swarm calls it. */
@@ -357,10 +475,14 @@ public abstract class SkarnEntity extends Monster {
 
     /** Hurts a creature with this one's blow and shoves it away. Skarn don't hurt each other. */
     boolean blow(LivingEntity e, double strength, double shove, double lift) {
-        if (!e.isAlive() || e instanceof SkarnEntity || e instanceof ArmorStand) return false;
+        if (!e.isAlive() || e instanceof SkarnEntity s && !against(s) || e instanceof ArmorStand) return false;
         float damage = (float) (getAttributeValue(Attributes.ATTACK_DAMAGE) * strength);
         if (!e.hurt(damageSources().mobAttack(this), damage)) return false;
         if (attack != null) attack.stir = level().getGameTime();
+        if (cinder()) {
+            e.igniteForSeconds(kind() == SkarnKind.CHIPPER ? 2 : 5);
+            if (kind() != SkarnKind.CHIPPER || random.nextInt(4) == 0) Sounds.SKARN_CINDER_STRIKE.from(this);
+        }
         if (shove > 0) e.knockback(shove, getX() - e.getX(), getZ() - e.getZ());
         if (lift > 0) e.setDeltaMovement(e.getDeltaMovement().add(0, lift * (1 - e.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE)), 0));
         e.hurtMarked = true;
@@ -368,7 +490,17 @@ public abstract class SkarnEntity extends Monster {
     }
 
     boolean breakBlock(ServerLevel level, @Nullable BlockPos pos, double strength) {
-        return pos != null && SkarnWorld.of(level).swarm().dig(pos, (float) (kind().blockDamage(grade()) * strength), this);
+        if (pos == null) return false;
+        if (cinder()) kindle(level, pos, random.nextInt(kind() == SkarnKind.CHIPPER ? 12 : 3) == 0);
+        return world(level).swarm().dig(pos, (float) (kind().blockDamage(grade()) * strength), this);
+    }
+
+    /** What burns catches fire now and then when a Cinder Skarn hits it. Machines don't burn. */
+    static void kindle(ServerLevel level, BlockPos pos, boolean now) {
+        if (!now || !BlockWounds.allowed(level) || !level.getBlockState(pos).ignitedByLava()) return;
+        Direction side = Direction.getRandom(level.random);
+        BlockPos at = pos.relative(side);
+        if (BaseFireBlock.canBePlacedAt(level, at, side.getOpposite())) level.setBlockAndUpdate(at, BaseFireBlock.getState(level, at));
     }
 
     /** True for the one that walks straight through things. */
@@ -379,34 +511,41 @@ public abstract class SkarnEntity extends Monster {
     /** What it walks into gives way; only for those that {@link #ploughs}. */
     void plough(ServerLevel level) {}
 
+    @Override
+    protected InteractionResult mobInteract(Player player, InteractionHand hand) {
+        if (tuned()) return level().isClientSide ? InteractionResult.SUCCESS : mind != null ? mind.touched(this, player, hand) : InteractionResult.PASS;
+        return super.mobInteract(player, hand);
+    }
+
     // ------------------------------------------------------------------ being hurt
 
     /**
      * Turrets that are about to shoot it say so, and others then look for someone else. Returns how much health it will have left.
      */
-    float spoken(long now) {
+    public float spoken(long now) {
         return getHealth() - (now > promisedUntil ? 0 : promised);
     }
 
-    void promise(long now, float damage, int ticks) {
+    public void promise(long now, float damage, int ticks) {
         promised = (now > promisedUntil ? 0 : promised) + damage;
         promisedUntil = Math.max(promisedUntil, now + ticks);
     }
 
-    void kept(float damage) {
+    public void kept(float damage) {
         promised = Math.max(0, promised - damage);
     }
 
     /** A pickaxe is the right tool for a walking rock. */
     @Override
     public boolean hurt(DamageSource source, float amount) {
-        if (source.getEntity() instanceof SkarnEntity) return false;
+        if (source.getEntity() instanceof SkarnEntity s && !against(s)) return false;
+        if (cinder() && (source.is(DamageTypeTags.IS_FIRE) || source.is(GearDamage.FLAME))) return false;
         if (source.getDirectEntity() instanceof Player p && p.getMainHandItem().is(ItemTags.PICKAXES)) amount *= 1.6f;
         boolean hurt = super.hurt(source, amount);
         if (hurt && level() instanceof ServerLevel level) {
             if (kind() != SkarnKind.CHIPPER || random.nextInt(4) == 0) chips(kind() == SkarnKind.MONOLITH ? 6 : 3);
-            if (source.getEntity() instanceof LivingEntity by) SkarnWorld.of(level).swarm().struck(this, by);
-            else if (isAsleep()) SkarnWorld.of(level).swarm().struck(this, null);
+            if (source.getEntity() instanceof LivingEntity by) world(level).swarm().struck(this, by);
+            else if (isAsleep()) world(level).swarm().struck(this, null);
         }
         return hurt;
     }
@@ -420,7 +559,8 @@ public abstract class SkarnEntity extends Monster {
         boolean first = !dead;
         super.die(source);
         if (!first || !dead || !(level() instanceof ServerLevel level)) return;
-        chips(kind() == SkarnKind.MONOLITH || kind() == SkarnKind.SPIRE ? 50 : kind() == SkarnKind.CHIPPER ? 5 : 12);
+        if (mind != null) mind.died(this, source);
+        chips(big() ? 50 : kind() == SkarnKind.CHIPPER ? 5 : 12);
         if (!level.getGameRules().getBoolean(GameRules.RULE_DOMOBLOOT)) return;
         // Hundreds die in an attack: most chippers leave nothing
         int most = kind().shards + grade(), n = kind() == SkarnKind.CHIPPER ? random.nextInt(7) == 0 ? 1 : 0 : most / 2 + random.nextInt(most / 2 + 2);
@@ -443,7 +583,7 @@ public abstract class SkarnEntity extends Monster {
 
     @Override
     public boolean isAlliedTo(Entity other) {
-        return other instanceof SkarnEntity || super.isAlliedTo(other);
+        return other instanceof SkarnEntity s && !against(s) || super.isAlliedTo(other);
     }
 
     // The crowd keeps its own distance; vanilla pushing would look for neighbours once for each of them
@@ -463,37 +603,45 @@ public abstract class SkarnEntity extends Monster {
 
     // ------------------------------------------------------------------ sound
 
-    private float loudness() {
-        return kind() == SkarnKind.MONOLITH || kind() == SkarnKind.SPIRE ? 2.2f : kind() == SkarnKind.CHIPPER ? 0.5f : 1;
+    private boolean big() {
+        return kind().height > 3;
     }
 
+    /** What it sounds like. */
+    public final Sounds.Voice voice() {
+        return switch (kind()) {
+            case CHIPPER -> Sounds.CHIPPER;
+            case RAM -> Sounds.RAM;
+            case LOBBER -> Sounds.LOBBER;
+            case MONOLITH -> Sounds.MONOLITH;
+            case SPIRE -> Sounds.SPIRE;
+            case COLOSSUS -> Sounds.COLOSSUS;
+        };
+    }
+
+    /** The harder the stone, the lower; those in tune with a player are higher. */
     @Override
     public float getVoicePitch() {
-        float base = switch (kind()) {
-            case CHIPPER -> 0.95f;
-            case RAM -> 0.6f;
-            case LOBBER -> 0.72f;
-            case MONOLITH, SPIRE -> 0.5f;
-        };
-        return base + (random.nextFloat() - 0.5f) * 0.12f;
+        return (tuned() ? 1.2f : 1.05f - 0.05f * grade()) + (random.nextFloat() - 0.5f) * 0.12f;
     }
 
+    /** Its sounds are as loud as it is big already. */
     @Override
     protected float getSoundVolume() {
-        return loudness();
+        return 1;
     }
 
     /** One in a few of the small ones is heard: together they are loud enough. */
     @Nullable
     @Override
     protected SoundEvent getHurtSound(DamageSource source) {
-        return kind() == SkarnKind.CHIPPER && random.nextInt(3) != 0 ? null : SoundEvents.STONE_HIT;
+        return kind() == SkarnKind.CHIPPER && random.nextInt(3) != 0 ? null : voice().hurt().get();
     }
 
     @Nullable
     @Override
     protected SoundEvent getDeathSound() {
-        return kind() == SkarnKind.CHIPPER && random.nextInt(3) != 0 ? null : SoundEvents.DEEPSLATE_BREAK;
+        return kind() == SkarnKind.CHIPPER && random.nextInt(3) != 0 ? null : voice().death().get();
     }
 
     // ------------------------------------------------------------------ client
@@ -501,6 +649,7 @@ public abstract class SkarnEntity extends Monster {
     @Override
     public void handleEntityEvent(byte id) {
         if (id == STRIKE) strikeSeen = tickCount;
+        else if (id == DOWN || id == UP) down = id == DOWN;
         else super.handleEntityEvent(id);
     }
 
@@ -525,13 +674,30 @@ public abstract class SkarnEntity extends Monster {
             setXRot(Mth.lerp((float) k, getXRot(), glidePitch));
         }
         yBodyRot = getYRot();
+        lyingO = lying;
+        lying = Mth.approach(lying, down ? 1 : 0, down ? 0.25f : 0.1f);
         walkedO = walked;
         stirO = stir;
         double dx = getX() - xo, dz = getZ() - zo, went = Math.sqrt(dx * dx + dz * dz);
         if (went < 2) walked += (float) went;
+        tread();
         stir += ((went > 0.008 && !isDeadOrDying() ? 1 : 0) - stir) * 0.25f;
         if (hurtTime > 0) hurtTime--;
         if (isDeadOrDying()) tickDeath();
+    }
+
+    /** Client: the last footfall it was heard with. */
+    private int trod;
+
+    /** Client: a sound for each foot that comes down, in step with the animation. In a crowd only the nearest are heard; the rest is a rumble. */
+    private void tread() {
+        Sounds.Sound step = voice().step();
+        if (step == null || kind() == SkarnKind.COLOSSUS) return;
+        // Two of the many feet of the small ones sound as one
+        int foot = (int) (walked / kind().stride * (kind() == SkarnKind.RAM ? 4 : 2));
+        if (foot == trod) return;
+        trod = foot;
+        if (!down) Hum.tap(level(), blockPosition(), step, 1, getVoicePitch());
     }
 
     /** Client: seconds into the walk animation, by distance, so the feet don't slide. */
@@ -542,6 +708,11 @@ public abstract class SkarnEntity extends Monster {
     /** Client: 0 standing, 1 walking, eased. */
     public float pace(float partialTick) {
         return Mth.lerp(partialTick, stirO, stir);
+    }
+
+    /** Client: 0 on its feet, 1 flat on the ground. */
+    public float lying(float partialTick) {
+        return Mth.lerp(partialTick, lyingO, lying);
     }
 
     /** Client: seconds since the last strike began; the renderer plays {@code attack} while this is shorter than it. */
@@ -562,12 +733,16 @@ public abstract class SkarnEntity extends Monster {
     public void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
         tag.putInt("grade", grade());
+        if (cinder()) tag.putBoolean("cinder", true);
+        if (tuned()) tag.putBoolean("tuned", true);
     }
 
     @Override
     public void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
         entityData.set(GRADE, Mth.clamp(tag.getInt("grade"), 0, 3));
+        entityData.set(CINDER, tag.getBoolean("cinder"));
+        entityData.set(TUNED, tag.getBoolean("tuned"));
         applyGrade();
         if (!tag.contains("Health")) setHealth(getMaxHealth());
     }

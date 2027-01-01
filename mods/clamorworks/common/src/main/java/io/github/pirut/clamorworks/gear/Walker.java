@@ -4,17 +4,16 @@ import io.github.pirut.clamorworks.core.gear.Floor;
 import io.github.pirut.clamorworks.core.gear.Legs;
 import io.github.pirut.clamorworks.core.gear.Rig;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Sounds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -44,15 +43,14 @@ public final class Walker extends Vehicle {
     /** The floor in a column as {@link Floor} finds it. Where there is none, or nothing is known, as high as the ground is under the cabin now. */
     private double land(double x, double z, double from, int tall) {
         int bx = Mth.floor(x), bz = Mth.floor(z);
-        LevelChunk chunk = level().getChunkSource().getChunkNow(bx >> 4, bz >> 4);
-        BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos(bx, 0, bz);
-        double floor = chunk == null ? Double.NaN : Floor.find(y -> top(chunk, p.setY(y)), from, tall);
+        BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos(bx, Mth.floor(from), bz);
+        double floor = !Chunks.there(level(), p) ? Double.NaN : Floor.find(y -> top(p.setY(y)), from, tall);
         return Double.isNaN(floor) ? getY() - Rig.STANDS : floor;
     }
 
     /** How high something fills a block that a foot can stand on, water too; -1 if nothing does. */
-    private double top(LevelChunk chunk, BlockPos pos) {
-        BlockState s = chunk.getBlockState(pos);
+    private double top(BlockPos pos) {
+        BlockState s = level().getBlockState(pos);
         if (s.isAir()) return -1;
         VoxelShape shape = s.getCollisionShape(level(), pos);
         return !shape.isEmpty() ? shape.max(Direction.Axis.Y) : s.getFluidState().isEmpty() ? -1 : 0.9;
@@ -144,8 +142,7 @@ public final class Walker extends Vehicle {
         int i = legs.landed;
         if (i >= 0) {
             double x = legs.foot[i * 3], y = legs.foot[i * 3 + 1], z = legs.foot[i * 3 + 2];
-            level().playLocalSound(x, y, z, SoundEvents.DEEPSLATE_STEP, SoundSource.NEUTRAL, 1.6f, 0.5f, false);
-            level().playLocalSound(x, y, z, SoundEvents.PISTON_CONTRACT, SoundSource.NEUTRAL, 0.25f, 0.6f, false);
+            Sounds.VEHICLE_STEP.at(level(), x, y, z);
             for (int k = 0; k < 6; k++) level().addParticle(ParticleTypes.POOF, x + random.nextGaussian() * 0.3, y + 0.1, z + random.nextGaussian() * 0.3, 0, 0.02, 0);
         }
         if (running() && random.nextInt(4) == 0) {

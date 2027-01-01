@@ -42,6 +42,8 @@ final class Vanilla {
             netherite_scrap = 1 ancient_debris
             netherite_ingot = 4 netherite_scrap, 4 gold_ingot
             netherite_block = 9 netherite_ingot
+            nether_brick = 1 netherrack
+            nether_bricks = 4 nether_brick
             smooth_stone = 1 stone
             stone_bricks = 4 stone / 4
             stone_slab = 3 stone / 6

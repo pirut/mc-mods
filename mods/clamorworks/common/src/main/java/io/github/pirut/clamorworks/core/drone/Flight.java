@@ -29,14 +29,22 @@ public final class Flight {
      * @param out x, y, z from the start; then yaw and pitch in degrees (yaw 0 = towards -z, turning to +x; pitch above 0 = nose down)
      */
     public static void sample(int id, double dx, double dy, double dz, double t, double[] out) {
+        sample(id, dx, dy, dz, t, 1, out);
+    }
+
+    /** What {@link #sample} can be told to keep out of rock, the likeliest first: the usual arc, flatter ones, and higher ones over what stands in between. */
+    public static final double[] ARCS = {1, 0.6, 0.3, 0.05, 1.7, 2.4};
+
+    /** @param arc how much of its usual height the way has over the straight line: for clients only, it takes as long either way */
+    public static void sample(int id, double dx, double dy, double dz, double t, double arc, double[] out) {
         t = Math.max(0, Math.min(1, t));
         double flat = Math.sqrt(dx * dx + dz * dz), way = Math.sqrt(flat * flat + dy * dy);
         // Gets going and slows down over the first and last part only, so long ways are flown at an even pace
         double ramp = Math.min(0.5, 3.0 / Math.max(3, way) + 0.08), s = ease(t, ramp);
         double edge = 2 * t - 1, hump = 1 - edge * edge * edge * edge;
-        double aside = ((id * 37 & 15) / 15.0 - 0.5) * Math.min(1.6, flat * 0.12) * hump, higher = ((id * 11 & 7) / 7.0) * Math.min(1, flat * 0.06) * hump;
+        double aside = ((id * 37 & 15) / 15.0 - 0.5) * Math.min(1.6, flat * 0.12) * hump * Math.min(1, arc), higher = ((id * 11 & 7) / 7.0) * Math.min(1, flat * 0.06) * hump;
         out[0] = dx * s;
-        out[1] = dy * s + lift(way) * hump + higher;
+        out[1] = dy * s + (lift(way) * hump + higher) * arc;
         out[2] = dz * s;
         if (flat > 1e-6) {
             out[0] += -dz / flat * aside;

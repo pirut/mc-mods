@@ -4,7 +4,7 @@
 
 Models and textures come straight from common/src/main/resources/assets/clamorworks, the same files the game loads. Run it again
 after tools/gen/build_all.py. three.js is the only thing the page fetches (jsDelivr)."""
-import base64, glob, gzip, io, json, os, re, shutil, subprocess, sys, tempfile, time
+import base64, glob, gzip, io, json, math, os, re, shutil, subprocess, sys, tempfile, time
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -45,6 +45,44 @@ def tile(im):
     im = im.convert('RGBA')
     if im.width != 16 and im.width == im.height and im.width != 32: im = im.resize((16, 16), Image.NEAREST)
     return im.crop((0, 0, 16, 16))
+
+
+def cut_sheets(models):
+    """Big square textures hold many 16x16 cells (the Skarn's sheets). Each cell a quad uses becomes a texture of its own, `<sheet>~<cell>`
+    with the grade still at the end, and the quad's uv is measured inside that cell. Gives {texture name: (sheet, x, y)}."""
+    size, cells = {}, {}
+
+    def cells_of(t):
+        """How many 16 px cells a texture has along a side; 0 for an ordinary one."""
+        if t not in size:
+            p = os.path.join(ASSETS, 'textures', 'block', t + '.png'); w, h = patient(lambda p: Image.open(p).size, p) if os.path.exists(p) else (16, 16)
+            size[t] = w // 16 if w == h and w > 32 and w % 16 == 0 else 0
+        return size[t]
+
+    def divided(q):
+        """A face that spans several cells, cut along them (flat faces whose uv runs straight)."""
+        k = cells_of(q['t']); v = q['v']; P, U = [v[i:i + 3] for i in range(0, 20, 5)], [(v[i + 3] * k, v[i + 4] * k) for i in range(0, 20, 5)]
+        cuts = [[lo, *[c for c in range(int(lo // 16 + 1) * 16, math.ceil(hi), 16) if lo + .05 < c < hi - .05], hi] for lo, hi in ((min(u[a] for u in U), max(u[a] for u in U)) for a in (0, 1))] if k else []
+        if not k or max(map(len, cuts)) == 2: return [q]
+        a, b = [U[i][0] - U[0][0] for i in (1, 3)], [U[i][1] - U[0][1] for i in (1, 3)]; det = a[0] * b[1] - a[1] * b[0]; out = []
+        def at(u, w): du, dw = u - U[0][0], w - U[0][1]; s, r = (du * b[1] - dw * a[1]) / det, (dw * a[0] - du * b[0]) / det; return [P[0][i] + s * (P[1][i] - P[0][i]) + r * (P[3][i] - P[0][i]) for i in range(3)]
+        for u0, u1 in zip(cuts[0], cuts[0][1:]):
+            for w0, w1 in zip(cuts[1], cuts[1][1:]):
+                corners = [(u1 if u[0] > (cuts[0][0] + cuts[0][-1]) / 2 else u0, w1 if u[1] > (cuts[1][0] + cuts[1][-1]) / 2 else w0) for u in U]; c = ((u0 + u1) / 2, (w0 + w1) / 2)
+                out.append({**q, 'v': [round(n, 4) for u, w in corners for n in (*at(u, w), (u + (.01 if u < c[0] else -.01)) / k, (w + (.01 if w < c[1] else -.01)) / k)]})
+        return out
+
+    for m in models.values():
+        for b in m['bones']:
+            b['quads'] = [part for q in b['quads'] for part in divided(q)]
+            for q in b['quads']:
+                t, k = q['t'], cells_of(q['t'])
+                if not k: continue
+                v = [c * k for c in q['v']]; us, vs = v[3::5], v[4::5]; x, y = int(min(us) // 16), int(min(vs) // 16)
+                base, g = re.fullmatch(r'(.*?)(_g\d)?', t).groups(''); n = f'{base}~{y * k + x}'; q['t'] = n + g
+                for c in ([g] if g != '_g0' else ['_g0', '_g1', '_g2', '_g3']): cells[n + c] = (base + c, x, y)
+                q['v'] = [round(c - 16 * (x if i % 5 == 3 else y), 4) if i % 5 > 2 else q['v'][i] for i, c in enumerate(v)]
+    return cells
 
 
 def atlas(tiles):
@@ -97,14 +135,18 @@ def main():
     for g in GUNS:
         p = os.path.join(ASSETS, 'models', 'item', g + '.json')
         if os.path.exists(p): models[g] = from_elements(p, g)
+    cells, sheets = cut_sheets(models), {}
     used = {q['t'] for m in models.values() for b in m['bones'] for q in b['quads']}
     used |= {t[:-3] + g for t in used if t.endswith('_g0') for g in ('_g1', '_g2', '_g3')}
     used |= {f'{t}_surface' for t in ('stone', 'iron', 'diamond')}
     used |= {t for t in ('high_speed_rail', 'high_speed_rail_corner', 'muzzle_flash_0', 'muzzle_flash_1') if os.path.exists(os.path.join(ASSETS, 'textures', 'block', t + '.png'))}
     blocks, items = {}, {}
     for t in sorted(used):
-        p = os.path.join(ASSETS, 'textures', 'block', t + '.png')
-        if os.path.exists(p): blocks[t] = patient(load_tile, p)
+        sheet, x, y = cells.get(t, (t, 0, 0)); p = os.path.join(ASSETS, 'textures', 'block', sheet + '.png')
+        if t in cells and os.path.exists(p):
+            if sheet not in sheets: sheets[sheet] = patient(lambda p: Image.open(p).convert('RGBA'), p)
+            blocks[t] = sheets[sheet].crop((16 * x, 16 * y, 16 * x + 16, 16 * y + 16))
+        elif os.path.exists(p): blocks[t] = patient(load_tile, p)
         else: warn.append(f'texture missing: block/{t}')
     for p in sorted(glob.glob(os.path.join(ASSETS, 'textures', 'item', '*.png'))):
         items[os.path.basename(p)[:-4]] = patient(load_tile, p)

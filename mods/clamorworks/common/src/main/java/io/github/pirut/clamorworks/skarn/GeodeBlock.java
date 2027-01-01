@@ -35,7 +35,8 @@ import net.minecraft.world.level.storage.loot.LootParams;
  */
 public class GeodeBlock extends BaseEntityBlock implements BigBlock {
     public static final MapCodec<GeodeBlock> CODEC = simpleCodec(GeodeBlock::new);
-    public static final IntegerProperty GRADE = IntegerProperty.create("grade", 0, 3);
+    /** That of the Skarn in it; 4 for the Cinder ones. */
+    public static final IntegerProperty GRADE = IntegerProperty.create("grade", 0, SkarnEntity.CINDERS);
     public static final DirectionProperty FACING = HorizontalDirectionalBlock.FACING;
     public static final int RADIUS = 1, HEIGHT = 2;
 
@@ -100,7 +101,7 @@ public class GeodeBlock extends BaseEntityBlock implements BigBlock {
     @Override
     protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState oldState, boolean movedByPiston) {
         super.onPlace(state, level, pos, oldState, movedByPiston);
-        if (!oldState.is(this)) BigBlock.fill(level, pos, RADIUS, HEIGHT);
+        if (!oldState.is(this)) BigBlock.fill(level, pos, footRadius(), footHeight());
     }
 
     @Override
@@ -108,14 +109,14 @@ public class GeodeBlock extends BaseEntityBlock implements BigBlock {
         boolean gone = !newState.is(this);
         super.onRemove(state, level, pos, newState, movedByPiston);
         if (!gone) return;
-        if (level instanceof ServerLevel server) SkarnWorld.of(server).geodeBroken(server, pos);
-        BigBlock.clear(level, pos, RADIUS, HEIGHT);
+        if (level instanceof ServerLevel server) SkarnWorld.at(server, pos).geodeBroken(server, pos);
+        BigBlock.clear(level, pos, footRadius(), footHeight());
     }
 
     @Override
     protected List<ItemStack> getDrops(BlockState state, LootParams.Builder params) {
         int grade = state.getValue(GRADE);
-        return List.of(new ItemStack(ModItems.SKARN_SHARD.get(), 7 + grade * 4 + params.getLevel().random.nextInt(4)));
+        return List.of(new ItemStack(ModItems.SKARN_SHARD.get(), 7 + Math.min(grade, 3) * 4 + params.getLevel().random.nextInt(4)));
     }
 
     /** A click. */

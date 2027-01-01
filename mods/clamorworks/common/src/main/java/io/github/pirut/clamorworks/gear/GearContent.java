@@ -51,6 +51,10 @@ public final class GearContent {
     public static final Reg<EntityType<Vehicle>> CRAWLER = vehicle(Rig.CRAWLER, (t, l) -> new Vehicle(t, l, Rig.CRAWLER));
     public static final Reg<EntityType<Walker>> WALKER = vehicle(Rig.WALKER, Walker::new);
 
+    /** Seen from farther off than the others: it is ten times as big. */
+    public static final Reg<EntityType<Skyship>> SKYSHIP = Reg.of(Registries.ENTITY_TYPE, Rig.SKYSHIP.id, () -> EntityType.Builder.<Skyship>of(Skyship::new, MobCategory.MISC)
+            .fireImmune().sized(Rig.SKYSHIP.width, Rig.SKYSHIP.height).clientTrackingRange(16).updateInterval(2).build(Rig.SKYSHIP.id));
+
     // ------------------------------------------------------------------ in the hand
 
     public static final Map<Gun, Reg<Item>> GUNS = new EnumMap<>(Gun.class);
@@ -84,6 +88,10 @@ public final class GearContent {
         VEHICLES.put(Rig.WALKER, item("walker", () -> new VehicleItem(Rig.WALKER, WALKER, new Item.Properties().stacksTo(1).rarity(Rarity.RARE))));
     }
 
+    static {
+        VEHICLES.put(Rig.SKYSHIP, item("skyship", () -> new VehicleItem(Rig.SKYSHIP, SKYSHIP, new Item.Properties().stacksTo(1).fireResistant().rarity(Rarity.EPIC))));
+    }
+
     // ------------------------------------------------------------------ on guard
 
     public static final Reg<DefenceBlock> FLAME_TURRET = block("flame_turret", 6, 0, 2, true, FlameTurretBlockEntity::new);
@@ -108,6 +116,7 @@ public final class GearContent {
         ServerEvents.onStopped(s -> {
             LongShots.clear();
             Orders.clear();
+            Sights.clear();
             ListeningPostBlockEntity.clear();
             softened = null;
         });
@@ -121,7 +130,8 @@ public final class GearContent {
         });
         // With a gun in hand, or at a vehicle's gun, the use key fires, whatever block is in view. Crouched, a hand gun lets go: see GunItem.useOn
         BlockUse.swallow((player, hand, hit) -> GunItem.of(player.getMainHandItem()) != null ? !player.isSecondaryUseActive()
-                : player.getVehicle() instanceof Vehicle v && v.armed() && v.gunner() == player);
+                : player.getVehicle() instanceof Vehicle v && v.armed() && v.gunner() == player 
+                || player.getVehicle() instanceof WagonGun.Seat s && s.wagonGun(player) != null || player.getVehicle() instanceof Skyship ship && ship.place(player) == Skyship.PILOT);
         EntityPorts.add(Vehicle::portAt);
         Orders.init();
         Works.mapLayer("radar", Txt.of("radar.layer", "Listening posts"), "clamorworks:listening_post", ListeningPostBlockEntity::map);

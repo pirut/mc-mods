@@ -48,10 +48,10 @@ public final class Research {
         return TechTree.units(t, level(t.id()));
     }
 
-    /** All needs are done and it is not done itself. */
+    /** All needs are done and it is not done itself. Never for what takes a deed and no cards ({@link TechTree#deed}). */
     public boolean canStart(String id) {
         Tech t = TechTree.byId(id);
-        return t != null && (!done.contains(id) || TechTree.endless(id)) && done.containsAll(t.needs());
+        return t != null && TechTree.deed(id) == null && (!done.contains(id) || TechTree.endless(id)) && done.containsAll(t.needs());
     }
 
     /** Picks what to work on; work on the last one is kept. False when it cannot be researched now. */

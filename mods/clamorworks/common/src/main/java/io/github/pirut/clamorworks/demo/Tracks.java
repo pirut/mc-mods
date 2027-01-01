@@ -15,6 +15,7 @@ import java.util.Locale;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -48,7 +49,7 @@ abstract class Tracks extends Part {
     /** Takes away what is left on these rails from the last time. */
     protected final void clearTrains(BlockPos middle, int reach) {
         RailNet net = net();
-        for (Train t : new ArrayList<>(net.trains())) {
+        for (Train t : RailWorld.of(level).trains()) {
             RailGraph.Cell c = t.stepCell(t.noseStep());
             BlockPos own = new BlockPos(c.x, c.y, c.z);
             if (Math.abs(own.getY() - site.origin().getY()) < 8 && own.closerThan(middle, reach)) net.remove(t);
@@ -89,7 +90,10 @@ abstract class Tracks extends Part {
 
     /** @param pipes what pipes do at it: 0 as the route says, 1 fill, 2 empty */
     protected final void station(String name, int x, int z, Direction way, DyeColor color, int pipes) {
-        BlockPos p = post("station_post", x, z, way);
+        name(level, post("station_post", x, z, way), name, color, pipes);
+    }
+
+    protected static void name(ServerLevel level, BlockPos p, String name, DyeColor color, int pipes) {
         if (!(level.getBlockEntity(p) instanceof Builder b)) throw new IllegalStateException("no station at " + p);
         CompoundTag tag = new CompoundTag();
         tag.putString("name", name);

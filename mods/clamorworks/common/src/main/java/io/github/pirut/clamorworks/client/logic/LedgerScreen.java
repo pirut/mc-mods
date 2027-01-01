@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.client.logic;
 
+import io.github.pirut.clamorworks.client.screen.PlannerScreen;
 import io.github.pirut.clamorworks.client.screen.Theme;
 import io.github.pirut.clamorworks.client.screen.Ui;
 import io.github.pirut.clamorworks.core.ledger.Ledger;
@@ -152,6 +153,12 @@ public final class LedgerScreen extends Screen {
             if (tab == MACHINES) MapScreen.show("still");
             minecraft.setScreen(new MapScreen(this));
         }).bounds(left + W - 58, top + H - 23, 50, 16).build());
+        // How many machines it takes to make more of the picked thing
+        addRenderableWidget(Button.builder(Txt.of("ledger.plan", "Planner"), b -> {
+            PlannerScreen to = back instanceof PlannerScreen p ? p : new PlannerScreen(this);
+            if (tab == GOODS && picked != null) to.pick(picked);
+            minecraft.setScreen(to);
+        }).bounds(left + W - 112, top + H - 23, 52, 16).build());
         search = null;
         if (tab == GOODS) {
             search = new EditBox(font, left + LIST_X, top + CHOICE_Y, LIST_W, 15, Txt.of("pick.search", "Search"));
@@ -163,14 +170,6 @@ public final class LedgerScreen extends Screen {
                 b.setMessage(which());
                 filter();
             }).bounds(left + LIST_X, top + H - 23, LIST_W, 16).build());
-        } else if (tab == TROUBLE) {
-            for (Works.Alert a : Works.Alert.values()) {
-                int i = a.ordinal();
-                addRenderableWidget(Button.builder(mute(a), b -> {
-                    AlertView.mute(a, !AlertView.muted(a));
-                    b.setMessage(mute(a));
-                }).bounds(left + LIST_X, top + 38 + 17 * i, LIST_W, 15).build());
-            }
         }
         ask();
     }
@@ -179,8 +178,12 @@ public final class LedgerScreen extends Screen {
         return drains ? Txt.of("ledger.only_short", "Only what runs short") : Txt.of("ledger.everything", "Everything");
     }
 
-    private static Component mute(Works.Alert a) {
-        return Component.empty().append(AlertView.name(a)).append(": ").append(AlertView.muted(a) ? Txt.of("ledger.muted", "muted") : Txt.of("ledger.told", "told"));
+    /** Rows of the list of alerts. */
+    private static final int ALERT_Y = 37, ALERT_ROW = 13;
+
+    private static Works.Alert alertAt(double mx, double my) {
+        int i = Ui.in(mx, my, LIST_X, ALERT_Y, LIST_W, Works.Alert.values().length * ALERT_ROW) ? ((int) my - ALERT_Y) / ALERT_ROW : -1;
+        return i < 0 ? null : Works.Alert.values()[i];
     }
 
     private void pick(int x, int y, int w, Component label, boolean chosen, Runnable press) {
@@ -354,7 +357,18 @@ public final class LedgerScreen extends Screen {
     }
 
     private void trouble(GuiGraphics g, int mx, int my) {
-        Ui.text(g, Txt.of("ledger.alerts", "Notes in the corner"), LIST_X, 26, Theme.SOFT);
+        Ui.text(g, Txt.of("ledger.alerts", "Notes in the corner"), LIST_X, 25, Theme.SOFT);
+        for (Works.Alert a : Works.Alert.values()) {
+            int y = ALERT_Y + ALERT_ROW * a.ordinal();
+            boolean told = !AlertView.muted(a);
+            Ui.sunken(g, LIST_X, y, 11, 11, told ? Theme.COPPER : Theme.SLOT);
+            if (told) {
+                // A tick
+                for (int[] p : new int[][] {{3, 5}, {4, 6}, {5, 7}, {6, 6}, {7, 5}, {8, 4}}) Ui.fill(g, LIST_X + p[0], y + p[1] - 1, 1, 2, Theme.WHITE);
+            }
+            Ui.clipped(g, AlertView.name(a), LIST_X + 16, y + 2, LIST_W - 16, told ? Theme.LABEL : Theme.PLATE_DARK);
+            if (alertAt(mx, my) == a) note = List.of(AlertView.name(a), told ? Txt.of("ledger.told", "You are told. Click to stop that") : Txt.of("ledger.muted", "You aren't told. Click to change that"));
+        }
         Ui.text(g, Txt.of("ledger.noise", "Noise made a minute"), GRAPH_X, 42, Theme.LABEL);
         graph(g, mx, my, new float[][] {line(Ledger.NOISE)}, new int[] {MADE}, new Component[] {Txt.of("ledger.noise_short", "Noise")}, Component.empty());
         Ui.text(g, Txt.of("ledger.lost", "Blocks lost: %s", all((long) page.getDouble("sum " + Ledger.LOST))), GRAPH_X, GRAPH_Y + GRAPH_H + 16, Theme.LABEL);
@@ -448,6 +462,12 @@ public final class LedgerScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double x, double y, int button) {
+        Works.Alert alert = tab == TROUBLE ? alertAt(x - left, y - top) : null;
+        if (alert != null) {
+            Ui.click();
+            AlertView.mute(alert, !AlertView.muted(alert));
+            return true;
+        }
         if (tab == MACHINES && Ui.in(x - left, y - top, LIST_X + 1, LIST_Y, LIST_W - 2, ROWS * ROW)) {
             int i = first + ((int) (y - top) - LIST_Y) / ROW;
             if (i < kinds.size()) {

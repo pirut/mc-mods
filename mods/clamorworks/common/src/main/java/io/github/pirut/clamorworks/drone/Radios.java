@@ -13,6 +13,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.saveddata.SavedData;
 
@@ -49,6 +50,25 @@ final class Radios extends SavedData {
 
     private static Radios get(MinecraftServer server) {
         return Stores.get(server, NAME, Radios::new, Radios::load);
+    }
+
+    /** On top of what a player has or has asked for already. Returns what there was no place for. */
+    static int ask(ServerPlayer p, Map<Item, Integer> things) {
+        Wishes w = of(p).wishes;
+        int left = 0;
+        for (Map.Entry<Item, Integer> e : things.entrySet()) {
+            ItemStack what = new ItemStack(e.getKey());
+            int at = -1, free = -1;
+            for (int i = Wishes.SIZE - 1; i >= 0; i--) {
+                if (w.getItem(i).isEmpty()) free = i;
+                else if (ItemStack.isSameItemSameComponents(w.getItem(i), what)) at = i;
+            }
+            int have = p.getInventory().countItem(e.getKey()), had = at < 0 ? 0 : w.amount(at);
+            if (at < 0) at = free;
+            if (at < 0) left++;
+            else w.set(at, what, (int) Math.min(Wishes.MOST, (long) Math.max(have, had) + e.getValue()));
+        }
+        return left;
     }
 
     /** Only somebody with a radio in their pockets gets visits. */

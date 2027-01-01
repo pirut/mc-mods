@@ -16,7 +16,7 @@ import net.minecraft.world.inventory.InventoryMenu;
 public final class SpireRenderer extends EntityRenderer<SkarnSpire> {
     private static final double FAR = 30;
     private static final float HURT = 0.5f, FADE = 8;
-    private final PartModel near = PartModel.get("spire"), far = PartModel.get("spire_far");
+    private final PartModel near = PartModel.get("spire"), far = PartModel.get("spire_far"), cinder = PartModel.get("spire_cinder"), cinderFar = PartModel.get("spire_cinder_far");
     private final PartModel.Options options = new PartModel.Options();
     private final float[] yaw = new float[3], pitch = new float[3];
 
@@ -28,12 +28,13 @@ public final class SpireRenderer extends EntityRenderer<SkarnSpire> {
 
     @Override
     public void render(SkarnSpire e, float entityYaw, float partialTick, PoseStack ps, MultiBufferSource buf, int light) {
-        PartModel model = entityRenderDispatcher.distanceToSqr(e) < FAR * FAR ? near : far;
+        boolean close = entityRenderDispatcher.distanceToSqr(e) < FAR * FAR;
+        PartModel model = e.cinder() ? close ? cinder : cinderFar : close ? near : far;
         // The model's yaw is 0 to the north and grows towards west, and its pitch grows upwards
         yaw[1] = 180 - Mth.rotLerp(partialTick, e.yBodyRotO, e.yBodyRot);
         pitch[0] = Mth.clamp(-Mth.lerp(partialTick, e.xRotO, e.getXRot()), -35, 40);
         PartModel.Options o = options;
-        o.grade = e.grade();
+        o.grade = e.cinder() ? 0 : e.grade();
         o.alpha = 1;
         o.mixAnim = null;
         o.mix = 0;

@@ -3,6 +3,8 @@ package io.github.pirut.clamorworks.skarn;
 import io.github.pirut.clamorworks.gear.DefenceBlockEntity;
 import io.github.pirut.clamorworks.gear.GearDamage;
 import io.github.pirut.clamorworks.machine.BigBlock;
+import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Sounds;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.BlockParticleOption;
@@ -12,7 +14,6 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.damagesource.DamageSource;
@@ -21,7 +22,6 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -31,7 +31,7 @@ import net.minecraft.world.phys.Vec3;
  * works that are put up there. Steel in the hand and bolts from a rifle do little to it; fire and blasts a lot, and a turret with iron clips
  * sees a little farther than it does.
  */
-public class SkarnSpire extends SkarnEntity {
+public class SkarnSpire extends SkarnLoner {
     /** Blocks it throws: a bit less than a turret with iron clips shoots, and no more than one with stone clips. */
     public static final int RANGE = 24;
     /** Ticks it takes to come out of the ground, as the art has it; and the tick of a throw from which it no longer follows its target. */
@@ -82,19 +82,16 @@ public class SkarnSpire extends SkarnEntity {
         return entityData.get(GROWING);
     }
 
-    /** It stays. */
-    @Override
-    public void march(BlockPos target) {}
-
     // ------------------------------------------------------------------ the swarm calls these
 
     /** Every tick. */
-    void stand(ServerLevel level, Swarm swarm, long now) {
+    @Override
+    public void stand(ServerLevel level, Swarm swarm, long now) {
         if (growing()) {
             grown++;
             if (grown % 6 == 0) {
-                level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, rubble(grade())), getX(), getY() + 0.1, getZ(), 10, 0.7, 0.1, 0.7, 0.1);
-                playSound(SoundEvents.DEEPSLATE_BREAK, 1.2f, 0.5f);
+                level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, rubble(skin())), getX(), getY() + 0.1, getZ(), 10, 0.7, 0.1, 0.7, 0.1);
+                if (grown % 18 == 6) Sounds.SKARN_GROW.from(this);
             }
             if (grown >= GROWS) entityData.set(GROWING, false);
             return;
@@ -139,9 +136,7 @@ public class SkarnSpire extends SkarnEntity {
         int looks = 12;
         for (int cx = Mth.floor(getX() - RANGE) >> 4; cx <= Mth.floor(getX() + RANGE) >> 4; cx++) {
             for (int cz = Mth.floor(getZ() - RANGE) >> 4; cz <= Mth.floor(getZ() + RANGE) >> 4; cz++) {
-                LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
-                if (chunk == null) continue;
-                for (BlockEntity be : chunk.getBlockEntities().values()) {
+                for (BlockEntity be : Chunks.things(level, cx, cz, getBlockY(), (int) RANGE)) {
                     BlockPos p = be.getBlockPos();
                     double d = p.distToCenterSqr(position());
                     double score = be instanceof TurretBlockEntity || be instanceof DefenceBlockEntity ? d : d + 1e6;
@@ -197,8 +192,7 @@ public class SkarnSpire extends SkarnEntity {
         shard.setPos(from.x + way.x * 1.2, from.y + way.y * 1.2, from.z + way.z * 1.2);
         shard.hurl(aim);
         level.addFreshEntity(shard);
-        playSound(SoundEvents.TRIDENT_THROW.value(), 2, 0.6f);
-        playSound(SoundEvents.DEEPSLATE_PLACE, 1.5f, 0.6f);
+        voice().land().from(this, 1, getVoicePitch());
     }
 
     // ------------------------------------------------------------------ being hurt

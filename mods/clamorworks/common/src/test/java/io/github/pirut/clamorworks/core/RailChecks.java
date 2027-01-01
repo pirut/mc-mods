@@ -2,7 +2,9 @@ package io.github.pirut.clamorworks.core;
 
 import io.github.pirut.clamorworks.core.rail.Car;
 import io.github.pirut.clamorworks.core.rail.CarKind;
+import io.github.pirut.clamorworks.core.rail.Course;
 import io.github.pirut.clamorworks.core.rail.Mood;
+import io.github.pirut.clamorworks.core.rail.Portals;
 import io.github.pirut.clamorworks.core.rail.RailCurve;
 import io.github.pirut.clamorworks.core.rail.RailGraph;
 import io.github.pirut.clamorworks.core.rail.RailGraph.Cell;
@@ -33,6 +35,15 @@ final class RailChecks {
     }
 
     private static Laying laying = Laying.PLAIN;
+    /** The next yards have a portal in place of every rail at these x, in order; what lies behind each is another world, by turns. */
+    private static int[] cuts = {};
+
+    /** A place to stand on: a rail, or half a portal. */
+    private record Place(int w, int x, int y, int z, int mouth) {
+        static Place of(Cell c) {
+            return new Place(c.w, c.x, c.y, c.z, c.mouth());
+        }
+    }
 
     /** A railway under test: builds track from rows of points, runs it and watches it. */
     private static final class Yard implements RailNet.Host {
@@ -45,6 +56,24 @@ final class RailChecks {
         boolean calm;
         long burned;
         int ticks;
+        final int[] cut = cuts;
+        final Map<Integer, double[]> stood = new HashMap<>();
+
+        int w(int x) {
+            int n = 0;
+            for (int c : cut) if (x > c) n++;
+            return n % 2;
+        }
+
+        boolean cut(int x) {
+            for (int c : cut) if (x == c) return true;
+            return false;
+        }
+
+        /** The portal in place of a rail. */
+        boolean portal(int x, int y, int z) {
+            return net.graph.join(w(x - 1), x - 1, y, z, E, w(x + 1), x + 1, y, z, W);
+        }
 
         @Override
         public int fuel(Train train, Car engine) {
@@ -85,7 +114,12 @@ final class RailChecks {
                 // Lies on the lower of two heights and slopes up to the other
                 if (a != null && a[1] > y) shape = up(sa);
                 if (b != null && b[1] > y) shape = up(sb);
-                if (net.graph.get(c[0], y, c[2]) == null) net.graph.put(c[0], y, c[2], shape, true, laying.fast(c[0], c[2]));
+                if (cut(c[0])) {
+                    Check.equal(RailGraph.EW, shape, "portals only on a straight");
+                    portal(c[0], y, c[2]);
+                } else if (net.graph.get(w(c[0]), c[0], y, c[2]) == null) {
+                    net.graph.put(w(c[0]), c[0], y, c[2], shape, true, laying.fast(c[0], c[2]));
+                }
             }
         }
 
@@ -114,12 +148,12 @@ final class RailChecks {
         /** A signal at the driver's right hand, at the rail given. */
         void signal(int x, int z, int dir, boolean chain) {
             int r = dir + 1 & 3;
-            net.graph.signal(x + DX[r], 0, z + DZ[r], dir, chain ? RailGraph.CHAIN : RailGraph.PLAIN);
+            net.graph.signal(w(x), x + DX[r], 0, z + DZ[r], dir, chain ? RailGraph.CHAIN : RailGraph.PLAIN);
         }
 
         Station station(int x, int z, int dir, String name, int limit) {
             int r = dir + 1 & 3;
-            Station s = net.graph.station(x + DX[r], 0, z + DZ[r], dir);
+            Station s = net.graph.station(w(x), x + DX[r], 0, z + DZ[r], dir);
             s.name = name;
             s.limit = limit;
             return s;
@@ -128,7 +162,7 @@ final class RailChecks {
         /** An engine and some cars, its front on a rail. Null if there is no room. */
         Train train(int x, int z, int dir, int cars) {
             net.settle();
-            Cell c = net.graph.get(x, 0, z);
+            Cell c = net.graph.get(w(x), x, 0, z);
             Train t = net.place(c, dir, net.newCar(CarKind.ENGINE));
             if (t == null) return null;
             for (int i = 0; i < cars; i++) {
@@ -163,6 +197,7 @@ final class RailChecks {
                 }
                 net.tick();
                 ticks++;
+                if (cut.length > 0) roll();
                 for (Train t : net.trains()) {
                     Station s = t.station();
                     if (s != last.get(t.id)) {
@@ -183,9 +218,56 @@ final class RailChecks {
             }
         }
 
+        /** Cars go through portals in one piece: no jump but the one from the middle of one portal to the middle of the other. */
+        void roll() {
+            double[] f = new double[3], b = new double[3], m = new double[3];
+            for (Train t : net.trains()) {
+                Course way = new Course.Of().on(t);
+                long at = t.nose();
+                for (Car c : t.cars()) {
+                    long middle = at - c.kind.length / 2, step = way.step(middle);
+                    at -= c.kind.length;
+                    way.point(step, middle + RailGraph.BLOCK / 2, f);
+                    way.point(step, middle - RailGraph.BLOCK / 2, b);
+                    way.point(step, middle, m);
+                    double long_ = Math.sqrt((f[0] - b[0]) * (f[0] - b[0]) + (f[1] - b[1]) * (f[1] - b[1]) + (f[2] - b[2]) * (f[2] - b[2]));
+                    Check.that(long_ > 0.6 && long_ < 1.25, "a car stays as long as it is: " + long_);
+                    int w = t.stepCell(step).w;
+                    double[] was = stood.put(c.id, new double[] {m[0], m[1], m[2], w});
+                    if (was == null) continue;
+                    if (was[3] == w) {
+                        double by = Math.sqrt((was[0] - m[0]) * (was[0] - m[0]) + (was[1] - m[1]) * (was[1] - m[1]) + (was[2] - m[2]) * (was[2] - m[2]));
+                        Check.that(by <= 3.6, "a car jumps by " + by + " at " + t.stepCell(step));
+                    } else {
+                        // Both sides of a yard's portals have the same numbers
+                        double by = Math.abs(was[0] - m[0]) + Math.abs(was[2] - m[2]);
+                        Check.that(by <= 3.6 && Math.abs(was[1] - m[1]) < 1e-3, "through a portal and on: " + by);
+                        crossings++;
+                    }
+                }
+            }
+        }
+
+        int crossings;
+
+        /** The same railway after the game was saved and loaded. */
+        Yard again() {
+            Yard z = new Yard();
+            z.net.read(net.write(), c -> {
+                throw new AssertionError("car " + c.id + " is lost");
+            });
+            z.net.top = net.top;
+            z.net.pull = net.pull;
+            z.arrivals.putAll(arrivals);
+            z.stood.putAll(stood);
+            z.crossings = crossings;
+            for (Train t : net.trains()) if (t.station() == last.get(t.id)) z.last.put(t.id, z.net.train(t.id).station());
+            return z;
+        }
+
         /** Looks at the trains from outside: no rail under two of them, no two cars near each other, every car on the rails. */
         void look() {
-            Map<Long, Train> under = new HashMap<>();
+            Map<Place, Train> under = new HashMap<>();
             List<float[]> spots = new ArrayList<>();
             List<Train> whose = new ArrayList<>();
             for (Train t : net.trains()) {
@@ -194,7 +276,7 @@ final class RailChecks {
                     Cell c = t.stepCell(i);
                     if (i > t.firstStep() && t.mood() != Mood.BROKEN_TRACK) Check.that(t.stepCell(i - 1).link(t.stepWay(i - 1) >> 2 & 3) == c, "its track hangs together");
                     if (t.stepStart(i) >= t.nose()) continue;
-                    Train o = under.put(RailGraph.key(c.x, c.y, c.z), t);
+                    Train o = under.put(Place.of(c), t);
                     Check.that(o == null || o == t, "one train on a rail at a time: " + o + " and " + t + " at " + c);
                 }
                 Check.that(t.stepStart(t.firstStep()) <= t.tail(), "there is track under its tail");
@@ -210,6 +292,7 @@ final class RailChecks {
                 for (int k = i + 1; k < spots.size(); k++) {
                     if (whose.get(i) == whose.get(k)) continue;
                     float[] a = spots.get(i), b = spots.get(k);
+                    if (a[3] != b[3]) continue;
                     double d = (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]);
                     Check.that(d > 0.49, "cars keep apart: " + whose.get(i) + " " + whose.get(k) + " " + Math.sqrt(d));
                 }
@@ -217,17 +300,10 @@ final class RailChecks {
         }
 
         static float[] spot(Train t, long at) {
-            long i = t.firstStep();
-            while (i + 1 < t.endStep() && t.stepStart(i + 1) <= at) i++;
-            Cell c = t.stepCell(i);
-            int way = t.stepWay(i), in = way & 3, out = way >> 2 & 3;
-            double length = (in ^ out) != 2 ? RailGraph.CURVE : way >> 4 != 0 ? RailGraph.SLOPE : RailGraph.BLOCK;
-            float[] p = new float[3];
-            RailCurve.sample(in, out, way >> 4, (float) ((at - t.stepStart(i)) / length), p);
-            p[0] += c.x;
-            p[1] += c.y;
-            p[2] += c.z;
-            return p;
+            Course.Of way = new Course.Of().on(t);
+            double[] p = new double[3];
+            way.point(way.step(at), at, p);
+            return new float[] {(float) p[0], (float) p[1], (float) p[2], way.world(way.step(at))};
         }
 
         int cars() {
@@ -331,6 +407,7 @@ final class RailChecks {
             RailGraph a = new RailGraph();
             Map<Long, int[]> rails = new HashMap<>();
             Map<Long, int[]> posts = new HashMap<>();
+            List<int[]> gates = new ArrayList<>();
             for (int step = 0; step < 220; step++) {
                 int x = r.nextInt(9), z = r.nextInt(9), y = r.nextInt(6) == 0 ? 1 : 0;
                 long k = RailGraph.key(x, y, z);
@@ -353,10 +430,24 @@ final class RailChecks {
                         posts.put(k, new int[] {x, y, z, d, kind});
                     }
                 }
+                if (round % 2 == 0 && r.nextInt(6) == 0) {
+                    // Portals between any two places, in the same world or in two; whatever was there leads nowhere any more
+                    int[] g = {0, r.nextInt(9), 0, r.nextInt(9), r.nextInt(4), 0, r.nextInt(9), 0, r.nextInt(9), r.nextInt(4)};
+                    if (g[1] == g[6] && g[3] == g[8]) continue;
+                    gates.removeIf(o -> touch(o, 0, g, 0) || touch(o, 0, g, 5) || touch(o, 5, g, 0) || touch(o, 5, g, 5));
+                    a.join(g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9]);
+                    gates.add(g);
+                } else if (!gates.isEmpty() && r.nextInt(12) == 0) {
+                    int[] g = gates.remove(r.nextInt(gates.size()));
+                    int o = r.nextInt(2) * 5;
+                    Check.that(a.unjoin(g[o], g[o + 1], g[o + 2], g[o + 3], g[o + 4]), "there was a portal");
+                }
                 if (r.nextInt(4) == 0) a.settle();
             }
             a.settle();
             RailGraph b = new RailGraph();
+            java.util.Collections.shuffle(gates, r);
+            for (int[] g : gates) b.join(g[5], g[6], g[7], g[8], g[9], g[0], g[1], g[2], g[3], g[4]);
             for (int[] p : posts.values()) b.signal(p[0], p[1], p[2], p[3], p[4]);
             for (int[] c : rails.values()) b.put(c[0], c[1], c[2], c[3], c[4] == 1, c[5] == 1);
             b.settle();
@@ -364,6 +455,11 @@ final class RailChecks {
             Check.equal(want.length, got.length, "as many rails, round " + round);
             for (int i = 0; i < want.length; i++) Check.equal(want[i], got[i], "track built bit by bit, round " + round);
         }
+    }
+
+    private static boolean touch(int[] a, int i, int[] b, int k) {
+        for (int n = 0; n < 5; n++) if (a[i + n] != b[k + n]) return false;
+        return true;
     }
 
     /** Two posts at the same rail would depend on which came first. */
@@ -1060,20 +1156,25 @@ final class RailChecks {
     static void roadworks() {
         for (int seed = 0; seed < 8; seed++) {
             Random r = new Random(seed);
-            Yard y = city(seed, 3, 2, 8, 4, seed % 2 == 0);
+            cuts = seed % 2 == 0 ? new int[] {} : new int[] {30, 60};
+            Yard y = city(seed, 3, 2, 8, 4, seed % 4 < 2);
+            cuts = new int[] {};
             int cars = y.cars();
             for (int round = 0; round < 60; round++) {
                 List<Cell> all = new ArrayList<>(y.net.graph.cells());
                 all.sort((p, q) -> p.x != q.x ? p.x - q.x : p.z - q.z);
+                int shut = y.cut.length == 0 || r.nextInt(3) > 0 ? -1 : r.nextInt(4), cx = y.cut.length == 0 ? 0 : y.cut[r.nextInt(2)], cz = shut < 0 ? 0 : 15 + shut / 2 * 30 + (shut % 2 * 2 - 1);
+                if (shut >= 0) Check.that(y.net.graph.unjoin(y.w(cx - 1), cx - 1, 0, cz, E), "there was a portal");
                 List<int[]> out = new ArrayList<>();
                 int n = 1 + r.nextInt(4);
                 for (int i = 0; i < n; i++) {
                     Cell c = all.get(r.nextInt(all.size()));
-                    if (!y.net.graph.remove(c.x, c.y, c.z)) continue;
+                    if (!y.net.graph.remove(c.w, c.x, c.y, c.z)) continue;
                     out.add(new int[] {c.x, c.y, c.z, c.shape()});
                 }
                 y.run(40 + r.nextInt(60), 3);
-                for (int[] c : out) y.net.graph.put(c[0], c[1], c[2], c[3], true);
+                for (int[] c : out) y.net.graph.put(y.w(c[0]), c[0], c[1], c[2], c[3], true, false);
+                if (shut >= 0) y.portal(cx, 0, cz);
                 y.run(40, 3);
             }
             Check.equal(cars, y.cars(), "no car is lost");
@@ -1140,13 +1241,14 @@ final class RailChecks {
         int saves = 0, torn = 0, split = 0, joined = 0, taken = 0, healed = 0;
         for (int seed = 0; seed < 150; seed++) {
             Random r = new Random(seed);
+            cuts = seed % 3 == 0 ? new int[] {} : new int[] {-10, 1, 9, 27};
             Yard y = new Yard();
             // Bends, a slope and a crossing, on which a long train lies twice
             laying = seed % 2 == 0 ? Laying.PLAIN : Laying.PATCHY;
             y.track(0, 0, 0, 12, 0, 0, 12, 0, 8, 6, 0, 8, 6, 0, -8, 0, 0, -8, -6, 3, -8, -20, 3, -8);
             y.track(12, 0, 20, 40, 0, 20);
             laying = Laying.PLAIN;
-            y.signal(9, 0, E, false);
+            y.signal(10, 0, E, false);
             y.station(3, 0, E, "A", 0);
             y.station(30, 20, E, "B", 0);
             Map<Integer, Object> inside = new HashMap<>();
@@ -1166,6 +1268,7 @@ final class RailChecks {
             List<int[]> out = new ArrayList<>();
             Map<Long, Integer> shapes = new HashMap<>();
             for (Cell c : y.net.graph.cells()) shapes.put(RailGraph.key(c.x, c.y, c.z), c.shape());
+            for (int c : y.cut) for (int z = -8; z <= 20; z++) for (int h = 0; h <= 3; h++) shapes.put(RailGraph.key(c, h, z), -1);
             for (int step = 0; step < 60; step++) {
                 List<Train> all = new ArrayList<>(y.net.trains());
                 if (all.isEmpty()) break;
@@ -1175,8 +1278,7 @@ final class RailChecks {
                         // One of the rails it stands on, or right before it
                         long i = t.firstStep() + r.nextInt((int) (t.endStep() - t.firstStep()));
                         Cell c = t.stepCell(i);
-                        if (y.net.graph.get(c.x, c.y, c.z) == null) break;
-                        y.net.graph.remove(c.x, c.y, c.z);
+                        if (c.mouth() < 0 ? !y.net.graph.remove(c.w, c.x, c.y, c.z) : !y.net.graph.unjoin(c.w, c.x + DX[c.mouth()], c.y, c.z + DZ[c.mouth()], c.mouth() + 2 & 3)) break;
                         out.add(new int[] {c.x, c.y, c.z, shapes.get(RailGraph.key(c.x, c.y, c.z))});
                     }
                     case 3 -> {
@@ -1184,7 +1286,11 @@ final class RailChecks {
                         if (out.isEmpty()) break;
                         int[] c = out.remove(r.nextInt(out.size()));
                         int odd = r.nextInt(8);
-                        y.net.graph.put(c[0], c[1], c[2], odd == 0 ? r.nextInt(2) : c[3], odd != 1 || c[3] > 5);
+                        if (c[3] < 0) {
+                            y.portal(c[0], c[1], c[2]);
+                            break;
+                        }
+                        y.net.graph.put(y.w(c[0]), c[0], c[1], c[2], odd == 0 ? r.nextInt(2) : c[3], odd != 1 || c[3] > 5, false);
                         if (odd < 2) out.add(c);
                     }
                     case 4, 5 -> {
@@ -1244,8 +1350,12 @@ final class RailChecks {
                 if (n > 0) y.look();
             }
             // All rails back as they were: whoever stands there can go on
-            for (int[] c : out) y.net.graph.put(c[0], c[1], c[2], c[3], true);
+            for (int[] c : out) {
+                if (c[3] < 0) y.portal(c[0], c[1], c[2]);
+                else y.net.graph.put(y.w(c[0]), c[0], c[1], c[2], c[3], true, false);
+            }
             y.net.settle();
+            cuts = new int[] {};
             for (int i = 0; i < 5; i++) y.net.tick();
             for (Train t : y.net.trains()) {
                 Check.that(t.mood() != Mood.BROKEN_TRACK, "the track is whole again: seed " + seed + " " + y.moods());
@@ -1254,6 +1364,223 @@ final class RailChecks {
             y.look();
         }
         Check.that(saves > 250 && torn > 500 && split > 100 && joined > 10 && taken > 50 && healed > 150, "all of it happened: " + saves + " " + torn + " " + split + " " + joined + " " + taken + " " + healed);
+    }
+
+    // ------------------------------------------------------------------ portals
+
+    /** Which rail goes on at which: the same seen from either side and in any order, straight on where that can be, nobody twice and nobody left out. */
+    static void portalPairs() {
+        Random r = new Random(9);
+        for (int round = 0; round < 2000; round++) {
+            List<Portals.Rail> a = new ArrayList<>(), b = new ArrayList<>();
+            for (List<Portals.Rail> l : List.of(a, b)) {
+                int n = r.nextInt(5);
+                for (int i = 0; i < n; i++) {
+                    Portals.Rail rail = new Portals.Rail(r.nextInt(2), r.nextInt(2), r.nextInt(4));
+                    if (!l.contains(rail)) l.add(rail);
+                }
+            }
+            List<Portals.Pair> there = Portals.match(a, b), back = Portals.match(b, a);
+            Check.equal(Math.min(a.size(), b.size()), there.size(), "as many ways through as both sides have rails");
+            java.util.Set<Portals.Rail> left = new java.util.HashSet<>(), right = new java.util.HashSet<>();
+            for (Portals.Pair p : there) {
+                Check.that(a.contains(p.a()) && b.contains(p.b()) && left.add(p.a()) && right.add(p.b()), "each rail once");
+                Check.that(back.contains(new Portals.Pair(p.b(), p.a())), "the same way back");
+                Portals.Rail on = new Portals.Rail(1 - p.a().face(), p.a().height(), p.a().column());
+                Check.that(!b.contains(on) || p.b().equals(on), "straight on if there is a rail");
+            }
+            java.util.Collections.shuffle(a, r);
+            java.util.Collections.shuffle(b, r);
+            Check.equal(new java.util.HashSet<>(there), new java.util.HashSet<>(Portals.match(a, b)), "in whatever order they were found");
+        }
+    }
+
+    /**
+     * One line through portals that look any way, between two worlds: a train goes there and back whole, is never anywhere but on its rails or in the
+     * portals, stops in the middle of one, and comes out the same if the game is saved and loaded at any moment, or the portal goes out under it.
+     */
+    static void portals() {
+        int within = 0;
+        for (int sides = 0; sides < 16; sides++) {
+            int sa = sides & 3, sb = sides >> 2;
+            Yard y = new Yard();
+            int[] a = {0, 0}, b = {200, 90};
+            for (int k = 0; k <= 30; k++) {
+                y.net.graph.put(0, a[0] - DX[sa] * k, 0, a[1] - DZ[sa] * k, sa % 2 == 0 ? RailGraph.NS : RailGraph.EW, true, false);
+                y.net.graph.put(1, b[0] - DX[sb] * k, 5, b[1] - DZ[sb] * k, sb % 2 == 0 ? RailGraph.NS : RailGraph.EW, true, false);
+            }
+            Check.that(y.net.graph.join(0, a[0], 0, a[1], sa, 1, b[0], 5, b[1], sb), "news");
+            Check.that(!y.net.graph.join(1, b[0], 5, b[1], sb, 0, a[0], 0, a[1], sa), "no news the other way round");
+            Station home = y.net.graph.station(0, a[0] - DX[sa] * 29 + DX[sa + 3 & 3], 0, a[1] - DZ[sa] * 29 + DZ[sa + 3 & 3], sa + 2 & 3);
+            home.name = "Home";
+            Station away = y.net.graph.station(1, b[0] - DX[sb] * 29 + DX[sb + 3 & 3], 5, b[1] - DZ[sb] * 29 + DZ[sb + 3 & 3], sb + 2 & 3);
+            away.name = "Away";
+            y.net.settle();
+            Train t = null;
+            for (int k = 0; k < 4; k++) {
+                int at = 12 + 2 * k;
+                Train n = y.net.place(y.net.graph.get(0, a[0] - DX[sa] * at, 0, a[1] - DZ[sa] * at), sa, y.net.newCar(k == 0 ? CarKind.ENGINE : CarKind.CARGO));
+                t = t == null ? n : y.net.couple(t, false);
+                Check.that(t != null, "room in front of the portal");
+            }
+            y.go(t, timed("Away", 1), timed("Home", 1));
+            int id = t.id;
+            double[] p = new double[3];
+            Map<Integer, double[]> was = new HashMap<>();
+            java.util.Set<Integer> beyond = new java.util.HashSet<>();
+            // Each time it stands again: nearly always, in one of them
+            for (int i = 0; i < (sides == 5 ? 6000 : 1500); i++) {
+                if (i % (sides == 5 ? 2 : 11) == 0) {
+                    Yard z = y.again();
+                    Check.equal(y.net.graph.describe(), z.net.graph.describe(), "the same track after loading");
+                    Train o = z.net.train(id);
+                    Check.that(o != null && o.mood() != Mood.BROKEN_TRACK && o.cars().size() == 4, "the train is on it");
+                    Course c = new Course.Of().on(t), d = new Course.Of().on(o);
+                    double[] q = new double[3];
+                    for (int k = 0; k <= 8; k++) {
+                        long x = t.nose() - k * RailGraph.BLOCK, w = o.nose() - k * RailGraph.BLOCK;
+                        c.point(c.step(x), x, p);
+                        d.point(d.step(w), w, q);
+                        Check.near(0, Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.abs(p[2] - q[2]), 1e-5, "stands where it stood");
+                        Check.equal(t.stepCell(c.step(x)).w, o.stepCell(d.step(w)).w, "in the same world");
+                    }
+                    // Goes on in the loaded one
+                    y = z;
+                    t = o;
+                }
+                y.run(1, 1);
+                Course way = new Course.Of().on(t);
+                long at = t.nose();
+                for (Car c : t.cars()) {
+                    long middle = at - c.kind.length / 2, step = way.step(middle);
+                    at -= c.kind.length;
+                    way.point(step, middle, p);
+                    int w = t.stepCell(step).w;
+                    boolean in = t.stepCell(step).mouth() >= 0;
+                    if (in) within++;
+                    if (w == 1) beyond.add(c.id);
+                    int[] o = w == 0 ? a : b;
+                    int s = w == 0 ? sa : sb;
+                    // Along the line, 0 at the last rail and 1 in the middle of the portal; across it, nothing
+                    double along = (p[0] - 0.5 - o[0]) * DX[s] + (p[2] - 0.5 - o[1]) * DZ[s], off = (p[0] - 0.5 - o[0]) * DZ[s] + (p[2] - 0.5 - o[1]) * DX[s];
+                    Check.near(0, off, 1e-6, "on the line");
+                    Check.near(w == 0 ? 0 : 5, p[1] - RailCurve.TOP, 1e-6, "at its height");
+                    Check.that(along <= 1 + 1e-6 && in == along > 0.5 + 1e-9 || Math.abs(along - 0.5) < 1e-6, "in the portal or before it: " + along);
+                    // One line over both worlds: 0 at home, past 62 away
+                    double line = w == 0 ? along : 2 - along;
+                    double[] before = was.put(c.id, new double[] {line});
+                    if (before != null) Check.that(Math.abs(before[0] - line) < 1, "no jump on the way: " + before[0] + " " + line);
+                }
+                if (i % 50 == 49 && t.speed() > 0) {
+                    // The portal goes out, and is lit again
+                    boolean through = false;
+                    for (long s = t.firstStep(); s <= t.noseStep(); s++) through |= t.stepCell(s).mouth() >= 0;
+                    Check.that(y.net.graph.unjoin(1, b[0], 5, b[1], sb), "out");
+                    y.run(5, 1);
+                    Check.that(through == (t.mood() == Mood.BROKEN_TRACK), "a train in it stands: " + t.mood());
+                    Check.equal(4, t.cars().size(), "and is whole");
+                    Check.that(y.net.graph.join(1, b[0], 5, b[1], sb, 0, a[0], 0, a[1], sa), "lit");
+                    y.run(2, 1);
+                    Check.that(t.mood() != Mood.BROKEN_TRACK, "and it goes on");
+                    was.clear();
+                }
+            }
+            Check.equal(4, beyond.size(), "all cars were in the other world");
+            Check.that(y.arrivals.getOrDefault(id, 0) >= 2, "there and back: " + sides + " " + y.moods());
+        }
+        Check.that(within > 1000, "some of them were in the portal when looked at: " + within);
+    }
+
+    /** Whole cities and tangles over several worlds: as much gets through as without portals, and saving and loading now and then changes nothing. */
+    static void portalCity() {
+        int crossed = 0, trains = 0, late = 0;
+        for (int seed = 0; seed < 12; seed++) {
+            boolean planned = seed % 2 == 0;
+            laying = seed % 3 == 0 ? Laying.PATCHY : Laying.PLAIN;
+            cuts = planned ? seed % 4 == 0 ? new int[] {30} : new int[] {30, 60} : new int[] {12, 36};
+            Random r = new Random(seed);
+            Yard y = planned ? city(seed, 3, 2 + seed % 3, 6 + seed / 3, 4, false) : tangle(seed, 3 + seed % 3, 3 + seed % 9);
+            laying = Laying.PLAIN;
+            y.net.top = 1 + seed % 3 * 0.25;
+            y.net.pull = 1.5;
+            Map<Integer, Double> loads = new HashMap<>();
+            for (Train t : y.net.trains()) {
+                for (Car c : t.cars()) {
+                    c.load = r.nextInt(5) / 4.0;
+                    loads.put(c.id, c.load);
+                }
+            }
+            for (int part = 0; part < 30; part++) {
+                if (part == 10) y.arrivals.clear();
+                y.run(200 + r.nextInt(400), 3);
+                if (part % 3 != 2) continue;
+                y = y.again();
+            }
+            Map<Integer, Double> now = new HashMap<>();
+            for (Train t : y.net.trains()) for (Car c : t.cars()) Check.that(now.put(c.id, c.load) == null, "no car twice");
+            Check.equal(loads, now, "every car is there with its load");
+            crossed += y.crossings;
+            if (planned) y.progress(2, "city over several worlds " + seed);
+            for (Train t : y.net.trains()) {
+                trains++;
+                if (y.arrivals.getOrDefault(t.id, 0) == 0) late++;
+            }
+        }
+        cuts = new int[] {};
+        Check.that(crossed > 1000, "cars went through portals: " + crossed);
+        System.out.printf("      over several worlds: %,d times a car went through a portal; %d of %d trains found no way or no room%n", crossed, late, trains);
+    }
+
+    /** A ring of 24 by 8 with two trains on it, as the version before portals saved it, packed. */
+    private static final String OLD = "eNqVlD1Ow0AQhWe9ttd/SeyQONAABT2yLDok5wJ0qegoiBQpSpET0HAGlAvQ5Rj0lEhcgFuA9w/NkywkLK2Vz2/HM28yXiIKiChy67Zfi34t+yVK/UQ6Uk2mnzmiipPVfFxg4jxJoBAo" +
+            "AooNzSGD12hR9LcT0CqgCdAIKAdKgSTQfNCROk1ZdqtVQBOgEVAOlAIpoAhqiQZ3Wi0ALQSNoPMEnSfoPEHnPakzycj+m/VgBjshM9CmQCXQGKgAyoCSQbeYneqYebediIESoAyoABoD" +
+            "lUBToBlQPZjd1hmy6kTEXiv4NMWKFWogYBMkBIV3m+2W2vXBfXDeRiy1tHukw7p1c6wj38w2tdo/bHaXjQ6g7/4yqnlV4Dbq6nQ8Y/tDeKDly/nx86O87p6I9NIbRPdOcDEx4rOo+EAr" +
+            "3h3Fx5nbN9Dfn1fOiPRGWl2U+KcRyYw0+4ub+yOrNRTd159Gal7U7zmU8wMy4aceB5lYI1evP/SYS4E=";
+
+    /** Railways that were kept for each world by itself become one: everything is where it was, every car is what it was, all numbers are its own. */
+    static void merging() {
+        byte[] old;
+        try (java.io.InputStream in = new java.util.zip.InflaterInputStream(new java.io.ByteArrayInputStream(java.util.Base64.getDecoder().decode(OLD)))) {
+            old = in.readAllBytes();
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+        Yard y = new Yard();
+        java.util.Set<Integer> numbers = new java.util.HashSet<>(), cars = new java.util.HashSet<>();
+        int[] worlds = {0, 3, 5};
+        for (int w : worlds) {
+            RailNet.Moved moved = y.net.read(old, w, c -> {
+                throw new AssertionError("car " + c.id + " is lost");
+            });
+            Check.equal(java.util.Set.of(1, 3), moved.trains().keySet(), "the trains it had");
+            for (int id : new int[] {1, 3}) {
+                Train t = moved.trains().get(id);
+                Check.that(y.net.train(t.id) == t && numbers.add(t.id), "a number of its own");
+                if (w == 0) Check.equal(id, t.id, "the first ones keep theirs");
+                Check.equal("Train " + id, t.name, "and all their names");
+                Check.equal(2, t.cars().size(), "its cars");
+                Check.that(t.auto() && t.stops().size() == 2 && t.mood() != Mood.BROKEN_TRACK, "on its route");
+                for (int k = 0; k < 2; k++) {
+                    Car c = t.cars().get(k);
+                    Check.that(cars.add(c.id), "a number of its own");
+                    Check.equal(moved.cars().get(id + k), c.id, "and it is told which");
+                    Check.equal(k == 0 ? CarKind.ENGINE : CarKind.CARGO, c.kind, "what it was");
+                    Check.near(k == 0 ? 0 : id == 1 ? 0.25 : 0.75, c.load, 0, "as full as it was");
+                }
+                float[] p = Yard.spot(t, t.nose());
+                Check.near(0, Math.abs(p[0] - (id == 1 ? 8.507116 : 23.5)) + Math.abs(p[1] - 64.0625) + Math.abs(p[2] - (id == 1 ? 0.5 : 3.531866)), 1e-4, "where it was");
+                Check.near(w, p[3], 0, "in its own world");
+            }
+            Check.that(y.net.graph.get(w, 10, 64, 7).fast() && !y.net.graph.get(w, 10, 64, 0).fast(), "the rails it had");
+            Check.that(y.net.graph.stationAt(w, 13, 64, 1).name.equals("Mill") && y.net.graph.signalAt(w, 16, 64, 1).kind == RailGraph.CHAIN, "and the posts");
+        }
+        Check.equal(4 * worlds.length, y.net.graph.signals().size(), "all signals");
+        Check.that(y.net.newCar(CarKind.CART).id > java.util.Collections.max(cars), "no number twice later on");
+        y.look();
+        y.run(4000, 7);
+        y.progress(3, "after they were put together");
+        // Stations have one name in all worlds, but nobody gets from one of these to the others
+        for (Train t : y.net.trains()) Check.equal(worlds[(t.id - 1) / 4 + ((t.id - 1) % 4 < 0 ? 1 : 0)], t.stepCell(t.noseStep()).w, "still in its own world");
     }
 
     static void saving() {

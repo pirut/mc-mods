@@ -5,6 +5,7 @@ import io.github.pirut.clamorworks.core.Category;
 import io.github.pirut.clamorworks.core.Ing;
 import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Recipes;
+import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.Works;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -50,7 +51,7 @@ final class SmeltWork extends Work {
     void tick(ServerLevel level) {
         ready = false;
         ItemStack in = m.input(0);
-        if (in.isEmpty() || !match(level, TechState.get(level.getServer()), in)) {
+        if (in.isEmpty() || !match(level, Teams.research(m), in)) {
             own = null;
             show(null, null);
             m.halt(Status.IDLE, 0);
@@ -164,7 +165,7 @@ final class SmeltWork extends Work {
     boolean takes(int input, ItemStack stack) {
         Level level = m.getLevel();
         if (level == null || stack.isEmpty()) return false;
-        return ours(level instanceof ServerLevel s ? TechState.get(s.getServer()) : null, stack) != null || furnace(level, stack) != null;
+        return ours(level instanceof ServerLevel ? Teams.research(m) : null, stack) != null || furnace(level, stack) != null;
     }
 
     @Override

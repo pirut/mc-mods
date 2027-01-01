@@ -40,9 +40,11 @@ public final class LogisticsContent {
 
     static {
         for (BeltTier t : BeltTier.values()) {
-            BELTS.put(t, block(t.id + "_belt", () -> new BeltBlock(t, beltProperties(t)), FlowItem::new));
-            DIVES.put(t, block(t.id + "_dive", () -> new DiveBlock(t, beltProperties(t)), FlowItem::new));
-            DIVIDERS.put(t, block(t.id + "_divider", () -> new DividerBlock(t, beltProperties(t)), FlowItem::new));
+            // Like everything else of netherite, its items don't burn
+            BiFunction<Block, Item.Properties, FlowItem> item = (b, p) -> new FlowItem(b, t == BeltTier.NETHERITE ? p.fireResistant() : p);
+            BELTS.put(t, block(t.id + "_belt", () -> new BeltBlock(t, beltProperties(t)), item));
+            DIVES.put(t, block(t.id + "_dive", () -> new DiveBlock(t, beltProperties(t)), item));
+            DIVIDERS.put(t, block(t.id + "_divider", () -> new DividerBlock(t, beltProperties(t)), item));
         }
         for (ArmKind k : ArmKind.values()) ARMS.put(k, block(k.id, () -> new ArmBlock(k, metal().strength(1, 4)), BlockItem::new));
         for (PostKind k : PostKind.values()) {
@@ -52,6 +54,10 @@ public final class LogisticsContent {
 
     public static final Reg<PipeBlock> PIPE_BLOCK = block("pipe", () -> new PipeBlock(metal().strength(1, 4)), BlockItem::new);
     public static final Reg<TankBlock> TANK_BLOCK = block("tank", () -> new TankBlock(metal().strength(2.5f, 6)), BigBlockItem::new);
+
+    public static final Reg<GateBlock> GATE_BLOCK = block("echo_gate", () -> new GateBlock(metal().mapColor(MapColor.COLOR_BLACK).strength(5, 30).sound(SoundType.POLISHED_DEEPSLATE).lightLevel(s -> 6)),
+            (b, p) -> new BigBlockItem(b, p.fireResistant()));
+    public static final Reg<GateFiller> GATE_FILLER = Reg.of(Registries.BLOCK, "echo_gate_part", GateFiller::new);
 
     public static final Reg<BlockEntityType<BeltBlockEntity>> BELT = entity("belt", BeltBlockEntity::new, () -> {
         List<Block> all = new ArrayList<>();
@@ -63,19 +69,25 @@ public final class LogisticsContent {
     public static final Reg<BlockEntityType<PipeBlockEntity>> PIPE = entity("pipe", PipeBlockEntity::new, () -> List.of(PIPE_BLOCK.get()));
     public static final Reg<BlockEntityType<TankBlockEntity>> TANK = entity("tank", TankBlockEntity::new, () -> List.of(TANK_BLOCK.get()));
 
+    public static final Reg<BlockEntityType<GateBlockEntity>> GATE = entity("echo_gate", GateBlockEntity::new, () -> List.of(GATE_BLOCK.get()));
+
     public static void init() {
         BeltSync.init();
+        GateNet.init();
         BlockUse.listen(PoleSpanner::use);
         ServerEvents.onTick(server -> {
             BeltWorld.tickServer(server);
             PowerGrid.tickAll(server);
             FluidGrid.tickAll(server);
+            GateTrip.tickAll(server);
         });
         ServerEvents.onStopped(server -> {
             BeltWorld.clear();
             PowerGrid.clear();
             FluidGrid.clear();
             PoleSpanner.clear();
+            GateTrip.clear();
+            GateNet.clear();
         });
     }
 
@@ -90,6 +102,7 @@ public final class LogisticsContent {
             case STONE -> p.mapColor(MapColor.STONE).sound(SoundType.STONE);
             case IRON -> p.mapColor(MapColor.METAL).sound(SoundType.METAL);
             case DIAMOND -> p.mapColor(MapColor.DIAMOND).sound(SoundType.METAL);
+            case NETHERITE -> p.mapColor(MapColor.COLOR_BLACK).sound(SoundType.NETHERITE_BLOCK);
         };
     }
 

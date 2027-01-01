@@ -2,9 +2,12 @@ package io.github.pirut.clamorworks.logistics;
 
 import io.github.pirut.clamorworks.core.PoleGraph;
 import io.github.pirut.clamorworks.core.PowerNet;
+import io.github.pirut.clamorworks.core.access.Cables;
 import io.github.pirut.clamorworks.machine.BigBlock;
+import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.PowerNode;
+import io.github.pirut.clamorworks.world.Spot;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import java.util.ArrayList;
@@ -19,7 +22,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.LevelChunk;
 
 /**
  * Power in one level. Posts joined by wires make a network; every {@link PowerNode} block entity with any part of its
@@ -45,7 +47,7 @@ public final class PowerGrid {
         int shortFor;
     }
 
-    /** All networks of all levels together, as of the last tick. */
+    /** All networks of a team, in all levels together, as of the last tick. */
     public record Totals(double supply, double demand, double used, double stored, double capacity, int posts) {}
 
     /** After this many ticks without players a dimension's block entities stand still. */
@@ -63,6 +65,7 @@ public final class PowerGrid {
     private Reference2ObjectOpenHashMap<BlockEntity, Net> owners = new Reference2ObjectOpenHashMap<>();
     /** The machines of the network being solved that run. */
     private final List<PowerNode> awake = new ArrayList<>();
+    private final List<Cables.Plug> plugs = new ArrayList<>();
     /** Posts or wires changed. */
     private boolean rewire;
     /** What the posts reach changed. */
@@ -98,11 +101,13 @@ public final class PowerGrid {
         }
     }
 
-    public static Totals totals() {
+    /** A network is that of whoever has put up most of its posts. */
+    public static Totals totals(int team) {
         double supply = 0, demand = 0, used = 0, stored = 0, capacity = 0;
         int posts = 0;
         for (PowerGrid g : GRIDS.values()) {
             for (Net n : g.nets) {
+                if (g.team(n) != team) continue;
                 supply += n.stats.supply;
                 demand += n.stats.demand;
                 // What was wanted and given: that is what the machines used, whether it came from engines or from batteries
@@ -113,6 +118,18 @@ public final class PowerGrid {
             }
         }
         return new Totals(supply, demand, used, stored, capacity, posts);
+    }
+
+    private int team(Net n) {
+        if (n.posts.isEmpty() || Teams.book(level.getServer()).none()) return Teams.EVERYONE;
+        // The one that is left when each post has struck out one of another team
+        int best = Teams.EVERYONE, left = 0;
+        for (PostBlockEntity p : n.posts) {
+            int t = Teams.team(level, p.getBlockPos());
+            if (left == 0) best = t;
+            left += t == best ? 1 : -1;
+        }
+        return best;
     }
 
     /** Visits one post of every network that has been short of power for this long. */
@@ -143,7 +160,7 @@ public final class PowerGrid {
     private Net netAt(BlockPos pos) {
         if (!Chunks.there(level, pos)) return null;
         BlockPos at = BigBlock.resolve(level, pos);
-        PostBlockEntity post = posts.get(at.asLong());
+        PostBlockEntity post = posts.get(Spot.key(at));
         if (post != null) return post.net;
         BlockEntity be = Chunks.entity(level, at);
         Net owner = be == null ? null : owners.get(be);
@@ -153,17 +170,17 @@ public final class PowerGrid {
     }
 
     void add(PostBlockEntity post) {
-        if (posts.put(post.getBlockPos().asLong(), post) != post) rewire = true;
+        if (posts.put(Spot.key(post.getBlockPos()), post) != post) rewire = true;
     }
 
     void remove(PostBlockEntity post) {
-        if (posts.remove(post.getBlockPos().asLong(), post)) rewire = true;
+        if (posts.remove(Spot.key(post.getBlockPos()), post)) rewire = true;
     }
 
     /** A post was broken (not just unloaded): its wires come down. */
     void cut(PostBlockEntity post) {
         for (int i = 0; i < post.wireCount(); i++) {
-            PostBlockEntity other = posts.get(post.wire(i).asLong());
+            PostBlockEntity other = posts.get(Spot.key(post.wire(i)));
             if (other != null) other.removeWire(post.getBlockPos());
         }
         // Another one in its place starts afresh. If this one comes back, it brings along what it remembers
@@ -247,7 +264,7 @@ public final class PowerGrid {
         List<PostBlockEntity> out = new ArrayList<>(p.wireCount());
         for (int i = p.wireCount() - 1; i >= 0; i--) {
             BlockPos far = p.wire(i);
-            PostBlockEntity other = posts.get(far.asLong());
+            PostBlockEntity other = posts.get(Spot.key(far));
             BlockState there = other != null ? null : Chunks.state(level, far);
             if (other != null) out.add(other);
             // Its other end went while this chunk was away
@@ -303,6 +320,9 @@ public final class PowerGrid {
         return PoleGraph.covers(p.getX(), p.getY(), p.getZ(), post.kind().supply, pos.getX(), pos.getY(), pos.getZ(), radius, height);
     }
 
+    /** No machine is higher, in blocks: one that begins so far below a pole's reach may still end in it. */
+    private static final int TALLEST = 8;
+
     private List<BlockEntity> look(PostBlockEntity post) {
         List<BlockEntity> found = new ArrayList<>();
         BlockPos p = post.getBlockPos();
@@ -311,9 +331,7 @@ public final class PowerGrid {
         int z0 = SectionPos.blockToSectionCoord(p.getZ() - r), z1 = SectionPos.blockToSectionCoord(p.getZ() + r);
         for (int cx = x0; cx <= x1; cx++) {
             for (int cz = z0; cz <= z1; cz++) {
-                LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
-                if (chunk == null) continue;
-                for (BlockEntity be : chunk.getBlockEntities().values()) {
+                for (BlockEntity be : Chunks.things(level, cx, cz, p.getY(), post.kind().supply + TALLEST)) {
                     if (!(be instanceof PowerNode) || be.isRemoved()) continue;
                     BigBlock big = be.getBlockState().getBlock() instanceof BigBlock b ? b : null;
                     if (covers(post, be.getBlockPos(), big == null ? 0 : big.footRadius(), big == null ? 1 : big.footHeight())) found.add(be);
@@ -346,6 +364,7 @@ public final class PowerGrid {
         List<BlockEntity> machines = net.machines;
         int n = machines.size();
         awake.clear();
+        plugs.clear();
         for (int i = 0; i < n; i++) {
             BlockEntity be = machines.get(i);
             if (be.isRemoved()) {
@@ -363,6 +382,15 @@ public final class PowerGrid {
             stored += node.stored();
             capacity += node.capacity();
         }
+        // What cables of other mods bring and want
+        for (PostBlockEntity p : net.posts) {
+            Cables.Plug plug = p.plugged();
+            if (plug == null) continue;
+            plugs.add(plug);
+            demand += plug.demand();
+            supply += plug.supply();
+            byTurn[PowerNet.ENGINES] += plug.supply();
+        }
         PowerNet.Result r = PowerNet.solve(demand, supply, stored, capacity);
         double[] load = PowerNet.shares(r.used() * supply, byTurn);
         for (PowerNode node : awake) {
@@ -374,6 +402,7 @@ public final class PowerGrid {
             }
             node.powerTick(r.satisfaction(), load[node.powerTurn()]);
         }
+        for (Cables.Plug plug : plugs) plug.tick(r.satisfaction(), load[PowerNet.ENGINES]);
         net.shortFor = demand > 0 && r.satisfaction() < 0.5 ? net.shortFor + 1 : 0;
         net.stats = new Stats(demand, supply, r.used() * supply, stored + r.storedDelta(), capacity, r.satisfaction(), net.posts.size(), n);
     }

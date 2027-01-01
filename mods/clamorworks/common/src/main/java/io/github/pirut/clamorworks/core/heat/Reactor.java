@@ -185,6 +185,20 @@ public final class Reactor {
         return CELL[Math.max(0, Math.min(DRIVES, drive))];
     }
 
+    /** For plans: ticks a cell lasts at a whole drive, if it sings all its life or never does. */
+    public static double lasts(int drive, boolean sings, boolean bright) {
+        return cellAt(drive) * (1 + (sings ? SONG_SAVES : 0)) * (bright ? BRIGHT : 1) / heatAt(drive);
+    }
+
+    /** The same for the heat a tick that is left for others when it is that warm, and for the noise a tick. */
+    public static double heatAt(int drive, double temp) {
+        return heatAt(drive) - LEAK * (temp - HeatNet.AIR);
+    }
+
+    public static double noiseAt(int drive, boolean sings) {
+        return NOISE[Math.max(0, Math.min(DRIVES, drive))] * (sings ? 0.7 : 1);
+    }
+
     /** Everything that has to be kept, in a fixed order. */
     public double[] save() {
         return new double[] {drive, level, song, left, sung, bright ? 1 : 0, after, cracked ? 1 : 0, mending};

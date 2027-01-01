@@ -217,6 +217,13 @@ def diamond_clip(i):
 
 
 @item
+def netherite_clip(i):
+    """Netherite: two broad leaf blades, near black, gold down the middle and hot at the edge, in a holder of gold."""
+    k = {'k': ('scrap', 0), 'a': ('scrap', 4.6), 'b': ('scrap', 2.6), 'g': ('gild', 4), 'h': ('ember', 3.6), 'w': ('ember', 5)}
+    clip(i, [(x, 0, ('...w...', '..hgh..', '.hagbh.', '.hagbh.', 'haagbbh', 'haagbbh', '.hagbh.', '..hgh..', '...k...'), k) for x in (1, 8)], ('gild', 2.4), 'scrap', 2.8, ('gild', 3.4))
+
+
+@item
 def ember_shell(i):
     """A fat pointed shell, black, on a copper foot. It has split, and the ember in its heart glares through the cracks."""
     i.part(poly((8, -.6), (10.2, 2), (13, 4.6), (14.6, 8), (14.6, 14), (1.4, 14), (1.4, 8), (3, 4.6), (5.8, 2)), 'basalt', 3.4)
@@ -237,6 +244,7 @@ CARDS = {  # material of the edge, its tone, holes in a 10 x 8 field
     'iron': ('metal', 2.9, ['.##....##.', '.##....##.', '..........', '..........', '.##....##.', '.##....##.', '..........', '..........']),
     'tar': ('bitumen', 2.4, ['.##.##.##.', '.##.##.##.', '.##.##.##.', '.##.##.##.', '.##.##.##.', '.##.##.##.', '..........', '..........']),
     'volt': ('volt', 3, ['......##..', '.....##...', '....##....', '...#####..', '.....##...', '....##....', '...##.....', '..........']),
+    'echo': ('echo', 2.6, ['..######..', '.##....##.', '.#..##..#.', '.#..##..#.', '.##....##.', '..######..', '..........', '..........']),
     'star': ('star', 3, ['....##....', '....##....', '.########.', '..######..', '...####...', '..##..##..', '..#....#..', '..........']),
 }
 

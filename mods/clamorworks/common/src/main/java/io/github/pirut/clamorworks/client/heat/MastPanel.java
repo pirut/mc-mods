@@ -11,6 +11,7 @@ import io.github.pirut.clamorworks.machine.MachineBlockEntity;
 import io.github.pirut.clamorworks.machine.MachineMenu;
 import io.github.pirut.clamorworks.machine.Status;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Chunks;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -53,7 +54,7 @@ final class MastPanel extends HeatPanel {
         int far = AROUND + 2;
         for (int cx = SectionPos.blockToSectionCoord(at.getX() - far); cx <= SectionPos.blockToSectionCoord(at.getX() + far); cx++) {
             for (int cz = SectionPos.blockToSectionCoord(at.getZ() - far); cz <= SectionPos.blockToSectionCoord(at.getZ() + far); cz++) {
-                for (BlockEntity be : level.getChunk(cx, cz).getBlockEntities().values()) if (be instanceof MachineBlockEntity m) add(at, m.getBlockPos(), m.spec(), m.getDisplayName());
+                for (BlockEntity be : Chunks.things(level, cx, cz, at.getY(), far + 8)) if (be instanceof MachineBlockEntity m) add(at, m.getBlockPos(), m.spec(), m.getDisplayName());
             }
         }
     }

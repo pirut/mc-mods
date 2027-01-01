@@ -5,6 +5,7 @@ import io.github.pirut.clamorworks.core.ledger.Ledger;
 import io.github.pirut.clamorworks.core.logic.SignalGraph;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.SkarnEntity;
+import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.Builder;
 import io.github.pirut.clamorworks.world.SignalPort;
 import io.github.pirut.clamorworks.world.Works;
@@ -17,6 +18,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
@@ -42,6 +44,7 @@ public final class LogicContent {
 
     public static void init() {
         LogicNet.init();
+        MapPlans.init();
         Cables.init();
         SignalPort.Hook.allowed = SignalWorld::allowed;
         SignalPort.Hook.rule = SignalWorld::rule;
@@ -63,18 +66,18 @@ public final class LogicContent {
         });
         Works.hooks(new Works.Hooks() {
             @Override
-            public void count(ServerLevel level, String what, long n, boolean made) {
-                LedgerData.of(level.getServer()).count(what, n, made);
+            public void count(ServerLevel level, int team, String what, long n, boolean made) {
+                LedgerData.of(level.getServer(), team).count(what, n, made);
             }
 
             @Override
-            public void noise(ServerLevel level, double amount) {
-                LedgerData.of(level.getServer()).stat(Ledger.NOISE, amount);
+            public void noise(ServerLevel level, BlockPos at, double amount) {
+                LedgerData.of(level.getServer(), Teams.about(level, at)).stat(Ledger.NOISE, amount);
             }
 
             @Override
-            public void alert(ServerLevel level, BlockPos at, Works.Alert kind, Component what) {
-                Alerts.raise(level, at, kind, what);
+            public void alert(ServerLevel level, BlockPos at, Works.Alert kind, Component what, int team) {
+                Alerts.raise(level, at, kind, what, team);
             }
 
             @Override
@@ -88,10 +91,14 @@ public final class LogicContent {
         ServerEvents.onTick(LedgerData::tick);
         ServerEvents.onTick(Alerts::tick);
         ServerEvents.onTick(WorksMap::tick);
+        ServerEvents.onTick(MapPlans::tick);
         ServerEvents.onTick(Roster::tick);
         Works.mapLayer("still", Txt.of("map.still", "Standing still"), "minecraft:clock", Roster::marks);
         ServerEvents.onDeath((entity, source) -> {
-            if (entity instanceof SkarnEntity && entity.level() instanceof ServerLevel level) LedgerData.of(level.getServer()).stat(Ledger.FELLED, 1);
+            if (!(entity instanceof SkarnEntity) || !(entity.level() instanceof ServerLevel level)) return;
+            // That of whoever did it, or of the works whose turrets did
+            int team = source.getEntity() instanceof ServerPlayer p ? Teams.team(p) : Teams.about(level, entity.blockPosition());
+            LedgerData.of(level.getServer(), team).stat(Ledger.FELLED, 1);
         });
         ServerEvents.onStopped(server -> {
             SignalWorld.stopped(server);
@@ -100,8 +107,15 @@ public final class LogicContent {
             Stamp.clear();
             Alerts.clear();
             WorksMap.clear();
+            MapPlans.clear();
             Roster.clear();
         });
+    }
+
+    /** How many of something a team's machines have ever made, by its id. For the demo. */
+    public static long made(net.minecraft.server.MinecraftServer server, int team, String id) {
+        Ledger.Entry e = LedgerData.of(server, team).ledger.find(id);
+        return e == null ? 0 : e.made.total();
     }
 
     /** The cable of a colour: {@link SignalGraph#BLUE} or YELLOW. */

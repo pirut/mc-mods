@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.rail;
 
+import io.github.pirut.clamorworks.gear.RepairKitItem;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.rail.Car;
@@ -7,11 +8,14 @@ import io.github.pirut.clamorworks.core.rail.CarKind;
 import io.github.pirut.clamorworks.core.rail.Train;
 import io.github.pirut.clamorworks.machine.Status;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Hum;
+import io.github.pirut.clamorworks.world.Hurtable;
 import io.github.pirut.clamorworks.world.Looked;
-import io.github.pirut.clamorworks.world.Works;
+import io.github.pirut.clamorworks.world.Sounds;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import javax.annotation.Nullable;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -20,8 +24,6 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -42,7 +44,7 @@ import net.minecraft.world.phys.Vec3;
  * A car as one sees and touches it. The train it belongs to is kept by {@link RailWorld}, which makes these where somebody may be near, puts them in
  * their place every tick and takes them away again; nothing of value is in here. On the client each car works out its place from its train's track.
  */
-public class CarEntity extends Entity implements Looked {
+public class CarEntity extends Entity implements Looked, Hurtable {
     private static final EntityDataAccessor<Integer> TRAIN = SynchedEntityData.defineId(CarEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> CAR = SynchedEntityData.defineId(CarEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Byte> KIND = SynchedEntityData.defineId(CarEntity.class, EntityDataSerializers.BYTE);
@@ -51,6 +53,8 @@ public class CarEntity extends Entity implements Looked {
     /** A fluid's number + 1. */
     private static final EntityDataAccessor<Byte> FLUID = SynchedEntityData.defineId(CarEntity.class, EntityDataSerializers.BYTE);
     private static final EntityDataAccessor<Byte> FLAGS = SynchedEntityData.defineId(CarEntity.class, EntityDataSerializers.BYTE);
+    /** 0..100: how whole it is. */
+    private static final EntityDataAccessor<Byte> HEALTH = SynchedEntityData.defineId(CarEntity.class, EntityDataSerializers.BYTE);
     private static final int FLIPPED = 1, HOT = 2, STANDING = 4;
     /** Ticks a blow shows. */
     private static final int SHAKE = 8;
@@ -78,6 +82,7 @@ public class CarEntity extends Entity implements Looked {
         builder.define(LOAD, (byte) 0);
         builder.define(FLUID, (byte) 0);
         builder.define(FLAGS, (byte) 0);
+        builder.define(HEALTH, (byte) 100);
     }
 
     /** Nothing: see the class comment. */
@@ -96,6 +101,7 @@ public class CarEntity extends Entity implements Looked {
         entityData.set(KIND, (byte) car.kind.ordinal());
         double load = box.load();
         entityData.set(LOAD, (byte) (load <= 0 ? 0 : Math.max(1, (int) (load * 100))));
+        entityData.set(HEALTH, (byte) Mth.clamp(Mth.ceil(box.health * 100), 0, 100));
         entityData.set(FLUID, (byte) (box.fluid == null || box.amount <= 0 ? 0 : box.fluid.ordinal() + 1));
         entityData.set(FLAGS, (byte) ((car.flipped ? FLIPPED : 0) | (t.hot() && t.speed() > 0 ? HOT : 0) | (t.speed() == 0 ? STANDING : 0)));
     }
@@ -117,6 +123,11 @@ public class CarEntity extends Entity implements Looked {
         return entityData.get(LOAD) / 100f;
     }
 
+    /** How whole it is, 0..1. */
+    public float health() {
+        return entityData.get(HEALTH) / 100f;
+    }
+
     @Nullable
     public Fluid fluid() {
         int f = entityData.get(FLUID) - 1;
@@ -135,7 +146,7 @@ public class CarEntity extends Entity implements Looked {
     /** Server: the train and its car this stands for; null if they are gone. */
     @Nullable
     final Train train() {
-        return level() instanceof ServerLevel server ? RailWorld.of(server).net.train(trainId()) : null;
+        return level() instanceof ServerLevel server ? Railway.of(server.getServer()).net.train(trainId()) : null;
     }
 
     @Nullable
@@ -201,6 +212,35 @@ public class CarEntity extends Entity implements Looked {
         double by = view.moved(), shown = Math.abs(by) <= 0.5 ? by : Math.signum(by) * Math.min(0.75, 0.5 + (Math.abs(by) - 0.5) * 0.2);
         rolled += (float) (shown * (flipped() ? -1 : 1));
         if (kind() == CarKind.ENGINE) steam(Math.abs(by));
+        if (health() < 0.3f) burn();
+        hum(view, Math.abs(by));
+    }
+
+    /** What a car under way sounds like: wheels, the rush at speed, brakes, and the joints of the rails in time with how far it has gone. */
+    private void hum(TrainView view, double by) {
+        if (health() < 0.3f) Hum.entity(this, Sounds.TRAIN_BURN, 1, 1 - 2 * health());
+        if (by < 0.01) return;
+        float pace = (float) Math.min(1, by / 0.9), fast = (float) Mth.clamp((by - 0.8) / 1.2, 0, 1);
+        Hum.entity(this, Sounds.TRAIN_ROLL, 0.7f + 0.4f * pace, pace * (1 - 0.6f * fast));
+        if (fast > 0) Hum.entity(this, Sounds.TRAIN_RUSH, 0.75f + 0.4f * fast, fast);
+        float brakes = (float) Mth.clamp(-view.gain() * 60 - 0.15, 0, 1);
+        if (brakes > 0) Hum.entity(this, Sounds.TRAIN_BRAKE, 0.9f + 0.15f * pace, brakes * Math.min(1, pace * 2));
+        // One clack for four blocks, and at speed for more, so that it stays a beat
+        joint += by;
+        if (joint < Math.max(4, by * 6)) return;
+        joint = 0;
+        Hum.tap(level(), blockPosition(), Sounds.TRAIN_CLACK, 0.5f + 0.5f * pace, 0.9f + 0.2f * fast + 0.06f * random.nextFloat());
+    }
+
+    /** Blocks since its wheels went over a joint. */
+    private double joint;
+
+    /** Badly hurt: it smokes, and throws a spark now and then. */
+    private void burn() {
+        if (random.nextFloat() > 0.5f) return;
+        Vec3 at = position().add(new Vec3((random.nextDouble() - 0.5) * 0.7, kind() == CarKind.ENGINE ? 1.1 : 0.9, (random.nextDouble() - 0.5) * 1.2).yRot(-getYRot() * Mth.DEG_TO_RAD));
+        level().addParticle(health() < 0.15f ? ParticleTypes.LARGE_SMOKE : ParticleTypes.SMOKE, at.x, at.y, at.z, 0, 0.05, 0);
+        if (random.nextInt(12) == 0) level().addParticle(ParticleTypes.LAVA, at.x, at.y, at.z, 0, 0, 0);
     }
 
     /** From the server's own notes of where it is, for clients that don't know the train yet. */
@@ -219,7 +259,7 @@ public class CarEntity extends Entity implements Looked {
         if (!hot()) return;
         Vec3 pipe = position().add(new Vec3(0, 1.62, 0.55).yRot(-getYRot() * Mth.DEG_TO_RAD));
         level().addParticle(by > 0.3 ? ParticleTypes.LARGE_SMOKE : ParticleTypes.SMOKE, pipe.x, pipe.y, pipe.z, 0, 0.06, 0);
-        level().playLocalSound(pipe.x, pipe.y, pipe.z, SoundEvents.PISTON_CONTRACT, SoundSource.NEUTRAL, 0.12f, 1.5f + random.nextFloat() * 0.15f, false);
+        Sounds.TRAIN_CHUFF.at(level(), pipe.x, pipe.y, pipe.z, 1, 0.9f + 0.1f * (float) Math.min(3, by));
     }
 
     /** Whether the rail below it is one to go fast on. */
@@ -281,13 +321,53 @@ public class CarEntity extends Entity implements Looked {
         if (level().isClientSide) return true;
         CarBox box = box();
         if (box == null) return false;
-        boolean creative = source.getEntity() instanceof Player p && p.hasInfiniteMaterials();
-        level().playSound(null, getX(), getY(), getZ(), SoundEvents.ANVIL_LAND, SoundSource.NEUTRAL, 0.35f, 1.5f);
-        level().broadcastEntityEvent(this, (byte) 60);
-        gameEvent(net.minecraft.world.level.gameevent.GameEvent.ENTITY_DAMAGE, source.getEntity());
-        if (creative || box.hurt(amount)) RailWorld.of((ServerLevel) level()).wreck(this, !creative, !(source.getEntity() instanceof Player));
-        else if (!(source.getEntity() instanceof Player)) Works.alert(level(), blockPosition(), Works.Alert.ATTACKED, getDisplayName());
+        // Who built it takes it down in a few blows
+        boolean own = source.getEntity() instanceof Player, creative = source.getEntity() instanceof Player p && p.hasInfiniteMaterials();
+        blow((ServerLevel) level(), box, creative ? Float.MAX_VALUE : own ? amount * 4 : amount, source.getEntity(), !creative);
         return true;
+    }
+
+    /** True if that broke it. */
+    private boolean blow(ServerLevel level, CarBox box, float damage, @Nullable Entity by, boolean item) {
+        Sounds.TRAIN_HIT.from(this);
+        level.broadcastEntityEvent(this, (byte) 60);
+        gameEvent(net.minecraft.world.level.gameevent.GameEvent.ENTITY_DAMAGE, by);
+        RailWorld w = RailWorld.of(level);
+        boolean broken = box.hurt(damage);
+        box.changed = true;
+        if (!(by instanceof Player)) w.attacked(this, broken);
+        if (broken) w.wreck(this, item);
+        return broken;
+    }
+
+    // ------------------------------------------------------------------ the Skarn, and who mends
+
+    @Override
+    public boolean wreck(ServerLevel level, float damage, @Nullable Entity by) {
+        CarBox box = isRemoved() ? null : box();
+        return box != null && blow(level, box, damage, by, true);
+    }
+
+    @Override
+    public boolean intact() {
+        return !isRemoved() && box() != null;
+    }
+
+    @Override
+    public double pace() {
+        Train t = train();
+        return t == null ? 0 : t.speed();
+    }
+
+    @Override
+    public int crew() {
+        return trainId();
+    }
+
+    /** Mends a share of it, 0..1 of a whole car. True if there was anything to mend. Server only. */
+    public boolean mend(float share) {
+        CarBox box = isRemoved() ? null : box();
+        return box != null && box.mend(share);
     }
 
     @Override
@@ -318,6 +398,7 @@ public class CarEntity extends Entity implements Looked {
             case CARGO -> RailContent.CARGO_CAR_ITEM.get();
             case TANK -> RailContent.TANK_CAR_ITEM.get();
             case GUN -> RailContent.GUN_CAR_ITEM.get();
+            case WAGON -> RailContent.GUN_WAGON_ITEM.get();
             case CHEST_CART -> Items.CHEST_MINECART;
             case HOPPER_CART -> Items.HOPPER_MINECART;
             case CART -> Items.MINECART;
@@ -332,19 +413,30 @@ public class CarEntity extends Entity implements Looked {
     // ------------------------------------------------------------------ riding
 
     private boolean seats() {
-        return kind() == CarKind.ENGINE || kind() == CarKind.CART;
+        return kind() == CarKind.ENGINE || kind() == CarKind.CART || kind() == CarKind.WAGON;
     }
 
     @Override
     protected boolean canAddPassenger(Entity passenger) {
-        return seats() && getPassengers().isEmpty();
+        // Nobody saves who rides on what isn't saved: a creature would be gone with the land it was left in
+        return passenger instanceof Player && seats() && getPassengers().isEmpty();
     }
 
     @Override
     protected Vec3 getPassengerAttachmentPoint(Entity passenger, EntityDimensions dimensions, float partialTick) {
         // The bench is at the back of the engine; a model looks north, a yaw of 0 south
-        Vec3 seat = kind() == CarKind.ENGINE ? new Vec3(0, 0.7, -0.62) : new Vec3(0, 0.19, 0);
+        Vec3 seat = switch (kind()) {
+            case ENGINE -> new Vec3(0, 0.7, -0.62);
+            // Behind the bow, whichever way it points: else it would go through who sits there
+            case WAGON -> new Vec3(0, 0.5, -0.875).yRot((gunYaw(partialTick) + getYRot() - 180) * Mth.DEG_TO_RAD);
+            default -> new Vec3(0, 0.19, 0);
+        };
         return seat.xRot(-getXRot() * Mth.DEG_TO_RAD).yRot(-getYRot() * Mth.DEG_TO_RAD);
+    }
+
+    /** Where the gun on it points, if it has one: as a model has it, 180 - the game's yaw. */
+    protected float gunYaw(float partial) {
+        return 180 - getYRot();
     }
 
     @Override
@@ -365,6 +457,7 @@ public class CarEntity extends Entity implements Looked {
     public InteractionResult interact(Player player, InteractionHand hand) {
         ItemStack held = player.getItemInHand(hand);
         boolean server = !level().isClientSide;
+        if (held.getItem() instanceof RepairKitItem) return RepairKitItem.mend(player, hand, this, this::mend);
         if (held.is(ModItems.SPANNER.get())) {
             if (server) RailWorld.of((ServerLevel) level()).spanner((ServerPlayer) player, this);
             return InteractionResult.sidedSuccess(!server);
@@ -406,13 +499,24 @@ public class CarEntity extends Entity implements Looked {
             case CARGO -> Txt.of("look.cargo_car", "Carries items. Arms and hoppers load it at a station");
             case TANK -> Txt.of("look.tank_car", "Carries fluids. Pipes at a Station Post fill and empty it");
             case GUN -> Txt.of("look.gun_car", "A Long Gun on wheels. Fires while its train stands. Use it to choose at what, or with long shells to load it");
+            case WAGON -> Txt.of("look.gun_wagon", "Shoots Skarn while the train runs. Use it with clips to load it, or get on and aim");
             case CHEST_CART, HOPPER_CART, CART -> Txt.of("look.coupled_cart", "A minecart, hitched to the train");
         };
     }
 
+    /** How full or busy it is, and, if it has been hurt, how much of it is left. */
     @Nullable
     @Override
-    public Component lookNow() {
+    public final Component lookNow() {
+        Component doing = doing();
+        int left = Math.round(health() * 100);
+        if (left >= 100) return doing;
+        Component hurt = Txt.of("look.now.car_hurt", "Damaged: %s%% left. A Repair Kit mends it", left).withStyle(ChatFormatting.YELLOW);
+        return doing == null ? hurt : Component.empty().append(doing).append(". ").append(hurt);
+    }
+
+    @Nullable
+    protected Component doing() {
         if (kind() == CarKind.TANK) {
             Fluid f = fluid();
             return f == null ? Txt.of("look.now.tank_car_empty", "Empty, with room for %s", CarBox.TANK)

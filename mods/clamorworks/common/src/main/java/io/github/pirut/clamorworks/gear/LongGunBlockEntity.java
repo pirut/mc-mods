@@ -6,14 +6,13 @@ import io.github.pirut.clamorworks.core.logic.Sig;
 import io.github.pirut.clamorworks.world.Builder;
 import io.github.pirut.clamorworks.world.ItemPort;
 import io.github.pirut.clamorworks.world.PowerNode;
+import io.github.pirut.clamorworks.world.Sounds;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Containers;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -143,7 +142,7 @@ public final class LongGunBlockEntity extends DefenceBlockEntity implements Item
         int took = held.getCount() - gun.insert(held, false).getCount();
         if (took > 0) {
             held.consume(took, player);
-            if (level != null) level.playSound(null, worldPosition, SoundEvents.METAL_PLACE, SoundSource.BLOCKS, 0.9f, 0.7f);
+            if (level != null) Sounds.TURRET_LOAD.at(level, worldPosition);
         }
         player.displayClientMessage(status(), true);
     }

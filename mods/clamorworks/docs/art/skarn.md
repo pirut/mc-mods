@@ -1,5 +1,53 @@
 # Skarn art (made by tools/gen/skarn.py)
 
+## Cinder: the Skarn of the Nether
+Blackstone and basalt with lava in the cracks. **Models of their own, not a fifth colour of the old ones**, because lava has to glow in the dark and only whole faces can glow. So nothing changes in `PartModel`:
+take another id and keep everything else. Same bones, anims, lengths, hit times, strides, sizes and hitboxes as the plain ones.
+
+```java
+/** grade 4 = Cinder. Works for near, far, shots, shards and nests. */
+static String model(String id, int grade) { return grade == 4 ? id + "_cinder" : id; }        // then + "_far" as before
+```
+
+| plain id | Cinder id | | plain id | Cinder id |
+| --- | --- | --- | --- | --- |
+| `skarn_chipper` | `skarn_chipper_cinder`, `.._cinder_far` | | `skarn_shot` | `skarn_shot_cinder` (burning boulder) |
+| `skarn_ram` | `skarn_ram_cinder`, `.._cinder_far` | | `spire_shard` | `spire_shard_cinder` (burning shard) |
+| `skarn_lobber` | `skarn_lobber_cinder`, `.._cinder_far` | | `geode` | `geode_cinder`, `.._cinder_far` |
+| `skarn_monolith` | `skarn_monolith_cinder`, `.._cinder_far` | | `geode_small` | `geode_small_cinder`, `.._cinder_far` |
+| `spire` | `spire_cinder`, `spire_cinder_far` | | `geode_tall` | `geode_tall_cinder`, `.._cinder_far` |
+
+- They have one look, no `_g0`..`_g3`. Give `PartModel` and `SkarnMesh` any grade from 0 to 3 for them (their arrays end at 3): 0 is fine.
+- Nest block: `blockstates/geode.json` has `grade=4` for the Cinder shells, three shapes by position as ever. `GeodeBlock.GRADE` has to go to 4; until it does the game logs one warning a variant and carries on.
+- Eggs (item icons and models): `skarn_chipper_cinder_egg`, `skarn_ram_cinder_egg`, `skarn_lobber_cinder_egg`, `skarn_monolith_cinder_egg`, `spire_cinder_egg`.
+- The flames (bones `flame1..`) flicker by themselves and go out in `death`; code does nothing for them.
+
+**Where smoke rises and cinders fall** (the code's particles): bones without quads, `smoke1..` and `ember1..`, in the near models; the far ones have none (beyond 20 blocks: one puff at the height of `smoke1` is plenty).
+At rest, in blocks from the middle of its feet: right (+x) / up / ahead (-z).
+
+| model | smoke, one wisp every 10 to 20 ticks at one of them | cinders, two or three on each footfall, falling |
+| --- | --- | --- |
+| chipper | 0 / 0.75 / 0, 0 / 0.7 / 0.4 | 0 / 0.25 / 0.2, 0 / 0.25 / -0.4 |
+| ram | 0 / 1.25 / -0.4, nose 0 / 0.3 / 1.2 (snorts) | 0 / 0.55 / 0.1, 0 / 0.55 / -0.7 |
+| lobber | the burning load -0.75 / 2.7 / -0.6 (none while it is thrown), 0 / 1.25 / -0.2 | 0 / 0.35 / 0.1, 0 / 0.3 / -0.4 |
+| monolith | crown 0 / 4.85 / 0.45, shoulders -1.05 and 1.05 / 3.3 / 0 | fists -1.5 and 1.5 / 0.45 / 0.1, chest 0 / 1.45 / 0.45 |
+| spire (turn with `yaw`) | 0 / 1.8 / -0.4, 0 / 1.15 / -0.3, 0 / 3.25 / -0.35 | -0.5 / 1.75 / 0, 0.25 / 1.9 / 0 |
+| geode (turn with `facing`) | top 0 / 1.75 / 0 (small 1.0, tall 2.5), door 0 / 1.5 / 1.1 (small 1.0, tall 1.75) | door 0 / 0.5 / 1.0 |
+
+## Hanging on a train: `hang`, `hang_left`, `hang_right` (chipper and ram, every grade, near and far)
+Loops. The creature faces the car (north = into its side); put its middle at this distance from the car's side plane and carry it along with the car. `hang` for a car that stands or creeps, the other two when it runs:
+the body trails to the creature's left (`hang_left`, -x) or right (`hang_right`, +x), so take the one that points to the train's rear.
+
+| | length | what | middle to the car's side | holds on at | does damage |
+| --- | --- | --- | --- | --- | --- |
+| chipper | 0.6 | jaws shut on the rim, paws against the side, tugs like a dog while the saw runs; running: hind legs in the air, body 38 degrees back | 0.94 blocks | 0.88 up | all the time |
+| ram | 1.1 | horns round the car's ends, heaves as if to tip it; running: gallops along, 24 degrees back | 1.25 blocks | 0.6 to 1.0 up | 0.45 (the heave; a good moment to rock the car a few degrees) |
+
+Feet stand on the height the rails lie on. The grip fits the rims of `cargo_car`, `tank_car` and the sides of `gun_wagon`. To let go: switch to `idle`, `walk` or `death`, no transition needed.
+
+## Textures: one sheet a grade
+`textures/block/skarn_sheet_g0..g3`, `skarn_cinder_sheet`, `ward_sheet`, `gear_sheet`: 256 x 256, made of 16 x 16 cells, in place of 1131 small files. `cinder_rock` is a particle tile. tools/mock/build.py cuts sheets for itself.
+
 ## Spire: `spire`, `spire_far`, `spire_shard`
 A leaning tower of living rock with a face, a long crystal shard loaded over its head like a spear and spare shards standing behind it. Centred on x=8, z=8, y=0 is the ground, front north, graded
 (`_g0`..`_g3`) like all Skarn. Nothing is baked: it is an entity-style model, drawn whole. Textures have holes: cut out, both sides.

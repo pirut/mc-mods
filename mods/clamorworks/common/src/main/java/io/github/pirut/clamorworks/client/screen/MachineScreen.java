@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.client.screen;
 import com.mojang.blaze3d.platform.InputConstants;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.client.ClientTech;
+import io.github.pirut.clamorworks.client.heat.EchoLine;
 import io.github.pirut.clamorworks.client.heat.HeatPanel;
 import io.github.pirut.clamorworks.client.logic.LedgerScreen;
 import io.github.pirut.clamorworks.core.Category;
@@ -51,7 +52,7 @@ import net.minecraft.world.level.block.state.BlockState;
 /** The screen of every machine, laid out by {@link MachineLayout} and drawn with {@link Ui}'s parts. */
 public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
     /** Cards the reckoner reads, slot by slot. */
-    private static final String[] CARDS = {"brass_card", "verdigris_card", "iron_card", "tar_card", "volt_card", "star_card"};
+    private static final String[] CARDS = {"brass_card", "verdigris_card", "iron_card", "tar_card", "volt_card", "star_card", "echo_card"};
     private static final int BUTTON_Y = 62;
     /** The still's choice of recipe, at the right of the title. */
     private static final int CUT_X = 99, CUT_Y = 4, CUT_W = 70, CUT_H = 14;
@@ -220,11 +221,19 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
             case BELL -> {
                 if (Ui.in(mx, my, 7, BUTTON_Y, 162, 16)) {
                     Component does = Txt.of("screen.ring_note", "Every Skarn sleeps for three days, you get star cards, and all machines run a little faster for good");
-                    note = menu.status() == Status.BELL_READY ? List.of(Txt.of("screen.ring", "Ring"), does) : List.of(menu.status().text(menu.statusArg()), does);
+                    Component worlds = menu.dial(0) != 0 ? Txt.of("bell.both", "With its crystal it is heard in every world")
+                            : Txt.of("bell.one", "It is heard in this world. With a crystal clapper in every one");
+                    note = List.of(menu.status() == Status.BELL_READY ? Txt.of("screen.ring", "Ring") : menu.status().text(menu.statusArg()), does, worlds);
                 }
             }
-            case CHEM -> {
+            case CHEM, DEEP -> {
                 fluids(g);
+                status(g);
+            }
+            case ECHO -> {
+                fluids(g);
+                List<Component> says = EchoLine.draw(g, menu, mx, my);
+                if (!says.isEmpty()) note = says;
                 status(g);
             }
             case REFINE -> {
@@ -286,7 +295,7 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
             // It starts at the last ingredient there is
             Recipe r = menu.recipe();
             int across = r == null ? 0 : Math.min(3, r.in().size());
-            if (across == 0) return;
+            if (across == 0 && spec.category() != Category.DEEP || r == null) return;
             x0 = 8 + 18 * across;
         }
         Ui.arrow(g, x0 + 1, l.y(), l.x1() - x0 - 3, menu.progress());
@@ -297,9 +306,10 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
         boolean fine = s.moving() || s == Status.IDLE;
         Component text = s.text(menu.statusArg());
         Recipe r = menu.recipe();
-        boolean engine = spec.category() == Category.ENGINE || spec.category() == Category.TURBINE;
-        if (s == Status.WORKING && engine) text = menu.statusArg() == 0 ? Txt.of("status.enough", "Makes all that is wanted") : Txt.of("status.more_steam", "More steam would make more");
+        boolean lava = spec.category() == Category.LAVA, engine = lava || spec.category() == Category.ENGINE || spec.category() == Category.TURBINE;
+        if (s == Status.WORKING && engine) text = menu.statusArg() == 0 ? Txt.of("status.enough", "Makes all that is wanted") : lava ? Txt.of("status.more_lava", "More lava would make more") : Txt.of("status.more_steam", "More steam would make more");
         else if (s == Status.WORKING && spec.category() == Category.REFINE) text = Txt.of("status.round", "%s, %s a round", Words.made(r), Words.seconds(r, spec));
+        else if (s == Status.WORKING && spec.category() == Category.ECHO && r != null && menu.dial(1) > 0) text = Txt.of("status.making", "%s in %s", Words.made(r), Words.seconds(r.ticks() / spec.speed() / (menu.dial(1) / 100.0)));
         else if (s == Status.WORKING && r != null) text = Txt.of("status.making", "%s in %s", Words.made(r), Words.seconds(r, spec));
         Ui.clipped(g, text, 8, layout.statusY, 160, fine ? Theme.LABEL : Theme.ALERT);
     }
@@ -335,7 +345,8 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
             }
             case LOAD -> {
                 Ui.block(g, Txt.of("screen.load", "Load"), percent(menu.progress()), b.x(), b.y(), b.w(), menu.progress(), Theme.COPPER);
-                if (hot) note = List.of(Txt.of("screen.load", "Load"), Txt.of("screen.load_note", "How much of its power is wanted. It burns steam only for that"));
+                if (hot) note = List.of(Txt.of("screen.load", "Load"), spec.category() == Category.LAVA ? Txt.of("screen.load_note_lava", "How much of its power is wanted. It takes lava only for that")
+                        : Txt.of("screen.load_note", "How much of its power is wanted. It burns steam only for that"));
             }
             case MADE -> {
                 int now = Math.round(menu.progress() * (float) spec.powerMake());
@@ -376,7 +387,8 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
     /** What an empty tank is waiting for. */
     private Fluid meant(int tank) {
         return switch (spec.category()) {
-            case PUMP -> Fluid.WATER;
+            case PUMP -> menu.dial(0) == Fluid.LAVA.ordinal() ? Fluid.LAVA : Fluid.WATER;
+            case LAVA -> Fluid.LAVA;
             case SEEP -> Fluid.CRUDE;
             case BOIL -> tank == 0 ? Fluid.WATER : Fluid.STEAM;
             case ENGINE -> Fluid.STEAM;
@@ -398,7 +410,7 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
             note = List.of(Txt.of("power.gets", "Gets %s of %s", Math.round(menu.power() * wants), Math.round(wants)), net, stored);
         } else {
             note = spec.powerMake() <= 0 ? List.of(net, stored)
-                    : List.of(net, stored, Txt.of("power.order", "Turbines go first, then solar panels, then steam engines"));
+                    : List.of(net, stored, Txt.of("power.order", "Turbines go first, then sun, lava and noise, then steam engines"));
         }
     }
 
@@ -459,7 +471,7 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
     /** Where the plate is that opens the handbook; 0 on machines without recipes to choose from. */
     private int askX() {
         return switch (spec.category()) {
-            case CRAFT, CHEM -> ASK_X;
+            case CRAFT, CHEM, ECHO, DEEP -> ASK_X;
             case REFINE -> CUT_ASK_X;
             default -> 0;
         };
@@ -656,6 +668,12 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
         int plates = plateRows() + totalRows();
         int line = condition == null || conditionLines().isEmpty() ? 0 : 10 * conditionLines().size() + 3;
         return plates + line == 0 ? 0 : plates + line + 13;
+    }
+
+    /** Where that is on the screen, for lists of other mods that want to stand there: x, y, width, height. Null if there is none. */
+    public int[] sidePanel() {
+        int high = sideHeight();
+        return high == 0 ? null : new int[] {leftPos + MachineLayout.SIDE_X, topPos + MachineLayout.SIDE_Y, MachineLayout.SIDE_W, high};
     }
 
     private List<FormattedCharSequence> conditionLines() {

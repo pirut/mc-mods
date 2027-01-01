@@ -3,7 +3,10 @@ package io.github.pirut.clamorworks.machine;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.nether.NetherContent;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
+import io.github.pirut.clamorworks.team.Teams;
+import io.github.pirut.clamorworks.world.Sounds;
 import io.github.pirut.clamorworks.world.Step;
 import io.github.pirut.lib.Titles;
 import java.util.ArrayList;
@@ -13,8 +16,6 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.item.ItemStack;
 
 /**
@@ -33,6 +34,8 @@ final class BellWork extends Work {
     private int casts, ringing, rung;
     private double tuned;
     private boolean ready;
+    /** An echo crystal hangs in it: then it is heard in every world. */
+    private boolean crystal;
 
     BellWork(MachineBlockEntity m) {
         super(m);
@@ -47,7 +50,7 @@ final class BellWork extends Work {
             in.shrink(n);
             casts += n;
             m.setChanged();
-            level.playSound(null, m.getBlockPos(), SoundEvents.ANVIL_PLACE, SoundSource.BLOCKS, 0.4f, 0.6f);
+            Sounds.BELL_CAST.at(level, m.getBlockPos());
         }
         if (ringing > 0) {
             ringing--;
@@ -85,6 +88,20 @@ final class BellWork extends Work {
         return n;
     }
 
+    /** Hangs a crystal clapper in it. False if there is one already. */
+    boolean hang() {
+        if (crystal) return false;
+        crystal = true;
+        m.setChanged();
+        return true;
+    }
+
+    /** For the screen: whether it is heard in every world. */
+    @Override
+    int dial(int i) {
+        return i == 0 && crystal ? 1 : 0;
+    }
+
     boolean canRing() {
         return casts >= MachineSpec.BELL_CASTS && tuned >= 1 && ringing <= 0;
     }
@@ -96,16 +113,21 @@ final class BellWork extends Work {
         ringing = RING_TICKS;
         rung++;
         casts = Math.max(0, MachineSpec.BELL_CASTS - CRACKS - CRACKS_MORE * (rung - 1));
-        int all = TechState.get(level.getServer()).rang();
+        int all = Teams.research(m).rang();
         m.setChanged();
         m.changed();
         strike(level, 6);
-        SkarnWorld.hush(level, HUSH);
-        Step.BELL.all(level.getServer());
+        if (crystal) for (ServerLevel l : level.getServer().getAllLevels()) SkarnWorld.hush(l, HUSH);
+        else SkarnWorld.hush(level, m.getBlockPos(), HUSH);
+        // Everybody hears it; who gets faster machines for it is the team whose bell it is
+        int team = Teams.team(m);
+        for (ServerPlayer p : Teams.online(level.getServer(), team)) Step.BELL.to(p);
         for (ServerPlayer p : level.getServer().getPlayerList().getPlayers()) {
-            Titles.show(p, Txt.of("bell.title", "The Great Bell"), all == 1 ? Txt.of("bell.subtitle", "One note, and the whole land rests")
+            Titles.show(p, Txt.of("bell.title", "The Great Bell"), all == 1 || crystal || Teams.team(p) != team ? crystal ? Txt.of("bell.subtitle_both", "One note, and both worlds rest") : Txt.of("bell.subtitle", "One note, and the whole land rests")
                     : Txt.of("bell.subtitle_again", "Rung %s times. Every machine works %s%% faster for it", all, Math.round(all * 100 * TechTree.ring(TechTree.WORK_SPEED))), 10, 100, 40);
-            if (p.level() != level || p.distanceToSqr(m.getBlockPos().getCenter()) > 96 * 96) p.playNotifySound(SoundEvents.BELL_BLOCK, SoundSource.BLOCKS, 0.6f, 0.5f);
+            // In another world they hear the crystal answer; far off in this one, the bell itself over the hills
+            if (p.level() != level) (crystal ? Sounds.BELL_ECHO : Sounds.BELL_FAR).to(p);
+            else if (p.distanceToSqr(m.getBlockPos().getCenter()) > 150 * 150) Sounds.BELL_FAR.to(p);
         }
         player.getInventory().placeItemBackInInventory(ModItems.stack("star_card",
                 rung == 1 ? CARDS_FIRST : Math.min(CARDS_MOST, CARDS_AGAIN + CARDS_MORE * (rung - 2))));
@@ -113,8 +135,7 @@ final class BellWork extends Work {
 
     private void strike(ServerLevel level, float volume) {
         BlockPos p = m.getBlockPos().above(3);
-        level.playSound(null, p, SoundEvents.BELL_BLOCK, SoundSource.BLOCKS, volume, 0.5f);
-        level.playSound(null, p, SoundEvents.BELL_RESONATE, SoundSource.BLOCKS, volume, 0.6f);
+        Sounds.BELL_RING.at(level, p, Math.min(1, 0.2f + volume / 7.5f), 1);
         level.sendParticles(ParticleTypes.END_ROD, p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5, 24, 1.5, 1, 1.5, 0.12);
     }
 
@@ -150,7 +171,9 @@ final class BellWork extends Work {
 
     @Override
     List<ItemStack> spill(boolean broken) {
-        List<ItemStack> out = new ArrayList<>(1);
+        List<ItemStack> out = new ArrayList<>(2);
+        if (crystal) out.add(new ItemStack(NetherContent.CRYSTAL_CLAPPER.get()));
+        crystal = false;
         while (casts > 0) {
             ItemStack s = new ItemStack(ModItems.BELL_CAST.get());
             s.setCount(Math.min(casts, s.getMaxStackSize()));
@@ -173,6 +196,7 @@ final class BellWork extends Work {
         tag.putDouble("tuned", tuned);
         tag.putInt("ringing", ringing);
         tag.putInt("rung", rung);
+        if (crystal) tag.putBoolean("crystal", true);
     }
 
     @Override
@@ -181,6 +205,7 @@ final class BellWork extends Work {
         tuned = tag.getDouble("tuned");
         ringing = tag.getInt("ringing");
         rung = tag.getInt("rung");
+        crystal = tag.getBoolean("crystal");
     }
 
     @Override

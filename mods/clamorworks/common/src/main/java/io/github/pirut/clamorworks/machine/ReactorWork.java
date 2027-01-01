@@ -6,6 +6,7 @@ import io.github.pirut.clamorworks.heat.HeatConfig;
 import io.github.pirut.clamorworks.heat.HeatContent;
 import io.github.pirut.clamorworks.heat.HeatGrid;
 import io.github.pirut.clamorworks.skarn.Din;
+import io.github.pirut.clamorworks.world.Sounds;
 import io.github.pirut.clamorworks.world.Step;
 import io.github.pirut.clamorworks.world.Works;
 import io.github.pirut.clamorworks.ModItems;
@@ -17,8 +18,6 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.DoubleTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
@@ -117,8 +116,7 @@ final class ReactorWork extends Work {
         grid.heat(node, (Reactor.VENTED - node.temp()) * Reactor.MASS);
         Din.emit(level, p, CRACK_DIN);
         Works.alert(level, p, Works.Alert.DESTROYED, m.getDisplayName());
-        level.playSound(null, p, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.BLOCKS, 4, 0.6f);
-        level.playSound(null, p, SoundEvents.ANVIL_DESTROY, SoundSource.BLOCKS, 3, 0.5f);
+        Sounds.REACTOR_CRACK.at(level, p);
         level.sendParticles(ParticleTypes.EXPLOSION, p.getX() + 0.5, p.getY() + 2, p.getZ() + 0.5, 6, 1.5, 1, 1.5, 0);
         level.sendParticles(ParticleTypes.LAVA, p.getX() + 0.5, p.getY() + 3, p.getZ() + 0.5, 40, 1, 0.5, 1, 0);
         for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, BigBlock.box(p, spec.radius(), spec.height()).inflate(BURNS))) {
@@ -140,7 +138,7 @@ final class ReactorWork extends Work {
             m.setChanged();
         }
         if (reactor.mend() != Reactor.Event.MENDED) {
-            if (level.getGameTime() % 30 == 0) level.playSound(null, m.getBlockPos(), SoundEvents.ANVIL_USE, SoundSource.BLOCKS, 0.4f, 0.8f);
+            if (level.getGameTime() % 30 == 0) Sounds.REACTOR_MEND.at(level, m.getBlockPos());
             return;
         }
         mending = false;
@@ -156,7 +154,7 @@ final class ReactorWork extends Work {
         } else if (t >= Reactor.ALARM) {
             m.run(Status.TOO_HOT, (int) t, pace = Math.max(0.3, reactor.level() / Reactor.DRIVES));
             if (level.getGameTime() % 16 == 0) {
-                level.playSound(null, m.getBlockPos().above(2), SoundEvents.BELL_BLOCK, SoundSource.BLOCKS, 3, 1.6f);
+                Sounds.REACTOR_ALARM.at(level, m.getBlockPos().above(2), 1, 1);
                 level.sendParticles(ParticleTypes.LARGE_SMOKE, m.getBlockPos().getX() + 0.5, m.getBlockPos().getY() + spec.height(), m.getBlockPos().getZ() + 0.5, 8, 0.8, 0.1, 0.8, 0.05);
             }
         } else if (reactor.level() > 0.05 && t > Reactor.SONG_HIGH && reactor.held() > 0) {

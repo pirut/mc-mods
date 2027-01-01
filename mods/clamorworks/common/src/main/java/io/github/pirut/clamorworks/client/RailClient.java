@@ -13,6 +13,7 @@ import io.github.pirut.clamorworks.rail.RailMsg;
 import io.github.pirut.clamorworks.rail.StationPostBlockEntity;
 import io.github.pirut.clamorworks.rail.TrainMenu;
 import io.github.pirut.clamorworks.rail.TrainView;
+import io.github.pirut.clamorworks.rail.WagonEntity;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.level.Level;
 
@@ -34,6 +35,7 @@ public final class RailClient {
         sink.<BoxCarEntity>entity(RailContent.CARGO_CAR.get(), CarRenderer::new);
         sink.<CarEntity>entity(RailContent.TANK_CAR.get(), CarRenderer::new);
         sink.<GunCarEntity>entity(RailContent.GUN_CAR.get(), CarRenderer::new);
+        sink.<WagonEntity>entity(RailContent.GUN_WAGON.get(), CarRenderer::new);
         sink.<BoxCarEntity>entity(RailContent.COUPLED_CART.get(), CarRenderer::new);
         sink.<StationPostBlockEntity>blockEntity(RailContent.STATION_POST_ENTITY.get(), StationRenderer::new);
         sink.<TrainMenu, TrainScreen>screen(RailContent.TRAIN_MENU.get(), TrainScreen::new);

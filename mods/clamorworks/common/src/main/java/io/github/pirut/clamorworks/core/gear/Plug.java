@@ -16,7 +16,9 @@ public enum Plug {
     ZAPPER    ("plug_zapper", 2, 2),
     PULSE     ("plug_pulse", 2, 2),
     DOCK      ("plug_dock", 2, 2),
-    HUSH      ("plug_hush", 2, 1);
+    HUSH      ("plug_hush", 2, 1),
+    ECHO      ("plug_echo", 2, 1),
+    CINDER    ("plug_cinder", 2, 2);
 
     /** Charge in one cell and one big cell. */
     public static final double CELL_HOLDS = 160, BIG_CELL_HOLDS = 1000;
@@ -38,6 +40,8 @@ public enum Plug {
     /** Drones one dock looks after, and what it takes off the noise of its wearer's guns and engines. */
     public static final int DOCK_HOLDS = 4;
     public static final double HUSH_TAKES = 0.45;
+    /** What one look through rock takes; and what a tick on lava or in fire does: a big cell lasts for a minute and a half of it. */
+    public static final double ECHO_COSTS = 40, CINDER_COSTS = 0.55;
 
     /** Item id. */
     public final String id;

@@ -20,7 +20,7 @@ public class SeepFeature extends Feature<NoneFeatureConfiguration> {
     @Override
     public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context) {
         BlockPos at = context.origin();
-        if (Home.of(context.level().getLevel()).near(at.getX(), at.getZ(), SPREAD + 2)) return false;
+        if (context.level().getLevel() == null || Home.of(context.level().getLevel(), at.getX(), at.getZ()).near(at.getX(), at.getZ(), SPREAD + 2)) return false;
         return grow(context.level(), at, 2 + context.random().nextInt(4), context.random()) > 0;
     }
 

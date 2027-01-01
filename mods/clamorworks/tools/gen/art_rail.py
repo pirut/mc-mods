@@ -23,7 +23,69 @@ class Car(Mk):
     def done(self, extra=()):
         turn = [(w, 'rot', [(0, 0, 0, 0), (1, -360, 0, 0)], 'linear') for w, _ in self.pairs]   # forwards: the top goes to -z
         self.anim('roll', 1.0, turn + list(extra))
+        (f, _), (k, _) = self.pairs                             # an axle breaks: it drops on that corner, rocks once and stays down
+        self.anim('wreck', .6, [(self.body, 'rot', [(0, 0, 0, 0), (.16, 5, 0, -11), (.3, 2, 0, -5), (.44, 4, 0, -9), (.6, 3.5, 0, -8)], 'smooth'), (self.body, 'pos', [(0, 0, 0, 0), (.16, 0, -1.6, 0), (.6, 0, -1, 0)], 'smooth'),
+                                (f, 'rot', [(0, 0, 0, 0), (.16, 0, 9, 24), (.6, 0, 9, 20)], 'smooth'), (k, 'rot', [(0, 0, 0, 0), (.16, 0, 0, 12), (.6, 0, -4, 8)], 'smooth')], loop=False)
         self.save(block_model=False, item=False)
+
+    def harm(self, panels, loose=(), torn=()):
+        """Two steps of damage, shown by code one on top of the other. panels: (face, where it lies, (from, to) along the car's side or
+        across its end, (from, to) upwards), sheets of cracks that are clear between them. loose, torn: boards and plates that hang
+        off, for the first and the second step: (corner, corner, material, turns)."""
+        for name, layer, hang in (('hurt', 'hurt', loose), ('hurt_2', 'soot', torn)):
+            b = self.bone(name, 'body')
+            for k, (f, at, (u0, u1), (y0, y1)) in enumerate(panels):
+                out = (.12 if layer == 'soot' else 0) * (1 if f in 'esu' else -1)
+                a, c = {'w': ((at + out, y0, u0), (at + out, y1, u1)), 'n': ((u0, y0, at + out), (u1, y1, at + out)), 'u': ((y0, at + out, u0), (y1, at + out, u1))}[{'e': 'w', 's': 'n'}.get(f, f)]
+                self.box(b, a, c, {f: f'{layer}_{k % 4}'}, 'nsweud'.replace(f, ''), edge='')
+            for a, c, tex, turns in hang: self.box(b, a, c, tex, rot=turns)
+
+
+def _harm(c, w, h, r, soot):
+    dark = lambda x, y, t=.4: c.put(x, y, t, 'pitch')
+    bare = lambda x, y, t: 0 <= x < w and 0 <= y < h and c.r[y][x] == 'clear' and c.put(x, y, t, 'metal')
+    if soot:                                                    # scorched patches, ragged at the edge, each with a hole in it
+        for k in range(max(1, w // 13)):
+            cx, cy, q = (k + r.uniform(.3, .7)) * w / max(1, w // 13), r.uniform(.3, .7) * h, r.uniform(2.6, 4.4)
+            for y in range(h):
+                for x in range(w):
+                    d = math.hypot((x + .5 - cx) * .75, y + .5 - cy)
+                    if d < q * .6 or d < q and (x + y) % 2: dark(x, y, 1.6 if r.random() < .3 else 1)
+            X, Y = int(cx), int(cy)
+            for x, y in ((0, 0), (1, 0), (-1, 0), (0, 1), (1, 1), (0, -1), (2, 1)): dark(X + x, Y + y, 0)
+            for x, y in ((-2, 0), (-1, 1), (3, 1), (1, 2)): c.put(X + x, Y + y, 3.6, 'metal')
+        return c
+    for k in range(max(1, w // 13)):                            # a few thin cracks that wander down from the upper edge
+        x, side, deep = int((k + r.uniform(.2, .8)) * w / max(1, w // 13)), r.choice((-1, 1)), h * r.uniform(.45, .85)
+        for y in range(int(deep)):
+            dark(x, y)
+            if r.random() < .5: x += side; dark(x, y)
+            if r.random() < .25: side = -side
+            if r.random() < .3: bare(x + 1, y, 3)
+    if w > 9 and h > 4:                                         # three claws side by side, bare metal in the grooves
+        x0, n, s = r.randrange(2, w - 8), min(h - 2, r.randint(4, 6)), r.choice((-1, 1)); y0 = r.randrange(0, max(1, h - n - 1))
+        for k in range(3):
+            for i in range(n): x = x0 + 3 * k + (i // 2 if s > 0 else (n - i) // 2); dark(x, y0 + i + (k == 1)); bare(x + 1, y0 + i + (k == 1), 3.8 if i < n - 1 else 2)
+    return c
+
+
+def _harm_mat(name, soot):
+    def paint(w, h, ox, oy, r): return _harm(Tones(w, h, 'clear'), w, h, r, soot)
+    MATS[name], SOFT[name] = paint, 0
+    SIZED.add(name)
+
+
+for _k in range(4): _harm_mat(f'hurt_{_k}', False); _harm_mat(f'soot_{_k}', True)
+
+
+@mat(0, sized=True)
+def star_crack(w, h, ox, oy, r):
+    """Glass with a blow in it."""
+    c, cx, cy = Tones(w, h, 'clear'), w * 2 // 5, h // 2
+    for dx, dy in ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)):
+        x, y = cx, cy
+        for k in range(r.randint(3, 6)): c.put(x, y, 5 if k < 2 else 4, 'glass'); x, y = x + dx * (r.random() < .85), y + dy * (r.random() < .85)
+    return c
 
 
 def engine():
@@ -51,10 +113,13 @@ def engine():
     m.hooks(5, 21, 23.5)
     rod = m.bone('rod', 'body', (8, 6, 8))
     for x in (.5, 14.5): m.box(rod, (x, 5, -1), (x + 1, 7, 17), 'sheet')
-    m.bone('smoke', 'body', (8, 26, 0)); m.bone('seat', 'body', (8, 11.25, 18))
+    m.bone('smoke', 'body', (8, 26, 0)); m.bone('seat', 'body', (8, 11.25, 18)); m.bone('wound', 'body', (8, 22, 6))
     N = 16
     go = [(i / N, 0, round(2 * math.cos(math.tau * i / N) - 2, 3), round(-2 * math.sin(math.tau * i / N), 3)) for i in range(N + 1)]
     m.anim('idle', 1.5, [(b, 'pos', [(0, 0, 0, 0), (.1, 0, .35, 0), (.2, 0, 0, 0), (.75, 0, 0, 0), (.85, 0, .25, 0), (.95, 0, 0, 0), (1.5, 0, 0, 0)], 'linear')])
+    m.harm([('w', .4, (-4, 23), (8, 14)), ('e', 15.6, (-4, 23), (8, 14)), ('w', 2.3, (-4, 7), (13, 20)), ('e', 13.7, (-4, 7), (13, 20)), ('w', 1.5, (7, 13), (17, 23)), ('e', 14.5, (7, 13), (17, 23)), ('n', -7.3, (1, 15), (3, 10)), ('u', 23.2, (7, 13), (2, 14))],
+           [((.2, 7, 14.5), (1.2, 15, 18), 'planks', [('x', 24), ('z', -14)]), ((14.6, 6, -3), (15.6, 11, 2), 'iron', [('z', 22), ('x', 8)])],
+           [((14.8, 5, 15), (15.8, 14, 18), 'planks', [('x', -38), ('z', 16)]), ((.2, 4, 2), (1.2, 10, 8), 'iron', [('z', -30), ('x', -12)]), ((5, 23.4, 8), (11, 24.2, 13), 'cobble', [('z', 14)])])
     m.done([(rod, 'pos', go, 'linear')])
 
 
@@ -83,6 +148,10 @@ def cargo_car():
     crate(g[1], (7, 5, 12), (12.6, 11, 18.6)); bag(g[1], 7.6, 5, 5); bag(g[1], 9.2, 5, -2)
     crate(g[2], (3.6, 11, 3), (10, 17, 9)); bag(g[2], 7.5, 11, 13); bag(g[2], 3.6, 10, 12.4)
     crate(g[3], (5, 17, 4), (11, 22.5, 10)); bag(g[3], 7.6, 11, -2); bag(g[3], 6.3, 15.3, 11.8); bag(g[3], 4.2, 11.3, -2.6)
+    m.harm([('w', .3, (-5.5, 21.5), (6, 16)), ('e', 15.7, (-5.5, 21.5), (6, 16)), ('n', -5.8, (.5, 15.5), (6, 16)), ('s', 21.8, (.5, 15.5), (6, 16))],
+           [((-.3, 4.5, -2), (.7, 7.5, 7), 'planks', [('x', 16), ('z', -12)]), ((15.3, 5, 11), (16.3, 8, 19), 'planks', [('x', -14), ('z', 10)])],
+           [((-.6, 3.5, 11), (.4, 6.5, 20), 'planks', [('x', -32), ('z', -18)]), ((15.6, 3, -3), (16.6, 6, 6), 'planks', [('x', 34), ('z', 20)]), ((-.4, 11, 17), (.6, 17, 21), 'iron', [('x', 28), ('z', 14)])])
+    m.bone('wound', 'body', (5, 13, 15))
     m.done()
 
 
@@ -99,6 +168,12 @@ def tank_car():
     m.round(b, (8, 20.25, 12.5), 'y', 3, 2.5, 'sheet', 1, skip='f'); m.box(b, (7, 21.5, 11.5), (9, 22, 13.5), 'iron', 'd')
     f = m.bone('fluid', 'body', (8, 6, 8))
     m.box(f, (2.4, 6, -2), (13.6, 7, 18), 'fluid', 'd')
+    m.harm([('w', .7, (-4, 20), (5, 18)), ('e', 15.3, (-4, 20), (5, 18)), ('n', -4.8, (2, 14), (5, 18)), ('s', 20.8, (2, 14), (5, 18))],
+           [((2, 18.5, 1), (5, 19.5, 9), 'planks', [('x', 14), ('z', 12)]), ((.1, 5, 6.6), (1.1, 10, 9.4), 'iron', [('z', -20)])],
+           [((14.6, 3.5, 6.6), (15.6, 10, 9.4), 'iron', [('z', 26)]), ((11, 18.8, 9), (14, 19.8, 18), 'planks', [('x', -18), ('z', -16)]), ((3, 3.4, -5.6), (11, 6, -4.6), 'planks', [('z', 18), ('x', 10)])])
+    for x, f in ((1.3, 'w'), (14.7, 'e')):
+        for z in (-1.5, 9.5): m.box(next(k for k in m.bones if k.name == 'hurt'), (x, 7, z), (x, 16, z + 8), {f: 'star_crack'}, 'nsweud'.replace(f, ''), edge='')
+    m.bone('wound', 'body', (10, 20, 4))
     m.done()
 
 
@@ -131,6 +206,10 @@ def gun_car():
     m.anim('fire', 1.6, [(barrel, 'pos', [(t, 0, 0, z) for t, z in back], 'smooth'), (d, 'pos', [(t, 0, 0, z) for t, z in back], 'smooth'),
                          (d, 'rot', [(0, 0, 0, 0), (.85, 0, 0, 0), (1.05, 0, -100, 0), (1.3, 0, -100, 0), (1.5, 0, 0, 0), (1.6, 0, 0, 0)], 'smooth'),
                          (pitch, 'rot', [(0, 0, 0, 0), (.06, 3, 0, 0), (.16, -1.5, 0, 0), (.28, .8, 0, 0), (.4, 0, 0, 0), (1.6, 0, 0, 0)], 'smooth')], loop=False)
+    m.harm([('w', .2, (-5.5, 21.5), (4.9, 9)), ('e', 15.8, (-5.5, 21.5), (4.9, 9)), ('n', -5.8, (.5, 15.5), (5, 9)), ('s', 21.8, (.5, 15.5), (5, 9)), ('u', 7.2, (-2.4, 18.4), (1, 15)), ('u', 9.2, (-5.5, -2.5), (.5, 15.5))],
+           [((.1, 2.5, 3), (1.1, 7, 12), 'iron', [('x', 10), ('z', -18)]), ((14.9, 2.5, 12), (15.9, 7, 18), 'iron', [('x', -12), ('z', 16)])],
+           [((14.9, 1.8, -2), (15.9, 7, 7), 'iron', [('x', 22), ('z', 28)]), ((-.4, 3, 13), (.6, 6, 21), 'planks', [('x', -30), ('z', -16)]), ((3, 7.4, -2), (6, 8.2, 2), 'planks', [('x', -24)])])
+    m.bone('wound', 'body', (4, 9, 17))
     m.done()
 
 

@@ -12,11 +12,11 @@ public final class Tiers {
     private static final Map<String, List<String>> CHAIN = new LinkedHashMap<>();
 
     static {
-        add("clamorworks:stone_belt", "clamorworks:iron_belt", "clamorworks:diamond_belt");
-        add("clamorworks:stone_dive", "clamorworks:iron_dive", "clamorworks:diamond_dive");
-        add("clamorworks:stone_divider", "clamorworks:iron_divider", "clamorworks:diamond_divider");
+        add("clamorworks:stone_belt", "clamorworks:iron_belt", "clamorworks:diamond_belt", "clamorworks:netherite_belt");
+        add("clamorworks:stone_dive", "clamorworks:iron_dive", "clamorworks:diamond_dive", "clamorworks:netherite_dive");
+        add("clamorworks:stone_divider", "clamorworks:iron_divider", "clamorworks:diamond_divider", "clamorworks:netherite_divider");
         add("clamorworks:burner_arm", "clamorworks:swing_arm", "clamorworks:quick_arm", "clamorworks:bulk_arm");
-        add("clamorworks:stone_fabricator", "clamorworks:iron_fabricator", "clamorworks:diamond_fabricator");
+        add("clamorworks:stone_fabricator", "clamorworks:iron_fabricator", "clamorworks:diamond_fabricator", "clamorworks:netherite_fabricator");
         add("minecraft:furnace", "minecraft:blast_furnace");
         add("minecraft:rail", "clamorworks:high_speed_rail");
     }

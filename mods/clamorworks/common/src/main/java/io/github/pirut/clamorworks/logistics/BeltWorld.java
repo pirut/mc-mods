@@ -2,6 +2,8 @@ package io.github.pirut.clamorworks.logistics;
 
 import io.github.pirut.clamorworks.core.belt.BeltGraph;
 import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Lands;
+import io.github.pirut.clamorworks.world.Spot;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
@@ -21,7 +23,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.LevelChunk;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -51,8 +52,8 @@ public final class BeltWorld {
         final ChunkPos chunk;
         final List<BeltBlockEntity> belts = new ArrayList<>();
 
-        Area(long key) {
-            chunk = new ChunkPos(key);
+        Area(BlockPos in) {
+            chunk = new ChunkPos(in);
         }
     }
 
@@ -86,6 +87,12 @@ public final class BeltWorld {
         return (level instanceof ServerLevel ? SERVER : CLIENT).computeIfAbsent(level, BeltWorld::new);
     }
 
+    /** The belt at a place, or null. */
+    @Nullable
+    public BeltGraph.Cell<ItemStack> cell(int x, int y, int z) {
+        return graph.get(x, y, z);
+    }
+
     /** Server: how many ticks the belts have run. Client: which of those ticks the picture here has got to. */
     public long ticks() {
         return ticks;
@@ -98,9 +105,9 @@ public final class BeltWorld {
         // Never share a cell with a block entity that is about to go
         if (graph.get(p.getX(), p.getY(), p.getZ()) != null) graph.remove(p.getX(), p.getY(), p.getZ());
         BeltGraph.Cell<ItemStack> cell = graph.put(p.getX(), p.getY(), p.getZ(), spec);
-        long key = ChunkPos.asLong(p);
+        long key = Chunks.piece(level, p);
         Area area = areas.get(key);
-        if (area == null) areas.put(key, area = new Area(key));
+        if (area == null) areas.put(key, area = new Area(p));
         be.slot = area.belts.size();
         area.belts.add(be);
         return cell;
@@ -108,7 +115,7 @@ public final class BeltWorld {
 
     void remove(BeltBlockEntity be) {
         BlockPos p = be.getBlockPos();
-        long key = ChunkPos.asLong(p);
+        long key = Chunks.piece(level, p);
         Area area = areas.get(key);
         if (area == null || be.slot < 0 || be.slot >= area.belts.size() || area.belts.get(be.slot) != be) return;
         BeltBlockEntity last = area.belts.remove(area.belts.size() - 1);
@@ -129,12 +136,12 @@ public final class BeltWorld {
 
     /** Server: a belt at this position came, went or turned, so it and those around it may need another shape. */
     void changedAround(BlockPos pos) {
-        reshape.add(pos.asLong());
+        reshape.add(Spot.key(pos));
         for (Direction d : Direction.Plane.HORIZONTAL) {
             BlockPos side = pos.relative(d);
-            for (int dy = -1; dy <= 1; dy++) reshape.add(side.above(dy).asLong());
+            for (int dy = -1; dy <= 1; dy++) reshape.add(Spot.key(side.above(dy)));
         }
-        reshape.add(pos.below().asLong());
+        reshape.add(Spot.key(pos.below()));
     }
 
     // ------------------------------------------------------------------ server
@@ -205,8 +212,7 @@ public final class BeltWorld {
                 BeltGraph.Cell<ItemStack> next = changed && be.waited ? cell.next() : null;
                 if (next != null) out.add(players, new BlockPos(next.x, next.y, next.z), next);
             }
-            LevelChunk chunk = active ? Chunks.now(level, area.belts.get(0).getBlockPos()) : null;
-            if (chunk != null) chunk.setUnsaved(true);
+            if (active) Chunks.changed(level, area.belts.get(0).getBlockPos());
         }
         out.send();
         for (BeltBlockEntity be : louder) if (!be.isRemoved()) level.updateNeighbourForOutputSignal(be.getBlockPos(), be.getBlockState().getBlock());
@@ -238,14 +244,15 @@ public final class BeltWorld {
 
     private static boolean surrounded(ServerLevel level, BlockPos pos) {
         for (Direction d : Direction.Plane.HORIZONTAL) if (!Chunks.there(level, pos.relative(d))) return false;
-        return true;
+        // Slopes ask what lies a block higher and lower beside them: in tall worlds that may be missing by itself
+        return !Lands.cubic(level) || Chunks.there(level, pos, 1);
     }
 
     private void reshape(ServerLevel level) {
         LongOpenHashSet todo = reshape;
         reshape = new LongOpenHashSet();
         for (long key : todo) {
-            BlockPos pos = BlockPos.of(key);
+            BlockPos pos = Spot.of(key);
             BlockState state = Chunks.state(level, pos);
             if (state == null) continue;
             if (state.getBlock() instanceof FlowBlock) resend(level, pos);

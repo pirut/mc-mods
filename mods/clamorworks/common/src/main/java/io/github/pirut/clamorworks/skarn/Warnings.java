@@ -3,6 +3,8 @@ package io.github.pirut.clamorworks.skarn;
 import io.github.pirut.clamorworks.gear.DefenceBlockEntity;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.machine.TuningForkItem;
+import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Sounds;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.ChatFormatting;
@@ -13,11 +15,7 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvent;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.chunk.LevelChunk;
 
 /**
  * What players are told of the Skarn: that they have been heard, that an attack is on its way and from where, and how it went. In the chat, where
@@ -32,7 +30,7 @@ final class Warnings {
         for (ServerPlayer p : near(level, works)) {
             say(p, Txt.of("skarn.heard", "Something in the ground to the %s has heard your works. Skarn will come for whatever is loud.", way(works, nest)), ChatFormatting.GOLD);
             if (!defended(level, works)) say(p, need(), ChatFormatting.YELLOW);
-            hum(p, nest, 0.6f);
+            hum(p, nest, Sounds.SKARN_HEARD, 1, 1);
         }
     }
 
@@ -60,7 +58,8 @@ final class Warnings {
             say(p, Txt.of("skarn.coming", "%s is coming from %s. The first are here in about %s seconds.", many, from, seconds), ChatFormatting.GOLD);
             if (first) say(p, Txt.of("skarn.first", "They break machines, and walls that stand in the way. Hard stone holds them up; turrets with clips stop them."), ChatFormatting.YELLOW);
             if (bare) say(p, need(), ChatFormatting.YELLOW);
-            for (BlockPos s : starts) hum(p, s, 1);
+            // A horn from each side, the first of them the loudest and no two at the same pitch
+            for (int i = 0; i < Math.min(4, starts.size()); i++) hum(p, starts.get(i), Sounds.SKARN_HORN, i == 0 ? 1 : 0.55f, 1 - 0.07f * i);
         }
     }
 
@@ -106,21 +105,17 @@ final class Warnings {
     private static boolean defended(ServerLevel level, BlockPos at) {
         for (int x = -4; x <= 4; x++) {
             for (int z = -4; z <= 4; z++) {
-                LevelChunk c = level.getChunkSource().getChunkNow((at.getX() >> 4) + x, (at.getZ() >> 4) + z);
-                if (c == null) continue;
-                for (BlockEntity be : c.getBlockEntities().values()) if (be instanceof TurretBlockEntity || be instanceof DefenceBlockEntity) return true;
+                for (BlockEntity be : Chunks.things(level, (at.getX() >> 4) + x, (at.getZ() >> 4) + z, at.getY(), Chunks.ALL)) if (be instanceof TurretBlockEntity || be instanceof DefenceBlockEntity) return true;
             }
         }
         return false;
     }
 
-    /** A hum out of the ground, heard by one player from the side on which something is. */
-    private static void hum(ServerPlayer p, BlockPos from, float loud) {
+    /** A call out of the ground, heard by one player from the side on which something is. */
+    private static void hum(ServerPlayer p, BlockPos from, Sounds.Sound call, float loud, float pitch) {
         double dx = from.getX() + 0.5 - p.getX(), dz = from.getZ() + 0.5 - p.getZ(), d = Math.max(1, Math.hypot(dx, dz)), far = Math.min(d, 14);
-        for (SoundEvent s : new SoundEvent[] {SoundEvents.BELL_RESONATE, SoundEvents.DEEPSLATE_BREAK}) {
-            p.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(s), SoundSource.HOSTILE, p.getX() + dx / d * far, p.getY(), p.getZ() + dz / d * far,
-                    2 * loud, 0.5f, p.getRandom().nextLong()));
-        }
+        p.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(call.get()), call.source, p.getX() + dx / d * far, p.getY(), p.getZ() + dz / d * far,
+                loud, pitch, p.getRandom().nextLong()));
     }
 
     private Warnings() {}

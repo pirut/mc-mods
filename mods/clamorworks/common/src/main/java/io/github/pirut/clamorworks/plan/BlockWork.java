@@ -8,6 +8,7 @@ import io.github.pirut.clamorworks.logistics.Ports;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.MachineBlockEntity;
 import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Lands;
 import io.github.pirut.clamorworks.world.ItemPort;
 import io.github.pirut.clamorworks.world.PlateHolder;
 import java.util.ArrayList;
@@ -44,7 +45,7 @@ final class BlockWork {
         if (state.getBlock() instanceof BigBlock big) return BigBlock.fits(level, pos, big.footRadius(), big.footHeight());
         BlockPos second = Parts.second(state, pos);
         // Above the top of the world there is no place for the second half
-        return level.getBlockState(pos).canBeReplaced() && (second == null || !level.isOutsideBuildHeight(second) && level.getBlockState(second).canBeReplaced());
+        return level.getBlockState(pos).canBeReplaced() && (second == null || !Lands.outside(level, second) && level.getBlockState(second).canBeReplaced());
     }
 
     /** Whether the land a block takes up, and what it touches, is there now: looking further would stop the game until it is. */

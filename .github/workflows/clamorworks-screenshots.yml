@@ -4,11 +4,15 @@ name: Clamorworks screenshots
 #  - screenshots: a client of each loader (Xvfb + Mesa llvmpipe) with the CI-only clamorworksshots driver
 #    (mods/clamorworks/shots) builds every part of /clamorworks demo, checks that each works (facts.txt) and saves
 #    screenshots. NeoForge's are of everything, each screen, the Skarn, and 800 of them attacking by day and 400 by night;
-#    Fabric's are of each screen and one or two of each system.
+#    Fabric's are of each screen and one or two of each system. A short run of each has Just Enough Items installed next to
+#    ours, looks whether all our recipes are in it and whether its clicks, drags and plus work; the long ones run without.
 #  - server: a dedicated server of each loader starts with the mod, builds the same over RCON, checks each part, makes every
-#    recipe once, times a swarm of 800 and stops, with no errors. In a second world it fills the "vault", stops in the middle
+#    recipe once, times a swarm of 800, lets pipes and cables of other mods loose on our blocks (on Fabric with the energy
+#    library that such mods bring along) and stops, with no errors. In a second world it fills the "vault", stops in the middle
 #    of things, starts again and counts whether anything was lost or doubled; then an ember reactor cracks with reactor_blast
 #    on. In both worlds the lodes near the spawn have to be there.
+#  - worlds: a NeoForge server with Chunks3 and Axis Mundi, built from this repo, does much of that in an Axis Mundi world and
+#    in a Cubic one, each with a restart: see worlds_smoke.py. Not Earth Platform: that needs the real Earth's maps.
 # Runs when a pull request has the screenshots:clamorworks label, or by hand.
 
 on:
@@ -37,8 +41,19 @@ jobs:
             jar: remapJar
             pictures: few
             artifact: clamorworks-screenshots-fabric
+          # Once more with Just Enough Items installed: short, only what it shows of ours
+          - loader: neoforge
+            jar: jar
+            pictures: jei
+            with: jei
+            artifact: clamorworks-jei
+          - loader: fabric
+            jar: remapJar
+            pictures: jei
+            with: jei
+            artifact: clamorworks-jei-fabric
     concurrency:
-      group: clamorworks-screenshots-${{ matrix.loader }}-${{ github.ref }}
+      group: ${{ matrix.artifact }}-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -70,6 +85,7 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
           ALSOFT_DRIVERS: 'null'
           CLAMORWORKS_SHOTS: ${{ matrix.pictures }}
+          CLAMORWORKS_WITH: ${{ matrix.with }}
         run: |
           out="${{ runner.temp }}/clamorworks-shots"
           mkdir -p "$out" mods/clamorworks/${{ matrix.loader }}/run-shots
@@ -173,5 +189,45 @@ jobs:
         with:
           name: clamorworks-server-log-${{ matrix.loader }}
           path: ${{ runner.temp }}/clamorworks-server.log
+          retention-days: 14
+          if-no-files-found: warn
+
+  worlds:
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'screenshots:clamorworks') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'screenshots:clamorworks'))
+    concurrency:
+      group: clamorworks-worlds-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Use a Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-central-mirror.gradle ~/.gradle/init.d/
+      - name: Build, and put Chunks3 and Axis Mundi beside it
+        run: |
+          ./gradlew --console=plain :clamorworks:neoforge:classes :chunks3:neoforge:jar :axismundi:neoforge:jar
+          mkdir -p mods/clamorworks/neoforge/run/mods
+          cp mods/chunks3/neoforge/build/libs/chunks3-*.jar mods/axismundi/neoforge/build/libs/axismundi-*.jar mods/clamorworks/neoforge/run/mods/
+          ls -la mods/clamorworks/neoforge/run/mods
+      - name: Start servers with an Axis Mundi world and a Cubic one
+        env:
+          CLAMORWORKS_LOADER: neoforge
+        run: python3 mods/clamorworks/neoforge/src/shots/worlds_smoke.py "${{ runner.temp }}/clamorworks-worlds.log"
+      - name: Upload the server log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clamorworks-server-log-worlds
+          path: ${{ runner.temp }}/clamorworks-worlds.log
           retention-days: 14
           if-no-files-found: warn

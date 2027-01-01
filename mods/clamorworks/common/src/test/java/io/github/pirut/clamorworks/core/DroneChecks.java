@@ -14,6 +14,7 @@ import io.github.pirut.clamorworks.core.drone.DroneGrid.Task;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Tower;
 import io.github.pirut.clamorworks.core.drone.Flight;
 import io.github.pirut.clamorworks.core.drone.Role;
+import io.github.pirut.clamorworks.core.drone.Vigil;
 import io.github.pirut.clamorworks.core.gear.Plug;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -506,6 +507,220 @@ final class DroneChecks {
             out.append(out.isEmpty() ? "" : "/").append(Math.round(h.world.grid.quote(h.to.spot, "stone")));
         }
         return out.toString();
+    }
+
+    /** Towers side by side that belong to different people have nothing to do with each other. */
+    static void teams() {
+        World w = new World();
+        Tower<String> a = w.tower(0.5, 0.5, 32, 4, 2), b = w.tower(20.5, 0.5, 32, 4, 2);
+        Check.equal(1, w.grid.nets().size(), "one team, one net");
+        w.grid.team(b, 7);
+        w.grid.research(b, 1.2, 20);
+        Check.equal(2, w.grid.nets().size(), "two teams, two nets");
+        Box as = w.box(Role.SUPPLY, 5.5, 5.5, 27), bs = w.box(Role.SUPPLY, 6.5, 5.5, 27), ar = w.box(Role.REQUEST, 10.5, -8.5, 27), br = w.box(Role.REQUEST, 11.5, -8.5, 27);
+        for (Box x : List.of(as, ar)) w.grid.team(x.spot, 0);
+        for (Box x : List.of(bs, br)) w.grid.team(x.spot, 7);
+        as.add("iron", 200);
+        bs.add("stone", 200);
+        for (Box x : List.of(ar, br)) w.grid.wants(x.spot, map("iron", 40, "stone", 40));
+        Site<String> sa = new Site<>(Task.PLACE, 12, 64, 12, "stone", 1, "a").team(0), sb = new Site<>(Task.PLACE, 12, 64, 13, "stone", 1, "b").team(7);
+        w.grid.addSite(sa);
+        w.grid.addSite(sb);
+        w.look();
+        int most = 0;
+        for (int i = 0; i < 1500; i++) {
+            w.run(1);
+            for (Drone<String> d : w.grid.drones()) most = Math.max(most, d.tower().team() == 7 ? d.promised() : 0);
+        }
+        Check.equal(map("iron", 40), new HashMap<>(ar.in), "only what their own chests have");
+        Check.equal(map("stone", 40), new HashMap<>(br.in), "and the others likewise");
+        Check.that(!sa.gone() && sb.gone(), "a plan is built by those it belongs to");
+        Check.that(most > 8, "with what their own research lets them lift: " + most);
+        Check.equal(1, w.grid.nets().get(0).due("stone"), "one stone still to come");
+        Check.equal(0, w.grid.nets().get(1).due("stone"), "none there");
+        Check.equal(4, w.beds.get(a)[0], "everybody sleeps in their own tower");
+        Check.equal(4, w.beds.get(b)[0], "both of them");
+        w.books("two teams");
+
+        // They join forces, while drones are under way
+        w.grid.wants(ar.spot, map("iron", 120, "stone", 40));
+        w.look();
+        w.run(25);
+        Check.that(!w.grid.drones().isEmpty(), "under way");
+        w.grid.team(b, 0);
+        for (Box x : List.of(bs, br)) w.grid.team(x.spot, 0);
+        w.grid.research(b, 0.42, 8);
+        w.run(2500);
+        Check.equal(40, ar.count("stone"), "now it comes");
+        Check.that(sa.gone(), "and is built");
+        Check.equal(0, w.scrapped, "no drone without a bed");
+        Check.equal(12, w.allDrones(), "all drones");
+        // And part again
+        w.grid.wants(br.spot, map("iron", 100, "stone", 100));
+        w.look();
+        w.run(25);
+        w.grid.team(a, 3);
+        w.run(2500);
+        Check.equal(0, w.scrapped, "still none");
+        Check.equal(12, w.allDrones(), "still all");
+        w.books("parted");
+    }
+
+    /** A piece of work far away, for {@link #vigil}. */
+    private static final class Far {
+        final Vigil.Watch watch = new Vigil.Watch();
+        final List<Integer> towers;
+        int left;
+
+        Far(int left, Integer... towers) {
+            this.left = left;
+            this.towers = List.of(towers);
+        }
+    }
+
+    /** Land stays loaded for work far away as long as that gets on, within the limit, and never for good. Towers are 4 chunks apart. */
+    static void vigil() {
+        Vigil<Far, Integer> v = new Vigil<>(f -> f.watch, f -> f.left, f -> f.towers, t -> Vigil.chunk(t * 4 - 20, -3));
+        Far a = new Far(100, 1, 2), same = new Far(5, 2), b = new Far(50, 30);
+        List<Far> all = new ArrayList<>(List.of(a, same, b));
+        // 7 x 7 chunks, and 7 x 4 more for the one next to it
+        Check.equal(Set.of(1, 2), v.awake(all, 49 + 28, 0), "as many as there is land for, the oldest work first");
+        Check.equal(Set.of(1, 2, 30), v.awake(all, 49 + 28 + 49, 1), "all of it");
+        Check.equal(Set.of(1), v.awake(all, 49 + 27, 2), "one chunk too few");
+        Check.equal(Set.of(), v.awake(all, 48, 3), "none");
+        long now = 20;
+        for (; now < 20_000; now += 20) {
+            if (now % 2000 == 0) a.left--;
+            Check.equal(Set.of(1, 2), v.awake(all, 80, now), "slow, but it gets on");
+        }
+        a.left = 0;
+        Check.equal(Set.of(2), v.awake(all, 80, now), "done: what waited at the same tower, and has done nothing for long, has its turn");
+        Check.equal(Set.of(2, 30), v.awake(all, 100, now), "and the next");
+        // Counted from the last look before its turn
+        long end = now + Vigil.IDLE - 20;
+        for (; now <= end; now += 20) Check.equal(Set.of(2), v.awake(all, 80, now), "nothing happens");
+        for (end = now + Vigil.IDLE - 20; now <= end; now += 20) Check.equal(Set.of(30), v.awake(all, 80, now), "then it is the other's turn");
+        now += 20;
+        Check.equal(Set.of(), v.awake(all, 80, now), "and then everything sleeps");
+        b.left--;
+        Check.equal(Set.of(30), v.awake(all, 80, now), "somebody came by and did something");
+
+        // Whatever is ordered, with nobody to do it: it ends
+        Random r = new Random(5);
+        for (int round = 0; round < 60; round++) {
+            List<Far> works = new ArrayList<>();
+            int n = 1 + r.nextInt(8), most = r.nextInt(300);
+            for (int i = 0; i < n; i++) {
+                Integer[] t = new Integer[r.nextInt(7)];
+                for (int k = 0; k < t.length; k++) t[k] = (i * 3 + k) % 20;
+                works.add(new Far(1 + r.nextInt(9), t));
+            }
+            long last = 0;
+            for (long t = 0; t < (n + 2L) * (Vigil.IDLE + 40); t += 20) {
+                Set<Integer> up = v.awake(works, most, t);
+                Set<Integer> land = new HashSet<>();
+                for (int k : up) for (int x = -Vigil.ROUND; x <= Vigil.ROUND; x++) land.add(k * 4 + x);
+                Check.that(land.size() * 7 <= most, "never more than allowed");
+                if (!up.isEmpty()) last = t;
+            }
+            Check.that(last <= n * (Vigil.IDLE + 40L), "asleep in the end: " + last + " with " + n);
+        }
+    }
+
+    /** Lands that lie over one another in one level: nobody flies from one to the other, whatever team they are, or for nobody in particular. */
+    static void lands() {
+        Check.equal(7, DroneGrid.side(7, 0), "in an ordinary level a team is just its number");
+        Check.equal(DroneGrid.ANY, DroneGrid.side(DroneGrid.ANY, 0), "and anybody is anybody");
+        World w = new World();
+        Tower<String> up = w.tower(0.5, 0.5, 32, 0, 3), down = w.tower(10.5, 0.5, 32, 0, 3);
+        for (Tower<String> t : List.of(up, down)) w.grid.team(t, DroneGrid.side(2, t == down ? 1 : 0));
+        Check.equal(2, w.grid.nets().size(), "one over the other, and two nets");
+        Check.that(w.grid.towerAt(5, 5, DroneGrid.side(DroneGrid.ANY, 1)) == down && w.grid.towerAt(5, 5, DroneGrid.side(DroneGrid.ANY, 0)) == up, "each has its own land");
+        Check.that(w.grid.towerAt(5, 5, DroneGrid.side(DroneGrid.ANY, 2)) == null && w.grid.towerAt(5, 5, DroneGrid.side(1, 1)) == null, "and nobody else's");
+        Box stock = w.box(Role.SUPPLY, 5.5, 5.5, 27);
+        w.grid.team(stock.spot, DroneGrid.side(2, 0));
+        stock.add("stone", 50);
+        Site<String> here = new Site<String>(Task.PLACE, 8, 64, 8, "stone", 1, "here").team(DroneGrid.side(DroneGrid.ANY, 0));
+        Site<String> below = new Site<String>(Task.PLACE, 8, 20, 8, "stone", 1, "below").team(DroneGrid.side(DroneGrid.ANY, 1));
+        w.grid.addSite(here);
+        w.grid.addSite(below);
+        w.look();
+        w.run(1200);
+        Check.that(here.gone() && !below.gone(), "built where the stone is, and not below");
+        w.grid.team(stock.spot, DroneGrid.side(2, 1));
+        w.look();
+        w.run(1200);
+        Check.that(below.gone(), "until there is some down there");
+        Check.equal(48, stock.count("stone"), "two stones");
+        w.books("lands");
+    }
+
+    /** Work far from everybody: what it takes, who has to be awake for it, and that it starts once they are. */
+    static void farWork() {
+        World w = new World();
+        Tower<String> site = w.tower(0.5, 0.5, 32, 0, 0), stock = w.tower(60.5, 0.5, 32, 0, 0), crew = w.tower(120.5, 0.5, 32, 2, 5), none = w.tower(0.5, 60.5, 32, 2, 0);
+        Box supply = w.box(Role.SUPPLY, 60.5, 10.5, 27), store = w.box(Role.STORE, 0.5, 70.5, 27), empty = w.box(Role.SUPPLY, 120.5, 10.5, 27);
+        supply.add("stone", 100);
+        w.look();
+        for (Tower<String> t : List.of(site, stock, crew, none)) w.grid.awake(t, false);
+        for (Box b : List.of(supply, store, empty)) w.grid.awake(b.spot, false);
+        for (int i = 0; i < 30; i++) w.grid.addSite(new Site<>(Task.PLACE, i % 6, 64, i / 6, "stone", 1, i));
+        w.placed.merge("rubble", 5, Integer::sum);
+        w.grid.addSite(new Site<>(Task.REMOVE, 3, 64, 9, null, 0, new int[] {5}));
+        Net<String> net = w.grid.nets().get(0);
+        Check.equal(100, net.stock("stone"), "known though asleep");
+        Check.equal(5, net.drones(Kind.BUILDER), "builders in towers that sleep");
+        double guess = w.grid.quote(net, "stone", 30, 2.5, 64, 2);
+        for (int i = 0; i < 400; i++) w.grid.tick(++w.time);
+        Check.equal(0, w.built.size(), "nobody is awake");
+        java.util.Set<Tower<String>> up = new java.util.LinkedHashSet<>(List.of(site));
+        w.grid.needed(net, up);
+        Check.that(up.contains(stock) && up.contains(crew) && up.contains(none) && up.size() == 4, "the chest's tower, the builders' and the store's: " + up.size());
+        double paid = 0;
+        for (Tower<String> t : up) w.grid.awake(t, true);
+        for (Box b : List.of(supply, store, empty)) w.grid.awake(b.spot, true);
+        for (int i = 0; i < 3000; i++) {
+            for (Tower<String> t : up) paid += w.grid.demand(t) - Cost.TOWER - Cost.SIP * (t.idle(Kind.CARRIER) + t.idle(Kind.BUILDER));
+            w.run(1);
+        }
+        Check.equal(31, w.built.size(), "done once they are awake");
+        Check.equal(5, store.count("rubble"), "and put away");
+        Check.that(paid > guess * 0.6 && paid < guess * 2, "about what was said: " + guess + ", " + paid);
+
+        // A guess at the hut: 73 blocks of six kinds (see cost)
+        w = new World();
+        w.tower(0.5, 16.5, 32, 0, 6);
+        supply = w.box(Role.SUPPLY, -8.5, 3.5, 27);
+        for (String k : new String[] {"planks", "glass", "logs", "stairs", "lantern", "door"}) supply.add(k, 64);
+        w.look();
+        net = w.grid.nets().get(0);
+        double hut = 0;
+        String[] kinds = {"planks", "glass", "logs", "stairs", "lantern", "door"};
+        int[] many = {45, 3, 12, 10, 1, 1};
+        for (int i = 0; i < kinds.length; i++) hut += w.grid.quote(net, kinds[i], many[i], -6.5, 66, 11.5);
+        Check.near(8585, hut, 8585 * 0.35, "the hut");
+        Check.that(w.grid.quote(net, "gold", 10, 0, 64, 0) > 0, "something nobody has costs as well");
+        Check.near(0, w.grid.quote(net, "gold", 0, 0, 64, 0), 1e-9, "nothing costs nothing");
+
+        // A chest that slept, with what was in it before: those who went without get it
+        w = new World();
+        w.tower(0.5, 0.5, 32, 3, 1);
+        supply = w.box(Role.SUPPLY, 10.5, 0.5, 27);
+        Box wants = w.box(Role.REQUEST, -10.5, 0.5, 27);
+        supply.add("iron", 64);
+        w.look();
+        w.grid.awake(supply.spot, false);
+        w.grid.wants(wants.spot, map("iron", 20));
+        Site<String> s = new Site<>(Task.PLACE, 3, 64, 3, "iron", 1, "x");
+        w.grid.addSite(s);
+        for (int i = 0; i < 500; i++) {
+            if (i % 20 == 0) w.look(wants);
+            w.grid.tick(++w.time);
+        }
+        Check.that(wants.count("iron") == 0 && !s.gone(), "nothing to be had");
+        w.grid.awake(supply.spot, true);
+        w.run(900);
+        Check.that(wants.count("iron") == 20 && s.gone(), "there it is: " + wants.count("iron"));
     }
 
     /** Too little power makes drones wait. It loses nothing, and nobody flies for free. */
@@ -1030,6 +1245,24 @@ final class DroneChecks {
                 System.arraycopy(b, 0, a, 0, 5);
             }
             Check.near(0, Math.abs(b[0] - dx) + Math.abs(b[1] - dy) + Math.abs(b[2] - dz), 1e-6, "ends where it ends");
+            // Under a roof it takes another arc to the same place, in the same time
+            double last = -1e9;
+            for (double arc : new double[] {0.05, 0.3, 0.6, 1, 1.7, 2.4}) {
+                Flight.sample(i, dx, dy, dz, 0.5, arc, a);
+                Check.that(a[1] > last || way < 1, "higher in the middle");
+                last = a[1] - 1e-9;
+                Flight.sample(i, dx, dy, dz, 0, arc, a);
+                Check.near(0, Math.abs(a[0]) + Math.abs(a[1]) + Math.abs(a[2]), 1e-9, "from the same place");
+                for (int t = 1; t <= ticks; t++) {
+                    Flight.sample(i, dx, dy, dz, t / (double) ticks, arc, b);
+                    double step = Math.sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
+                    Check.that(step < 2.2, "no jumps with arc " + arc + ": " + step + " of " + way);
+                    System.arraycopy(b, 0, a, 0, 5);
+                }
+                Check.near(0, Math.abs(b[0] - dx) + Math.abs(b[1] - dy) + Math.abs(b[2] - dz), 1e-6, "to the same place");
+            }
+            Flight.sample(i, dx, dy, dz, 0.5, 0.05, a);
+            Check.that(Math.abs(a[1] - dy / 2) < 0.5, "the flattest is all but straight");
         }
     }
 

@@ -145,6 +145,21 @@ public final class Recipes {
             public void refine(String id, String tech, int ticks, String in, String fluids, String out, String fluidOut) {
                 Recipes.mix(Category.REFINE, id, tech, ticks, in, fluids, out, fluidOut);
             }
+
+            @Override
+            public void deep(String id, String tech, int ticks, String fluids, String out) {
+                Recipes.mix(Category.DEEP, id, tech, ticks, "", fluids, out, null);
+            }
+
+            @Override
+            public void tune(String id, String tech, int ticks, String in, String out) {
+                Recipes.mix(Category.TUNE, id, tech, ticks, in, "", out, null);
+            }
+
+            @Override
+            public void echo(String id, String tech, int ticks, String in, String fluids, String out, String fluidOut) {
+                Recipes.mix(Category.ECHO, id, tech, ticks, in, fluids, out, fluidOut);
+            }
         });
 
         ALL = List.copyOf(BY_ID.values());

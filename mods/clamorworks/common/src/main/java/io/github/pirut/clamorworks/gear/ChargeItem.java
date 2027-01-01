@@ -1,9 +1,8 @@
 package io.github.pirut.clamorworks.gear;
 
 import io.github.pirut.clamorworks.machine.TipItem;
+import io.github.pirut.clamorworks.world.Sounds;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.entity.player.Player;
@@ -26,9 +25,9 @@ public final class ChargeItem extends TipItem {
 
     static InteractionResultHolder<ItemStack> hurl(Shell.Kind kind, Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
-        level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.SNOWBALL_THROW, SoundSource.PLAYERS, 0.6f, 0.5f);
+        Sounds.CHARGE_THROW.from(player);
         if (level instanceof ServerLevel server) {
-            Shell s = new Shell(level, player, kind, kind.damage * GearDamage.guns(server));
+            Shell s = new Shell(level, player, kind, kind.damage * GearDamage.guns(server, player));
             s.shootFromRotation(player, player.getXRot(), player.getYRot(), -6, 1.05f, 0.8f);
             level.addFreshEntity(s);
         }

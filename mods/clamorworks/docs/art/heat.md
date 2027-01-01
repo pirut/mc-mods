@@ -8,6 +8,51 @@ Blocks marked **machine** go through the same block and renderer as the boiler: 
 `fluid` (scaled up from its pivot at the bottom, tinted with the fluid's colour: draw it white-grey), `charge` (scaled up from its pivot, 0..1),
 `sign` and `item` (no quads: the game hangs an item there). `g`=1 quads are dark while the machine stands still.
 
+## Nether (part 4): names everybody builds on
+
+Ids are fixed from here on. Lodes keep the form of the others: `lode_<what>`, not `<what>_lode`. Code: package `nether/` (`NetherContent` registers everything below but the machines,
+which come from `core/MachineSpec` like all others), recipes and techs in `core/book/NetherBook`.
+
+| id | what | size (w, h, d) | for |
+| --- | --- | --- | --- |
+| `lava_engine` (Lava Engine) **machine** | power from piped lava | 3, 2, 3 | art-machines |
+| `echo_chamber` (Echo Chamber) **machine** | makes things by sound, recipes like the mixer's | 3, 3, 3 | art-machines |
+| `hush_post` (Hush Post) **machine** | swallows noise for crystals and power | 1, 3, 1 | art-machines |
+| `din_dynamo` (Din Dynamo) **machine** | power out of the noise around it | 3, 3, 3 | art-machines |
+| `deep_drill` (Deep Drill) **machine** | any ore out of bedrock, for ever | 5, 6, 5 | art-machines |
+| `netherite_fabricator` (Netherite Fabricator) **machine** | twice as fast as the diamond one | 3, 2, 3 | art-machines |
+| `echo_relay` (Echo Relay) plain block | cable signals to its twin, also in another world | 1, 1, 1 | art-machines |
+| `lode_quartz`, `lode_glow`, `lode_ancient` (Quartz, Glowstone, Ancient Lode) | as the other lodes, `richness` 0..7 | 1, 1, 1 | **art-machines** (the lead gave it to them; being made in `art_nether.py`); placing: skarn |
+| items `echo_crystal`, `echo_card`, `crystal_clapper`, `drum_lava` | Echo Crystal, Echo Card (the 7th punch card), Crystal Clapper, Drum of Lava | icons | art-machines |
+| fluid `LAVA`, id `lava`, colour `e2501a`, last in `core/Fluid` | pipe looks come out of `belts.pipes()` by themselves (heat runs it) | | |
+
+**Models** (front is north; look: nether brick, blackstone, quartz and copper, so that they plainly belong to the other world; no purple amethyst)
+
+| id | what it plainly is | bones | anims |
+| --- | --- | --- | --- |
+| `lava_engine` | a squat nether-brick furnace with no chimney: a wide window in front full of lava, two fat copper pistons on top that drive an iron wheel on the right side | `root` baked; `fluid` the lava behind the window (white-grey, tinted by the game); `piston_0`, `piston_1`; `wheel` turns about x; `glow` (g=1) the hot rim of the window | `work` 2 s loop: pistons in turn, wheel once round |
+| `echo_chamber` | a quartz and blackstone drum with a round window; on top a great copper ear trumpet, its mouth wide open to the sky; in the window a crystal that stands in a clamp | `root` baked; `horn` the trumpet; `wave_0..2` flat square copper hoops inside its mouth; `crystal` (g=1) pale turquoise `8ff0df`, scaled by `charge` with what is done; `fluid` low in the window | `work` 2 s loop: hoops travel down into the horn one after the other, crystal trembles. The game plays it as fast as the chamber works: a quarter to four times |
+| `hush_post` | a thick post wrapped in bands of white wool, on top a small horn turned DOWN into the wool, a crystal in an iron cage halfway up | `root` baked; `crystal` (g=1); `wave_0`, `wave_1` hoops outside the post | `work` 3 s loop: hoops shrink towards the post and are gone |
+| `din_dynamo` | a copper horn that feeds a dynamo | `root` baked; `horn`; `rotor` turns about x; `wave_0..2` rings running into the horn; `arc` (g=1) sparks at the brushes | `work` 2 s loop, played faster the louder it is; `idle`: rotor still, no rings |
+| `deep_drill` | a derrick over a bore hole | `root` baked (what fits -16..32); `frame` still; `glow` (g=1); `string` the drill pipe and `block` what it hangs from: down slowly while the string turns, up fast; `pulley`, `wheel`; `bucket_0..2` bring ore up; `item` (no quads) the chosen ore in the bin in front; `sign` (no quads) | `work` 6 s loop; `idle` |
+| `netherite_fabricator` | like the other three, with a second hammer | as they have, and `hammer_2` | `work` 1.2 s loop |
+| `echo_relay` | a crystal held between the two prongs of a small copper fork on a blackstone foot | blockstate `facing` (4) and `link`: `none` crystal dark, `away` crystal dim (its twin is not loaded: old numbers), `on` crystal bright. Models `echo_relay_none`, `echo_relay_away`, `echo_relay_on` | none |
+| `lode_quartz`, `lode_glow`, `lode_ancient` | same set-up as `lode_iron` (`_0.._3`): in netherrack, white shards; in netherrack, yellow clumps; in blackstone, brown swirled lumps like ancient debris | | |
+
+**Icons**: `echo_crystal` (a slim pale turquoise crystal), `echo_card` (a punch card like the six others, turquoise), `crystal_clapper` (a copper rod with a crystal ball at its end), `drum_lava` (the keg with a band `e2501a`).
+**Signs**: lava engine = drop with a flame, and a bolt; echo chamber = an ear with two arcs; hush post = a crossed-out bell.
+
+**Hooks for the other owners**
+- Is this place nether? `world/Nether.at(level, pos)`; for a biome at hand, also on world generation's threads, `Nether.is(biome)`. Never ask for a dimension or a height.
+- Noise: `DinField` comes in two kinds, `new DinField()` and `new DinField(true)` for nether land (fades slower, goes farther). A level has one of each in `skarn/DinData`; `Din.emit`, `Din.at`, `Din.heard` pick by place (done).
+  To do by skarn: `SkarnWorld.listen`, per nest field, `din().in(Nether.at(level, n.centre))` where it says `din().field` now. `Din.swallow` is the hush post's.
+- Ancient lodes: `LodeBlock.toil()` says how many goes a piece takes (16 there, 1 elsewhere); `DrillWork` minds it.
+- Techs: all of them, everybody's, are in `core/book/NetherBook` on rows 24 to 31 of the research board; its top says who owns which line. The way in (`hot_wind`, `singing_glass`, `echo_press`), the first weeks (echo cards alone), the black metal
+  (behind `old_bones`, with scrap from ancient lodes), the way to the Colossus (`something_larger` puts the Mother Seam on the map, `the_colossus` is done by bringing him down), and what his heart opens (`ours_now`, `hot_air`, `one_note_two_worlds`).
+  Trains through portals: `research.bonus(NetherBook.PORTAL_RAIL) > 0`. Beams: `NetherBook.BEAM`. Gate price: `GATE_COST`.
+- A **deed** is a step without cards: `Techs.deed(...)` in a book, `TechState.deed(server, id)` when it is done.
+- The bell with its clapper calls `SkarnWorld.hush` for every level.
+
 ## Models
 
 | id | size (w, h, d) | what it plainly is | bones | anims |
@@ -69,3 +114,24 @@ Ids and blockstates are as asked. What differs, and why:
   At 4 and 5 it can't hold back: with too little load it cracks.
 - **Pipes**: what there is goes to everybody in equal shares, every 4 ticks. Pipes that run dry stay pipes for their fluid as long as a machine on them uses it.
 - **Plates**: swift costs more power and noise for each thing made, thrifty time and noise, plenty time, power and noise, quiet time and power. The numbers are in `core/plate/Plate.java`; `HeatChecks.plates` holds them to it.
+
+## Nether: done by the art (`tools/gen/art_nether.py`)
+
+Ids, bones, blockstates and icons are as listed above. What differs, or has to be known:
+
+- `lava_engine`: `fluid` is not a glowing quad. Those go nearly black while a machine rests, and then a full window looks empty. What says "working" is `glow`, the rim. Copper coil on the wheel's side and a lightning sign on the
+  back, as at the other engines.
+- `echo_chamber`: the crystal **hangs** from its clamp and swings, which shows from farther off than a tremble. `charge` is its parent, pivot [8,17,-8] at the clamp, so it grows downwards from there with what is done.
+  Two anims: `idle` (4 s, sways by 4 degrees, no hoops) and `work` (2 s, swings by 24 degrees, hoops run down). `MachineRenderer` mixes them by `activity` already, so **activity = loudness gives a crystal that swings wider the louder
+  it is**, on top of the faster pace. The hoops are turquoise, not copper: copper on copper couldn't be seen.
+- `hush_post`: has `idle` too (hoops hidden, crystal still). Hoops turquoise as well.
+- `echo_relay`: studs for cables as on the calculator's back, blue (3,6,14), yellow (13,6,14). On the foot's front and back the pair is drawn: two crystals and a dotted line between them, dark, dim or bright with the rest. Item = `on`.
+- Lodes: poor ones show the empty sockets of what was dug last, as the others do. Lumps differ in shape as well as colour: leaning white shards, round yellow clumps, brown rings.
+- `echo_card`: a ring round a dot.
+
+## Nether rewards: done by the art (`tools/gen/art_relics.py`, fabricator in `machines.py`)
+
+- `deep_drill`: bones as agreed. `frame` holds all that is still and outside a chunk model's reach. The string is the child of `block` and goes 44 px down; its lower end is always under the floor. In `idle` the buckets stand still in the lift.
+  The chosen ore (`item`) stands on the full bin at the front right, the plate for the product (`sign`) in the middle of the front. Ember light in the shaft is `glow`.
+- `din_dynamo`: as agreed. `rotor` makes two turns in a loop. Sparks (`arc`) only in `work`.
+- `netherite_fabricator`: two hammers that strike in turn (`hammer`, `hammer_2`); all else as the diamond one.

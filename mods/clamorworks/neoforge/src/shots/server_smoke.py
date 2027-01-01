@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """CI only: starts Clamorworks on a dedicated server (Gradle's runServer, for the loader in CLAMORWORKS_LOADER), builds every
 part of the demo over RCON, waits until each does what it should, sends a big swarm and measures what it costs, makes every
-recipe once and stops the server. Then it starts it in another new world, builds the vault there, stops it in the middle of
-things, starts it once more and counts again. In both worlds it looks whether the lodes near the spawn are there. Fails on a part
-that doesn't work, a slow swarm, a recipe that gives something else than it says, a thing lost or doubled over the restart, a
-missing lode, a crash or any logged error that names the mod.
+recipe once, lets pipes and cables of other mods loose on our blocks and stops the server. Then it starts it in another new
+world, builds the vault there, stops it in the middle of things, starts it once more and counts again. In both worlds it looks
+whether the lodes near the spawn are there. Fails on a part that doesn't work, a slow swarm, a recipe that gives something else
+than it says, a thing lost or doubled over the restart or by a pipe, a missing lode, a crash or any logged error that names the
+mod.
 
 Usage, from the repo root: python3 mods/clamorworks/neoforge/src/shots/server_smoke.py LOG_FILE
 """
@@ -29,7 +30,9 @@ import traces  # noqa: E402
 RUN = os.path.join(NEOFORGE, 'run') if LOADER == 'neoforge' else os.path.join(ROOT, 'mods/clamorworks/fabric/run-server')
 PORT, RCON_PORT = 25599, 25598
 START_LIMIT_S, STOP_LIMIT_S, WORKS_LIMIT_S, RECIPES_LIMIT_S = 900, 120, 420, 420
-PARTS = ('factory', 'logic', 'heat', 'trains', 'drones', 'gear', 'express')
+OTHERS_LIMIT_S = 150
+TEAMS_LIMIT_S = 120
+PARTS = ('factory', 'logic', 'heat', 'trains', 'drones', 'gear', 'express', 'nether')
 # What the swarm may take of a server tick on average, in milliseconds, with this many Skarn
 SWARM, SWARM_LIMIT_MS = 800, 12.0
 # The world of the demo and that of the vault; the lodes near the spawn are looked for in both
@@ -40,6 +43,11 @@ LODES = ('lode_iron', 'lode_copper', 'lode_coal', 'lode_stone')
 LODE_LIMIT = 240
 # Seconds for an attack to walk from the nearest nests to the start of the world
 WAVE_LIMIT_S = 240
+
+# More lines for server.properties: worlds_smoke.py asks for other kinds of worlds
+MORE = {}
+# What a preset sets, and something else
+SETTINGS = ('skarn', 'swarm', 'swarm_cap', 'reactor_blast', 'train_chunks', 'train_chunk_cap')
 
 # In what a command answers
 BAD = re.compile(r'Unknown|Incorrect|unexpected error|not loaded', re.IGNORECASE)
@@ -88,16 +96,19 @@ def prepare(seed, again):
         'enable-rcon': 'true', 'rcon.port': RCON_PORT, 'rcon.password': password, 'broadcast-rcon-to-ops': 'false',
         'view-distance': '6', 'simulation-distance': '6', 'max-tick-time': '-1', 'spawn-protection': '0',
     }
+    props.update(MORE)
     with open(os.path.join(RUN, 'server.properties'), 'w') as f:
         f.writelines(f'{k}={v}\n' for k, v in props.items())
     return password
 
 
 def demo(rcon, proc, problems):
-    """Everything side by side, high above the terrain so nothing is cut: it lies north of the spot, x -117..48, z -202..-2."""
-    # Two calls: one may cover 256 chunks at most
+    """Everything side by side, high above the terrain so nothing is cut: it lies north of the spot, x -117..108, z -202..-2."""
+    # Several calls: one may cover 256 chunks at most
     rcon.cmd('forceload add -112 -96 63 15')
     rcon.cmd('forceload add -112 -224 63 -97')
+    # The nether part lies to the right of it, x 54..108, z -56..-28
+    rcon.cmd('forceload add 64 -80 127 -17')
     time.sleep(30)
     # Whoever is left of the first wave, and what lives here, would be counted with the swarm
     rcon.cmd('kill @e[type=!player]')
@@ -197,7 +208,55 @@ def first_wave(rcon, seed, problems):
     rcon.cmd(f'forceload remove {land}')
 
 
+def settings(rcon, problems):
+    """A preset, a single value and back, from the console: each has to be there at once, and in the file."""
+    def now():
+        # The console gets the lines without anything between them
+        answer = rcon.cmd('clamorworks settings list')
+        found = {n: re.search(rf'(?<![a-z]_){n}=(stations|never|always|true|false|[0-9.]+)', answer) for n in SETTINGS}
+        return {n: m[1] for n, m in found.items() if m}
+
+    before = now()
+    if len(before) != len(SETTINGS): problems.append(f'not all settings are listed: {before}')
+    rcon.cmd('clamorworks settings preset calm')
+    calm = now()
+    if calm.get('swarm') != '0.5' or calm.get('swarm_cap') != '300': problems.append(f'the preset calm did not hold: {calm}')
+    rcon.cmd('clamorworks settings swarm_cap 450')
+    with open(os.path.join(RUN, 'config', 'clamorworks.properties'), encoding='utf-8') as f: saved = f.read()
+    if not re.search(r'^swarm_cap=450$', saved, re.M) or not re.search(r'^swarm=0.5$', saved, re.M): problems.append(f'the settings file has not what was set: {saved}')
+    for wrong in ('swarm_cap lots', 'swarm 99999', 'nonsense 1'):
+        rcon.cmd(f'clamorworks settings {wrong}')
+    rcon.cmd('clamorworks settings preset normal')
+    after = now()
+    if after != before: problems.append(f'the settings were {before} and are {after}')
+
+
+def others(rcon, proc, problems):
+    """Our blocks as pipes and cables of other mods see them, between the demo and the recipes' floor: whatever goes in and out at random,
+    nothing may be lost or doubled."""
+    answer = rcon.cmd('execute positioned 0 225 0 rotated 180 0 run clamorworks demo others')
+    if BAD.search(answer) or 'could not be built' in answer: problems.append(f'demo others: {answer}')
+    answer = works(rcon, proc, 'clamorworks demo check others', OTHERS_LIMIT_S)
+    if 'works=true' not in answer: problems.append(f"other mods' pipes and cables: {answer}")
+    if 'energy=yes' not in answer: problems.append(f'there was no energy to try: {answer}')
+
+
+def teams(rcon, proc, problems):
+    """Two teams of made-up people, above the pipes' floor: research, ledger and machines apart, and together once one joins the other. Then the
+    commands: the game's own teams taken over, and one of them ended."""
+    answer = rcon.cmd('execute positioned 0 238 0 rotated 180 0 run clamorworks demo teams')
+    if BAD.search(answer) or 'could not be built' in answer: problems.append(f'demo teams: {answer}')
+    answer = works(rcon, proc, 'clamorworks demo check teams', TEAMS_LIMIT_S)
+    if 'works=true' not in answer: problems.append(f'two teams: {answer}')
+    for command, expected in (('team add cw_night "Night Shift"', ''), ('team join cw_night Somebody', ''), ('clamorworks team admin adopt', '1 teams'),
+                              ('clamorworks team list', 'Night Shift'), ('clamorworks team admin rename "Night Shift" Early Birds', 'Early Birds'),
+                              ('clamorworks team admin end Early Birds', 'Early Birds'), ('clamorworks team list', 'no teams'), ('team remove cw_night', '')):
+        answer = rcon.cmd(command)
+        if BAD.search(answer) or expected not in answer: problems.append(f'{command}: {answer}')
+
+
 def everything(rcon, proc, problems, lines):
+    settings(rcon, problems)
     lodes(rcon, SEED, problems)
     first_wave(rcon, SEED, problems)
     demo(rcon, proc, problems)
@@ -207,6 +266,8 @@ def everything(rcon, proc, problems, lines):
         if BAD.search(answer): problems.append(f'{command}: {answer}')
     time.sleep(5)
     recipes(rcon, proc, problems, lines)
+    others(rcon, proc, problems)
+    teams(rcon, proc, problems)
 
 
 def works(rcon, proc, command, seconds):
@@ -262,7 +323,8 @@ def setting(name, value):
 
 def main():
     log = sys.argv[1]
-    problems = serve(SEED, log, 'w', everything)
+    # Energy is a mod of its own on Fabric. Only this time, as most will play without
+    problems = serve(SEED, log, 'w', everything, beside='energy')
     problems += serve(VAULT_SEED, log, 'a', fill_vault)
     setting('reactor_blast', 'true')
     try:
@@ -277,15 +339,16 @@ def main():
           'spawn, nothing was lost over a restart, stopped, no errors')
 
 
-def serve(seed, log_path, mode, work, again=False):
-    """Starts a server in a new world or, again, in one it made; does some work with it, stops it. Returns what went wrong."""
+def serve(seed, log_path, mode, work, again=False, beside=''):
+    """Starts a server in a new world or, again, in one it made; does some work with it, stops it. Returns what went wrong.
+    beside: other mods to start it with, as the loader's build.gradle knows them."""
     print(f'==== seed {seed}{", again" if again else ""}', flush=True)
     password = prepare(seed, again)
     lines, done, problems = [], threading.Event(), []
     # A session of its own, so a kill also ends the game Gradle started.
     proc = subprocess.Popen(['./gradlew', '--no-daemon', '--console=plain', f':clamorworks:{LOADER}:runServer'], cwd=ROOT,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            errors='replace', start_new_session=True)
+                            errors='replace', start_new_session=True, env={**os.environ, 'CLAMORWORKS_WITH': beside})
 
     def pump():
         with open(log_path, mode, encoding='utf-8') as log:

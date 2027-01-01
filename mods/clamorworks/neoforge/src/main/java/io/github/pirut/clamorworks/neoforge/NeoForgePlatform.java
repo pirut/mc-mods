@@ -2,6 +2,8 @@ package io.github.pirut.clamorworks.neoforge;
 
 import com.mojang.authlib.GameProfile;
 import io.github.pirut.clamorworks.Platform;
+import io.github.pirut.clamorworks.access.PipedFluid;
+import io.github.pirut.clamorworks.core.Fluid;
 import java.util.Collection;
 import java.util.function.BiFunction;
 import net.minecraft.core.BlockPos;
@@ -36,6 +38,11 @@ final class NeoForgePlatform implements Platform {
     @Override
     public CreativeModeTab.Builder creativeTab() {
         return CreativeModeTab.builder();
+    }
+
+    @Override
+    public PipedFluid fluid(Fluid ours) {
+        return NeoForgePipes.fluid(ours);
     }
 
     /** The game's own list has no mod's fuels here: they are in a data map, or the item says so itself. */

@@ -3,12 +3,12 @@ package io.github.pirut.clamorworks.logistics;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.belt.BeltGraph;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Sounds;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
@@ -262,7 +262,7 @@ public abstract class FlowBlock extends BaseEntityBlock {
             int[] spot = spot(state, hit.getLocation(), pos);
             if (be.put(stack, spot[0], spot[1], false)) {
                 stack.consume(1, player);
-                level.playSound(null, pos, SoundEvents.ITEM_FRAME_ADD_ITEM, SoundSource.BLOCKS, 0.4f, 1.4f);
+                Sounds.BELT_PUT.at(level, pos);
             }
         }
         return ItemInteractionResult.sidedSuccess(level.isClientSide);
@@ -280,7 +280,7 @@ public abstract class FlowBlock extends BaseEntityBlock {
             ItemStack got = be.takeNearest(spot[0], spot[1]);
             if (!got.isEmpty()) {
                 give(player, got);
-                level.playSound(null, pos, SoundEvents.ITEM_PICKUP, SoundSource.BLOCKS, 0.2f, 1.6f);
+                Sounds.BELT_TAKE.at(level, pos);
             }
         }
         return InteractionResult.sidedSuccess(level.isClientSide);

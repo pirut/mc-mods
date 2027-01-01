@@ -66,7 +66,6 @@ public final class HeatContent {
 
     /** Loading the class declares the content; this adds the server hooks. */
     public static void init() {
-        HeatConfig.load();
         BlockUse.listen(FurnacePlates::use);
         ServerEvents.onTick(server -> {
             HeatGrid.tickAll(server);

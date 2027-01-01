@@ -11,6 +11,10 @@ public enum Status {
     NO_PLATES, SWITCHED_OFF, SHUT, VALVE, NO_PIPE_BEHIND, NO_PIPE_AHEAD, SINGING, TOO_HOT, TOO_COLD, CRACKED_HOT, CRACKED, MENDING,
     /** A reactor too little of whose heat is used; a still with no room for its tar (0) or for its fluid (its number and one). */
     HOLDING_BACK, FLARING,
+    /** A pump at lava that is no lake yet, with how many blocks it takes; a hush post with all quiet around it. */
+    NO_LAKE, QUIET,
+    /** A deep drill that doesn't stand over bedrock. */
+    NO_FLOOR,
     /** By its condition on a signal cable. */
     HELD;
 
@@ -40,6 +44,9 @@ public enum Status {
             case LOCKED -> Txt.of("status.locked", "Not researched");
             case NO_LODE -> Txt.of("status.no_lode", "No lode below");
             case NO_WATER -> Txt.of("status.no_water", "No water beside it");
+            case NO_LAKE -> Txt.of("status.no_lake", "Too little lava beside it");
+            case QUIET -> Txt.of("status.quiet", "All quiet here");
+            case NO_FLOOR -> Txt.of("status.no_floor", "No bedrock below it");
             case NO_SEEP -> Txt.of("status.no_seep", "No oil seep below");
             case NO_TECH -> Txt.of("status.no_tech", "Nothing to research");
             case DARK -> Txt.of("status.dark", "No sun");
@@ -83,6 +90,7 @@ public enum Status {
             case GREASE -> Txt.of("fluid.grease", "grease");
             case DRY_STEAM -> Txt.of("fluid.dry_steam", "dry steam");
             case HOT_WATER -> Txt.of("fluid.hot_water", "hot water");
+            case LAVA -> Txt.of("fluid.lava", "lava");
         };
     }
 
@@ -99,6 +107,7 @@ public enum Status {
             case GREASE -> Txt.of("fluid.grease.title", "Grease");
             case DRY_STEAM -> Txt.of("fluid.dry_steam.title", "Dry steam");
             case HOT_WATER -> Txt.of("fluid.hot_water.title", "Hot water");
+            case LAVA -> Txt.of("fluid.lava.title", "Lava");
         };
     }
 }

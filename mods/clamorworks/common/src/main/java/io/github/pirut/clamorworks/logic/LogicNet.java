@@ -7,8 +7,10 @@ import io.github.pirut.clamorworks.core.logic.SignalGraph;
 import io.github.pirut.clamorworks.core.logic.Signals;
 import io.github.pirut.clamorworks.logistics.BeltBlockEntity;
 import io.github.pirut.clamorworks.machine.BigBlock;
+import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.SignalPort;
+import io.github.pirut.clamorworks.world.Spot;
 import io.github.pirut.clamorworks.world.Stacks;
 import io.github.pirut.lib.Net;
 import java.util.ArrayList;
@@ -59,14 +61,14 @@ public final class LogicNet {
         Net.toServer(ASK, (player, t) -> {
             SignalWorld.Knot k = knot(player, t);
             if (k != null) Net.send(player, LIVE, live(player.serverLevel(), k));
-            else Net.send(player, LIVE, at(BlockPos.of(t.getLong("pos"))));
+            else Net.send(player, LIVE, at(Spot.get(t, "pos")));
         });
         Net.toServer(EDIT, (player, t) -> {
-            BlockPos pos = BlockPos.of(t.getLong("pos"));
+            BlockPos pos = Spot.get(t, "pos");
             if (near(player, pos)) open(player, pos);
         });
         Net.toServer(SET, (player, t) -> {
-            BlockPos pos = BlockPos.of(t.getLong("pos"));
+            BlockPos pos = Spot.get(t, "pos");
             SignalWorld w = SignalWorld.of(player.serverLevel());
             SignalWorld.Knot k = near(player, pos) ? w.make(pos) : null;
             if (k == null) return;
@@ -86,11 +88,11 @@ public final class LogicNet {
             }
         });
         Net.toServer(DIVIDER_SET, (player, t) -> {
-            BlockPos pos = BlockPos.of(t.getLong("pos"));
+            BlockPos pos = Spot.get(t, "pos");
             if (!near(player, pos) || !(player.level().getBlockEntity(pos) instanceof BeltBlockEntity belt)) return;
             belt.setRules(Stacks.quietly(player.registryAccess(), t.getCompound("filter")), t.getByte("out"), t.getByte("sort"), t.getByte("in"));
         });
-        Net.toServer(ASK_PAGE, (player, t) -> Net.send(player, PAGE, LedgerData.of(player.server).page(t)));
+        Net.toServer(ASK_PAGE, (player, t) -> Net.send(player, PAGE, LedgerData.of(player.server, Teams.team(player)).page(t)));
         Net.toServer(ASK_MAP, WorksMap::answer);
         Net.toServer(STAMP, Stamp::asked);
     }
@@ -105,7 +107,7 @@ public final class LogicNet {
     static void hold(ServerPlayer player, @Nullable BlockPos pos, int color, int knob) {
         CompoundTag t = new CompoundTag();
         if (pos != null) {
-            t.putLong("pos", pos.asLong());
+            Spot.put(t, "pos", pos);
             t.putInt("color", color);
             t.putInt("knob", knob);
         }
@@ -145,7 +147,7 @@ public final class LogicNet {
     /** Opens the small screen of a divider. */
     public static void openDivider(ServerPlayer player, BlockPos pos, BeltBlockEntity belt) {
         CompoundTag t = new CompoundTag();
-        t.putLong("pos", pos.asLong());
+        Spot.put(t, "pos", pos);
         if (!belt.filter().isEmpty()) t.put("filter", belt.filter().save(player.registryAccess()));
         t.putByte("out", (byte) belt.firstOut());
         t.putByte("sort", (byte) belt.filterOut());
@@ -156,7 +158,7 @@ public final class LogicNet {
     private static CompoundTag live(ServerLevel level, SignalWorld.Knot k) {
         SignalGraph g = SignalWorld.of(level).graph();
         CompoundTag t = new CompoundTag();
-        t.putLong("pos", k.pos.asLong());
+        Spot.put(t, "pos", k.pos);
         t.put("in", write(g.heard(k.node, SignalGraph.IN)));
         t.put("out", write(k.node.said()));
         if (k.kind == KnotKind.TIE) t.putString("set", k.set);
@@ -190,7 +192,7 @@ public final class LogicNet {
 
     @Nullable
     private static SignalWorld.Knot knot(ServerPlayer player, CompoundTag t) {
-        BlockPos pos = BlockPos.of(t.getLong("pos"));
+        BlockPos pos = Spot.get(t, "pos");
         return near(player, pos) ? SignalWorld.of(player.serverLevel()).knot(pos) : null;
     }
 
@@ -236,7 +238,7 @@ public final class LogicNet {
 
     private static CompoundTag at(BlockPos pos) {
         CompoundTag t = new CompoundTag();
-        t.putLong("pos", pos.asLong());
+        Spot.put(t, "pos", pos);
         return t;
     }
 

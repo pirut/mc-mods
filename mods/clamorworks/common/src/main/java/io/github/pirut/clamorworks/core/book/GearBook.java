@@ -9,7 +9,7 @@ public final class GearBook implements Book {
     public String items() {
         return "repeater_rifle scatter_gun blast_launcher flame_lance scatter_shell blast_shell ember_shell long_shell fire_flask "
                 + "blast_charge slow_charge swarm_charge repair_kit swivel_mount buggy crawler walker flame_turret long_gun listening_post "
-                + "plug_cell plug_big_cell plug_sun plug_shield plug_runner plug_spring plug_night plug_zapper plug_pulse plug_hush";
+                + "plug_cell plug_big_cell plug_sun plug_shield plug_runner plug_spring plug_night plug_zapper plug_pulse plug_hush plug_echo";
     }
 
     @Override
@@ -42,6 +42,8 @@ public final class GearBook implements Book {
         r.craft("plug_shield", "second_skin", 300, "6 steel_ingot, 4 relay, 3 cell, 3 gold_ingot, 1 motor", "1 plug_shield");
         r.craft("plug_zapper", "arms_length", 360, "8 wire_coil, 2 cell, 2 logic_core, 1 frame", "1 plug_zapper");
         r.craft("plug_pulse", "arms_length", 360, "2 cell, 2 logic_core, 1 tuning_fork, 1 frame", "1 plug_pulse");
+
+        r.craft("plug_echo", "second_hearing", 300, "4 echo_crystal, 3 relay, 2 copper_ingot, 1 steel_ingot", "1 plug_echo");
 
         // On wheels, tracks and legs.
         r.craft("buggy", "four_wheels", 400, "10 cog, 8 steel_ingot, 4 relay, 3 motor, 1 minecart, 1 chest", "1 buggy");
@@ -94,6 +96,8 @@ public final class GearBook implements Book {
 
         t.tech("last_word", "The Last Word", "Say it from as far away as you can.",
                 "ember_shell", "full_voice second_spark", "tar volt star", 200, 480, "gun_damage 0.15", 11, 17);
+
+        // second_hearing (plug_echo), warm_feet (plug_cinder) and hot_air (skyship) are in NetherBook, with everything else that echo cards open.
 
         // Without end, like those of heavy industry.
         t.tech("harder_knocks", "Harder Knocks", "Guns in your hands and on your vehicles hit harder. Again and again.",

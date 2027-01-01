@@ -1,10 +1,9 @@
 package io.github.pirut.clamorworks.rail;
 
 import io.github.pirut.clamorworks.core.rail.CarKind;
+import io.github.pirut.clamorworks.world.Sounds;
 import javax.annotation.Nullable;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.SimpleContainer;
@@ -24,7 +23,7 @@ import net.minecraft.world.level.Level;
  * A car with slots: engine (fuel), cargo car, and vanilla carts in a train. Being a container is what lets the game's hoppers find it; they only get at it
  * while the train stands.
  */
-public final class BoxCarEntity extends CarEntity implements Container, HasCustomInventoryScreen {
+public class BoxCarEntity extends CarEntity implements Container, HasCustomInventoryScreen {
     private static final SimpleContainer NOTHING = new SimpleContainer(0);
 
     public BoxCarEntity(EntityType<? extends BoxCarEntity> type, Level level) {
@@ -51,7 +50,7 @@ public final class BoxCarEntity extends CarEntity implements Container, HasCusto
             ItemStack left = box.port().insert(held.copy(), 0, 0, false);
             if (left.getCount() == held.getCount()) return super.use(player, held);
             if (!player.hasInfiniteMaterials()) held.setCount(left.getCount());
-            level().playSound(null, getX(), getY(), getZ(), SoundEvents.FIRECHARGE_USE, SoundSource.NEUTRAL, 0.4f, 1.3f);
+            Sounds.TRAIN_STEAM.from(this, 0.5f, 1.25f);
             return InteractionResult.CONSUME;
         }
         if (!kind.carries()) return super.use(player, held);
@@ -80,6 +79,11 @@ public final class BoxCarEntity extends CarEntity implements Container, HasCusto
     @Override
     public int getContainerSize() {
         return level().isClientSide ? CarBox.slots(kind()) : items().getContainerSize();
+    }
+
+    @Override
+    public int getMaxStackSize() {
+        return kind() == CarKind.WAGON ? CarTurret.STACK : Container.super.getMaxStackSize();
     }
 
     @Override
@@ -126,7 +130,7 @@ public final class BoxCarEntity extends CarEntity implements Container, HasCusto
     @Override
     public boolean canTakeItem(Container into, int slot, ItemStack stack) {
         // Fuel stays in the engine
-        return standing() && (kind() != CarKind.ENGINE || CarBox.fuel(stack) <= 0);
+        return standing() && kind() != CarKind.WAGON && (kind() != CarKind.ENGINE || CarBox.fuel(stack) <= 0);
     }
 
     @Override

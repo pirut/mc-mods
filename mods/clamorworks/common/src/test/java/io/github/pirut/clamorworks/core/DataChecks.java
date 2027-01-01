@@ -27,11 +27,11 @@ final class DataChecks {
             + "brass_card verdigris_card iron_card tar_card volt_card star_card bell_cast spanner tuning_fork";
     /** And what is found: a broken geode leaves it. */
     private static final String SHARD = "clamorworks:skarn_shard";
-    private static final String CARDS = "brass verdigris iron tar volt star";
+    private static final String CARDS = "brass verdigris iron tar volt star echo";
     /** The rows of the tech grid: first and last, for each book. */
     private static final Map<String, int[]> ROWS = Map.of("base", new int[] {0, 7}, "RailBook", new int[] {8, 9}, "DroneBook", new int[] {10, 12},
-            "LogicBook", new int[] {13, 14}, "GearBook", new int[] {15, 18}, "HeatBook", new int[] {19, 23});
-    private static final int LAST_COLUMN = 11;
+            "LogicBook", new int[] {13, 14}, "GearBook", new int[] {15, 18}, "HeatBook", new int[] {19, 23}, "NetherBook", new int[] {24, 31});
+    private static final int LAST_COLUMN = 17;
     private static final int HAND_BASE = 19;
 
     /** Things that are wrong, all at once. */
@@ -104,6 +104,11 @@ final class DataChecks {
                 @Override
                 public void tech(String id, String title, String blurb, String icon, String needs, String cards, int units, int ticks, String bonus, int x, int y) {
                     RAW_TECHS.add(new RawTech(name, id, title, blurb, icon, needs, cards, units, ticks, bonus, x, y));
+                }
+
+                @Override
+                public void deed(String id, String title, String blurb, String icon, String needs, String what, int x, int y) {
+                    RAW_TECHS.add(new RawTech(name, id, title, blurb, icon, needs, null, 0, 0, "", x, y));
                 }
 
                 @Override
@@ -193,9 +198,10 @@ final class DataChecks {
             w.unless(had == null, at + "there is another one of that name in " + had);
             w.unless(!t.name.isBlank() && t.name.length() <= 34, at + "the name should have 1 to 34 letters");
             w.unless(!t.blurb.isBlank() && t.blurb.length() <= 140, at + "the blurb should be one line, up to 140 letters; it has " + t.blurb.length());
-            w.unless(t.units > 0 && t.ticks > 0, at + "units and ticks must be above 0");
-            w.unless(!words(t.cards).isEmpty(), at + "needs cards");
-            for (String c : words(t.cards)) w.unless(words(CARDS).contains(c), at + "no such card \"" + c + "\"; there are " + CARDS);
+            // A deed takes no cards
+            w.unless(t.cards == null || t.units > 0 && t.ticks > 0, at + "units and ticks must be above 0");
+            w.unless(t.cards == null || !words(t.cards).isEmpty(), at + "needs cards");
+            if (t.cards != null) for (String c : words(t.cards)) w.unless(words(CARDS).contains(c), at + "no such card \"" + c + "\"; there are " + CARDS);
             w.unless(known(t.icon.contains(":") ? t.icon : "clamorworks:" + t.icon), at + "icon: " + unknown(t.icon) + " (vanilla icons are written minecraft:...)");
             if (!t.bonus.isBlank()) for (String b : t.bonus.split(", ")) {
                 w.unless(b.matches("[a-z_]+ -?[0-9]+(\\.[0-9]+)?"), at + "cannot read the bonus \"" + b + "\"; write \"arm_speed 0.1, felt 0.2\"");
@@ -263,7 +269,7 @@ final class DataChecks {
             }
             rule(null, List.of("minecraft:furnace"), List.of("*" + Category.SMELT));
             String pipe = "clamorworks:pipe";
-            rule(null, List.of("*PUMP", pipe), List.of("~WATER"));
+            rule(null, List.of("*PUMP", pipe), List.of("~WATER", "~LAVA"));
             rule(null, List.of("*BOIL", "~WATER", pipe), List.of("~STEAM"));
             rule(null, List.of("*SEEP", pipe), List.of("~CRUDE"));
             rule(null, List.of("*EXCHANGE", "*REACTOR", "~WATER", pipe), List.of("~DRY_STEAM"));
@@ -479,7 +485,7 @@ final class DataChecks {
             }
             for (String b : t.bonus().keySet()) w.unless(TechTree.BONUSES.contains(b), at + "no such bonus: " + b + ". Add it to TechTree.BONUSES");
             List<Recipe> unlocks = Recipes.unlockedBy(t.id());
-            w.unless(!unlocks.isEmpty() || !t.bonus().isEmpty(), at + "unlocks no recipe and has no bonus");
+            w.unless(!unlocks.isEmpty() || !t.bonus().isEmpty() || TechTree.deed(t.id()) != null, at + "unlocks no recipe and has no bonus");
             before.add(t.id());
             if (!sound) continue;
             // With nothing but what it needs, its cards can be made; and once it is done, so can everything it unlocks.
@@ -513,7 +519,7 @@ final class DataChecks {
     /** No chain of recipes gives more than went in, and each kind of punch card costs more than the one before. */
     static void costs() {
         Wrong w = new Wrong();
-        Map<String, Double> price = new HashMap<>(Map.of("~WATER", 1e-6, "~STEAM", 0.005, "~CRUDE", 0.02, SHARD, 8.0));
+        Map<String, Double> price = new HashMap<>(Map.of("~WATER", 1e-6, "~LAVA", 1e-4, "~STEAM", 0.005, "~CRUDE", 0.02, SHARD, 8.0));
         for (Vanilla.Item v : Vanilla.ALL.values()) if (v.from().isEmpty()) price.put(v.id(), 1.0);
         GIVEN.forEach((id, takes) -> {
             if (takes.isEmpty()) price.putIfAbsent(id, 2.0);
@@ -529,6 +535,8 @@ final class DataChecks {
                 offer(price, falling, id, least);
             });
             for (Recipe r : Recipes.all()) {
+                // What is dug out of the floor is raw, like what comes out of a lode
+                if (r.category() == Category.DEEP) continue;
                 int parts = 0;
                 for (Ing i : r.out()) parts += i.count();
                 double cost = sum(price, r.in(), r.fluidIn());
@@ -586,6 +594,11 @@ final class DataChecks {
         Check.equal(0.0, r.bonus(TechTree.FELT), "no bonus yet");
         for (Tech t : TechTree.all()) {
             if (r.has(t.id())) continue;
+            if (TechTree.deed(t.id()) != null) {
+                Check.that(!r.start(t.id()), "cards don't do it: " + t.id());
+                r.done.add(t.id());
+                continue;
+            }
             Check.that(r.start(t.id()), "start " + t.id());
             // Small steps must add up in spite of rounding.
             int steps = 0;

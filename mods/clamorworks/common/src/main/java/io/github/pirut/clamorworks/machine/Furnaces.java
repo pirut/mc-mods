@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.machine;
 import io.github.pirut.clamorworks.logistics.ArmBlock;
 import io.github.pirut.clamorworks.logistics.FlowBlock;
 import io.github.pirut.clamorworks.skarn.Din;
+import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.ItemPort;
 import io.github.pirut.clamorworks.world.Works;
 import java.util.IdentityHashMap;
@@ -61,6 +62,11 @@ public final class Furnaces {
             return got.isEmpty() && Fuel.ticks(box.getItem(FUEL)) <= 0 ? take(FUEL, want, max, simulate) : got;
         }
 
+        /** Nobody knows who placed a furnace: it goes with the works it stands in. */
+        private int whose() {
+            return box.getLevel() instanceof ServerLevel level ? Teams.about(level, box.getBlockPos()) : Teams.EVERYONE;
+        }
+
         private ItemStack take(int slot, Predicate<ItemStack> want, int max, boolean simulate) {
             ItemStack have = box.getItem(slot);
             if (have.isEmpty() || !want.test(have)) return ItemStack.EMPTY;
@@ -68,7 +74,7 @@ public final class Furnaces {
             if (simulate) return have.copyWithCount(n);
             ItemStack got = box.removeItem(slot, n);
             box.setChanged();
-            if (slot == RESULT) Works.made(box.getLevel(), got);
+            if (slot == RESULT) Works.made(box.getLevel(), got.getItem(), n, whose());
             return got;
         }
 
@@ -97,7 +103,7 @@ public final class Furnaces {
                 if (have.isEmpty()) box.setItem(slot, stack.copyWithCount(n));
                 else have.grow(n);
                 box.setChanged();
-                Works.used(box.getLevel(), stack.getItem(), n);
+                Works.used(box.getLevel(), stack.getItem(), n, whose());
             }
             return n == stack.getCount() ? ItemStack.EMPTY : stack.copyWithCount(stack.getCount() - n);
         }

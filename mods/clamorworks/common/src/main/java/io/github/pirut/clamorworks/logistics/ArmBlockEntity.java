@@ -3,14 +3,16 @@ package io.github.pirut.clamorworks.logistics;
 import io.github.pirut.clamorworks.core.Hand;
 import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.clamorworks.machine.Fuel;
-import io.github.pirut.clamorworks.machine.TechState;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.Din;
+import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.Builder;
 import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Hum;
 import io.github.pirut.clamorworks.world.ItemPort;
 import io.github.pirut.clamorworks.world.PowerNode;
 import io.github.pirut.clamorworks.world.SignalPort;
+import io.github.pirut.clamorworks.world.Sounds;
 import io.github.pirut.clamorworks.world.Stacks;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -150,8 +152,8 @@ public final class ArmBlockEntity extends BlockEntity implements PowerNode, Buil
     }
 
     /** The most it takes of a kind at a swing. */
-    private static int hand(ServerLevel level, ArmKind kind, ItemStack of) {
-        return Math.min(kind.hand(TechState.get(level.getServer()).bonus(TechTree.ARM_LOAD)), of.getMaxStackSize());
+    private int hand(ServerLevel level, ArmKind kind, ItemStack of) {
+        return Math.min(kind.hand(Teams.research(this).bonus(TechTree.ARM_LOAD)), of.getMaxStackSize());
     }
 
     private boolean pick(ServerLevel level, BlockPos pos, ArmKind kind) {
@@ -255,7 +257,7 @@ public final class ArmBlockEntity extends BlockEntity implements PowerNode, Buil
     }
 
     private void swing(ServerLevel level, ArmKind kind, Phase next) {
-        double bonus = Math.max(0, TechState.get(level.getServer()).bonus(TechTree.ARM_SPEED));
+        double bonus = Math.max(0, Teams.research(this).bonus(TechTree.ARM_SPEED));
         double speed = (1 + bonus) * (kind.burns() ? 1 : Mth.clamp(satisfaction, MIN_POWER, 1));
         phase = next;
         length = left = Math.max(1, (int) Math.round(kind.cycle / 2.0 / speed));
@@ -453,9 +455,24 @@ public final class ArmBlockEntity extends BlockEntity implements PowerNode, Buil
         return shown.carried;
     }
 
+    /** Each way is a sound: over, and lighter back. */
+    private void heard(Swing s) {
+        if (s.phase != Phase.OVER && s.phase != Phase.BACK) return;
+        Sounds.Sound sound = switch (kind()) {
+            case BURNER -> Sounds.ARM_BURNER;
+            case SWING -> Sounds.ARM_SWING;
+            case LONG -> Sounds.ARM_LONG;
+            case QUICK -> Sounds.ARM_QUICK;
+            case BULK -> Sounds.ARM_BULK;
+        };
+        boolean over = s.phase == Phase.OVER;
+        Hum.tap(level, worldPosition, sound, over ? 1 : 0.45f, (over ? 0.95f : 1.05f) + 0.08f * level.random.nextFloat());
+    }
+
     private void show(Swing s) {
         Swing last = coming.isEmpty() ? shown : coming.peekLast();
         if (last.phase == s.phase && last.start == s.start && last.carried.getCount() == s.carried.getCount()) return;
+        if (shown != IDLE && last.start != s.start && level != null) heard(s);
         if (shown == IDLE) shown = s;
         else coming.add(s);
         // Nobody asks an arm out of sight how it stands

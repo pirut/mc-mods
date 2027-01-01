@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Sounds;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -12,9 +13,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvent;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
@@ -50,27 +48,27 @@ final class PoleSpanner {
         if (first == post) {
             BlockState state = level.getBlockState(pos);
             level.setBlock(pos, state.rotate(Rotation.CLOCKWISE_90), Block.UPDATE_ALL);
-            say(level, player, post, Txt.of("post.turned", "Turned"), SoundEvents.COPPER_BULB_TURN_ON);
+            say(level, player, post, Txt.of("post.turned", "Turned"), Sounds.TOOL_SPANNER);
             return;
         }
         if (first == null) {
             MARKS.put(player.getUUID(), new Mark(level, pos, level.getGameTime() + PATIENCE));
-            say(level, player, post, Txt.of("post.first", "Now another pole, to cut or join the wire between them"), SoundEvents.LEASH_KNOT_PLACE);
+            say(level, player, post, Txt.of("post.first", "Now another pole, to cut or join the wire between them"), Sounds.WIRE_JOIN);
             return;
         }
         switch (PowerGrid.of(level).toggle(first, post)) {
-            case CUT -> say(level, player, post, Txt.of("post.cut", "Wire cut"), SoundEvents.SHEEP_SHEAR);
-            case JOINED -> say(level, player, post, Txt.of("post.joined", "Wire joined"), SoundEvents.LEASH_KNOT_PLACE);
+            case CUT -> say(level, player, post, Txt.of("post.cut", "Wire cut"), Sounds.WIRE_CUT);
+            case JOINED -> say(level, player, post, Txt.of("post.joined", "Wire joined"), Sounds.WIRE_JOIN);
             case TOO_FAR -> say(level, player, post, Txt.of("post.too_far", "Too far apart. A wire between these reaches %s blocks",
-                    Math.min(first.reach(), post.reach())).withStyle(ChatFormatting.YELLOW), SoundEvents.DISPENSER_FAIL);
-            case FULL -> say(level, player, post, Txt.of("post.full", "No room for another wire on one of these").withStyle(ChatFormatting.YELLOW), SoundEvents.DISPENSER_FAIL);
+                    Math.min(first.reach(), post.reach())).withStyle(ChatFormatting.YELLOW), Sounds.TOOL_REFUSE);
+            case FULL -> say(level, player, post, Txt.of("post.full", "No room for another wire on one of these").withStyle(ChatFormatting.YELLOW), Sounds.TOOL_REFUSE);
         }
     }
 
-    private static void say(ServerLevel level, Player player, PostBlockEntity post, Component line, SoundEvent sound) {
+    private static void say(ServerLevel level, Player player, PostBlockEntity post, Component line, Sounds.Sound sound) {
         player.displayClientMessage(line, true);
         BlockPos p = post.getBlockPos();
-        level.playSound(null, p, sound, SoundSource.BLOCKS, 0.8f, 1);
+        sound.at(level, p);
         level.sendParticles(ParticleTypes.WAX_OFF, p.getX() + 0.5, p.getY() + post.kind().height - 0.4, p.getZ() + 0.5, 8, 0.3, 0.3, 0.3, 0);
     }
 

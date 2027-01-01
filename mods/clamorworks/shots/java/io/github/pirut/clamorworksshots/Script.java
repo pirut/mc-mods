@@ -4,11 +4,23 @@ import com.mojang.blaze3d.platform.InputConstants;
 import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.DemoCommand;
 import io.github.pirut.clamorworks.ModItems;
+import io.github.pirut.clamorworks.client.Takes;
+import io.github.pirut.clamorworks.client.jei.Jei;
+import io.github.pirut.clamorworks.client.screen.Handbook;
 import io.github.pirut.clamorworks.client.screen.HandbookScreen;
+import io.github.pirut.clamorworks.client.screen.PlannerScreen;
+import io.github.pirut.clamorworks.client.settings.SettingsScreen;
+import io.github.pirut.clamorworks.core.Category;
+import io.github.pirut.clamorworks.core.Ing;
+import io.github.pirut.clamorworks.core.Recipe;
+import io.github.pirut.clamorworks.core.Recipes;
 import io.github.pirut.clamorworks.core.Waking;
+import io.github.pirut.clamorworks.core.access.Pages;
 import io.github.pirut.clamorworks.core.rail.CarKind;
 import io.github.pirut.clamorworks.core.rail.RailGraph;
 import io.github.pirut.clamorworks.core.rail.Train;
+import io.github.pirut.clamorworks.core.settings.AllSettings;
+import io.github.pirut.clamorworks.core.settings.Setting;
 import io.github.pirut.clamorworks.demo.DemoGear;
 import io.github.pirut.clamorworks.demo.Demos;
 import io.github.pirut.clamorworks.demo.Part;
@@ -18,7 +30,9 @@ import io.github.pirut.clamorworks.gear.Vehicle;
 import io.github.pirut.clamorworks.logic.LogicNet;
 import io.github.pirut.clamorworks.logic.Stamp;
 import io.github.pirut.clamorworks.logistics.BeltWorld;
+import io.github.pirut.clamorworks.machine.Hands;
 import io.github.pirut.clamorworks.machine.MachineBlockEntity;
+import io.github.pirut.clamorworks.machine.MachineFill;
 import io.github.pirut.clamorworks.machine.MachineMenu;
 import io.github.pirut.clamorworks.machine.MachineNet;
 import io.github.pirut.clamorworks.plan.PlanNet;
@@ -108,7 +122,8 @@ final class Script implements Runnable {
 
     /** The pictures of a short run, besides those of screens: one or two of everything there is. */
     private static final Set<String> FEW = Set.of("06-curve-and-slope", "08-belt-iron-straight", "08-belt-iron-slope", "09-divider", "10-arms", "13-fabricators", "20-defence",
-            "21-great-bell", "80-logic", "81-logic-desks", "85-heat", "86-reactor", "89-pump-and-tunnel", "98-trains", "98-signals", "95-drone-tower", "96-tagged-chest",
+            "21-great-bell", "80-logic", "81-logic-desks", "85-heat", "86-reactor", "89-pump-and-tunnel", "91-nether", "91-echo-chamber",
+            "98-trains", "98-signals", "95-drone-tower", "96-tagged-chest",
             "99-express", "99-high-speed-rail-corner", "99-high-speed-rail-slope", "99-gun-car", "101-vehicles", "102-turrets", "104-long-gun");
 
     private final Shots mod;
@@ -166,13 +181,18 @@ final class Script implements Runnable {
             p.getInventory().clearContent();
             start = p.blockPosition();
         });
+        if (mod.list) {
+            recipeList();
+            return;
+        }
+        if (Jei.check != null) failures.add("another mod's recipe list is in a run that is to be without");
         long built = System.currentTimeMillis();
         if (mod.few) buildAll();
         factory = part(Demos.FACTORY);
         if (factory == null) throw new IllegalStateException("no factory");
         at(factory);
         // These take a while to get going, so they start now. The others begin when the camera is there
-        Part logic = part("logic"), heat = part("heat"), trains = part("trains");
+        Part logic = part("logic"), heat = part("heat"), trains = part("trains"), nether = part("nether");
 
         step("items", this::items);
         world("01-loops", 0, 17, -12, 0, 0, 10);
@@ -257,11 +277,15 @@ final class Script implements Runnable {
         });
 
         handbook();
+        step("by hand", this::byHand);
+        step("planner", this::planner);
+        step("settings", this::settings);
         step("settings copied", this::copied);
         step("pipes by hand", this::pipes);
 
         if (logic != null) logic(logic);
         if (heat != null) heat(heat);
+        if (nether != null) nether(nether);
         if (trains != null) trains(trains);
         express();
         drones();
@@ -279,6 +303,120 @@ final class Script implements Runnable {
         step("zoo", this::zoo);
         step("attack", this::attack);
         step("swarm by night", () -> swarm("night", NIGHT, 33, 0, 31, 30, 9, 16, 54, 0, 34));
+    }
+
+    // ------------------------------------------------------------------ with another mod's list of recipes
+
+    /** Everything we give to JEI: pages that are full, places to drag to, areas to click on, and the plus. */
+    private void recipeList() throws Exception {
+        factory = build(Demos.FACTORY);
+        if (factory == null) throw new IllegalStateException("no factory");
+        at(factory);
+        step("recipe list", () -> {
+            waitFor("JEI to be ready", 180_000, () -> client(() -> Jei.check != null));
+            String says = client(() -> Jei.check.get());
+            note("jei", says);
+            if (!says.contains("works=true")) throw new IllegalStateException(says);
+        });
+        for (String page : Pages.all().keySet()) step("page " + page, () -> {
+            client(() -> {
+                Jei.open.accept(page);
+                return null;
+            });
+            waitFor("the page " + page, 20_000, () -> client(() -> mc().screen != null));
+            aside();
+            Thread.sleep(700);
+            mod.shot("31-jei-" + page.replace('_', '-'), true);
+            close();
+        });
+        for (String name : new String[] {"fabricator_clips", "still", "mixer", "boiler_1"}) step("beside " + name, () -> {
+            open(factory, name);
+            Thread.sleep(700);
+            String says = client(() -> Jei.look.get());
+            note("jei_" + name, says);
+            if (!says.contains("beside=true") || says.contains("click_on=0")) throw new IllegalStateException(says);
+            mod.shot("30-beside-" + name.replace('_', '-'), true);
+            close();
+        });
+        step("the plus", this::plus);
+        Part logic = build("logic");
+        if (logic == null) return;
+        at(logic);
+        step("drag into the constant board", () -> {
+            look(-2.5, 2, -3, -4, 0, 0);
+            Thread.sleep(2000);
+            edit(-4, 0, 0);
+            waitFor("the board", 20_000, () -> client(() -> mc().screen instanceof Takes));
+            String says = client(() -> Jei.look.get());
+            note("jei_board", says);
+            if (!says.contains("beside=true") || says.contains("drag_to=0")) throw new IllegalStateException(says);
+            client(() -> {
+                List<Takes.Place> places = ((Takes) mc().screen).places("minecraft:coal");
+                places.get(places.size() - 1).put().run();
+                return null;
+            });
+            Thread.sleep(700);
+            mod.shot("31-screen-coal-dragged", true);
+            close();
+        });
+    }
+
+    /** Words like "a=1 b=2" as facts of their own. */
+    private void note(String name, String says) {
+        for (String w : says.split(" ")) if (w.indexOf('=') > 0) facts.put(name + "." + w.substring(0, w.indexOf('=')), w.substring(w.indexOf('=') + 1));
+    }
+
+    /** Sets a fabricator to another recipe, with what that takes for two rounds in the pockets: it has to take the half. */
+    private void plus() throws Exception {
+        open(factory, "fabricator_clips");
+        BlockPos at = factory.machines.get("fabricator_clips");
+        String now = ask(p -> ((MachineBlockEntity) p.serverLevel().getBlockEntity(at)).recipe().id());
+        Recipe to = Recipes.in(Category.CRAFT).stream().filter(r -> !r.id().equals(now) && r.tech() == null && r.in().size() == 2).findFirst().orElseThrow();
+        server(p -> {
+            p.getInventory().clearContent();
+            for (Ing i : to.in()) p.getInventory().add(stack(i.item(), 2 * i.count()));
+        });
+        Thread.sleep(500);
+        client(() -> {
+            MachineFill.ask((MachineMenu) mc().player.containerMenu, to.id(), false);
+            return null;
+        });
+        Thread.sleep(1000);
+        server(p -> {
+            if (!(p.serverLevel().getBlockEntity(at) instanceof MachineBlockEntity m) || m.recipe() == null || !m.recipe().id().equals(to.id())) {
+                throw new IllegalStateException("the plus did not set the recipe " + to.id());
+            }
+            for (Ing i : to.in()) {
+                int left = p.getInventory().countItem(ModItems.item(i.item()));
+                if (left != i.count()) throw new IllegalStateException("the plus left " + left + " " + i.item() + " instead of " + i.count());
+            }
+        });
+        mod.shot("30-screen-after-the-plus", true);
+        close();
+        empty();
+    }
+
+    /** The screen of settings by its command, and a preset and back: what is changed has to hold at once. */
+    private void settings() throws Exception {
+        String before = ask(p -> AllSettings.now(Setting.Side.WORLD).toString());
+        client(() -> {
+            mc().player.connection.sendCommand("clamorworks settings");
+            return null;
+        });
+        waitFor("the settings", 20_000, () -> client(() -> mc().screen instanceof SettingsScreen));
+        aside();
+        Thread.sleep(900);
+        mod.shot("31-screen-settings", true);
+        close();
+        for (String preset : List.of("calm", "normal")) {
+            client(() -> {
+                mc().player.connection.sendCommand("clamorworks settings preset " + preset);
+                return null;
+            });
+            waitFor("the preset " + preset, 20_000, () -> ask(p -> AllSettings.preset(preset).fits(AllSettings.now(Setting.Side.WORLD))));
+        }
+        String after = ask(p -> AllSettings.now(Setting.Side.WORLD).toString());
+        if (!after.equals(before)) throw new IllegalStateException("the settings were " + before + " and are " + after);
     }
 
     // ------------------------------------------------------------------ the other parts
@@ -404,6 +542,25 @@ final class Script implements Runnable {
         world("89-pump-and-tunnel", 28, 3.2, 4, 31, 0.5, 9);
         world("90-stills", 32, 6.5, 24, 25, 1.2, 14);
         for (String name : new String[] {"reactor", "exchanger", "turbine_1", "mast_2", "bore_plates", "pump", "still_light"}) {
+            step("screen " + name, () -> {
+                open(p, name);
+                mod.shot("31-screen-" + name.replace('_', '-'), true);
+                close();
+            });
+        }
+    }
+
+    /** Lava, sound and the floor of the world, on land that only counts as nether. */
+    private void nether(Part p) throws Exception {
+        at(p);
+        fov(WIDE);
+        look(3, 14, -9, 3, 0, 12);
+        works(p, 420);
+        world("91-nether", 3, 15, -10, 3, 0, 13);
+        fov(NEAR);
+        world("91-lava-engines", -14, 4.5, -1, -12, 0.8, 6);
+        world("91-echo-chamber", 0, 5, 3, 0, 1, 11);
+        for (String name : new String[] {"echo_chamber", "deep_drill", "lava_engine_1", "din_dynamo", "hush_post"}) {
             step("screen " + name, () -> {
                 open(p, name);
                 mod.shot("31-screen-" + name.replace('_', '-'), true);
@@ -1041,6 +1198,83 @@ final class Script implements Runnable {
             mod.shot("44-how-its-made-list", true);
             close();
         });
+    }
+
+    /** Relays out of ingots, made by hand: once taken back in the middle, when nothing may be lost, and once to the end. */
+    private void byHand() throws Exception {
+        String relay = "clamorworks:relay";
+        Map<String, Integer> had = new LinkedHashMap<>();
+        for (String s : "minecraft:iron_ingot minecraft:copper_ingot minecraft:coal minecraft:stone".split(" ")) had.put(s, 12);
+        server(p -> {
+            p.setGameMode(GameType.SURVIVAL);
+            p.getInventory().clearContent();
+            had.forEach((id, n) -> p.getInventory().add(ModItems.stack(id, n)));
+        });
+        try {
+            Thread.sleep(1000);
+            client(() -> {
+                Handbook.open(null, relay);
+                return null;
+            });
+            waitFor("the page", 10_000, () -> client(() -> mc().screen instanceof HandbookScreen));
+            Thread.sleep(900);
+            mod.shot("45-by-hand", true);
+            client(() -> {
+                Hands.make(relay, 2);
+                return null;
+            });
+            waitFor("busy hands", 10_000, () -> ask(p -> p.getInventory().countItem(ModItems.item("minecraft:iron_ingot")) < 12 || p.getInventory().countItem(ModItems.item("minecraft:copper_ingot")) < 12));
+            Thread.sleep(1500);
+            mod.shot("45-by-hand-at-work", true);
+            if (!ask(p -> p.saveWithoutId(new CompoundTag()).contains("clamorworks_hands"))) throw new IllegalStateException("the queue isn't saved with the player");
+            client(() -> {
+                Hands.takeBack(0, relay);
+                return null;
+            });
+            waitFor("empty hands", 10_000, () -> ask(p -> !p.saveWithoutId(new CompoundTag()).contains("clamorworks_hands")));
+            // As ingots, or as the cogs and coils they were made into
+            int[] left = ask(p -> new int[] {p.getInventory().countItem(ModItems.item("minecraft:iron_ingot")) + p.getInventory().countItem(ModItems.item("cog")) / 4 * 3,
+                    p.getInventory().countItem(ModItems.item("minecraft:copper_ingot")) + p.getInventory().countItem(ModItems.item("wire_coil")) / 5 * 3});
+            facts.put("hands_gave_back", left[0] + " iron and " + left[1] + " copper of 12 each");
+            if (left[0] != 12 || left[1] != 12) throw new IllegalStateException("taken back: " + left[0] + " iron and " + left[1] + " copper of 12 each");
+            client(() -> {
+                Hands.make(relay, 2);
+                return null;
+            });
+            Thread.sleep(800);
+            close();
+            Thread.sleep(600);
+            mod.shot("45-by-hand-in-the-world", true);
+            waitFor("two relays", 90_000, () -> ask(p -> p.getInventory().countItem(ModItems.item(relay)) >= 2));
+        } finally {
+            server(p -> {
+                p.setGameMode(GameType.CREATIVE);
+                p.getInventory().clearContent();
+            });
+        }
+        close();
+    }
+
+    /** Thirty motors a minute, as a list and as a tree. */
+    private void planner() throws Exception {
+        client(() -> {
+            PlannerScreen s = new PlannerScreen(null);
+            s.pick("clamorworks:motor");
+            mc().setScreen(s);
+            return null;
+        });
+        Thread.sleep(900);
+        mod.shot("45-planner", true);
+        client(() -> {
+            // The plate with the tree on it
+            Screen s = mc().screen;
+            int w = Mth.clamp(s.width - 16, 176, 380), h = Mth.clamp(s.height - 16, 200, 320);
+            s.mouseClicked((s.width - w) / 2.0 + 88, (s.height - h) / 2.0 + 10, 0);
+            return null;
+        });
+        Thread.sleep(900);
+        mod.shot("45-planner-tree", true);
+        close();
     }
 
     /** The slot of a chest of six rows that is in the middle of the window. */

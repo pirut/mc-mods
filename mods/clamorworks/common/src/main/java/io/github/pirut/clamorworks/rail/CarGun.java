@@ -4,9 +4,13 @@ import io.github.pirut.clamorworks.core.rail.Car;
 import io.github.pirut.clamorworks.core.rail.CarKind;
 import io.github.pirut.clamorworks.core.rail.Train;
 import io.github.pirut.clamorworks.gear.LongGunCore;
+import io.github.pirut.clamorworks.machine.TechState;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.ItemPort;
+import java.util.UUID;
 import java.util.function.Predicate;
+import javax.annotation.Nullable;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.RegistryAccess;
@@ -16,7 +20,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
-/** The long gun on a gun car, on the server. It loads with the steam of its train's engine, and aims and fires only while the train stands. */
+/** The long gun on a long gun wagon, on the server. It loads with the steam of its train's engine, and aims and fires only while the train stands. */
 final class CarGun implements LongGunCore.Mount, ItemPort {
     /** From the top of the rails to what the barrel turns on, and from there to its mouth, in blocks. */
     static final double PIVOT = 26 / 16.0, BARREL = 2.1;
@@ -28,20 +32,23 @@ final class CarGun implements LongGunCore.Mount, ItemPort {
     private Vec3 at = Vec3.ZERO;
     private boolean faced, stale = true, cold;
     private String said = "";
+    @Nullable
+    private UUID owner;
 
     CarGun(CarBox box) {
         this.box = box;
     }
 
     /** One tick, with its car in the world. */
-    void tick(ServerLevel level, Train t, RailWorld world) {
-        if (!(box.entity instanceof GunCarEntity e) || e.isRemoved()) return;
+    void tick(Train t, Railway rails) {
+        if (!(box.entity instanceof GunCarEntity e) || e.isRemoved() || !(e.level() instanceof ServerLevel level)) return;
+        owner = Railway.owner(t);
         at = e.position();
         if (!faced) {
             faced = true;
             core.face(180 - e.getYRot(), 35);
         }
-        cold = core.wants() && !steam(t, world);
+        cold = core.wants() && !steam(t, rails);
         core.serve(level, cold ? 0 : 1, t.speed() == 0);
         if (!stale && (level.getGameTime() + box.car.id) % 10 != 0) return;
         String now = Component.Serializer.toJson(status(), RegistryAccess.EMPTY);
@@ -54,10 +61,10 @@ final class CarGun implements LongGunCore.Mount, ItemPort {
         e.show(tag);
     }
 
-    private static boolean steam(Train t, RailWorld world) {
+    private static boolean steam(Train t, Railway rails) {
         for (Car c : t.cars()) {
             if (c.kind != CarKind.ENGINE) continue;
-            if (c.heat <= 0) c.heat += world.fuel(t, c);
+            if (c.heat <= 0) c.heat += rails.fuel(t, c);
             if (c.heat <= 0) continue;
             c.heat -= STEAM;
             return true;
@@ -67,6 +74,11 @@ final class CarGun implements LongGunCore.Mount, ItemPort {
 
     Component status() {
         return cold ? Txt.of("gun_car.cold", "Loads with the steam of its engine. Put fuel in").withStyle(ChatFormatting.YELLOW) : core.status();
+    }
+
+    @Override
+    public TechState research(ServerLevel level) {
+        return Teams.research(level.getServer(), owner);
     }
 
     void faced() {

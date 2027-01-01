@@ -36,6 +36,11 @@ public final class ItemKey {
         return one.copyWithCount(n);
     }
 
+    /** Nothing but the item: no components of its own. */
+    boolean plain() {
+        return one.getComponentsPatch().isEmpty();
+    }
+
     public Item item() {
         return one.getItem();
     }

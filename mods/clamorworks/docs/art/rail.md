@@ -1,5 +1,40 @@
 # Art wanted: trains
 
+## Wanted first: the Gun Wagon and hurt cars (SPEC4 section 10)
+
+### `cw_models/gun_wagon.json`: size [1,2,2], plus `textures/item/gun_wagon.png` and `models/item/gun_wagon.json`
+
+An open flat car of the `cargo_car` family with the **Crossbow Turret's head in the middle of it**: who knows the turret has to know this at once. It shoots all round while the train runs, so nothing on the car may stand higher than
+y = 17 but the head itself. Low armour sides (slab stone and iron, 4-5 px over the floor), an open clip box at the front end with clips to be seen in it, at the back end a **stand for a gunner**: a step and a low iron shield left and right, open
+to the front. z -6..22, 15 wide, as `cargo_car`.
+
+| bone | parent | moves | what it is |
+| --- | --- | --- | --- |
+| `body`, `wheels_front`, `wheels_back` | | | as `cargo_car`'s, `roll` too |
+| `yaw` | body | turned by code about y | the turret's turntable, pivot **[8,13,8]** |
+| `pitch` | yaw | turned by code about x, -35..75 degrees | pivot **[8,20,8]**. Positive = up |
+| `bow`, `string1`, `string2`, `bolt1`..`bolt5` | pitch / bow | `fire` | the head of `bolt_turret` as it is, moved down 5 px. A little smaller is fine: turned across, the bow may reach over the sides by up to 6 px, not more |
+| `tube1`..`tube5` | bow | no quads | as `bolt_turret`'s: code draws the tracers from them |
+| `clips` | body | shown by code | the clips in the box: hidden when it is empty |
+| `clips_2`, `clips_3` | body | shown by code | *(added by the art)* more clips: show `clips_2` from a third full, `clips_3` from two thirds. Hide all three when it is empty |
+| `seat` | body | no quads | where the gunner stands or sits, pivot about [8,8,19]: behind the head, eyes over it |
+
+anims: `roll` as the other cars; `fire` one-shot, 0.5 s, `idle` 3.0 s, both as `bolt_turret`'s and touching **only** bones below `yaw`, so that code can run them on top of `roll`.
+
+### Hurt cars: all of `engine`, `cargo_car`, `tank_car`, `gun_wagon`, `gun_car`
+
+One more bone each, **shown by code** below half of a car's health:
+
+| bone | parent | what it is |
+| --- | --- | --- |
+| `hurt_2` | body | *(added by the art)* the second step, **shown by code** below a quarter, on top of `hurt`: soot, holes, torn plates, more boards hanging. **Hide it above that, like `hurt`: a bone nobody hides is always drawn** |
+| `hurt` | body | dents, cracks and bite marks laid over the sides and the frame, half a pixel out, a bent plate or two, one board hanging loose. No new outline to speak of, but seen from 15 blocks away. Dark slab stone and bare steel tones, nothing red |
+
+*(added by the art)* anim `wreck`, one-shot 0.6 s, on all five: the car drops on a broken axle, leans and stays so. Play it in place of `roll` for a car that is done for, if it stands there for a moment before it goes.
+
+Smoke (from a quarter of the health down) and sparks are code's. Where: no-quad bone `wound`, parent `body`, a place on top of the car where it may burn; the middle of the car if there is none.
+
+
 ## New and wanted first: `high_speed_rail` (SPEC3 section 1)
 
 A real rail: a block of the game's own kind, flat on the ground, drawn from two flat pictures exactly as vanilla's `rail` is. It lies next to vanilla rails all the time, so it must fit them to the pixel
@@ -134,3 +169,14 @@ Drawn whole by code, like the other cars. z -6..22, 15 wide at rest.
 
 anims: `roll` as the other cars; `fire` one-shot 1.6 s, same beats as the long gun's (barrel back 6 px).
 **Never hold it lower than 30 degrees**, also while it travels: level, the barrel would go through the car in front. At 80 degrees the breech just clears the deck.
+
+### Gun Wagon and hurt cars (done)
+
+Names, pivots and anims are as asked at the top. What to know:
+
+- The head is the crossbow turret's in the turret's own materials, shorter (stock z -9..18) and narrower: the bow is 26 px wide, 5.5 over each side. `tube1..5` are at [8,19,-10].
+- The clip box holds three clips: `clips`, `clips_2`, `clips_3`. **Hide each one that isn't there**; all three when it is empty.
+- Damage is two sheets of marks over the sides, clear between them, and loose boards: `hurt` = claws and cracks (below half), `hurt_2` = soot, holes, more loose boards (below a quarter, with `hurt`). **Both have to be hidden on a whole car.**
+- `wound` is on all five: engine [8,22,6], cargo [5,13,15], tank [10,20,4], long gun [4,9,17], gun wagon [4,9,4].
+- `seat` stands still, as asked. When the gun looks back, the bow goes through the gunner; turning the seat with the gun (11 px behind [8,8]) would avoid it.
+- Pointed steeply down (under about -20) along its own car, the bow cuts into the clip box or the shields.

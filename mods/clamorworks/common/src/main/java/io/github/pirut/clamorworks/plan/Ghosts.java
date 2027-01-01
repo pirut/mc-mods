@@ -1,9 +1,11 @@
 package io.github.pirut.clamorworks.plan;
 
+import io.github.pirut.clamorworks.core.Spots;
 import io.github.pirut.clamorworks.core.drone.DroneGrid;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Done;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Site;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Task;
+import io.github.pirut.clamorworks.core.drone.Vigil;
 import io.github.pirut.clamorworks.core.plan.PlanShape;
 import io.github.pirut.clamorworks.core.plan.Tiers;
 import io.github.pirut.clamorworks.core.plan.Turn;
@@ -11,10 +13,14 @@ import io.github.pirut.clamorworks.drone.ChunkFeed;
 import io.github.pirut.clamorworks.drone.DroneLevel;
 import io.github.pirut.clamorworks.drone.ItemKey;
 import io.github.pirut.clamorworks.drone.TagUse;
+import io.github.pirut.clamorworks.drone.Whose;
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.Mending;
 import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Lands;
+import io.github.pirut.clamorworks.world.Spot;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -26,6 +32,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -57,6 +64,8 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class Ghosts extends SavedData {
     private static final String NAME = "clamorworks_plans";
+    /** Orders of one player that can be taken back, and ticks until a finished one is forgotten otherwise. */
+    private static final int BACK = 8, REMEMBERED = 1200;
     /** Most of them in a level. */
     private static final int MOST = 120_000;
     /** Ticks until somebody who was told that they may not build somewhere tries again. */
@@ -77,6 +86,9 @@ public final class Ghosts extends SavedData {
         /** In whose name it is built; null for nobody's. */
         @Nullable
         final UUID by;
+        /** Something that was broken and is to be put back: whose it was. Nobody has to allow that, but it stays theirs. */
+        @Nullable
+        UUID owner;
         Site<ItemKey> site;
         /** Until then it isn't asked again whether this may be built there: for drones, and for somebody who does it by hand. */
         long denied, refused;
@@ -89,6 +101,17 @@ public final class Ghosts extends SavedData {
             this.paste = paste;
             this.tagOnly = tagOnly;
             this.by = by;
+        }
+
+        /** Whose drones build it. */
+        @Nullable
+        UUID who() {
+            return by != null ? by : owner;
+        }
+
+        Ghost of(@Nullable UUID owner) {
+            this.owner = owner;
+            return this;
         }
     }
 
@@ -116,13 +139,37 @@ public final class Ghosts extends SavedData {
         }
     }
 
-    /** Somebody's last paste, for taking it back. */
-    private static final class Undo {
-        final int paste;
+    /** All that came of one paste or one marker: how far it is, and how to take it back. */
+    static final class Order {
+        final int id;
+        final Remote.Kind kind;
+        final String name;
+        @Nullable
+        final UUID by;
+        final int x0, z0, x1, z1;
+        /** From the map, for a place where nobody may be: {@link RemoteWork} keeps towers awake for it. */
+        final boolean far;
+        /** Which of the level's lands it is in: see {@link Lands#at}. */
+        int part;
+        int total, left;
+        /** When something was last done for it, and when all was. */
+        long moved = Long.MIN_VALUE, finished = Long.MIN_VALUE;
+        /** Whether it gets on: work that stands still keeps no land loaded. */
+        final Vigil.Watch watch = new Vigil.Watch();
+        /** What was built, and what was changed for something else: what it was before. */
         final Map<BlockPos, BlockState> built = new LinkedHashMap<>();
+        final Map<BlockPos, Block> changed = new LinkedHashMap<>();
 
-        Undo(int paste) {
-            this.paste = paste;
+        Order(int id, Remote.Kind kind, String name, @Nullable UUID by, int x0, int z0, int x1, int z1, boolean far) {
+            this.id = id;
+            this.kind = kind;
+            this.name = name;
+            this.by = by;
+            this.x0 = Math.min(x0, x1);
+            this.z0 = Math.min(z0, z1);
+            this.x1 = Math.max(x0, x1);
+            this.z1 = Math.max(z0, z1);
+            this.far = far;
         }
     }
 
@@ -131,10 +178,12 @@ public final class Ghosts extends SavedData {
     final Map<BlockPos, Ghost> ghosts = new LinkedHashMap<>();
     final Map<BlockPos, Mark> marks = new LinkedHashMap<>();
     private final Map<BlockPos, Site<ItemKey>> repairs = new HashMap<>();
-    private final Map<UUID, Undo> undo = new HashMap<>();
+    final Map<Integer, Order> orders = new LinkedHashMap<>();
+    /** What somebody ordered, the last one first, as far as it can be taken back. */
+    private final Map<UUID, ArrayDeque<Order>> undo = new HashMap<>();
     /** Marks whose block is gone, found while the builders' lists were being gone through. */
     private final List<BlockPos> stale = new ArrayList<>();
-    private final ChunkFeed ghostFeed = new ChunkFeed(PlanNet.GHOSTS), markFeed = new ChunkFeed(PlanNet.MARKS);
+    final ChunkFeed ghostFeed = new ChunkFeed(PlanNet.GHOSTS), markFeed = new ChunkFeed(PlanNet.MARKS);
     private int nextPaste = 1;
     private ServerLevel level;
 
@@ -168,7 +217,7 @@ public final class Ghosts extends SavedData {
     private void begin(Ghost g) {
         Parts.Cost cost = g.tagOnly ? new Parts.Cost(ItemKey.of(DroneLevel.tagItem(g.settings.getCompound(DroneLevel.TAG))), 1) : Parts.cost(g.state);
         if (cost == null) return;
-        g.site = new Site<>(Task.PLACE, g.pos.getX() + 0.5, g.pos.getY() + 1.1, g.pos.getZ() + 0.5, cost.item(), cost.count(), g);
+        g.site = new Site<>(Task.PLACE, g.pos.getX() + 0.5, g.pos.getY() + 1.1, g.pos.getZ() + 0.5, cost.item(), cost.count(), g).team(team(g.who(), g.pos));
         grid().addSite(g.site);
         // A tag is a small thing to look at: its chest is there already
         if (!g.tagOnly) ghostFeed.put(g.pos, Block.getId(g.state));
@@ -178,14 +227,32 @@ public final class Ghosts extends SavedData {
         Parts.Cost cost = m.to == null ? null : Parts.cost(m.to.defaultBlockState());
         if (m.to != null && cost == null) return;
         m.site = new Site<>(m.to == null ? Task.REMOVE : Task.SWAP, m.pos.getX() + 0.5, m.pos.getY() + 1.1, m.pos.getZ() + 0.5, cost == null ? null : cost.item(),
-                cost == null ? 0 : cost.count(), m);
+                cost == null ? 0 : cost.count(), m).team(team(m.by, m.pos));
         grid().addSite(m.site);
         markFeed.put(m.pos, m.to == null ? TAKE_DOWN : UPGRADE);
+    }
+
+    /** Whose towers build for somebody. Nobody's work (repairs) is for whoever is near. */
+    private int team(@Nullable UUID who, BlockPos pos) {
+        return Whose.side(level, pos.getY(), who == null ? DroneGrid.ANY : Whose.team(level.getServer(), who));
+    }
+
+    /** Teams change: every site again. Now and then. */
+    public void teams() {
+        for (Ghost g : ghosts.values()) if (g.site != null) grid().team(g.site, team(g.who(), g.pos));
+        for (Mark m : marks.values()) if (m.site != null) grid().team(m.site, team(m.by, m.pos));
+        for (Map.Entry<BlockPos, Site<ItemKey>> e : repairs.entrySet()) grid().team(e.getValue(), team(Whose.owner(level, e.getKey()), e.getKey()));
+    }
+
+    private void count(int order, int by) {
+        Order o = orders.get(order);
+        if (o != null) o.left += by;
     }
 
     private void add(Ghost g) {
         drop(g.pos);
         ghosts.put(g.pos, g);
+        count(g.paste, 1);
         begin(g);
         setDirty();
     }
@@ -193,6 +260,7 @@ public final class Ghosts extends SavedData {
     private void add(Mark m) {
         unmark(m.pos);
         marks.put(m.pos, m);
+        count(m.paste, 1);
         begin(m);
         setDirty();
     }
@@ -201,6 +269,7 @@ public final class Ghosts extends SavedData {
     void drop(BlockPos pos) {
         Ghost g = ghosts.remove(pos);
         if (g == null) return;
+        count(g.paste, -1);
         if (g.site != null) grid().removeSite(g.site);
         ghostFeed.put(pos, 0);
         setDirty();
@@ -209,6 +278,7 @@ public final class Ghosts extends SavedData {
     void unmark(BlockPos pos) {
         Mark m = marks.remove(pos);
         if (m == null) return;
+        count(m.paste, -1);
         if (m.site != null) grid().removeSite(m.site);
         markFeed.put(pos, 0);
         setDirty();
@@ -217,9 +287,13 @@ public final class Ghosts extends SavedData {
     /** A ghost became a block. */
     void built(Ghost g) {
         drop(g.pos);
-        for (Undo u : undo.values()) if (u.paste == g.paste && g.paste != 0) u.built.put(g.pos, g.state);
+        Order o = orders.get(g.paste);
+        if (o != null) {
+            o.moved = level.getGameTime();
+            o.built.put(g.pos, g.state);
+        }
         if (!g.tagOnly && g.settings != null && g.settings.contains(DroneLevel.TAG) && TagUse.at(level, g.pos) == 0) {
-            add(new Ghost(g.pos, g.state, g.settings, g.turn, g.paste, true, g.by));
+            add(new Ghost(g.pos, g.state, g.settings, g.turn, g.paste, true, g.by).of(g.owner));
         }
     }
 
@@ -228,14 +302,34 @@ public final class Ghosts extends SavedData {
     /** What came of a paste or a mark. */
     public record Count(int done, int there, int blocked, int outside) {}
 
-    /** @param anchor where the middle of its bottom layer goes. @param clear take down what is in the way */
-    Count paste(ServerPlayer by, PlanShape shape, BlockPos anchor, Turn turn, boolean clear) {
+    private Order order(Remote.Kind kind, String name, ServerPlayer by, BlockPos a, BlockPos b, boolean far) {
+        Order o = new Order(nextPaste++, kind, name, by.getUUID(), a.getX(), a.getZ(), b.getX(), b.getZ(), far);
+        o.part = Lands.at(level, a);
+        orders.put(o.id, o);
+        ArrayDeque<Order> mine = undo.computeIfAbsent(by.getUUID(), k -> new ArrayDeque<>());
+        mine.addFirst(o);
+        if (mine.size() > BACK) mine.removeLast();
+        return o;
+    }
+
+    static BlockState[] states(PlanShape shape, Turn turn) {
         BlockState[] states = new BlockState[shape.palette.size()];
         for (int i = 0; i < states.length; i++) states[i] = turned(shape.palette.get(i), turn);
-        int paste = nextPaste++;
-        int w = turn.width(shape.sx, shape.sz), d = turn.depth(shape.sx, shape.sz);
-        BlockPos corner = anchor.offset(-(w - 1) / 2, 0, -(d - 1) / 2);
+        return states;
+    }
+
+    /** The lowest corner of a plan, from where the middle of its bottom layer is. */
+    static BlockPos corner(PlanShape shape, BlockPos anchor, Turn turn) {
+        return anchor.offset(-(turn.width(shape.sx, shape.sz) - 1) / 2, 0, -(turn.depth(shape.sx, shape.sz) - 1) / 2);
+    }
+
+    /** @param anchor where the middle of its bottom layer goes. @param clear take down what is in the way. @param far see {@link Order#far} */
+    Count paste(ServerPlayer by, PlanShape shape, BlockPos anchor, Turn turn, boolean clear, String name, boolean far) {
+        BlockState[] states = states(shape, turn);
+        BlockPos corner = corner(shape, anchor, turn);
         UUID me = by.getUUID();
+        Order order = order(Remote.Kind.PASTE, name, by, corner, corner.offset(turn.width(shape.sx, shape.sz) - 1, 0, turn.depth(shape.sx, shape.sz) - 1), far);
+        int paste = order.id;
         int done = 0, there = 0, blocked = 0, outside = 0;
         // Before the first ghost, or a big machine would be in its own way
         List<Ghost> all = new ArrayList<>();
@@ -262,8 +356,7 @@ public final class Ghosts extends SavedData {
             }
             // The same thing in another tier, lying just as it should: changed where it is
             Block old = level.getBlockState(at).getBlock();
-            if (settings == null && Tiers.alike(BuiltInRegistries.BLOCK.getKey(old).toString(), BuiltInRegistries.BLOCK.getKey(want.getBlock()).toString())
-                    && Parts.same(want.getBlock().withPropertiesOf(level.getBlockState(at)), want)) {
+            if (settings == null && swaps(level.getBlockState(at), want)) {
                 drop(at);
                 swaps.add(new Mark(at, old, want.getBlock(), paste, me));
                 done++;
@@ -278,11 +371,17 @@ public final class Ghosts extends SavedData {
             all.add(new Ghost(at, want, settings, turn, paste, false, me));
             done++;
         }
-        undo.put(me, new Undo(paste));
         for (Ghost g : all) add(g);
         for (Mark m : swaps) add(m);
         for (BlockPos p : inTheWay) if (may(by, p) && BlockWork.canTakeDown(level, p)) add(new Mark(p, level.getBlockState(p).getBlock(), null, paste, me));
+        order.total = order.left;
         return new Count(done, there, blocked, outside);
+    }
+
+    /** Whether something only has to be changed for the same in another tier, where it stands. */
+    static boolean swaps(BlockState there, BlockState want) {
+        return Tiers.alike(BuiltInRegistries.BLOCK.getKey(there.getBlock()).toString(), BuiltInRegistries.BLOCK.getKey(want.getBlock()).toString())
+                && Parts.same(want.getBlock().withPropertiesOf(there), want);
     }
 
     /** Null for blocks this game doesn't have, and for what can't be planned. */
@@ -296,7 +395,7 @@ public final class Ghosts extends SavedData {
 
     /** Whether a player may have something done here. Never loads a chunk. */
     private boolean may(ServerPlayer p, BlockPos at) {
-        return Chunks.there(level, at) && level.isInWorldBounds(at) && level.mayInteract(p, at);
+        return Chunks.there(level, at) && !Lands.outside(level, at) && level.mayInteract(p, at);
     }
 
     /**
@@ -327,93 +426,140 @@ public final class Ghosts extends SavedData {
 
     /** Takes the player's last paste back: ghosts vanish, and what was built from it is marked to be taken down. */
     int undo(ServerPlayer by) {
-        Undo u = undo.remove(by.getUUID());
+        Order u = last(by);
         if (u == null) return 0;
+        undo.get(by.getUUID()).removeFirst();
         int n = 0;
         for (Ghost g : new ArrayList<>(ghosts.values())) {
-            if (g.paste != u.paste) continue;
+            if (g.paste != u.id) continue;
             drop(g.pos);
             n++;
         }
-        for (Mark m : new ArrayList<>(marks.values())) if (m.paste == u.paste) unmark(m.pos);
+        for (Mark m : new ArrayList<>(marks.values())) {
+            if (m.paste != u.id) continue;
+            unmark(m.pos);
+            if (u.kind != Remote.Kind.PASTE) n++;
+        }
+        if (u.built.isEmpty() && u.changed.isEmpty()) return n;
+        // What it takes to undo that is no order to be undone: that would go round and round
+        Order back = new Order(nextPaste++, Remote.Kind.TAKE_DOWN, u.name, u.by, u.x0, u.z0, u.x1, u.z1, u.far);
+        back.part = u.part;
+        orders.put(back.id, back);
         for (Map.Entry<BlockPos, BlockState> e : u.built.entrySet()) {
             if (!may(by, e.getKey()) || !Parts.same(level.getBlockState(e.getKey()), e.getValue())) continue;
-            add(new Mark(e.getKey(), e.getValue().getBlock(), null, 0, by.getUUID()));
+            add(new Mark(e.getKey(), e.getValue().getBlock(), null, back.id, by.getUUID()));
             n++;
         }
+        for (Map.Entry<BlockPos, Block> e : u.changed.entrySet()) {
+            if (!may(by, e.getKey()) || level.getBlockState(e.getKey()).is(e.getValue())) continue;
+            add(new Mark(e.getKey(), level.getBlockState(e.getKey()).getBlock(), e.getValue(), back.id, by.getUUID()));
+            n++;
+        }
+        back.total = back.left;
         return n;
+    }
+
+    /** What {@link #undo} would take back; null for nothing. */
+    @Nullable
+    Order last(ServerPlayer by) {
+        ArrayDeque<Order> mine = undo.get(by.getUUID());
+        while (mine != null && !mine.isEmpty()) {
+            Order o = mine.peekFirst();
+            if (o.left > 0 || !o.built.isEmpty() || !o.changed.isEmpty()) return o;
+            mine.removeFirst();
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------ marking
 
     enum Marker { TAKE_DOWN, UP, TOP, DOWN, ERASE }
 
-    /** Marks the blocks in a box; the ground stays, unless there is nothing but ground in it. */
-    Count mark(ServerPlayer by, BlockPos a, BlockPos b, Marker how) {
-        Set<BlockPos> found = new LinkedHashSet<>(), ground = new LinkedHashSet<>();
-        int done = 0, outside = 0;
-        if (how == Marker.ERASE) {
-            for (BlockPos p : new ArrayList<>(ghosts.keySet())) {
-                if (!inside(p, a, b) || !may(by, p)) continue;
-                drop(p);
-                done++;
-            }
-            for (BlockPos p : new ArrayList<>(marks.keySet())) {
-                if (!inside(p, a, b) || !may(by, p)) continue;
-                unmark(p);
-                done++;
-            }
-            return new Count(done, 0, 0, 0);
-        }
+    /** What a marker would change a block into; null if it doesn't come in another tier. */
+    @Nullable
+    Block next(BlockPos p, Marker how) {
+        Tiers.Step step = how == Marker.UP ? Tiers.Step.UP : how == Marker.TOP ? Tiers.Step.TOP : Tiers.Step.DOWN;
+        String to = Tiers.after(BuiltInRegistries.BLOCK.getKey(level.getBlockState(p).getBlock()).toString(), step,
+                id -> BuiltInRegistries.BLOCK.containsKey(ResourceLocation.parse(id)));
+        return to == null ? null : BuiltInRegistries.BLOCK.get(ResourceLocation.parse(to));
+    }
+
+    /**
+     * The blocks in a box that a marker is for, those to be seen to first at the beginning.
+     *
+     * @param ground  if there is nothing else in it, the ground counts
+     * @param outside counts what isn't there or may not be touched, in its first place
+     */
+    List<BlockPos> find(ServerPlayer by, BlockPos a, BlockPos b, Marker how, boolean ground, int[] outside) {
+        Set<BlockPos> found = new LinkedHashSet<>(), earth = new LinkedHashSet<>();
         // From the top down
         for (int y = Math.max(a.getY(), b.getY()); y >= Math.min(a.getY(), b.getY()); y--) {
             for (BlockPos p : BlockPos.betweenClosed(Math.min(a.getX(), b.getX()), y, Math.min(a.getZ(), b.getZ()), Math.max(a.getX(), b.getX()), y, Math.max(a.getZ(), b.getZ()))) {
                 if (!Chunks.there(level, p)) {
-                    outside++;
+                    outside[0]++;
                     continue;
                 }
                 if (level.getBlockState(p).isAir()) continue;
                 BlockPos at = Parts.anchor(level, p);
-                if (how != Marker.TAKE_DOWN) found.add(at);
-                else if (BlockWork.canTakeDown(level, at)) (Parts.natural(level.getBlockState(at)) ? ground : found).add(at);
-            }
-        }
-        if (found.isEmpty()) found = ground;
-        if (how == Marker.TAKE_DOWN) {
-            // What hangs on other blocks first, or it would fall off them
-            List<BlockPos> later = new ArrayList<>();
-            for (BlockPos p : found) {
-                if (!may(by, p)) {
-                    outside++;
-                } else if (level.getBlockState(p).isCollisionShapeFullBlock(level, p) || level.getBlockState(p).getBlock() instanceof BigBlock) {
-                    later.add(p);
-                } else if (marks.size() < MOST) {
-                    add(new Mark(p, level.getBlockState(p).getBlock(), null, 0, by.getUUID()));
-                    done++;
+                if (how != Marker.TAKE_DOWN) {
+                    if (!found.contains(at) && next(at, how) != null) found.add(at);
+                } else if (BlockWork.canTakeDown(level, at)) {
+                    if (!Parts.natural(level.getBlockState(at))) found.add(at);
+                    else if (ground) earth.add(at);
                 }
             }
-            for (BlockPos p : later) {
-                if (marks.size() >= MOST) break;
-                add(new Mark(p, level.getBlockState(p).getBlock(), null, 0, by.getUUID()));
-                done++;
-            }
-            // A plan for the same place would only put it back
-            for (BlockPos p : new ArrayList<>(ghosts.keySet())) if (inside(p, a, b) && may(by, p)) drop(p);
-            return new Count(done, 0, 0, outside);
         }
-        Tiers.Step step = how == Marker.UP ? Tiers.Step.UP : how == Marker.TOP ? Tiers.Step.TOP : Tiers.Step.DOWN;
-        for (BlockPos p : found) {
-            String to = Tiers.after(BuiltInRegistries.BLOCK.getKey(level.getBlockState(p).getBlock()).toString(), step,
-                    id -> BuiltInRegistries.BLOCK.containsKey(ResourceLocation.parse(id)));
-            if (to == null) continue;
-            if (!may(by, p)) {
-                outside++;
-                continue;
-            }
-            add(new Mark(p, level.getBlockState(p).getBlock(), BuiltInRegistries.BLOCK.get(ResourceLocation.parse(to)), 0, by.getUUID()));
+        // What hangs on other blocks first, or it would fall off them
+        List<BlockPos> out = new ArrayList<>(), later = new ArrayList<>();
+        for (BlockPos p : found.isEmpty() ? earth : found) {
+            if (!may(by, p)) outside[0]++;
+            else if (how == Marker.TAKE_DOWN && (level.getBlockState(p).isCollisionShapeFullBlock(level, p) || level.getBlockState(p).getBlock() instanceof BigBlock)) later.add(p);
+            else out.add(p);
+        }
+        out.addAll(later);
+        return out;
+    }
+
+    /** Marks the blocks in a box; the ground stays, unless there is nothing but ground in it and {@code ground} says so. */
+    Count mark(ServerPlayer by, BlockPos a, BlockPos b, Marker how, boolean ground, boolean far) {
+        int done = 0;
+        if (how == Marker.ERASE) return new Count(erase(by, p -> inside(p, a, b)), 0, 0, 0);
+        int[] outside = {0};
+        List<BlockPos> all = find(by, a, b, how, ground, outside);
+        if (all.isEmpty()) return new Count(0, 0, 0, outside[0]);
+        Order order = order(switch (how) {
+            case TAKE_DOWN -> Remote.Kind.TAKE_DOWN;
+            case UP -> Remote.Kind.UP;
+            case TOP -> Remote.Kind.TOP;
+            default -> Remote.Kind.LOWER;
+        }, "", by, a, b, far);
+        for (BlockPos p : all) {
+            if (marks.size() >= MOST) break;
+            Block to = how == Marker.TAKE_DOWN ? null : next(p, how);
+            if (how != Marker.TAKE_DOWN && to == null) continue;
+            add(new Mark(p, level.getBlockState(p).getBlock(), to, order.id, by.getUUID()));
             done++;
         }
-        return new Count(done, 0, 0, outside);
+        order.total = order.left;
+        // A plan for the same place would only put it back
+        if (how == Marker.TAKE_DOWN) for (BlockPos p : new ArrayList<>(ghosts.keySet())) if (inside(p, a, b) && may(by, p)) drop(p);
+        return new Count(done, 0, 0, outside[0]);
+    }
+
+    /** Forgets what is planned. */
+    int erase(ServerPlayer by, Predicate<BlockPos> where) {
+        int done = 0;
+        for (BlockPos p : new ArrayList<>(ghosts.keySet())) {
+            if (!where.test(p) || !may(by, p)) continue;
+            drop(p);
+            done++;
+        }
+        for (BlockPos p : new ArrayList<>(marks.keySet())) {
+            if (!where.test(p) || !may(by, p)) continue;
+            unmark(p);
+            done++;
+        }
+        return done;
     }
 
     private static boolean inside(BlockPos p, BlockPos a, BlockPos b) {
@@ -545,7 +691,7 @@ public final class Ghosts extends SavedData {
     /** A builder is there. See {@link DroneGrid.Hands#work}. */
     public Done work(Site<ItemKey> site, int room, DroneGrid.Out<ItemKey> out) {
         if (!ready(site) || denied(site)) return Done.LATER;
-        if (site.tag instanceof Ghost g) return build(g) ? Done.DONE : ghosts.get(g.pos) == g ? Done.LATER : Done.GONE;
+        if (site.tag instanceof Ghost g) return build(g, null) ? Done.DONE : ghosts.get(g.pos) == g ? Done.LATER : Done.GONE;
         if (site.tag instanceof Mark m) {
             // Whoever was asked just now may have done something to it
             if (!holds(m)) {
@@ -553,8 +699,7 @@ public final class Ghosts extends SavedData {
                 return Done.GONE;
             }
             if (m.to != null) {
-                boolean did = BlockWork.swap(level, m.pos, m.to, out);
-                unmark(m.pos);
+                boolean did = change(m, out, null);
                 return did ? Done.DONE : Done.GONE;
             }
             if (!BlockWork.canTakeDown(level, m.pos)) {
@@ -562,7 +707,7 @@ public final class Ghosts extends SavedData {
                 return Done.GONE;
             }
             if (!BlockWork.takeDown(level, m.pos, room, out, BlockWork.carefully(level))) return Done.MORE;
-            unmark(m.pos);
+            done(m);
             return Done.DONE;
         }
         if (site.tag instanceof BlockPos p) {
@@ -571,6 +716,23 @@ public final class Ghosts extends SavedData {
             BlockWork.sparks(level, p);
         }
         return Done.DONE;
+    }
+
+    /** Changes a marked block for the one it is to become; the mark is gone in any case. True if that used up what it costs. */
+    boolean change(Mark m, DroneGrid.Out<ItemKey> out, @Nullable UUID hand) {
+        boolean did = BlockWork.swap(level, m.pos, m.to, out);
+        Order o = did ? orders.get(m.paste) : null;
+        if (o != null) o.changed.put(m.pos, m.was);
+        if (did) Whose.built(level, m.pos, hand != null ? hand : m.by);
+        done(m);
+        return did;
+    }
+
+    /** What was marked has been seen to. */
+    void done(Mark m) {
+        Order o = orders.get(m.paste);
+        if (o != null) o.moved = level.getGameTime();
+        unmark(m.pos);
     }
 
     /** Whether those who guard the land say no to what is to be done here. Asked only when a builder is there, and not again for a while. */
@@ -591,12 +753,12 @@ public final class Ghosts extends SavedData {
         return Land.mayBreak(level, m.pos, who) && (m.to == null || Land.mayPlace(level, m.pos, who));
     }
 
-    /** Makes a ghost real. True if that used up what it costs. */
-    boolean build(Ghost g) {
+    /** Makes a ghost real. True if that used up what it costs. {@code hand}: who does it, if it is no drone; else it is the work of whoever planned it. */
+    boolean build(Ghost g, @Nullable UUID hand) {
         if (g.tagOnly) {
             CompoundTag tag = g.settings.getCompound(DroneLevel.TAG);
             drop(g.pos);
-            return DroneLevel.of(level).stick(g.pos, tag, d -> Settings.rotation(g.turn).rotate(Settings.mirror(g.turn).mirror(d)));
+            return DroneLevel.of(level).stick(g.pos, tag, whose(g, hand), d -> Settings.rotation(g.turn).rotate(Settings.mirror(g.turn).mirror(d)));
         }
         if (Parts.same(level.getBlockState(g.pos), g.state)) {
             if (g.settings != null) Settings.paste(level, g.pos, g.settings, g.turn);
@@ -609,19 +771,63 @@ public final class Ghosts extends SavedData {
             if (level.getBlockState(g.pos).is(g.state.getBlock())) built(g);
             return false;
         }
+        Whose.built(level, g.pos, whose(g, hand));
         if (g.settings != null) Settings.paste(level, g.pos, g.settings, g.turn);
         built(g);
         return true;
     }
 
-    /** The Skarn break a block that somebody built, inside a tower's square: the builders will put it back. */
+    /** Who it belongs to from now on. */
+    @Nullable
+    private static UUID whose(Ghost g, @Nullable UUID hand) {
+        return g.owner != null ? g.owner : hand != null ? hand : g.by;
+    }
+
+    /** Something that lay on a block or hung on it when that was broken, and the ground to put back for it; null if the block itself is planned anew. */
+    private record Leaning(BlockPos at, BlockState state, @Nullable CompoundTag settings, @Nullable UUID owner, BlockPos on, @Nullable BlockState ground, long when) {}
+
+    private final List<Leaning> leaning = new ArrayList<>();
+
+    /** The Skarn break a block, inside a tower's square. If somebody built it, or if something falls with it, the builders will put it back. */
     private static void lost(ServerLevel level, BlockPos pos, BlockState state) {
-        if (Parts.natural(state) || !DroneLevel.of(level).covers(pos)) return;
+        if (!DroneLevel.of(level).covers(pos)) return;
         Ghosts all = of(level);
+        boolean earth = Parts.natural(state);
+        for (Direction d : Direction.values()) {
+            BlockPos at = pos.relative(d);
+            BlockState s = Chunks.state(level, at);
+            if (s == null || s.isAir() || Parts.natural(s) || s.isCollisionShapeFullBlock(level, at) || !Parts.anchor(level, at).equals(at) || all.leaning.size() >= 4096) continue;
+            all.leaning.add(new Leaning(at, s, PlanShapes.settings(level, at), Whose.owner(level, at), pos.immutable(), earth ? Parts.patch(state) : null, level.getGameTime()));
+        }
+        if (!earth) all.again(pos);
+    }
+
+    /** What has fallen in the meantime: rails, signals, torches. */
+    private void fallen(long now) {
+        List<Leaning> due = new ArrayList<>();
+        leaning.removeIf(l -> now - l.when > 1 && due.add(l));
+        for (Leaning l : due) {
+            BlockState there = Chunks.state(level, l.at);
+            if (there == null || there.is(l.state.getBlock())) continue;
+            BlockState plan = Parts.plain(l.state);
+            if (plan == null || Parts.cost(plan) == null) continue;
+            again(l.at, plan, l.settings, l.owner);
+            if (l.ground != null && level.getBlockState(l.on).canBeReplaced()) again(l.on, l.ground, null, l.owner);
+        }
+    }
+
+    private void again(BlockPos pos) {
         BlockPos at = Parts.anchor(level, pos);
-        BlockState plan = Parts.plain(level.getBlockState(at));
-        if (plan == null || Parts.cost(plan) == null || all.ghosts.size() >= MOST || all.marks.containsKey(at)) return;
-        all.add(new Ghost(at, plan, PlanShapes.settings(level, at), Turn.NONE, 0, false, null));
+        again(at, Parts.plain(level.getBlockState(at)), PlanShapes.settings(level, at), Whose.owner(level, at));
+    }
+
+    /** Plans what stands there once more, before it is gone. In nobody's name: see {@link Land}. */
+    private void again(BlockPos at, @Nullable BlockState plan, @Nullable CompoundTag settings, @Nullable UUID owner) {
+        if (plan == null || Parts.cost(plan) == null || ghosts.size() >= MOST || marks.containsKey(at)) return;
+        Ghost there = ghosts.get(at);
+        // A plan for the place goes first
+        if (there != null && there.by != null) return;
+        add(new Ghost(at, plan, settings, Turn.NONE, 0, false, null).of(owner));
     }
 
     static void listen() {
@@ -638,7 +844,13 @@ public final class Ghosts extends SavedData {
             if (m != null && Chunks.there(level, p) && !holds(m)) unmark(p);
         }
         stale.clear();
-        if (level.getGameTime() % 20 == 7) mend();
+        long now = level.getGameTime();
+        if (!leaning.isEmpty()) fallen(now);
+        if (now % 20 == 7) mend();
+        if (now % 20 == 13 && !orders.isEmpty()) {
+            for (Order o : orders.values()) if (o.left <= 0 && o.finished == Long.MIN_VALUE) o.finished = now;
+            orders.values().removeIf(o -> o.left <= 0 && now - o.finished > REMEMBERED && undo.values().stream().noneMatch(mine -> mine.contains(o)));
+        }
     }
 
     /** Damaged blocks are sites as well. */
@@ -653,10 +865,13 @@ public final class Ghosts extends SavedData {
         });
         DroneLevel drones = DroneLevel.of(level);
         for (BlockPos p : hurt) {
-            if (repairs.containsKey(p) || !drones.covers(p) || Parts.natural(level.getBlockState(p))) continue;
-            Site<ItemKey> s = new Site<>(Task.REPAIR, p.getX() + 0.5, p.getY() + 1.1, p.getZ() + 0.5, null, 0, p);
-            repairs.put(p, s);
-            grid().addSite(s);
+            if (repairs.containsKey(p) || !drones.covers(p) || !Chunks.there(level, p)) continue;
+            BlockState s = level.getBlockState(p);
+            // A hurt car may stand where there is no block
+            if (!s.isAir() && Parts.natural(s)) continue;
+            Site<ItemKey> site = new Site<ItemKey>(Task.REPAIR, p.getX() + 0.5, p.getY() + 1.1, p.getZ() + 0.5, null, 0, p).team(team(Whose.owner(level, p), p));
+            repairs.put(p, site);
+            grid().addSite(site);
         }
     }
 
@@ -666,16 +881,17 @@ public final class Ghosts extends SavedData {
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         Map<BlockState, Integer> index = new LinkedHashMap<>();
         long[] at = new long[ghosts.size()];
-        int[] what = new int[at.length], paste = new int[at.length], turn = new int[at.length], by = new int[at.length];
+        int[] what = new int[at.length], paste = new int[at.length], turn = new int[at.length], by = new int[at.length], owner = new int[at.length];
         Map<UUID, Integer> people = new LinkedHashMap<>();
         ListTag settings = new ListTag();
         int i = 0;
         for (Ghost g : ghosts.values()) {
-            at[i] = g.pos.asLong();
+            at[i] = Spot.key(g.pos);
             what[i] = index.computeIfAbsent(g.state, s -> index.size());
             paste[i] = g.paste;
             turn[i] = g.turn.code() | (g.tagOnly ? 8 : 0);
             by[i] = number(people, g.by);
+            owner[i] = number(people, g.owner);
             if (g.settings != null) {
                 CompoundTag s = new CompoundTag();
                 s.putInt("i", i);
@@ -687,17 +903,19 @@ public final class Ghosts extends SavedData {
         ListTag palette = new ListTag();
         for (BlockState s : index.keySet()) palette.add(NbtUtils.writeBlockState(s));
         tag.put("states", palette);
-        tag.putLongArray("at", at);
+        tag.putLongArray("at", Spots.out(at));
         tag.putIntArray("what", what);
         tag.putIntArray("paste", paste);
         tag.putIntArray("turn", turn);
         tag.put("settings", settings);
         tag.putIntArray("by", by);
+        tag.putIntArray("owner", owner);
         List<Mark> gone = marks.values().stream().filter(m -> m.to == null).toList();
-        tag.putLongArray("down", gone.stream().mapToLong(m -> m.pos.asLong()).toArray());
+        tag.putLongArray("down", Spots.out(gone.stream().mapToLong(m -> Spot.key(m.pos)).toArray()));
         Map<Block, Integer> blocks = new LinkedHashMap<>();
         tag.putIntArray("down_was", gone.stream().mapToInt(m -> blocks.computeIfAbsent(m.was, b -> blocks.size())).toArray());
         tag.putIntArray("down_by", gone.stream().mapToInt(m -> number(people, m.by)).toArray());
+        tag.putIntArray("down_paste", gone.stream().mapToInt(m -> m.paste).toArray());
         ListTag names = new ListTag();
         for (Block b : blocks.keySet()) names.add(StringTag.valueOf(BuiltInRegistries.BLOCK.getKey(b).toString()));
         tag.put("blocks", names);
@@ -705,12 +923,28 @@ public final class Ghosts extends SavedData {
         for (Mark m : marks.values()) {
             if (m.to == null) continue;
             CompoundTag s = new CompoundTag();
-            s.putLong("at", m.pos.asLong());
+            Spot.put(s, "at", m.pos);
             s.putString("to", BuiltInRegistries.BLOCK.getKey(m.to).toString());
             s.putString("was", BuiltInRegistries.BLOCK.getKey(m.was).toString());
             if (m.by != null) s.putUUID("by", m.by);
+            s.putInt("paste", m.paste);
             swaps.add(s);
         }
+        ListTag going = new ListTag();
+        for (Order o : orders.values()) {
+            if (o.left <= 0) continue;
+            CompoundTag s = new CompoundTag();
+            s.putInt("id", o.id);
+            s.putString("kind", o.kind.name());
+            s.putString("name", o.name);
+            if (o.by != null) s.putUUID("by", o.by);
+            s.putIntArray("box", new int[] {o.x0, o.z0, o.x1, o.z1});
+            s.putInt("total", o.total);
+            if (o.far) s.putBoolean("far", true);
+            if (o.part != 0) s.putInt("part", o.part);
+            going.add(s);
+        }
+        tag.put("orders", going);
         tag.put("swaps", swaps);
         ListTag ids = new ListTag();
         for (UUID u : people.keySet()) ids.add(NbtUtils.createUUID(u));
@@ -737,6 +971,18 @@ public final class Ghosts extends SavedData {
 
     private static Ghosts load(CompoundTag tag, HolderLookup.Provider registries) {
         Ghosts g = new Ghosts();
+        ListTag going = tag.getList("orders", Tag.TAG_COMPOUND);
+        for (int i = 0; i < going.size(); i++) {
+            CompoundTag s = going.getCompound(i);
+            int[] box = s.getIntArray("box");
+            if (box.length != 4) continue;
+            Remote.Kind kind = Remote.Kind.PASTE;
+            for (Remote.Kind k : Remote.Kind.values()) if (k.name().equals(s.getString("kind"))) kind = k;
+            Order o = new Order(s.getInt("id"), kind, s.getString("name"), s.hasUUID("by") ? s.getUUID("by") : null, box[0], box[1], box[2], box[3], s.getBoolean("far"));
+            o.total = s.getInt("total");
+            o.part = s.getInt("part");
+            g.orders.put(o.id, o);
+        }
         ListTag palette = tag.getList("states", Tag.TAG_COMPOUND);
         BlockState[] states = new BlockState[palette.size()];
         for (int i = 0; i < states.length; i++) {
@@ -748,8 +994,8 @@ public final class Ghosts extends SavedData {
         Map<Integer, CompoundTag> settings = new HashMap<>();
         ListTag list = tag.getList("settings", Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) settings.put(list.getCompound(i).getInt("i"), list.getCompound(i).getCompound("s"));
-        long[] at = tag.getLongArray("at");
-        int[] what = tag.getIntArray("what"), paste = tag.getIntArray("paste"), turn = tag.getIntArray("turn"), by = tag.getIntArray("by");
+        long[] at = Spots.in(tag.getLongArray("at"));
+        int[] what = tag.getIntArray("what"), paste = tag.getIntArray("paste"), turn = tag.getIntArray("turn"), by = tag.getIntArray("by"), owner = tag.getIntArray("owner");
         ListTag ids = tag.getList("people", Tag.TAG_INT_ARRAY);
         UUID[] people = new UUID[ids.size()];
         for (int i = 0; i < people.length; i++) people[i] = NbtUtils.loadUUID(ids.get(i));
@@ -757,25 +1003,25 @@ public final class Ghosts extends SavedData {
             BlockState s = what[i] >= 0 && what[i] < states.length ? states[what[i]] : null;
             boolean tagOnly = (turn[i] & 8) != 0;
             if (s == null || tagOnly && settings.get(i) == null) continue;
-            Ghost x = new Ghost(BlockPos.of(at[i]), s, settings.get(i), Turn.of(turn[i]), paste[i], tagOnly, person(people, by, i));
-            g.ghosts.put(x.pos, x);
+            Ghost x = new Ghost(Spot.of(at[i]), s, settings.get(i), Turn.of(turn[i]), paste[i], tagOnly, person(people, by, i)).of(person(people, owner, i));
+            if (g.ghosts.put(x.pos, x) == null) g.count(x.paste, 1);
         }
-        long[] down = tag.getLongArray("down");
-        int[] was = tag.getIntArray("down_was"), downBy = tag.getIntArray("down_by");
+        long[] down = Spots.in(tag.getLongArray("down"));
+        int[] was = tag.getIntArray("down_was"), downBy = tag.getIntArray("down_by"), downPaste = tag.getIntArray("down_paste");
         ListTag blocks = tag.getList("blocks", Tag.TAG_STRING);
         for (int i = 0; i < down.length; i++) {
             // Older worlds don't say what was marked
             Block b = i < was.length && was[i] >= 0 && was[i] < blocks.size() ? block(blocks.getString(was[i])) : Blocks.AIR;
-            Mark m = new Mark(BlockPos.of(down[i]), b, null, 0, person(people, downBy, i));
-            g.marks.put(m.pos, m);
+            Mark m = new Mark(Spot.of(down[i]), b, null, i < downPaste.length ? downPaste[i] : 0, person(people, downBy, i));
+            if (g.marks.put(m.pos, m) == null) g.count(m.paste, 1);
         }
         ListTag swaps = tag.getList("swaps", Tag.TAG_COMPOUND);
         for (int i = 0; i < swaps.size(); i++) {
             ResourceLocation to = ResourceLocation.tryParse(swaps.getCompound(i).getString("to"));
             if (to == null || !BuiltInRegistries.BLOCK.containsKey(to)) continue;
             CompoundTag s = swaps.getCompound(i);
-            Mark m = new Mark(BlockPos.of(s.getLong("at")), block(s.getString("was")), BuiltInRegistries.BLOCK.get(to), 0, s.hasUUID("by") ? s.getUUID("by") : null);
-            g.marks.put(m.pos, m);
+            Mark m = new Mark(Spot.get(s, "at"), block(s.getString("was")), BuiltInRegistries.BLOCK.get(to), s.getInt("paste"), s.hasUUID("by") ? s.getUUID("by") : null);
+            if (g.marks.put(m.pos, m) == null) g.count(m.paste, 1);
         }
         g.nextPaste = Math.max(1, tag.getInt("next"));
         return g;

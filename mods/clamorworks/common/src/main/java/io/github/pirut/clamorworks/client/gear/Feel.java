@@ -9,22 +9,26 @@ import io.github.pirut.clamorworks.core.gear.Trigger;
 import io.github.pirut.clamorworks.gear.GearNet;
 import io.github.pirut.clamorworks.gear.GunItem;
 import io.github.pirut.clamorworks.gear.GunPlay;
+import io.github.pirut.clamorworks.gear.Skyship;
+import io.github.pirut.clamorworks.gear.Targets;
 import io.github.pirut.clamorworks.gear.Vehicle;
+import io.github.pirut.clamorworks.gear.WagonGun;
+import io.github.pirut.clamorworks.world.Sounds;
 import io.github.pirut.lib.Net;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.HasCustomInventoryScreen;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.npc.AbstractVillager;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -33,11 +37,11 @@ import org.lwjgl.glfw.GLFW;
  * already kicks, flashes and sounds at the same pace, so a gun feels the same on a slow line.
  */
 final class Feel {
-    private static final int HAND = 0, GUN = 1, SPRAYER = 2;
+    private static final int HAND = 0, GUN = 1, SPRAYER = 2, WAGON = 3, RACK = 4, SEAT = 5;
 
     private static final Trigger MINE = new Trigger(), MINE_TOO = new Trigger();
     private static int mode = -1, age;
-    private static boolean firing, spraying, useWas, pointWas, passed;
+    private static boolean firing, spraying, useWas, pointWas, passed, jumpWas;
     /** How far the view still has to come back down after kicks. */
     private static float risen;
     private static int sincePull = 1000;
@@ -56,6 +60,7 @@ final class Feel {
         hitAge++;
         if (p == null) return;
         quake(mc, p);
+        EarView.tick(p);
         // A shield in the other hand goes up with the first click and is taken down again: the gun comes first
         boolean able = mc.screen == null && p.isAlive() && !p.isSpectator() && !(p.isUsingItem() && p.getUsedItemHand() == InteractionHand.MAIN_HAND);
         point(mc, p);
@@ -63,7 +68,8 @@ final class Feel {
         pace = p.getVehicle() instanceof Vehicle ride ? pace + (ride.speed() - pace) * 0.25 : 0;
         Gun gun = GunItem.of(p.getMainHandItem());
         Vehicle v = p.getVehicle() instanceof Vehicle x && x.armed() && !x.broken() && x.gunner() == p ? x : null;
-        int now = gun != null ? HAND : v != null ? GUN : -1;
+        int now = gun != null ? HAND : v != null ? GUN : p.getVehicle() instanceof Skyship s && s.place(p) == Skyship.PILOT ? RACK
+                : p.getVehicle() instanceof WagonGun.Seat s && s.wagonGun(p) != null ? WAGON : -1;
         if (now != mode) {
             if (firing) tell(mode, firing = false);
             if (spraying) tell(SPRAYER, spraying = false);
@@ -80,9 +86,14 @@ final class Feel {
         // The game would go on using whatever is in view every few ticks
         if (use) mc.options.keyUse.setDown(false);
         boolean pull = use && !passed;
-        if (pull != firing || pull && age % 10 == 0) tell(now, firing = pull);
+        if (pull != firing || pull && age % (now == WAGON ? 2 : 10) == 0) tell(now, firing = pull);
         boolean spray = v != null && now == GUN && v.rig == Rig.CRAWLER && able && mc.options.keyJump.isDown();
         if (spray != spraying || spray && age % 10 == 0) tell(SPRAYER, spraying = spray);
+
+        // On a Skyship: to another place. For the pilot the same key is up
+        boolean jump = mc.screen == null && mc.options.keyJump.isDown();
+        if (jump && !jumpWas && p.getVehicle() instanceof Skyship s && s.place(p) != Skyship.PILOT) tell(SEAT, true);
+        jumpWas = jump;
 
         sincePull = pull || spray ? 0 : sincePull + 1;
 
@@ -90,7 +101,7 @@ final class Feel {
             changing = gun == null ? 0 : changing - 1;
             // The gun goes down out of sight, and is back up when it is ready
             if (changing > 3) mc.gameRenderer.itemInHandRenderer.itemUsed(InteractionHand.MAIN_HAND);
-            if (changing == 1) p.playNotifySound(SoundEvents.IRON_TRAPDOOR_CLOSE, SoundSource.PLAYERS, 0.35f, 1.9f);
+            if (changing == 1) Sounds.GUN_LOAD.to(p, 0.5f, 1.3f);
         }
 
         double rate = 1 + Math.max(0, ClientTech.research().bonus(GearBook.GUN_SPEED));
@@ -99,7 +110,7 @@ final class Feel {
             for (int n = MINE.tick(gun.every, rate); n > 0; n--) hand(mc, p, gun);
         } else if (now == GUN) {
             follow(MINE, pull);
-            for (int n = MINE.tick(v.pace(), rate); n > 0; n--) mounted(mc, p, v);
+            for (int n = MINE.tick(v.every(), rate); n > 0; n--) mounted(mc, p, v);
             follow(MINE_TOO, spray);
             for (int n = MINE_TOO.tick(Gun.LANCE.every, 1); n > 0; n--) {
                 if (v.shots(true) > 0 || p.hasInfiniteMaterials()) Fx.show(v, Gun.LANCE, SPRAYER, 1, 0, sprayYaw(p, v), Mth.clamp(p.getXRot(), -15, 20));
@@ -170,7 +181,35 @@ final class Feel {
         CompoundTag t = new CompoundTag();
         t.putByte("m", (byte) which);
         t.putBoolean("on", on);
+        LocalPlayer p = Minecraft.getInstance().player;
+        if (which == WAGON && on && p != null) {
+            // On a fast train the server is somewhere else already: it is told the point and not the way
+            Vec3 at = aimed(p);
+            t.putDouble("x", at.x);
+            t.putDouble("y", at.y);
+            t.putDouble("z", at.z);
+        }
         Net.sendToServer(GearNet.TRIGGER, t);
+    }
+
+    /** What the crosshair rests on: a creature, a block, or a point in the air. */
+    private static Vec3 aimed(LocalPlayer p) {
+        Vec3 eye = p.getEyePosition(), look = p.getLookAngle();
+        double range = Gun.REPEATER.range;
+        HitResult wall = Targets.sight(p.level(), eye, look, range);
+        Vec3 to = wall.getType() == HitResult.Type.MISS ? eye.add(look.scale(range)) : wall.getLocation();
+        Entity ride = p.getVehicle();
+        for (Entity e : p.level().getEntities(p, new AABB(eye, to).inflate(1), e -> e instanceof LivingEntity l && l.isAlive() && e.getVehicle() != ride)) {
+            Vec3 hit = e.getBoundingBox().inflate(0.3).clip(eye, to).orElse(null);
+            if (hit != null) to = hit;
+        }
+        return to;
+    }
+
+    /** The gun of a wagon has fired a bolt: whoever aims it feels it. */
+    static void wagonKick(WagonGun gun) {
+        LocalPlayer p = Minecraft.getInstance().player;
+        if (p != null && firing && mode == WAGON && p.getVehicle() instanceof WagonGun.Seat s && s.wagonGun(p) == gun) kick(p, 0.25f);
     }
 
     // ------------------------------------------------------------------ firing, as it feels
@@ -183,7 +222,7 @@ final class Feel {
         GearHud.fired();
         float roll = p.getRandom().nextFloat();
         Fx.show(p, gun, HAND, gun.load(ammo(p, gun)).pellets(), roll, p.getYRot(), p.getXRot());
-        p.playNotifySound(GunPlay.sound(gun), SoundSource.PLAYERS, GunPlay.loudness(gun) * 0.8f, GunPlay.pitch(gun, roll));
+        GunPlay.sound(gun).to(p, 0.8f, GunPlay.pitch(gun, roll));
         kick(p, gun.kick * (p.isCrouching() ? 0.6f : 1));
     }
 
@@ -194,7 +233,7 @@ final class Feel {
         float[] a = v.aim(1);
         Fx.show(v, gun, GUN, 1, roll, a[0], a[1]);
         boolean big = v.rig == Rig.CRAWLER;
-        p.playNotifySound(big ? SoundEvents.FIREWORK_ROCKET_LARGE_BLAST : GunPlay.sound(gun), SoundSource.PLAYERS, big ? 1 : 0.7f, big ? 0.5f : GunPlay.pitch(gun, roll));
+        (big ? Sounds.VEHICLE_CANNON : GunPlay.sound(gun)).to(p, 0.8f, GunPlay.pitch(gun, roll));
         kick(p, big ? 3 : 0.4f);
     }
 
@@ -228,7 +267,7 @@ final class Feel {
         LocalPlayer p = Minecraft.getInstance().player;
         if (p == null) return;
         hitKilled = t.getShort("dead") > 0;
-        if (hitAge > 1) p.playNotifySound(SoundEvents.ARROW_HIT_PLAYER, SoundSource.PLAYERS, hitKilled ? 0.28f : 0.14f, hitKilled ? 0.8f : 1.5f);
+        if (hitAge > 1) (hitKilled ? Sounds.HIT_KILL : Sounds.HIT_MARK).to(p);
         hitAge = 0;
     }
 
@@ -270,6 +309,7 @@ final class Feel {
         v.throttle = (o.keyUp.isDown() ? 1 : 0) - (o.keyDown.isDown() ? 1 : 0);
         v.turn = (o.keyRight.isDown() ? 1 : 0) - (o.keyLeft.isDown() ? 1 : 0);
         v.hand = v.rig == Rig.BUGGY && o.keyJump.isDown();
+        if (v instanceof Skyship s) s.lift = (o.keyJump.isDown() ? 1 : 0) - (o.keySprint.isDown() ? 1 : 0);
     }
 
     /** A walker on its way by itself: any of the driver's keys takes it over. */

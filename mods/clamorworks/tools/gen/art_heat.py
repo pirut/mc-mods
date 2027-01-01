@@ -396,7 +396,7 @@ def _plate(tier, kind):
     return paint
 
 
-FLUIDS = {'water': '4c86b8', 'crude': '33261f', 'heavy': '6b3f22', 'light': 'e0912f', 'vapor': 'c9a6ff', 'acid': 'a9c23f', 'grease': 'd8c98f'}
+FLUIDS = {'water': '4c86b8', 'crude': '33261f', 'heavy': '6b3f22', 'light': 'e0912f', 'vapor': 'c9a6ff', 'acid': 'a9c23f', 'grease': 'd8c98f', 'lava': 'e2501a'}
 
 
 def _mix(h, k):

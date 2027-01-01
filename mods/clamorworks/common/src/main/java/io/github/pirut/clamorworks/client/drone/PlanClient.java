@@ -109,13 +109,13 @@ public final class PlanClient {
 
     /** A plan's contents, or null while they are on the way. */
     @Nullable
-    static PlanShape shape(long id) {
+    public static PlanShape shape(long id) {
         PlanShape s = SHAPES.get(id);
         if (s == null && !LOST.contains(id) && ASKED.add(id)) PlanNet.get(id);
         return s;
     }
 
-    static boolean lost(long id) {
+    public static boolean lost(long id) {
         return LOST.contains(id);
     }
 

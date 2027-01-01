@@ -6,6 +6,11 @@ import io.github.pirut.clamorworks.core.Growth;
 import io.github.pirut.clamorworks.core.HomeLodes;
 import io.github.pirut.clamorworks.core.Waking;
 import io.github.pirut.clamorworks.core.swarm.Columns;
+import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Lands;
+import io.github.pirut.clamorworks.world.Nether;
+import io.github.pirut.clamorworks.world.Sounds;
+import io.github.pirut.clamorworks.world.Spot;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -13,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.SplittableRandom;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.ObjDoubleConsumer;
 import java.util.function.ObjIntConsumer;
 import javax.annotation.Nullable;
@@ -24,8 +30,6 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.util.datafix.DataFixTypes;
@@ -35,20 +39,19 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.levelgen.FlatLevelSource;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * The Skarn of one level: how awake they are, the fields of nests that are known, and when they attack. Din that reaches a field fills it;
+ * The Skarn of one level, or those of the nether land in it, which are a people of their own: they hear only what is loud there, and wake and attack for
+ * themselves. {@link #at} finds those of a place. How awake they are, the fields of nests that are known, and when they attack. Din that reaches a field fills it;
  * once it is full, and the works have had their pause, an attack sets out in columns from several sides. Who hurts a nest is paid back
  * at once. The bodies themselves are the {@link Swarm}'s.
  */
 public final class SkarnWorld extends SavedData {
-    private static final String NAME = "clamorworks_skarn";
+    private static final String NAME = "clamorworks_skarn", CINDER = "clamorworks_cinder";
 
     /** From so much noise in its chunk on the guards of a nest come as well. */
     private static final double ROUSES = 30;
@@ -72,6 +75,8 @@ public final class SkarnWorld extends SavedData {
     /** Works that were attacked, or have only just been heard, and until when they are left alone. */
     private record Truce(BlockPos at, long until) {}
 
+    /** The Cinder Skarn: those of nether land, whatever level it is in. */
+    private final boolean cinder;
     private final Waking waking = new Waking();
     private final List<NestField> nests = new ArrayList<>();
     private final Map<BlockPos, NestField> byGeode = new HashMap<>();
@@ -89,10 +94,53 @@ public final class SkarnWorld extends SavedData {
     /** Columns from the saved file, for the swarm to take on. */
     private final List<CompoundTag> saved = new ArrayList<>();
 
-    public static SkarnWorld of(ServerLevel level) {
-        SkarnWorld w = level.getDataStorage().computeIfAbsent(new SavedData.Factory<>(SkarnWorld::new, SkarnWorld::load, DataFixTypes.LEVEL), NAME);
+    private SkarnWorld(boolean cinder) {
+        this.cinder = cinder;
+    }
+
+    /** The Skarn of the land a place lies in. */
+    public static SkarnWorld at(ServerLevel level, BlockPos pos) {
+        return of(level, Nether.at(level, pos));
+    }
+
+    /** Those of a level's nether land, or those of all the rest of it. */
+    public static SkarnWorld of(ServerLevel level, boolean cinder) {
+        SkarnWorld w = level.getDataStorage().computeIfAbsent(factory(cinder), cinder ? CINDER : NAME);
         if (w.swarm == null) w.wake(level);
         return w;
+    }
+
+    private static SavedData.Factory<SkarnWorld> factory(boolean cinder) {
+        return new SavedData.Factory<>(() -> new SkarnWorld(cinder), (tag, registries) -> load(tag, cinder), DataFixTypes.LEVEL);
+    }
+
+    /** All there are in a level: one, two, or none as long as nothing has ever asked for them. */
+    public static void each(ServerLevel level, Consumer<SkarnWorld> what) {
+        for (int i = 0; i < 2; i++) {
+            // Looks into the files once, and remembers that there is nothing
+            SkarnWorld w = level.getDataStorage().get(factory(i == 1), i == 1 ? CINDER : NAME);
+            if (w == null) continue;
+            if (w.swarm == null) w.wake(level);
+            what.accept(w);
+        }
+    }
+
+    /**
+     * Those awake in a circle, of every kind of land, for turrets and blasts: see {@link Swarm#near}. Tuned ones ({@link SkarnEntity#tuned}) are left
+     * out: nobody should shoot his own.
+     */
+    public static int near(ServerLevel level, double x, double z, double radius, SkarnEntity[] out) {
+        int n = 0;
+        for (int i = 0; i < 2; i++) {
+            SkarnWorld w = level.getDataStorage().get(factory(i == 1), i == 1 ? CINDER : NAME);
+            if (w != null && w.swarm != null) n = w.swarm.near(x, z, radius, out, n);
+        }
+        return n;
+    }
+
+    /** Whether these are the Cinder Skarn. */
+    public boolean cinder() {
+        return cinder;
     }
 
     private void wake(ServerLevel level) {
@@ -103,7 +151,7 @@ public final class SkarnWorld extends SavedData {
         for (CompoundTag t : saved) {
             int[] n = t.getIntArray("who");
             if (n.length != 4) continue;
-            swarm.send(BlockPos.of(t.getLong("to")), t.getDouble("x"), t.getDouble("z"), new Waking.Wave(n[SkarnKind.CHIPPER.ordinal()],
+            swarm.send(Spot.get(t, "to"), t.getDouble("x"), t.getDouble("z"), new Waking.Wave(n[SkarnKind.CHIPPER.ordinal()],
                     n[SkarnKind.RAM.ordinal()], n[SkarnKind.LOBBER.ordinal()], n[SkarnKind.MONOLITH.ordinal()], t.getInt("grade")), t.getInt("wait"));
         }
         saved.clear();
@@ -185,6 +233,11 @@ public final class SkarnWorld extends SavedData {
         for (HomeLodes.Spot s : Home.of(level).spots()) out.accept(Home.block(s.kind()), new BlockPos(s.x(), 64, s.z()));
     }
 
+    /** All who sleep round the nests within so many blocks of a place wake, and go for {@code by} if that isn't null. */
+    public void rouse(BlockPos at, double radius, @Nullable LivingEntity by) {
+        for (NestField n : nests) if (n.distance(at) < radius + NestFields.WIDE + 16) n.alarm(swarm, at.getX() + 0.5, at.getZ() + 0.5, radius, by);
+    }
+
     /** How many fields of nests are known. */
     public int fields() {
         return nests.size();
@@ -192,7 +245,7 @@ public final class SkarnWorld extends SavedData {
 
     @Nullable
     BlockPos loudest(BlockPos near, int blocks) {
-        return din().loudest(near, blocks);
+        return din().loudest(near, blocks, cinder);
     }
 
     private DinData din() {
@@ -201,7 +254,18 @@ public final class SkarnWorld extends SavedData {
 
     /** Where the world starts: where its first ore lies, whatever spawn point has been set since. */
     public static BlockPos start(ServerLevel level) {
-        return Home.start(level);
+        BlockPos at = Home.start(level);
+        return at.atY(Lands.expected(level, at.getX(), at.getZ(), at.getY(), at.getY()));
+    }
+
+    /** The same for a place: in tall worlds people may have begun far from each other. */
+    public static BlockPos start(ServerLevel level, BlockPos near) {
+        return Home.start(level, near);
+    }
+
+    /** For tests: whether nests are planned in a level, how many fields are known, and what has been sown. */
+    public static String describe(ServerLevel level) {
+        return " nests=" + Home.nests(level) + " fields=" + of(level, false).fields() + (Home.sown(level) ? Sowing.of(level).describe() : "");
     }
 
     /** Whether the Skarn may do anything at all here. */
@@ -213,12 +277,20 @@ public final class SkarnWorld extends SavedData {
 
     /** Puts every Skarn in the level to sleep for a while: those about fall to rubble, geodes stop listening. The great bell. */
     public static void hush(ServerLevel level, int ticks) {
-        SkarnWorld w = of(level);
-        w.hushUntil = Math.max(w.hushUntil, level.getGameTime() + ticks);
-        for (NestField n : w.nests) n.fill = 0;
-        w.waking.unrest = 0;
-        w.swarm.hush();
-        w.setDirty();
+        each(level, w -> w.rest(ticks));
+    }
+
+    /** The same for the land around a place only: where the Nether and the open land share a level, the other one goes on. */
+    public static void hush(ServerLevel level, BlockPos pos, int ticks) {
+        at(level, pos).rest(ticks);
+    }
+
+    private void rest(int ticks) {
+        hushUntil = Math.max(hushUntil, level.getGameTime() + ticks);
+        for (NestField n : nests) n.fill = 0;
+        waking.unrest = 0;
+        swarm.hush();
+        setDirty();
     }
 
     void geodeFound(BlockPos pos) {
@@ -233,7 +305,7 @@ public final class SkarnWorld extends SavedData {
         }
         if (field == null) {
             // The field as the world planned it, so that all of its geodes find each other whichever is seen first
-            NestFields.Plan plan = NestFields.round(level.getSeed(), at.getX(), at.getZ(), Home.start(level));
+            NestFields.Plan plan = NestFields.round(level.getSeed(), at.getX(), at.getZ(), Home.start(level, at));
             BlockPos centre = plan == null ? at : new BlockPos(plan.x(), at.getY(), plan.z());
             if (plan != null) surveyed.add(NestFields.square(plan.x(), plan.z()));
             for (NestField n : nests) if (plan != null && n.distance(centre) < 2) field = n;
@@ -261,7 +333,7 @@ public final class SkarnWorld extends SavedData {
                 new ItemStack(Items.DIAMOND, 1 + 2 * g + n.most / 6), new ItemStack(Items.EMERALD, 2 + 2 * g)};
         for (ItemStack s : hoard) Block.popResource(level, pos.above(), s);
         ExperienceOrb.award(level, at, 80 + 90 * g + 8 * n.most);
-        level.playSound(null, pos, SoundEvents.BELL_BLOCK, SoundSource.BLOCKS, 3, 0.5f);
+        Sounds.NEST_BEATEN.at(level, pos, 1, 1);
         Warnings.beaten(level, pos, n.most);
     }
 
@@ -276,6 +348,7 @@ public final class SkarnWorld extends SavedData {
         n.alarm(swarm, geode.getX(), geode.getZ(), 200, by);
         if (now < n.angryUntil) return;
         n.angryUntil = now + ANGER;
+        Sounds.NEST_STIR.at(level, geode);
         BlockPos target = loudest(n.centre, REACH);
         if (target == null) target = by instanceof Player ? by.blockPosition() : null;
         if (target == null) return;
@@ -339,7 +412,7 @@ public final class SkarnWorld extends SavedData {
      * but the cap limits it.
      */
     public static int spawn(ServerLevel level, BlockPos at, BlockPos target, Waking.Wave wave, double wide) {
-        Swarm swarm = of(level).swarm;
+        Swarm swarm = at(level, at).swarm;
         Swarm.Attack attack = swarm.attackOn(target);
         int came = 0;
         int[] n = {wave.monoliths(), wave.rams(), wave.lobbers(), wave.chippers()};
@@ -383,7 +456,7 @@ public final class SkarnWorld extends SavedData {
         if (!server.tickRateManager().runsNormally()) return;
         for (ServerLevel level : server.getAllLevels()) {
             DinData.of(level).tick(level);
-            of(level).tick();
+            each(level, SkarnWorld::tick);
         }
     }
 
@@ -399,7 +472,7 @@ public final class SkarnWorld extends SavedData {
         }
         if (now % 200 == 70) {
             for (ServerPlayer p : level.players()) {
-                BlockPos works = loudest(p.blockPosition(), 200);
+                BlockPos works = loudest(p.blockPosition(), cinder ? REACH : 200);
                 if (works != null) survey(works);
             }
         }
@@ -424,10 +497,10 @@ public final class SkarnWorld extends SavedData {
      * home would never be found.
      */
     private void survey(BlockPos works) {
-        if (asleep() || level.dimension() != Level.OVERWORLD || level.getChunkSource().getGenerator() instanceof FlatLevelSource) return;
-        for (NestFields.Plan plan : NestFields.around(level.getSeed(), works.getX(), works.getZ(), REACH, Home.start(level))) {
+        if (asleep() || !Home.nests(level)) return;
+        for (NestFields.Plan plan : NestFields.around(level.getSeed(), works.getX(), works.getZ(), REACH, Home.start(level, works))) {
             if (!surveyed.add(NestFields.square(plan.x(), plan.z()))) continue;
-            NestField n = new NestField(new BlockPos(plan.x(), 64, plan.z()));
+            NestField n = new NestField(middle(plan, works));
             boolean known = false;
             for (NestField o : nests) known |= o.distance(n.centre) < NestFields.WIDE;
             if (known) continue;
@@ -435,6 +508,11 @@ public final class SkarnWorld extends SavedData {
             nests.add(n);
             setDirty();
         }
+    }
+
+    /** Where a field that nobody has seen lies. Its height only matters in tall worlds, where land may lie a thousand blocks higher than other land. */
+    private BlockPos middle(NestFields.Plan plan, BlockPos works) {
+        return new BlockPos(plan.x(), Lands.expected(level, plan.x(), plan.z(), works.getY(), Lands.cubic(level) ? works.getY() : 64), plan.z());
     }
 
     // ------------------------------------------------------------------ looking ahead
@@ -465,8 +543,8 @@ public final class SkarnWorld extends SavedData {
         List<NestField> ours = new ArrayList<>(nests);
         if (other != 0) {
             nests.clear();
-            for (NestFields.Plan plan : NestFields.around(level.getSeed() + other, works.getX(), works.getZ(), REACH, Home.start(level))) {
-                NestField n = new NestField(new BlockPos(plan.x(), 64, plan.z()));
+            for (NestFields.Plan plan : NestFields.around(level.getSeed() + other, works.getX(), works.getZ(), REACH, Home.start(level, works))) {
+                NestField n = new NestField(middle(plan, works));
                 n.planned = plan.size();
                 nests.add(n);
             }
@@ -486,7 +564,7 @@ public final class SkarnWorld extends SavedData {
             for (int s = 0; s < noise.length * 3600; s++) {
                 // The noise settles in a few minutes, and then stays what it is for the rest of the hour
                 boolean fresh = s % 3600 < 300;
-                if (fresh) trial.forward(level, works, noise[s / 3600]);
+                if (fresh) trial.forward(level, works, noise[s / 3600], cinder);
                 listen(began + s * 20L, fresh);
                 if (s % 3600 == 3599) for (NestField n : nests) loud[s / 3600] = Math.max(loud[s / 3600], n.rumble);
             }
@@ -520,7 +598,7 @@ public final class SkarnWorld extends SavedData {
     public int hurry(BlockPos works) {
         if (asleep()) return 0;
         survey(works);
-        for (int i = 0; i < 20; i++) din().emit(works, 50);
+        for (int i = 0; i < 20; i++) din().emit(works, 50, cinder);
         NestField first = null;
         for (NestField n : nests) {
             if (n.distance(works) > REACH) continue;
@@ -540,7 +618,7 @@ public final class SkarnWorld extends SavedData {
      */
     private void listen(long now, boolean fresh) {
         if (asleep()) return;
-        DinField field = din().field;
+        DinField field = din().in(cinder);
         waking.timePassed(20);
         truces.removeIf(t -> t.until <= now);
         double full = waking.fill(), stirs = Waking.wakesAt(now), most = 0;
@@ -639,11 +717,11 @@ public final class SkarnWorld extends SavedData {
             int made = 0;
             for (int i = 0; i < at.length; i += 2) {
                 BlockPos to = new BlockPos(at[i], from.centre.getY(), at[i + 1]);
-                if (!level.isPositionEntityTicking(to) || GeodeFeature.calm(level, to) || crowded(to)) continue;
+                if (!Chunks.alive(level, to.getX(), to.getY(), to.getZ()) || GeodeFeature.calm(level, to) || crowded(to)) continue;
                 BlockPos g = GeodeFeature.put(level, to.getX(), to.getZ(), waking.grade(), random);
                 if (g == null) continue;
                 geodeFound(g);
-                level.playSound(null, g, SoundEvents.GRINDSTONE_USE, SoundSource.HOSTILE, 1.5f, 0.5f);
+                Sounds.NEST_GROW.at(level, g);
                 made++;
             }
             if (made > 0) return;
@@ -679,7 +757,7 @@ public final class SkarnWorld extends SavedData {
         if (swarm != null) {
             for (Swarm.Far f : swarm.snapshot()) {
                 CompoundTag t = new CompoundTag();
-                t.putLong("to", f.attack.target.asLong());
+                Spot.put(t, "to", f.attack.target);
                 t.putDouble("x", f.x);
                 t.putDouble("z", f.z);
                 t.putIntArray("who", f.left);
@@ -701,7 +779,7 @@ public final class SkarnWorld extends SavedData {
         ListTag out = new ListTag();
         for (Truce r : list) {
             CompoundTag t = new CompoundTag();
-            t.putLong("at", r.at.asLong());
+            Spot.put(t, "at", r.at);
             t.putLong("until", r.until);
             out.add(t);
         }
@@ -709,11 +787,11 @@ public final class SkarnWorld extends SavedData {
     }
 
     private static void read(ListTag list, List<Truce> out) {
-        for (int i = 0; i < list.size(); i++) out.add(new Truce(BlockPos.of(list.getCompound(i).getLong("at")), list.getCompound(i).getLong("until")));
+        for (int i = 0; i < list.size(); i++) out.add(new Truce(Spot.get(list.getCompound(i), "at"), list.getCompound(i).getLong("until")));
     }
 
-    private static SkarnWorld load(CompoundTag tag, HolderLookup.Provider registries) {
-        SkarnWorld w = new SkarnWorld();
+    private static SkarnWorld load(CompoundTag tag, boolean cinder) {
+        SkarnWorld w = new SkarnWorld(cinder);
         w.waking.level = Mth.clamp(tag.getDouble("waking"), 0, 1);
         w.waking.unrest = Mth.clamp(tag.getDouble("unrest"), 0, 1000);
         w.hushUntil = tag.getLong("hushUntil");

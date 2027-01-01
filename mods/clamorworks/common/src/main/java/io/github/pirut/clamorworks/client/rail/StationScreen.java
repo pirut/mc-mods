@@ -5,6 +5,7 @@ import io.github.pirut.clamorworks.client.screen.Theme;
 import io.github.pirut.clamorworks.client.screen.Ui;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.rail.RailMsg;
+import io.github.pirut.clamorworks.world.Spot;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -37,7 +38,7 @@ public final class StationScreen extends Screen {
     /** A message about a station: opens its screen, or brings the one that is open up to date. */
     public static void heard(CompoundTag tag) {
         Minecraft mc = Minecraft.getInstance();
-        BlockPos pos = BlockPos.of(tag.getLong("pos"));
+        BlockPos pos = Spot.get(tag, "pos");
         if (tag.getBoolean("open")) mc.setScreen(new StationScreen(pos, tag));
         else if (mc.screen instanceof StationScreen s && s.pos.equals(pos)) s.read(tag);
     }
@@ -105,7 +106,7 @@ public final class StationScreen extends Screen {
     private void save() {
         edited = false;
         CompoundTag tag = new CompoundTag();
-        tag.putLong("pos", pos.asLong());
+        Spot.put(tag, "pos", pos);
         tag.putString("name", name);
         tag.putInt("color", color);
         tag.putInt("limit", limit);
@@ -117,7 +118,7 @@ public final class StationScreen extends Screen {
     public void tick() {
         if (++ticks % 20 != 0) return;
         CompoundTag ask = new CompoundTag();
-        ask.putLong("pos", pos.asLong());
+        Spot.put(ask, "pos", pos);
         RailMsg.post(ask);
     }
 

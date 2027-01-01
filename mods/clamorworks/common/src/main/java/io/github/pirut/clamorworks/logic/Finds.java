@@ -4,6 +4,8 @@ import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.LodeBlock;
 import io.github.pirut.clamorworks.skarn.SeepBlock;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
+import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Lands;
 import java.util.Arrays;
 import java.util.List;
 import javax.annotation.Nullable;
@@ -34,10 +36,10 @@ public final class Finds {
         Find[] out = new Find[KINDS.size()];
         double[] best = new double[out.length];
         Arrays.fill(best, Double.MAX_VALUE);
-        int rx = from.getX() >> 9, rz = from.getZ() >> 9;
+        int rx = from.getX() >> 9, rz = from.getZ() >> 9, land = Lands.at(level, from);
         for (int x = rx - REGIONS; x <= rx + REGIONS; x++) {
             for (int z = rz - REGIONS; z <= rz + REGIONS; z++) {
-                MapRegion region = MapRegion.find(level, x, z);
+                MapRegion region = MapRegion.find(level, land, x, z);
                 if (region == null) continue;
                 for (int i = 0; i < region.tiles.length; i++) {
                     MapRegion.Tile t = region.tiles[i];
@@ -54,6 +56,7 @@ public final class Finds {
             Find f = out[i] == null ? null : exact(level, out[i], i, from);
             if (f != null) out[i] = f;
         }
+        if (land != Lands.OPEN) return out;
         SkarnWorld.forEachHomeLode(level, (block, at) -> {
             int i = kind(block);
             // What was seen is a place in a chunk, and may well be the same one
@@ -76,17 +79,23 @@ public final class Finds {
         for (int cx = (f.at.getX() >> 4) - 1; cx <= (f.at.getX() >> 4) + 1; cx++) {
             for (int cz = (f.at.getZ() >> 4) - 1; cz <= (f.at.getZ() >> 4) + 1; cz++) {
                 LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
-                if (chunk == null) {
+                if (chunk == null || Lands.cubic(level) && !level.isLoaded(new BlockPos(cx * 16 + 8, surface(level, cx * 16 + 8, cz * 16 + 8, from), cz * 16 + 8))) {
                     whole = false;
                     continue;
                 }
                 for (int i = 0; i < 256; i++) {
-                    BlockPos at = new BlockPos(cx * 16 + (i & 15), chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, i & 15, i >> 4), cz * 16 + (i >> 4));
-                    if (kind(chunk.getBlockState(at)) == kind && (best == null || flat(at, from) < flat(best, from))) best = at;
+                    int x = cx * 16 + (i & 15), z = cz * 16 + (i >> 4);
+                    BlockPos at = new BlockPos(x, Lands.cubic(level) ? surface(level, x, z, from) : chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, i & 15, i >> 4), z);
+                    BlockState s = Lands.cubic(level) ? Chunks.state(level, at) : chunk.getBlockState(at);
+                    if (s != null && kind(s) == kind && (best == null || flat(at, from) < flat(best, from))) best = at;
                 }
             }
         }
         return best != null ? new Find(best, true) : whole ? null : f;
+    }
+
+    private static int surface(ServerLevel level, int x, int z, BlockPos from) {
+        return Lands.surface(level, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z, from.getY()) - 1;
     }
 
     /** The place of what a block is in {@link #KINDS}, or -1. */
@@ -114,6 +123,9 @@ public final class Finds {
             case "coal" -> Txt.of("map.coal", "Coal lode");
             case "stone" -> Txt.of("map.stone", "Stone lode");
             case "ember" -> Txt.of("map.ember", "Ember lode");
+            case "quartz" -> Txt.of("map.quartz", "Quartz lode");
+            case "glow" -> Txt.of("map.glow", "Glowstone lode");
+            case "ancient" -> Txt.of("map.ancient", "Ancient lode");
             default -> Txt.of("map.seep", "Oil seep");
         };
     }

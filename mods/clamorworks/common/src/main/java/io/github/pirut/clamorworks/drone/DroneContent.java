@@ -10,7 +10,9 @@ import io.github.pirut.clamorworks.machine.BigBlockItem;
 import io.github.pirut.clamorworks.machine.TipItem;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.plan.PlanContent;
+import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.BlockUse;
+import io.github.pirut.clamorworks.world.Spot;
 import io.github.pirut.clamorworks.world.Works;
 import io.github.pirut.lib.ServerEvents;
 import java.util.ArrayList;
@@ -63,11 +65,11 @@ public final class DroneContent {
         ServerEvents.onStopped(server -> DroneLevel.clear());
         Works.mapLayer("drones", Txt.of("map.drones", "Drones"), "clamorworks:carrier_drone", (level, out) -> {
             DroneLevel drones = DroneLevel.of(level);
-            for (Tower<ItemKey> t : drones.grid().towers()) if (out.sees(t.x, t.z)) out.mark(t.x, t.z, Float.NaN, 0xFFC56F4E, TOWER.get().getName());
+            for (Tower<ItemKey> t : drones.grid().towers()) if (out.sees(t.x, t.z) && Teams.team(level, Spot.of(t.id)) == out.team()) out.mark(t.x, t.z, Float.NaN, 0xFFC56F4E, TOWER.get().getName());
             int n = 0;
             for (Drone<ItemKey> d : drones.grid().drones()) {
                 double[] at = drones.grid().where(d);
-                if (!out.sees(at[0], at[2])) continue;
+                if (!out.sees(at[0], at[2]) || d.tower() != null && Teams.team(level, Spot.of(d.tower().id)) != out.team()) continue;
                 out.mark(at[0], at[2], (float) Math.toDegrees(Math.atan2(d.x0 - d.x1, d.z1 - d.z0)), d.kind == Kind.BUILDER ? 0xFF6FB093 : 0xFFFFD070, null);
                 if (++n >= 400) break;
             }

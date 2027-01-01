@@ -25,7 +25,7 @@ public class GeodeFeature extends Feature<NoneFeatureConfiguration> {
 
     /** True where the ground near the start of the world, or near its spawn point if that was moved, is kept free of geodes. */
     static boolean calm(WorldGenLevel level, BlockPos pos) {
-        return near(pos, level.getLevelData().getSpawnPos()) || near(pos, Home.start(level.getLevel()));
+        return near(pos, level.getLevelData().getSpawnPos()) || near(pos, Home.start(level.getLevel(), pos));
     }
 
     private static boolean near(BlockPos pos, BlockPos to) {
@@ -34,10 +34,10 @@ public class GeodeFeature extends Feature<NoneFeatureConfiguration> {
 
     @Override
     public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context) {
-        if (!SkarnConfig.skarn()) return false;
         WorldGenLevel level = context.level();
+        if (!SkarnConfig.skarn() || level.getLevel() == null) return false;
         int cx = context.origin().getX() >> 4, cz = context.origin().getZ() >> 4;
-        NestFields.Plan plan = NestFields.round(level.getSeed(), cx * 16 + 8, cz * 16 + 8, Home.start(level.getLevel()));
+        NestFields.Plan plan = NestFields.round(level.getSeed(), cx * 16 + 8, cz * 16 + 8, Home.start(level.getLevel(), context.origin()));
         if (plan == null) return false;
         boolean any = false;
         for (int i = 0; i < plan.size(); i++) {
@@ -54,7 +54,7 @@ public class GeodeFeature extends Feature<NoneFeatureConfiguration> {
     @Nullable
     public static BlockPos put(WorldGenLevel level, int x, int z, int grade, RandomSource random) {
         int ground = Ground.find(level, x, z);
-        if (ground == Ground.NONE || ground + 4 >= level.getMaxBuildHeight()) return null;
+        if (ground == Ground.NONE || ground + 4 >= Ground.high(level)) return null;
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
                 int y = Ground.find(level, x + dx, z + dz);

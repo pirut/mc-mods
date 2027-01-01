@@ -1,6 +1,8 @@
 package io.github.pirut.clamorworks.machine;
 
+import io.github.pirut.clamorworks.access.Give;
 import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.team.Teams;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
@@ -20,8 +22,9 @@ final class FlywheelWork extends Work {
     void tick(ServerLevel level) {
         if (--look <= 0) {
             look = 40;
-            more = TechState.get(level.getServer()).bonus(TechTree.BATTERY);
+            more = Teams.research(m).bonus(TechTree.BATTERY);
         }
+        Give.around(level, m.getBlockPos(), m);
         double full = stored / capacity();
         if (full < 0.005) m.halt(Status.IDLE, 0);
         else m.run(full);

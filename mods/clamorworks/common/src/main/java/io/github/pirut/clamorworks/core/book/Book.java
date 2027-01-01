@@ -4,7 +4,7 @@ import java.util.List;
 
 /** One system's recipes and techs, added to the base game's in core.Recipes and core.TechTree. Texts use the same short form as there. */
 public interface Book {
-    List<Book> ALL = List.of(new RailBook(), new DroneBook(), new LogicBook(), new GearBook(), new HeatBook());
+    List<Book> ALL = List.of(new RailBook(), new DroneBook(), new LogicBook(), new GearBook(), new HeatBook(), new NetherBook(), new ChoirBook());
 
     /** Ids of our own items and blocks this book brings, separated by spaces. */
     String items();
@@ -35,11 +35,31 @@ public interface Book {
         void mix(String id, String tech, int ticks, String in, String fluids, String out, String fluidOut);
 
         void refine(String id, String tech, int ticks, String in, String fluids, String out, String fluidOut);
+
+        /** For a deep drill: grease in, ore out. */
+        default void deep(String id, String tech, int ticks, String fluids, String out) {
+            mix(id, tech, ticks, "", fluids, out, null);
+        }
+
+        /** For the tuning stand. */
+        default void tune(String id, String tech, int ticks, String in, String out) {
+            craft(id, tech, ticks, in, out);
+        }
+
+        /** For an echo chamber. */
+        default void echo(String id, String tech, int ticks, String in, String fluids, String out, String fluidOut) {
+            mix(id, tech, ticks, in, fluids, out, fluidOut);
+        }
     }
 
     /** needs and cards separated by spaces ("brass iron"), bonus as "arm_speed 0.1, felt 0.2". */
     interface Techs {
         void tech(String id, String name, String blurb, String icon, String needs, String cards, int units, int ticks, String bonus, int x, int y);
+
+        /** A step that no cards pay for: it is done when somebody does {@code what} ("Bring down ..."), and the game says so with TechState.deed. */
+        default void deed(String id, String name, String blurb, String icon, String needs, String what, int x, int y) {
+            io.github.pirut.clamorworks.core.TechTree.deed(id, name, blurb, icon, needs, what, x, y);
+        }
 
         /** Makes a tech added just before endless: it can be done again and again, each round {@code growth} times as dear, its bonus adding up. */
         default void endless(String id, double growth) {

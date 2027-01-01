@@ -122,6 +122,11 @@ public final class WishMenu extends AbstractContainerMenu {
         wishes.set(i, n <= 0 ? ItemStack.EMPTY : wishes.getItem(i), n);
     }
 
+    /** One of these was dragged there out of a list: a full stack, as nobody held any. */
+    void picture(int i, ItemStack item) {
+        if (wishes != null && i >= 0 && i < pictures() && !item.isEmpty()) wishes.set(i, item, item.getMaxStackSize());
+    }
+
     void flip() {
         if (wishes != null && kind == WishKind.SUPPLY) wishes.on(!wishes.on());
     }

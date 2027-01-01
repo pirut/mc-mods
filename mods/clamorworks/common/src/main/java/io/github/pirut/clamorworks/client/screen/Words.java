@@ -38,6 +38,10 @@ public final class Words {
             case "glow_wash" -> Txt.of("recipe.glow_wash", "Wash glowing cells");
             case "greased_motor" -> Txt.of("recipe.greased_motor", "Greased motors");
             case "greased_belt" -> Txt.of("recipe.greased_belt", "Greased belts");
+            case "bottled_blaze" -> Txt.of("recipe.bottled_blaze", "Blaze rod from lava");
+            case "black_glass" -> Txt.of("recipe.black_glass", "Obsidian from lava");
+            case "old_bones" -> Txt.of("recipe.old_bones", "Netherite, sung together");
+            case "crystal_garden" -> Txt.of("recipe.crystal_garden", "Crystals, watered with lava");
             case "bright_star_card" -> Txt.of("recipe.bright_star_card", "Star cards from bright ember");
             default -> {
                 if (r.out().isEmpty()) yield r.fluidOut() == null ? Component.literal(r.id()) : Status.fluidTitle(r.fluidOut().fluid());

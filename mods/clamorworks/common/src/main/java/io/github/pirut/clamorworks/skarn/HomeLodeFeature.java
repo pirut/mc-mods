@@ -23,8 +23,10 @@ public class HomeLodeFeature extends Feature<NoneFeatureConfiguration> {
     @Override
     public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context) {
         WorldGenLevel level = context.level();
-        Home home = Home.of(level.getLevel());
+        // Some generators try out the features of other mods without a level; those have to be sown
+        if (level.getLevel() == null) return false;
         ChunkPos chunk = new ChunkPos(context.origin());
+        Home home = Home.of(level.getLevel(), chunk.getMiddleBlockX(), chunk.getMiddleBlockZ());
         if (!home.near(chunk.getMiddleBlockX(), chunk.getMiddleBlockZ(), 12)) return false;
         int placed = 0;
         for (HomeLodes.Spot s : home.spots()) {
@@ -34,7 +36,9 @@ public class HomeLodeFeature extends Feature<NoneFeatureConfiguration> {
                 for (int z = z0; z <= z1; z++) {
                     int rich = HomeLodes.rich(home.seed, s, x, z);
                     if (rich < 0) continue;
-                    BlockPos pos = new BlockPos(x, home.lay(s, x, z, s.dry() ? Ground.find(level, x, z) : Ground.bed(level, x, z)), z);
+                    int y = home.lay(s, x, z, s.dry() ? Ground.find(level, x, z) : Ground.bed(level, x, z));
+                    if (y == HomeLodes.NONE) continue;
+                    BlockPos pos = new BlockPos(x, y, z);
                     BlockState there = level.getBlockState(pos);
                     // Only a building may keep its place
                     if (!Ground.isOpen(there) && !Ground.isLand(there)) continue;

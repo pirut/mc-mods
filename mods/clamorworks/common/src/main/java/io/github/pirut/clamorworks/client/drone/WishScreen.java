@@ -1,13 +1,16 @@
 package io.github.pirut.clamorworks.client.drone;
 
+import io.github.pirut.clamorworks.client.Takes;
 import io.github.pirut.clamorworks.client.screen.Theme;
 import io.github.pirut.clamorworks.client.screen.Ui;
 import io.github.pirut.clamorworks.core.MachineSpec;
+import io.github.pirut.clamorworks.core.Ways;
 import io.github.pirut.clamorworks.drone.DroneNet;
 import io.github.pirut.clamorworks.drone.TagUse;
 import io.github.pirut.clamorworks.drone.WishKind;
 import io.github.pirut.clamorworks.drone.WishMenu;
 import io.github.pirut.clamorworks.machine.Txt;
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -21,7 +24,7 @@ import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
 /** What a tagged chest or a player asks for: click a slot with an item to choose it, then scroll over it or type for the amount. */
-public final class WishScreen extends AbstractContainerScreen<WishMenu> {
+public final class WishScreen extends AbstractContainerScreen<WishMenu> implements Takes {
     private static final int MOST = 9999;
 
     private final WishKind kind;
@@ -146,6 +149,25 @@ public final class WishScreen extends AbstractContainerScreen<WishMenu> {
     private int picture(double x, double y) {
         for (int i = 0; i < menu.pictures(); i++) if (Ui.in(x, y, menu.slots.get(i).x - 1, menu.slots.get(i).y - 1, 18, 18)) return i;
         return -1;
+    }
+
+    // ------------------------------------------------------------------ dragged here out of another mod's list
+
+    @Override
+    public List<Place> places(String id) {
+        List<Place> out = new ArrayList<>();
+        // Drones carry no fluids
+        if (Ways.fluid(id) != null) return out;
+        for (int i = 0; i < menu.pictures(); i++) {
+            int n = i;
+            out.add(new Place(leftPos + menu.slots.get(i).x, topPos + menu.slots.get(i).y, 16, 16, () -> DroneNet.picture(menu, n, id)));
+        }
+        return out;
+    }
+
+    @Override
+    public int[] panel() {
+        return new int[] {leftPos, topPos, imageWidth, imageHeight};
     }
 
     // ------------------------------------------------------------------ input

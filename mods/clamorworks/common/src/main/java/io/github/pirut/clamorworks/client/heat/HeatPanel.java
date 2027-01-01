@@ -13,7 +13,7 @@ import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * What is inside the panel of a reactor, a mast, a pump or an exchanger, drawn with {@link Ui}'s parts. The machine screen does the rest:
+ * What is inside the panel of a reactor, a mast, a pump, an exchanger, a dynamo or a hush post, drawn with {@link Ui}'s parts. The machine screen does the rest:
  * the panel, the title, slots, power, the side panel. All positions are from the panel's corner; the numbers are in tools/mock/SCREENS.md.
  */
 public abstract class HeatPanel {
@@ -46,6 +46,8 @@ public abstract class HeatPanel {
             case MAST -> new MastPanel(menu);
             case MOVE -> new PumpPanel(menu);
             case EXCHANGE -> new ExchangePanel(menu);
+            case DYNAMO -> new DynamoPanel(menu);
+            case HUSH -> new HushPanel(menu);
             default -> null;
         };
     }

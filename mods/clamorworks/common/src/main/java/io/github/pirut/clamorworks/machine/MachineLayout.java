@@ -69,28 +69,35 @@ public final class MachineLayout {
 
     private static MachineLayout make(MachineSpec spec) {
         boolean tray = switch (spec.category()) {
-            case CRAFT, CHEM -> true;
+            case CRAFT, CHEM, ECHO, DEEP, TUNE -> true;
             default -> false;
         };
         MachineLayout l = switch (spec.category()) {
-            case CRAFT, CHEM -> new MachineLayout(222, true, 127);
+            case CRAFT, CHEM, DEEP, TUNE -> new MachineLayout(222, true, 127);
+            // A line more, for how loud it is
+            case ECHO -> new MachineLayout(238, true, 143);
             case REFINE, REACTOR -> new MachineLayout(200, false, 101);
             default -> new MachineLayout(166, false, 67);
         };
         Block power = new Block(Show.POWER, 138, tray ? 88 : 28, 31);
         switch (spec.category()) {
-            case CRAFT -> {
+            case CRAFT, TUNE -> {
                 l.inputs = new int[spec.inputs()][];
                 for (int i = 0; i < l.inputs.length; i++) l.inputs[i] = at(8 + 18 * (i % 3), 86 + 18 * (i / 3));
                 l.line = new Line(62, 99, 103);
                 l.result(104, 95);
                 l.blocks = List.of(power);
             }
-            case CHEM -> {
+            case CHEM, ECHO -> {
                 l.inputs = new int[][] {{8, 86}, {26, 86}, {44, 86}};
                 l.line = new Line(62, 99, 95);
                 l.outputs = new int[][] {{104, 86}, {104, 104}};
                 // Its fluids change with the recipe: the screen draws those
+                l.blocks = List.of(power);
+            }
+            case DEEP -> {
+                l.line = new Line(8, 99, 95);
+                l.outputs = new int[][] {{104, 86}};
                 l.blocks = List.of(power);
             }
             case REFINE -> {
@@ -120,14 +127,14 @@ public final class MachineLayout {
                 l.fuel = at(8, 34);
                 l.blocks = List.of(new Block(Show.FUEL, 32, 28, 30), new Block(Show.TANK_0, 72, 28, 42), new Block(Show.TANK_1, 124, 28, 45));
             }
-            case ENGINE -> l.blocks = List.of(new Block(Show.TANK_0, 8, 28, 48), new Block(Show.LOAD, 66, 28, 48), new Block(Show.MADE, 124, 28, 45));
+            case ENGINE, LAVA -> l.blocks = List.of(new Block(Show.TANK_0, 8, 28, 48), new Block(Show.LOAD, 66, 28, 48), new Block(Show.MADE, 124, 28, 45));
             case PUMP -> l.blocks = List.of(new Block(Show.TANK_0, 8, 28, 161));
             case SEEP -> l.blocks = List.of(new Block(Show.TANK_0, 8, 28, 118), power);
             case SUN -> l.blocks = List.of(new Block(Show.SUN, 8, 28, 161));
             case FLYWHEEL -> l.blocks = List.of(new Block(Show.STORED, 8, 28, 161));
             case RESEARCH -> {
-                l.inputs = new int[6][];
-                for (int i = 0; i < 6; i++) l.inputs[i] = at(8 + 18 * i, 34);
+                l.inputs = new int[7][];
+                for (int i = 0; i < 7; i++) l.inputs[i] = at(8 + 18 * i, 34);
                 l.blocks = List.of(power);
             }
             // What else is on the screens of these four is in client/heat
@@ -144,6 +151,12 @@ public final class MachineLayout {
             case EXCHANGE -> {
             }
             case TURBINE -> l.blocks = List.of(new Block(Show.TANK_0, 8, 28, 52), new Block(Show.TANK_1, 66, 28, 50), new Block(Show.MADE, 124, 28, 45));
+            case DYNAMO -> l.blocks = List.of(new Block(Show.MADE, 124, 28, 45));
+            // What else is there is in client/heat
+            case HUSH -> {
+                l.inputs = new int[][] {{8, 34}};
+                l.blocks = List.of(power);
+            }
             case BELL -> {
                 l.inputs = new int[][] {{8, 34}};
                 l.blocks = List.of(new Block(Show.CASTS, 32, 28, 82), power);

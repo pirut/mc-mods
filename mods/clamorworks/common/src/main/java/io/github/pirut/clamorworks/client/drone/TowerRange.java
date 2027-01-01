@@ -6,6 +6,7 @@ import io.github.pirut.clamorworks.drone.TagItem;
 import io.github.pirut.clamorworks.drone.TowerBlock;
 import io.github.pirut.clamorworks.drone.TowerBlockEntity;
 import io.github.pirut.clamorworks.machine.BigBlock;
+import io.github.pirut.clamorworks.world.Chunks;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Camera;
@@ -16,7 +17,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -48,9 +48,7 @@ final class TowerRange {
             int cx = p.blockPosition().getX() >> 4, cz = p.blockPosition().getZ() >> 4;
             for (int x = cx - CHUNKS; x <= cx + CHUNKS; x++) {
                 for (int z = cz - CHUNKS; z <= cz + CHUNKS; z++) {
-                    LevelChunk c = p.level().getChunkSource().getChunkNow(x, z);
-                    if (c == null) continue;
-                    for (BlockEntity be : c.getBlockEntities().values()) if (be instanceof TowerBlockEntity) towers.add(be.getBlockPos());
+                    for (BlockEntity be : Chunks.things(p.level(), x, z, p.getBlockY(), Chunks.ALL)) if (be instanceof TowerBlockEntity) towers.add(be.getBlockPos());
                 }
             }
             return;

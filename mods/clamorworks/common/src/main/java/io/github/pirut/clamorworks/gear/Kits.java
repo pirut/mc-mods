@@ -39,6 +39,10 @@ public final class Kits extends SavedData {
         /** A clip is being changed: ticks it takes, until the HUD has been told. */
         int opening;
         boolean suitOn, hopped;
+        /** The cinder lining works: fire is nothing to them, and lava carries them. */
+        boolean lined;
+        /** When this player was last told that something does not burn. */
+        long coldTold;
 
         Chamber chamber(Gun g) {
             return chambers.computeIfAbsent(g, k -> new Chamber());

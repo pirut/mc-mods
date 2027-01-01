@@ -28,7 +28,7 @@ public final class PowerNet {
 
     /**
      * How hard each turn's makers have to work, 0..1, for {@code drawn} power in all: turbines first, whose reactor has to get rid of its
-     * heat, then the sun, which costs nothing, and what burns fuel last.
+     * heat, then the sun and lava, which cost nothing, and what burns fuel last.
      *
      * @param supply what the makers of each turn could make together
      */

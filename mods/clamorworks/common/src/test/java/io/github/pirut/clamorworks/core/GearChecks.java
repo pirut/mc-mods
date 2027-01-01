@@ -4,8 +4,11 @@ import io.github.pirut.clamorworks.core.book.GearBook;
 import io.github.pirut.clamorworks.core.gear.Blast;
 import io.github.pirut.clamorworks.core.gear.Blips;
 import io.github.pirut.clamorworks.core.gear.Drive;
+import io.github.pirut.clamorworks.core.gear.Ear;
+import io.github.pirut.clamorworks.core.gear.Flight;
 import io.github.pirut.clamorworks.core.gear.Floor;
 import io.github.pirut.clamorworks.core.gear.Gun;
+import io.github.pirut.clamorworks.core.gear.Hull;
 import io.github.pirut.clamorworks.core.gear.Leash;
 import io.github.pirut.clamorworks.core.gear.Legs;
 import io.github.pirut.clamorworks.core.gear.Plug;
@@ -132,6 +135,32 @@ final class GearChecks {
         }
     }
 
+    /** The echo plug-in: groups as one would tell them. */
+    static void ear() {
+        Ear ear = new Ear();
+        Check.that(ear.groups().isEmpty(), "silence");
+        Random r = new Random(11);
+        // Two columns and a few loose ones, whichever way, and wherever the circle is cut
+        for (int turn = 0; turn < 360; turn += 5) {
+            double a = Math.toRadians(turn), b = Math.toRadians(turn + 130);
+            ear.clear();
+            for (int i = 0; i < 90; i++) ear.add(Math.sin(a) * 110 + r.nextGaussian() * 6, Math.cos(a) * 110 + r.nextGaussian() * 6, 1);
+            for (int i = 0; i < 20; i++) ear.add(Math.sin(b) * 55 + r.nextGaussian() * 3, Math.cos(b) * 55 + r.nextGaussian() * 3, 1);
+            ear.add(Math.sin(b + 2) * 90, Math.cos(b + 2) * 90, 2);
+            ear.add(5, 5, 30);
+            ear.add(300, 0, 30);
+            java.util.List<Ear.Group> g = ear.groups();
+            Check.equal(2, g.size(), "two groups at " + turn);
+            Check.that(g.get(0).size() >= 88 && g.get(1).size() >= 19, "nobody lost at " + turn);
+            Check.near(0, Math.hypot(g.get(0).x() - Math.sin(a) * 110, g.get(0).z() - Math.cos(a) * 110), 4, "where the large one is");
+            Check.near(55, g.get(1).far(), 4, "how far the small one is");
+        }
+        // Skarn on all sides: only so many marks
+        ear.clear();
+        for (int i = 0; i < 2000; i++) ear.add(r.nextDouble() * 300 - 150, r.nextDouble() * 300 - 150, 1);
+        Check.that(ear.groups().size() <= Ear.MOST, "no more than one can read");
+    }
+
     /** Ground up to 64, and blocks from..to on top of it. */
     private static Floor.Column column(int... fromTo) {
         return y -> {
@@ -251,9 +280,233 @@ final class GearChecks {
         Check.that(bare.pace() == 0 && bare.loud() == 1 && !bare.any(), "plain armour does nothing");
     }
 
+    /** The Skyship: slow to go and slow to stop, and the same picture of it on every side. */
+    static void flying() {
+        Flight f = new Flight();
+        double x = 0, y = 0, z = 0, yaw = 0, before = 0, jerk = 0;
+        int to90 = 0;
+        for (int i = 0; i < 900; i++) {
+            f.tick(0, 1, 0, 0, true);
+            jerk = Math.max(jerk, Math.abs(f.speed - before));
+            before = f.speed;
+            if (f.speed < Flight.TOP * 0.9) to90 = i;
+            Check.that(f.speed <= Flight.TOP + 1e-9, "never faster than it can");
+            Check.near(0, f.moveX, 1e-9, "straight on");
+            Check.equal(0.0, f.moveY, "level");
+        }
+        Check.that(to90 > 80 && to90 < 180, "it takes its time to get going: " + to90);
+        Check.that(jerk < 0.0095, "no jolts: " + jerk);
+        Check.near(Flight.TOP, f.speed, 0.005, "and gets there");
+        // The pilot lets go: it runs on, and comes to rest
+        int ticks = 0;
+        while (f.speed > 0 && ticks < 3000) {
+            f.tick(0, 0, 0, 0, true);
+            z += f.moveZ;
+            ticks++;
+        }
+        Check.that(z > 15 && z < 45 && ticks < 400, "runs on for " + z + " blocks, " + ticks + " ticks");
+        for (int i = 0; i < 900; i++) f.tick(0, 1, 0, 0, true);
+        z = 0;
+        ticks = 0;
+        while (f.speed > 0 && ticks < 3000) {
+            f.tick(0, -1, 0, 0, true);
+            z += f.moveZ;
+            ticks++;
+        }
+        Check.that(z > 8 && z < 25, "backs its propeller and stops in " + z + " blocks, " + ticks + " ticks");
+
+        // Up, and then no more: it rises on a little
+        f.stop();
+        ticks = 0;
+        while (f.rise < Flight.CLIMB * 0.9 && ticks < 500) {
+            f.tick(0, 0, 0, 1, true);
+            ticks++;
+        }
+        Check.that(ticks > 30 && ticks < 90, "rises after " + ticks + " ticks");
+        while (f.rise > 0 && ticks < 2000) {
+            f.tick(0, 0, 0, 0, true);
+            y += f.moveY;
+            ticks++;
+        }
+        Check.that(y > 1.5 && y < 5, "and " + y + " blocks on");
+        for (int i = 0; i < 400; i++) f.tick(0, 0, 0, -1, true);
+        Check.near(-Flight.DIVE, f.rise, 1e-3, "comes down");
+
+        // No fire: no thrust, no help from the key, and slowly down
+        f.stop();
+        for (int i = 0; i < 400; i++) {
+            f.tick(0, 1, 0, 1, false);
+            Check.that(f.speed == 0 && f.rise <= 0 && f.rise >= -Flight.FALLS - 1e-9, "sinks without a fire");
+        }
+        Check.near(-Flight.FALLS, f.rise, 1e-3, "as slowly as it should");
+
+        // Full rudder at full speed closes a circle to the right, and the ship goes aslant in it but never faster
+        f.stop();
+        for (int i = 0; i < 900; i++) f.tick(0, 1, 0, 0, true);
+        double minX = 0, maxX = 0, slip = 0;
+        x = z = 0;
+        ticks = 0;
+        while (yaw < 360 && ticks < 3000) {
+            f.tick(yaw, 1, 1, 0, true);
+            yaw += f.turned;
+            x += f.moveX;
+            z += f.moveZ;
+            minX = Math.min(minX, x);
+            maxX = Math.max(maxX, x);
+            slip = Math.max(slip, Math.abs(f.drift));
+            Check.that(Math.hypot(f.moveX, f.moveZ) <= Flight.TOP + 1e-9, "never faster in a turn");
+            ticks++;
+        }
+        Check.that(maxX < 2 && minX < -25 && minX > -50, "a circle to the right (-x) of " + minX + " blocks");
+        Check.that(slip > 0.05 && slip < 0.35, "it slips outwards: " + slip);
+        System.out.printf("      a skyship's full circle: %.0f blocks across in %.0f s, top speed %.0f blocks/s%n", -minX, ticks / 20.0, Flight.TOP * 20);
+
+        // Another takes the wheel: it goes on as it went
+        Random r = new Random(5);
+        for (int k = 0; k < 300; k++) {
+            Flight a = new Flight(), b = new Flight();
+            double at = r.nextDouble() * 720 - 360;
+            int th = r.nextInt(3) - 1, tu = r.nextInt(3) - 1, li = r.nextInt(3) - 1;
+            for (int i = 0; i < 20 + r.nextInt(200); i++) {
+                a.tick(at, th, tu, li, true);
+                at += a.turned;
+            }
+            b.follow(a.moveX, a.moveY, a.moveZ, at, a.turned);
+            Check.near(a.speed, b.speed, 1e-6, "speed is taken over");
+            Check.near(a.drift, b.drift, 1e-6, "drift");
+            Check.near(a.rise, b.rise, 1e-9, "rise");
+            a.tick(at, th, tu, li, true);
+            b.tick(at, th, tu, li, true);
+            Check.near(a.moveX, b.moveX, 1e-6, "and goes on the same way");
+            Check.near(a.moveZ, b.moveZ, 1e-6, "and goes on the same way");
+        }
+        f.follow(Double.NaN, Double.NaN, Double.NaN, 0, Double.NaN);
+        Check.that(f.speed == 0 && f.rise == 0 && f.turned == 0, "nonsense is nothing");
+
+        // It leans into turns, smoothly, and back
+        Flight.Lean l = new Flight.Lean();
+        double was = 0, most = 0, quick = 0;
+        for (int i = 0; i < 300; i++) {
+            l.tick(Flight.TOP, 0, Flight.TURN);
+            quick = Math.max(quick, Math.abs(l.bank - was));
+            was = l.bank;
+            most = Math.max(most, was);
+        }
+        Check.near(Flight.BANK, l.bank, 0.3, "leans to the right in a turn to the right");
+        Check.that(most <= Flight.BANK * 1.2 + 1e-9 && quick < 0.6, "never far over: " + most + ", nor at a jerk: " + quick);
+        for (int i = 0; i < 600; i++) l.tick(0, 0, 0);
+        Check.near(0, l.bank, 0.05, "and comes upright");
+        Check.near(0, l.nose, 0.05, "and level");
+        for (int i = 0; i < 300; i++) l.tick(0, Flight.CLIMB, 0);
+        Check.that(l.nose > 4 && l.nose <= Flight.NOSE, "nose up when it rises: " + l.nose);
+
+        double[] p = {1, 1.5, 0};
+        Flight.Lean.hang(p, 10, 0, 1.5);
+        Check.that(p[1] < 1.5 && p[0] > 0.9, "right side down");
+        p = new double[]{0, 1.5, -4};
+        Flight.Lean.hang(p, 0, 5, 1.5);
+        Check.that(p[1] > 1.5 && p[2] < -3.9, "nose up");
+        for (int k = 0; k < 200; k++) {
+            double[] q = {r.nextDouble() * 6 - 3, r.nextDouble() * 9, r.nextDouble() * 12 - 6}, o = q.clone();
+            Flight.Lean.hang(q, r.nextDouble() * 28 - 14, r.nextDouble() * 16 - 8, 1.5);
+            Check.near(o[0] * o[0] + (o[1] - 1.5) * (o[1] - 1.5) + o[2] * o[2], q[0] * q[0] + (q[1] - 1.5) * (q[1] - 1.5) + q[2] * q[2], 1e-9, "nothing is stretched");
+        }
+    }
+
+    /** The Skyship between things: nothing solid ever gets into it, it lands, slides along walls, and gets out of what was built into it. */
+    static void hull() {
+        // Solid below 64, a wall from x = 20 on, and a box
+        Hull.Room land = (x0, y0, z0, x1, y1, z1) -> y0 >= 64 && x1 <= 20 && !(x1 > -40 && x0 < -30 && z1 > -5 && z0 < 5 && y0 < 90);
+        Hull h = new Hull();
+        Flight f = new Flight();
+        double[] at = {0, 80, 0, 30};
+        int ticks = 0;
+        do {
+            f.tick(at[3], 0, 0, -Flight.SETTLES / Flight.DIVE, true);
+            h.go(f, land, at[0], at[1], at[2], at[3], f.moveY);
+            at[1] += h.dy;
+            ticks++;
+        } while ((h.dx != 0 || h.dy != 0 || h.dz != 0 || h.turned != 0) && ticks < 2000);
+        Check.that(ticks > 120 && ticks < 400, "settles on the ground and rests, after " + ticks + " ticks");
+        Check.near(64, at[1], 0.06, "with its keel on it");
+        Check.that(Hull.fits(land, at[0], at[1], at[2], at[3]), "and nothing in it");
+        // Off again
+        for (int i = 0; i < 100; i++) sail(f, h, land, at, 0, 0, 1);
+        Check.that(at[1] > 74, "and up again");
+
+        // Straight at the wall (yaw -90 looks along +x): it stops in front of it, hard the first time
+        at = new double[]{-20, 80, 0, -90};
+        f.stop();
+        int bumps = 0;
+        for (int i = 0; i < 600; i++) if (sail(f, h, land, at, 1, 0, 0)) bumps++;
+        Check.that(at[0] > 13 && at[0] < 15 && bumps >= 1 && bumps < 4, "stops at a wall: " + at[0] + ", " + bumps + " bumps");
+        // And aslant: along it
+        at = new double[]{-20, 80, 0, -45};
+        f.stop();
+        for (int i = 0; i < 900; i++) sail(f, h, land, at, 1, 0, 0);
+        Check.that(at[2] > 100, "slides along it: " + at[2]);
+
+        // Somebody has built into it: it still gets away, and is whole from then on
+        at = new double[]{-33, 70, 0, 180};
+        f.stop();
+        Check.that(!Hull.fits(land, at[0], at[1], at[2], at[3]), "something is in it");
+        for (int i = 0; i < 300; i++) sail(f, h, land, at, 1, 0, 0);
+        Check.that(at[2] < -20 && Hull.fits(land, at[0], at[1], at[2], at[3]), "out of it: " + at[2]);
+
+        // Among pillars, beams and hills, with a hand on the wheel that knows no better
+        Random r = new Random(9);
+        int held = 0;
+        double went = 0;
+        for (int k = 0; k < 14; k++) {
+            long seed = r.nextLong();
+            Hull.Room maze = (x0, y0, z0, x1, y1, z1) -> {
+                for (int x = (int) Math.floor(x0); x < x1; x++) for (int z = (int) Math.floor(z0); z < z1; z++) for (int y = (int) Math.floor(y0); y < y1; y++) if (solid(seed, x, y, z)) return false;
+                return true;
+            };
+            at = new double[]{0, 100, 0, r.nextInt(360)};
+            f.stop();
+            for (int i = 0; i < 20 && !Hull.fits(maze, at[0], at[1], at[2], at[3]); i++) at[1] += 9;
+            if (!Hull.fits(maze, at[0], at[1], at[2], at[3])) continue;
+            int th = 1, tu = 0, li = 0;
+            for (int i = 0; i < 1500; i++) {
+                if (r.nextInt(40) == 0) {
+                    th = r.nextInt(4) == 0 ? -1 : 1;
+                    tu = r.nextInt(3) - 1;
+                    li = r.nextInt(3) - 1;
+                }
+                double x = at[0], z = at[2];
+                if (sail(f, h, maze, at, th, tu, li)) held++;
+                went += Math.hypot(at[0] - x, at[2] - z);
+                Check.that(Hull.fits(maze, at[0], at[1], at[2], at[3]), "nothing gets into it");
+            }
+        }
+        Check.that(held > 8 && went > 1000, "it did run into things, and did get about: " + held + ", " + went);
+    }
+
+    private static boolean sail(Flight f, Hull h, Hull.Room room, double[] at, double throttle, double turn, double lift) {
+        f.tick(at[3], throttle, turn, lift, true);
+        h.go(f, room, at[0], at[1], at[2], at[3], f.moveY);
+        at[0] += h.dx;
+        at[1] += h.dy;
+        at[2] += h.dz;
+        at[3] += h.turned;
+        return h.bumped;
+    }
+
+    /** Hills, and a pillar or a beam in every ninth cell of a wide grid. */
+    private static boolean solid(long seed, int x, int y, int z) {
+        if (y < 64 + 8 * Math.sin(x * 0.07 + seed % 7) + 6 * Math.cos(z * 0.09)) return true;
+        int cx = Math.floorDiv(x, 24), cz = Math.floorDiv(z, 24);
+        long mixed = (seed ^ cx * 341873128712L ^ cz * 132897987541L) * 0x9E3779B97F4A7C15L;
+        int roll = (int) (mixed >>> 33) % 3;
+        int ix = Math.floorMod(x, 24), iz = Math.floorMod(z, 24);
+        return roll == 0 && ix < 2 && iz < 2 && y < 130 || roll == 1 && iz < 2 && y / 2 % 20 == 0;
+    }
+
     static void driving() {
         for (Rig rig : Rig.values()) {
             Check.that(Rig.byId(rig.id) == rig, "rig " + rig);
+            if (rig == Rig.SKYSHIP) continue;
             Drive d = new Drive(rig);
             int to90 = 0;
             for (int i = 0; i < 600; i++) {

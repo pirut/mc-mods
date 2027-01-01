@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.client.drone;
 
 import io.github.pirut.clamorworks.ModItems;
+import io.github.pirut.clamorworks.client.logic.LibraryScreen;
 import io.github.pirut.clamorworks.client.screen.Theme;
 import io.github.pirut.clamorworks.client.screen.Ui;
 import io.github.pirut.clamorworks.machine.Txt;
@@ -47,15 +48,18 @@ final class BookScreen extends Screen {
         });
         out = button(65, 160, 54, Txt.of("book.out", "Copy out"), b -> PlanNet.book("out", 0));
         remove = button(122, 160, 54, Txt.of("book.remove", "Remove"), b -> PlanNet.plain("erase"));
-        text = button(8, 181, 82, Txt.of("book.text", "All as text"), b -> {
+        text = button(8, 181, 62, Txt.of("book.text", "All as text"), b -> {
             String s = PlanClient.text(pages);
             if (s == null || minecraft == null) return;
             minecraft.keyboardHandler.setClipboard(s);
             answer = Txt.of("plan.text_copied", "Copied: %s letters", s.length());
         });
-        button(94, 181, 82, Txt.of("book.read", "Read text"), b -> {
+        button(73, 181, 54, Txt.of("book.read", "Read text"), b -> {
             Component said = PlanScreen.paste(this);
             answer = said == null ? Component.empty() : said;
+        });
+        button(130, 181, 46, Txt.of("library.button", "Library"), b -> {
+            if (minecraft != null) minecraft.setScreen(LibraryScreen.of(this, page >= 0 && page < pages.size() ? pages.get(page) : null));
         });
         tick();
     }

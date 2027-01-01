@@ -5,7 +5,9 @@ public enum Rig {
     //      id         wide  high health  top  back  accel coast brake turn  fuel din  trunk step
     BUGGY  ("buggy",   1.9f, 1.5f, 80,  0.62, 0.22, 0.016, 0.010, 0.05, 4.2, 1.0, 0.25, 27, 1.1f),
     CRAWLER("crawler", 2.9f, 2.4f, 400, 0.27, 0.17, 0.008, 0.016, 0.03, 2.4, 2.0, 0.60, 36, 1.3f),
-    WALKER ("walker",  2.6f, 2.6f, 300, 0.24, 0.16, 0.007, 0.012, 0.02, 2.0, 2.4, 0.45, 54, 0f);
+    WALKER ("walker",  2.6f, 2.6f, 300, 0.24, 0.16, 0.007, 0.012, 0.02, 2.0, 2.4, 0.45, 54, 0f),
+    /** Flies by {@link Flight}; its box is only the middle of the boat. */
+    SKYSHIP("skyship", 3.0f, 2.2f, 450, Flight.TOP, Flight.BACK, 0.009, 0.007, 0.01, Flight.TURN, 1.0, 0.30, 54, 0f);
 
     /** How far the underside of a standing walker is above the ground, and of a kneeling one. */
     public static final double STANDS = 4.5, KNEELS = 0.55;
@@ -46,6 +48,7 @@ public enum Rig {
             case BUGGY -> 0.35;
             case CRAWLER -> 0.9;
             case WALKER -> 0.75;
+            case SKYSHIP -> 0.6;
         };
     }
 
@@ -59,8 +62,17 @@ public enum Rig {
         return switch (this) {
             case BUGGY -> 9;
             case CRAWLER -> 26;
-            case WALKER -> 0;
+            case WALKER, SKYSHIP -> 0;
         };
+    }
+
+    /** Blocks it needs each way to be put down, and how high. */
+    public int wide() {
+        return this == SKYSHIP ? 12 : (int) Math.ceil(width);
+    }
+
+    public int high() {
+        return this == SKYSHIP ? 9 : (int) Math.ceil(height);
     }
 
     public static Rig byId(String id) {

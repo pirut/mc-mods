@@ -3,11 +3,11 @@ package io.github.pirut.clamorworks.gear;
 import com.mojang.serialization.MapCodec;
 import io.github.pirut.clamorworks.skarn.Din;
 import io.github.pirut.clamorworks.skarn.SkarnEntity;
+import io.github.pirut.clamorworks.team.Teams;
+import io.github.pirut.clamorworks.world.Sounds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
@@ -65,21 +65,29 @@ public final class ChargeBlock extends Block {
     @Override
     protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState oldState, boolean movedByPiston) {
         super.onPlace(state, level, pos, oldState, movedByPiston);
-        if (!level.isClientSide() && !oldState.is(this)) level.scheduleTick(pos, this, ARMS);
+        if (level.isClientSide() || oldState.is(this)) return;
+        level.scheduleTick(pos, this, ARMS);
+        Sounds.CHARGE_SET.at(level, pos);
     }
 
     @Override
     protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
         AABB here = new AABB(pos);
-        if (!level.getEntitiesOfClass(SkarnEntity.class, here.inflate(NEAR, 0.6, NEAR), SkarnEntity::isAlive).isEmpty()) {
+        if (!level.getEntitiesOfClass(SkarnEntity.class, here.inflate(NEAR, 0.6, NEAR), ChargeBlock::foe).isEmpty()) {
+            double power = GearDamage.guns(Teams.research(level, pos));
             level.removeBlock(pos, false);
             Vec3 at = Vec3.atBottomCenterOf(pos).add(0, 0.3, 0);
-            Bursts.burst(level, at, RADIUS, DAMAGE * GearDamage.guns(level), null, null);
+            Bursts.burst(level, at, RADIUS, DAMAGE * power, null, null);
             Din.emit(level, pos, 1.2);
             return;
         }
-        boolean about = !level.getEntitiesOfClass(SkarnEntity.class, here.inflate(WATCH, 5, WATCH), SkarnEntity::isAlive).isEmpty();
+        boolean about = !level.getEntitiesOfClass(SkarnEntity.class, here.inflate(WATCH, 5, WATCH), ChargeBlock::foe).isEmpty();
         level.scheduleTick(pos, this, about ? SOON : LATER);
+    }
+
+    /** Stone Guards, which a player has woken, go over it unharmed. */
+    private static boolean foe(SkarnEntity e) {
+        return e.isAlive() && !e.tuned();
     }
 
     /** An empty hand, or one with more of them, takes it out again. */
@@ -90,7 +98,7 @@ public final class ChargeBlock extends Block {
         if (!level.isClientSide()) {
             level.removeBlock(pos, false);
             if (!player.hasInfiniteMaterials()) player.getInventory().placeItemBackInInventory(new ItemStack(this));
-            level.playSound(null, pos, SoundEvents.ITEM_PICKUP, SoundSource.PLAYERS, 0.5f, 0.8f);
+            Sounds.CHARGE_TAKE.at(level, pos);
         }
         return InteractionResult.sidedSuccess(level.isClientSide());
     }

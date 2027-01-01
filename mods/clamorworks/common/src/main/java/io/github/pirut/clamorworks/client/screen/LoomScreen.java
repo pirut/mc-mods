@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.client.screen;
 import com.mojang.blaze3d.platform.InputConstants;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.client.ClientTech;
+import io.github.pirut.clamorworks.client.team.TeamScreen;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Recipes;
@@ -11,6 +12,7 @@ import io.github.pirut.clamorworks.core.Tech;
 import io.github.pirut.clamorworks.core.TechTree;
 import io.github.pirut.clamorworks.core.Ways;
 import io.github.pirut.clamorworks.core.book.DroneBook;
+import io.github.pirut.clamorworks.core.book.NetherBook;
 import io.github.pirut.clamorworks.machine.MachineMenu;
 import io.github.pirut.clamorworks.machine.MachineNet;
 import io.github.pirut.clamorworks.machine.Status;
@@ -32,6 +34,7 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 
 /**
@@ -67,7 +70,8 @@ public final class LoomScreen extends Screen {
             new Area(Txt.of("system.drones", "Drones"), "minecraft:feather", 10, 12),
             new Area(Txt.of("system.logic", "Logic"), "minecraft:comparator", 13, 14),
             new Area(Txt.of("system.gear", "Gear and defence"), "minecraft:crossbow", 15, 18),
-            new Area(Txt.of("system.heavy", "Heavy industry"), "minecraft:blast_furnace", 19, Integer.MAX_VALUE));
+            new Area(Txt.of("system.heavy", "Heavy industry"), "minecraft:blast_furnace", 19, 23),
+            new Area(Txt.of("system.nether", "The Nether"), "clamorworks:echo_crystal", 24, Integer.MAX_VALUE));
 
     private final Screen back;
     /** The desk's; null if there is none near, and the board is only to be looked at. */
@@ -202,7 +206,8 @@ public final class LoomScreen extends Screen {
         Research r = ClientTech.research();
         start.active = ready(r);
         start.setMessage(picked.id().equals(r.current) ? Txt.of("loom.working", "Working") : start.active ? Txt.of("loom.start", "Start")
-                : r.canStart(picked.id()) ? Txt.of("loom.at_desk", "At a desk") : r.has(picked.id()) ? Txt.of("loom.done", "Done") : Txt.of("loom.locked", "Locked"));
+                : r.canStart(picked.id()) ? Txt.of("loom.at_desk", "At a desk") : r.has(picked.id()) ? Txt.of("loom.done", "Done")
+                : TechTree.deed(picked.id()) != null ? Txt.of("loom.deed", "A deed") : Txt.of("loom.locked", "Locked"));
     }
 
     private int fieldW() {
@@ -303,6 +308,9 @@ public final class LoomScreen extends Screen {
         Ui.tab(g, askX(), TAB_Y, 17, false);
         Ui.tabSign(g, Ui.ASK, askX(), TAB_Y, 17);
         if (Ui.in(mx, my, askX(), TAB_Y, 17, 15)) note = List.of(Txt.of("page.title", "How it's made"));
+        Ui.tab(g, teamX(), TAB_Y, 17, false);
+        Ui.tabIcon(g, ModItems.stack("minecraft:" + DyeColor.byId(ClientTech.teamColor()).getName() + "_banner", 1), teamX(), TAB_Y, 17);
+        if (Ui.in(mx, my, teamX(), TAB_Y, 17, 15)) note = List.of(ClientTech.teamName(), Txt.of("team.open", "Click: teams"));
 
         g.enableScissor(left + FIELD_X, top + FIELD_Y, left + FIELD_X + fieldW(), top + FIELD_Y + fieldH());
         // Whole pixels at full size, or the writing in the plates would swim
@@ -336,6 +344,11 @@ public final class LoomScreen extends Screen {
         return w - 8 - SEARCH_W - 20;
     }
 
+    /** The plate that opens the Team page, left of that. */
+    private int teamX() {
+        return askX() - 18;
+    }
+
     /** A tech in a few lines: how far it is, and what it brings. */
     private static List<Component> about(Tech t, Research r) {
         List<Component> out = new ArrayList<>();
@@ -343,6 +356,7 @@ public final class LoomScreen extends Screen {
         List<Component> missing = missing(t, r);
         if (t.id().equals(r.current)) out.add(Txt.of("loom.about_working", "Working on it: %s%%", Mth.floor(r.fraction() * 100)));
         else if (r.canStart(t.id())) out.add(Txt.of("loom.about_ready", "Can be started"));
+        else if (missing.isEmpty() && !r.has(t.id()) && TechTree.deed(t.id()) != null) out.add(Txt.of("deed." + t.id(), TechTree.deed(t.id())));
         else if (missing.isEmpty()) out.add(Txt.of("loom.done", "Done"));
         else out.addAll(missing);
         List<Component> brings = unlocks(t);
@@ -352,12 +366,17 @@ public final class LoomScreen extends Screen {
         return out;
     }
 
+    /** From one of those plates to the next: closer together where the panel is too narrow for all of them. */
+    private int tabStep() {
+        return Math.min(18, (teamX() - TABS_X) / Math.max(1, tabs.size()));
+    }
+
     /** One of the small plates that choose a system. True if the pointer is on it. */
     private boolean tab(GuiGraphics g, int i, int mx, int my) {
-        int x = TABS_X + 18 * i;
-        Ui.tab(g, x, TAB_Y, 17, tabs.get(i) == system);
-        Ui.tabIcon(g, ModItems.stack(tabs.get(i).icon, 1), x, TAB_Y, 17);
-        return Ui.in(mx, my, x, TAB_Y, 17, 15);
+        int x = TABS_X + tabStep() * i, wide = tabStep() - 1;
+        Ui.tab(g, x, TAB_Y, wide, tabs.get(i) == system);
+        Ui.tabIcon(g, ModItems.stack(tabs.get(i).icon, 1), x, TAB_Y, wide);
+        return Ui.in(mx, my, x, TAB_Y, wide, 15);
     }
 
     private boolean inView(Tech t) {
@@ -383,10 +402,18 @@ public final class LoomScreen extends Screen {
             if (Ui.in(mx, my, x, h - 24, 18, 18)) note = List.of(card.getHoverName());
             x += 18;
         }
-        String times = "x " + r.units(picked);
-        Ui.text(g, times, x + 4, h - 20, Theme.LABEL);
-        if (Ui.in(mx, my, x + 2, h - 24, font.width(times) + 4, 18)) note = rounds(r);
-        x += font.width(times) + 12;
+        String deed = TechTree.deed(picked.id());
+        if (deed != null) {
+            // No cards will do: somebody has to go and do it
+            Component what = Txt.of("deed." + picked.id(), deed);
+            Ui.clipped(g, what, x, h - 20, w - 90, r.has(picked.id()) ? Theme.LABEL : Theme.ALERT);
+            x += Math.min(w - 90, font.width(what)) + 8;
+        } else {
+            String times = "x " + r.units(picked);
+            Ui.text(g, times, x + 4, h - 20, Theme.LABEL);
+            if (Ui.in(mx, my, x + 2, h - 24, font.width(times) + 4, 18)) note = rounds(r);
+            x += font.width(times) + 12;
+        }
         // What comes of it: each leads to its page
         brought = null;
         List<String> brings = new ArrayList<>();
@@ -444,6 +471,11 @@ public final class LoomScreen extends Screen {
                 out.add(Txt.of("bonus.drone_load", "Drones carry %s more", Math.round(by)));
                 return;
             }
+            // And these either are there or not
+            if (key.equals(NetherBook.PORTAL_RAIL) || key.equals(NetherBook.SEAM_FINDER)) {
+                out.add(key.equals(NetherBook.PORTAL_RAIL) ? Txt.of("bonus.portal_rail", "Trains go through nether portals") : Txt.of("bonus.seam_finder", "The map shows the nearest Mother Seam"));
+                return;
+            }
             Component what = switch (key) {
                 case TechTree.ARM_SPEED -> Txt.of("bonus.arm_speed", "arm speed");
                 case TechTree.BORE_YIELD -> Txt.of("bonus.bore_yield", "drill yield");
@@ -454,6 +486,11 @@ public final class LoomScreen extends Screen {
                 case TechTree.HUSH -> Txt.of("bonus.hush", "quiet");
                 case TechTree.BATTERY -> Txt.of("bonus.battery", "battery size");
                 case TechTree.SUN -> Txt.of("bonus.sun", "solar power");
+                case NetherBook.BEAM -> Txt.of("bonus.beam_damage", "beam turret damage");
+                case NetherBook.ECHO -> Txt.of("bonus.echo_speed", "echo chamber speed");
+                case NetherBook.GATE_COST -> Txt.of("bonus.gate_cost", "way for the power through echo gates");
+                case NetherBook.HOWL -> Txt.of("bonus.howl", "howler strength");
+                case NetherBook.GUARD -> Txt.of("bonus.guard_health", "tuned Skarn health");
                 default -> Component.translatableWithFallback("clamorworks.bonus." + key, key.replace('_', ' '));
             };
             MutableComponent line = Component.literal("+" + Math.round(by * 100) + "% ");
@@ -591,8 +628,13 @@ public final class LoomScreen extends Screen {
             }
             return true;
         }
-        if (button == 0 && Ui.in(mx, my, TABS_X, TAB_Y, 18 * tabs.size(), 15)) {
-            show(tabs.get((int) (mx - TABS_X) / 18));
+        if (button == 0 && Ui.in(mx, my, teamX(), TAB_Y, 17, 15)) {
+            Ui.click();
+            minecraft.setScreen(new TeamScreen(this));
+            return true;
+        }
+        if (button == 0 && Ui.in(mx, my, TABS_X, TAB_Y, tabStep() * tabs.size(), 15)) {
+            show(tabs.get((int) (mx - TABS_X) / tabStep()));
             search.setValue("");
             if (!system.has(picked)) picked = first(system);
             centre(picked);

@@ -3,6 +3,8 @@ package io.github.pirut.clamorworks.heat;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.plate.Plate;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Sounds;
+import io.github.pirut.clamorworks.world.Spot;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import net.minecraft.core.BlockPos;
@@ -14,8 +16,6 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
@@ -67,7 +67,7 @@ public final class FurnacePlates extends SavedData {
         if (!(level.getBlockEntity(pos) instanceof AbstractFurnaceBlockEntity) || !player.mayBuild() || !level.mayInteract(player, pos)) return false;
         if (!(level instanceof ServerLevel server)) return true;
         FurnacePlates all = of(server);
-        Fitted old = all.fitted.get(pos.asLong());
+        Fitted old = all.fitted.get(Spot.key(pos));
         if (plate != null && plate.mark != Plate.Mark.SWIFT) {
             player.displayClientMessage(Txt.of("furnace.only_swift", "A furnace has no use for this one. Try a Swift plate"), true);
             return true;
@@ -77,26 +77,26 @@ public final class FurnacePlates extends SavedData {
             return true;
         }
         if (old != null) {
-            all.fitted.remove(pos.asLong());
+            all.fitted.remove(Spot.key(pos));
             player.getInventory().placeItemBackInInventory(ModItems.stack(old.plate.id(), 1));
         }
         Component said;
         if (plate == null) {
             said = Txt.of("furnace.taken", "Took the plate off");
         } else {
-            all.fitted.put(pos.asLong(), new Fitted(pos.immutable(), plate));
+            all.fitted.put(Spot.key(pos), new Fitted(pos.immutable(), plate));
             held.consume(1, player);
             said = Txt.of("furnace.fitted", "Plate fitted: smelts %s%% faster", Math.round(plate.speed * 100));
         }
         all.setDirty();
         player.displayClientMessage(said, true);
-        level.playSound(null, pos, SoundEvents.COPPER_BULB_TURN_ON, SoundSource.BLOCKS, 0.7f, plate == null ? 0.8f : 1.1f);
+        Sounds.TOOL_PLATE.at(level, pos, 1, plate == null ? 0.85f : 1);
         return true;
     }
 
     /** How much faster the furnace here is, in percent; 0 without a plate. */
     public static int faster(ServerLevel level, BlockPos pos) {
-        Fitted f = of(level).fitted.get(pos.asLong());
+        Fitted f = of(level).fitted.get(Spot.key(pos));
         return f == null ? 0 : (int) Math.round(f.plate.speed * 100);
     }
 
@@ -119,7 +119,7 @@ public final class FurnacePlates extends SavedData {
             BlockEntity be = state.hasBlockEntity() ? level.getBlockEntity(f.pos) : null;
             if (!(be instanceof AbstractFurnaceBlockEntity furnace)) {
                 if (gone == null) gone = new LongArrayList();
-                gone.add(f.pos.asLong());
+                gone.add(Spot.key(f.pos));
                 continue;
             }
             f.owed += f.plate.speed;
@@ -145,7 +145,7 @@ public final class FurnacePlates extends SavedData {
         ListTag list = new ListTag();
         for (Fitted f : fitted.values()) {
             CompoundTag t = new CompoundTag();
-            t.putLong("pos", f.pos.asLong());
+            Spot.put(t, "pos", f.pos);
             t.putString("plate", f.plate.id());
             list.add(t);
         }
@@ -159,8 +159,8 @@ public final class FurnacePlates extends SavedData {
         for (int i = 0; i < list.size(); i++) {
             CompoundTag t = list.getCompound(i);
             Plate plate = Plate.byId(t.getString("plate"));
-            BlockPos pos = BlockPos.of(t.getLong("pos"));
-            if (plate != null) p.fitted.put(pos.asLong(), new Fitted(pos, plate));
+            BlockPos pos = Spot.get(t, "pos");
+            if (plate != null) p.fitted.put(Spot.key(pos), new Fitted(pos, plate));
         }
         return p;
     }

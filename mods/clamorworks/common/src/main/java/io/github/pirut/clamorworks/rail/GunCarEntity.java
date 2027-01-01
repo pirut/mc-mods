@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.rail;
 
 import io.github.pirut.clamorworks.gear.LongGunCore;
+import io.github.pirut.clamorworks.world.Sounds;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.RegistryAccess;
@@ -9,8 +10,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.player.Player;
@@ -19,7 +18,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-/** A gun car as one sees it. The gun that does the work is the server's {@link CarGun}; the one in here only turns and kicks for the client. */
+/** A long gun wagon as one sees it. The gun that does the work is the server's {@link CarGun}; the one in here only turns and kicks for the client. */
 public final class GunCarEntity extends CarEntity {
     /** An entity event. */
     static final byte FIRED = 61;
@@ -77,7 +76,7 @@ public final class GunCarEntity extends CarEntity {
             int took = held.getCount() - box.gun.core.insert(held, false).getCount();
             if (took > 0) {
                 held.consume(took, player);
-                level().playSound(null, getX(), getY(), getZ(), SoundEvents.METAL_PLACE, SoundSource.NEUTRAL, 0.9f, 0.7f);
+                Sounds.TURRET_LOAD.from(this);
             }
         } else {
             box.gun.core.nextMode();
@@ -88,7 +87,7 @@ public final class GunCarEntity extends CarEntity {
 
     @Nullable
     @Override
-    public Component lookNow() {
+    protected Component doing() {
         return status;
     }
 

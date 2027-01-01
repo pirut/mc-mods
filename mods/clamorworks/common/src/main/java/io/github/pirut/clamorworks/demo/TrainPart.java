@@ -1,22 +1,34 @@
 package io.github.pirut.clamorworks.demo;
 
+import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.Fluid;
+import io.github.pirut.clamorworks.core.Waking;
+import io.github.pirut.clamorworks.core.rail.Car;
 import io.github.pirut.clamorworks.core.rail.CarKind;
 import io.github.pirut.clamorworks.core.rail.RailGraph;
 import io.github.pirut.clamorworks.core.rail.Stop;
 import io.github.pirut.clamorworks.core.rail.Train;
+import io.github.pirut.clamorworks.gear.WagonGun;
+import io.github.pirut.clamorworks.rail.RailWorld;
+import io.github.pirut.clamorworks.skarn.SkarnEntity;
+import io.github.pirut.clamorworks.skarn.SkarnWorld;
 import java.util.List;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.RailShape;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Two loops of the game's own rails that cross each other twice, with two stations each and signals before and after the crossings. One
  * train brings iron from barrel to barrel, loaded and unloaded by arms; the other brings oil from a well to the tanks. Round both of them goes a third
- * line, most of it high-speed rail: the same short train shows what either kind is good for.
+ * line, most of it high-speed rail: the same short train shows what either kind is good for. A gun wagon is its second car, and out beyond the far side
+ * some Skarn come up to be shot at from it in passing.
  */
 final class TrainPart extends Tracks {
     private static final String YARD = "Iron Yard", WORKS = "Works", WELL = "Oil Well", TANKS = "Tanks", GATE = "Gate", LOOKOUT = "Lookout";
@@ -26,6 +38,13 @@ final class TrainPart extends Tracks {
     /** Where the third train was a tick ago, and the most it went in one on each kind of rail. */
     private long was, laid;
     private double plainTop, fastTop;
+    /** Skarn: how many were sent and how many died there, whether more are to come, and when the last came. */
+    private int sent, killed;
+    private boolean more = true;
+    private long came;
+    /** Bolts in the wagon a tick ago, and how many it has fired with the train under way. */
+    private long bolts = -1;
+    private int firedMoving;
 
     TrainPart(Site site) {
         super(site);
@@ -109,7 +128,39 @@ final class TrainPart extends Tracks {
     private void trains() {
         train("Iron Train", 6, 22, RIGHT, List.of(CarKind.ENGINE, CarKind.CARGO, CarKind.CARGO), new Stop(YARD, Stop.Leave.TIME, 12, 0), new Stop(WORKS, Stop.Leave.EMPTY, 0, 30));
         train("Oil Train", -2, 42, LEFT, List.of(CarKind.ENGINE, CarKind.TANK), new Stop(WELL, Stop.Leave.FULL, 0, 20), new Stop(TANKS, Stop.Leave.EMPTY, 0, 20));
-        train("Round Trip", 10, -1, LEFT, List.of(CarKind.ENGINE, CarKind.CARGO), new Stop(GATE, Stop.Leave.TIME, 3, 0), new Stop(LOOKOUT, Stop.Leave.TIME, 2, 0));
+        train("Round Trip", 10, -1, LEFT, List.of(CarKind.ENGINE, CarKind.WAGON), new Stop(GATE, Stop.Leave.TIME, 3, 0), new Stop(LOOKOUT, Stop.Leave.TIME, 2, 0));
+        RailWorld.gun(net().train(trips.get(2).id).cars().get(1)).insert(ModItems.stack("hard_clip", 40), false);
+    }
+
+    /** More Skarn beyond the far side, for when the train is on its way there. */
+    @Override
+    public void again() {
+        more = true;
+    }
+
+    /** They come up as it leaves the Lookout, and what is left of them is gone before it would get to the rails. */
+    private void skarn(Train t) {
+        WagonGun gun = RailWorld.gun(t.cars().get(t.cars().size() - 1));
+        long now = gun == null ? 0 : gun.shots();
+        if (bolts > now && t.speed() > 0.3) firedMoving += (int) (bolts - now);
+        bolts = now;
+        long time = level.getGameTime();
+        if (more && there() && t.speed() > 0.5 && trips.get(2).last != null && trips.get(2).last.name.equals(LOOKOUT)) {
+            more = false;
+            came = time;
+            sent += SkarnWorld.spawn(level, site.at(6, 0, 62), site.at(6, 0, 56), new Waking.Wave(6, 0, 0, 0, 0), 4);
+        }
+        if (came > 0 && time > came + 1200) {
+            came = 0;
+            // Once more with the next round if it got none
+            more = firedMoving == 0 && sent < 30;
+            for (SkarnEntity e : level.getEntitiesOfClass(SkarnEntity.class, new AABB(site.at(6, 0, 60)).inflate(40, 20, 40))) e.discard();
+        }
+    }
+
+    @Override
+    protected void died(LivingEntity entity, DamageSource source) {
+        if (entity instanceof SkarnEntity && entity.level() == level && entity.distanceToSqr(Vec3.atCenterOf(site.at(6, 0, 58))) < 40 * 40) killed++;
     }
 
     @Override
@@ -117,6 +168,7 @@ final class TrainPart extends Tracks {
         super.watch();
         Train t = trips.size() < 3 ? null : net().train(trips.get(2).id);
         if (t == null) return;
+        skarn(t);
         // By the way it went, not by what it says
         double went = t.relaid() == laid ? (t.nose() - was) / (double) RailGraph.BLOCK : 0;
         if (t.onFast()) fastTop = Math.max(fastTop, went);
@@ -134,6 +186,11 @@ final class TrainPart extends Tracks {
         int oil = amount(tanks, Fluid.CRUDE);
         f.put("iron_delivered", iron).put("oil_delivered", oil);
         f.put("plain_top", plainTop * 20).put("fast_top", fastTop * 20).need("fast_rail_is_fast", plainTop > 0.7 && fastTop >= 1.8 * plainTop);
+        Train guarded = trips.size() < 3 ? null : net().train(trips.get(2).id);
+        float weakest = 1;
+        if (guarded != null) for (Car c : guarded.cars()) weakest = Math.min(weakest, RailWorld.health(c));
+        f.put("skarn_sent", sent).put("skarn_killed", killed).put("fired_moving", firedMoving).put("train_health", Math.round(weakest * 100) + "%");
+        f.need("wagon_fires_moving", firedMoving > 0).need("train_whole", guarded != null && guarded.cars().size() == 2);
         // The pipes at the tanks start with a few drops in them
         f.need("iron_delivered", iron > 0).need("oil_delivered", oil > 500);
     }

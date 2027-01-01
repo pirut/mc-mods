@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.demo;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.Waking;
+import io.github.pirut.clamorworks.core.gear.Rig;
 import io.github.pirut.clamorworks.gear.FlameTurretBlockEntity;
 import io.github.pirut.clamorworks.gear.GearContent;
 import io.github.pirut.clamorworks.gear.GearDamage;
@@ -67,6 +68,8 @@ final class GearPart extends Part {
         park("buggy", GearContent.BUGGY.get(), -5, 4, "bolt_clip", 32);
         park("crawler", GearContent.CRAWLER.get(), 2, 4, "blast_shell", 16);
         park("walker", GearContent.WALKER.get(), 10, 4, "bolt_clip", 32);
+        // Without clips: it would shoot the Skarn that are meant for the turrets
+        park("skyship", GearContent.SKYSHIP.get(), 17, 4, "blast_charge", 16);
         // When there is power, oil and a shell in the barrel
         later(100, this::again);
     }
@@ -138,9 +141,10 @@ final class GearPart extends Part {
         v.moveTo(at.x, at.y, at.z, site.turn(LEFT).toYRot(), 0);
         CompoundTag tag = v.saveWithoutId(new CompoundTag());
         NonNullList<ItemStack> trunk = NonNullList.withSize(v.rig.trunk, ItemStack.EMPTY);
-        trunk.set(0, new ItemStack(Items.COAL, 64));
+        boolean ship = v.rig == Rig.SKYSHIP;
+        trunk.set(0, ship ? ModItems.stack("drum_lava", 16) : new ItemStack(Items.COAL, 64));
         trunk.set(1, ModItems.stack(ammo, count));
-        trunk.set(2, ModItems.stack("bolt_clip", 32));
+        if (!ship) trunk.set(2, ModItems.stack("bolt_clip", 32));
         trunk.set(3, ModItems.stack("fire_flask", 8));
         ContainerHelper.saveAllItems(tag, trunk, level.registryAccess());
         v.load(tag);

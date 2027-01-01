@@ -6,14 +6,13 @@ import io.github.pirut.clamorworks.Reg;
 import io.github.pirut.clamorworks.core.gear.Plug;
 import io.github.pirut.clamorworks.core.gear.PlugGrid;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Sounds;
 import javax.annotation.Nullable;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
@@ -42,6 +41,11 @@ public final class Plugs {
 
     public static ItemStack worn(Player player, PlugGrid.Piece piece) {
         return player.getItemBySlot(SLOTS[piece.ordinal()]);
+    }
+
+    /** Whether there is anything plugged into it. */
+    public static boolean has(ItemStack stack) {
+        return stack.has(COMPONENT.get());
     }
 
     public static PlugGrid grid(ItemStack armour) {
@@ -113,7 +117,7 @@ public final class Plugs {
     }
 
     private static void click(ServerPlayer player, float pitch) {
-        player.level().playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.ITEM_FRAME_ADD_ITEM, SoundSource.PLAYERS, 0.6f, pitch);
+        (pitch == 1.1f ? Sounds.SUIT_PLUG_OUT : Sounds.SUIT_PLUG_IN).from(player, 1, pitch > 1.5f ? 1.25f : 1);
     }
 
     /** A piece about to break hands its plug-ins back first. */

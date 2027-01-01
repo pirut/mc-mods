@@ -21,6 +21,20 @@ public final class CoreChecks {
         ALL.put("belt fuzz", BeltChecks::fuzz);
         ALL.put("belt order and sleep", BeltChecks::orderAndSleep);
         ALL.put("belt path", BeltChecks::path);
+        ALL.put("settings table", SettingsChecks::table);
+        ALL.put("settings presets", SettingsChecks::presets);
+        ALL.put("settings files", () -> {
+            try {
+                SettingsChecks.files();
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        ALL.put("pipes at once", AccessChecks::atOnce);
+        ALL.put("pipes that promise", AccessChecks::promises);
+        ALL.put("two pipes at one tank", AccessChecks::twoPipes);
+        ALL.put("cables at a pole", AccessChecks::cables);
+        ALL.put("pages of recipe lists", AccessChecks::pages);
         ALL.put("books", DataChecks::books);
         ALL.put("machines", DataChecks::machines);
         ALL.put("recipes", DataChecks::recipes);
@@ -31,6 +45,16 @@ public final class CoreChecks {
         ALL.put("pace of a whole game", PaceChecks::game);
         ALL.put("trips and dead ends", PaceChecks::trips);
         ALL.put("ways", WaysChecks::ways);
+        ALL.put("teams", TeamChecks::teams);
+        ALL.put("teams, whatever happens", TeamChecks::anything);
+        ALL.put("whose is what", TeamChecks::owners);
+        ALL.put("planner sums", WorksChecks::sums);
+        ALL.put("planner on paper", WorksChecks::paper);
+        ALL.put("planner in circles", WorksChecks::circles);
+        ALL.put("planner built and run", WorksChecks::built);
+        ALL.put("planner belts and arms", WorksChecks::carriers);
+        ALL.put("hand plans", HandChecks::plans);
+        ALL.put("hand queue", HandChecks::queue);
         ALL.put("power", NetChecks::power);
         ALL.put("fluids", NetChecks::fluids);
         ALL.put("pole wires", PoleChecks::string);
@@ -38,15 +62,34 @@ public final class CoreChecks {
         ALL.put("pole areas", PoleChecks::covers);
         ALL.put("pole wires by hand", PoleChecks::byHand);
         ALL.put("arm hands", PoleChecks::hands);
+        ALL.put("gate prices", GateChecks::prices);
+        ALL.put("gate passing", GateChecks::through);
+        ALL.put("gate coming out", GateChecks::comingOut);
         ALL.put("din", NetChecks::din);
         ALL.put("waking", NetChecks::waking);
         ALL.put("how attacks grow", GrowthChecks::growth);
+        ALL.put("tall worlds: positions", TallChecks::spots);
+        ALL.put("tall worlds: ore near the start", TallChecks::ore);
+        ALL.put("tall worlds: chunks that are done", TallChecks::marks);
+        ALL.put("tall worlds: nobody asks a chunk", TallChecks::sources);
+        ALL.put("tall worlds: what Chunks3 offers", TallChecks::engine);
+        ALL.put("caves: storeys", CaveChecks::storeys);
+        ALL.put("caves: cliffs", CaveChecks::cliffs);
+        ALL.put("caves: holes", CaveChecks::holes);
+        ALL.put("caves: lava", CaveChecks::lava);
+        ALL.put("caves: a made-up nether", CaveChecks::nether);
+        ALL.put("choir: howler", ChoirChecks::howler);
+        ALL.put("choir: how long the Colossus stands", ChoirChecks::fight);
+        ALL.put("choir: what the Colossus does", ChoirChecks::giant);
+        ALL.put("choir: where Mother Seams lie", ChoirChecks::seams);
         ALL.put("signal names", LogicChecks::names);
         ALL.put("signal terms", LogicChecks::terms);
         ALL.put("settings kept", LogicChecks::settings);
         ALL.put("signal rations", LogicChecks::rations);
         ALL.put("signal together", LogicChecks::together);
         ALL.put("signal conditions", LogicChecks::sure);
+        ALL.put("plans from above", MapChecks::topView);
+        ALL.put("plan library", MapChecks::shelf);
         ALL.put("signal circuits", LogicChecks::circuits);
         ALL.put("signal fuzz", LogicChecks::fuzz);
         ALL.put("ledger series", LedgerChecks::series);
@@ -61,6 +104,13 @@ public final class CoreChecks {
         ALL.put("refinery", HeatChecks::refinery);
         ALL.put("ember loop", HeatChecks::loop);
         ALL.put("endless research", HeatChecks::endless);
+        ALL.put("echo chambers", NetherChecks::echo);
+        ALL.put("nether din", NetherChecks::din);
+        ALL.put("din dynamo", NetherChecks::dynamo);
+        ALL.put("lava", NetherChecks::lava);
+        ALL.put("hush posts", NetherChecks::hush);
+        ALL.put("deep drill", NetherChecks::deep);
+        ALL.put("way to the colossus", NetherChecks::way);
         ALL.put("flow field", SwarmChecks::flow);
         ALL.put("flow field changes", SwarmChecks::flowChanges);
         ALL.put("crowd", SwarmChecks::crowd);
@@ -70,16 +120,23 @@ public final class CoreChecks {
         ALL.put("lodes near home on opened land", LandChecks::openedLand);
         ALL.put("guns", GearChecks::guns);
         ALL.put("walkers and leashes", GearChecks::ground);
+        ALL.put("echo plug-in", GearChecks::ear);
         ALL.put("blasts", GearChecks::blasts);
         ALL.put("armour plugs", GearChecks::plugs);
         ALL.put("shield and charge", GearChecks::suit);
         ALL.put("driving", GearChecks::driving);
+        ALL.put("flying", GearChecks::flying);
+        ALL.put("flying between things", GearChecks::hull);
         ALL.put("walker legs", GearChecks::legs);
         ALL.put("radar blips", GearChecks::blips);
         ALL.put("drones", DroneChecks::simple);
         ALL.put("drone nets", DroneChecks::nets);
         ALL.put("drone charging", DroneChecks::charging);
         ALL.put("drone cost", DroneChecks::cost);
+        ALL.put("drone teams", DroneChecks::teams);
+        ALL.put("drone lands", DroneChecks::lands);
+        ALL.put("drone vigil", DroneChecks::vigil);
+        ALL.put("drone far work", DroneChecks::farWork);
         ALL.put("drone little power", DroneChecks::littlePower);
         ALL.put("drone old charges", DroneChecks::oldCharges);
         ALL.put("drone leftovers", DroneChecks::leftovers);
@@ -122,6 +179,10 @@ public final class CoreChecks {
         ALL.put("rail fast city", RailChecks::fastCity);
         ALL.put("rail what is ahead", RailChecks::ahead);
         ALL.put("rail torn track", RailChecks::tornTrack);
+        ALL.put("rail portal pairs", RailChecks::portalPairs);
+        ALL.put("rail portals", RailChecks::portals);
+        ALL.put("rail portal city", RailChecks::portalCity);
+        ALL.put("rail merging", RailChecks::merging);
     }
 
     public static void main(String[] args) {

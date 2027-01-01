@@ -5,17 +5,18 @@ import io.github.pirut.clamorworks.core.gear.Plug;
 import io.github.pirut.clamorworks.core.gear.PlugGrid;
 import io.github.pirut.clamorworks.core.gear.Suit;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
+import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.world.Sounds;
 import io.github.pirut.clamorworks.world.PersonalDrones;
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
@@ -51,6 +52,7 @@ final class SuitPlay {
             if (kit.suitOn) {
                 kit.suitOn = false;
                 body(player, 0, false);
+                kit.lined = false;
             }
             return;
         }
@@ -85,9 +87,34 @@ final class SuitPlay {
             zap(player, level, suit);
         }
         if (suit.count(Plug.PULSE) > 0 && --kit.pulseIn <= 0) kit.pulseIn = pulse(player, level, suit) ? Plug.PULSE_EVERY : 10;
+        cinder(player, level, suit, kit, now);
         if (suit.count(Plug.DOCK) > 0 && PersonalDrones.core != null && now % 20 == 0) {
             suit.spend(Math.min(suit.charge, PersonalDrones.core.look(player, suit.count(Plug.DOCK) * Plug.DOCK_HOLDS, suit.charge)));
         }
+    }
+
+    /** The cinder lining: fire and lava do nothing to its wearer, and lava carries them. See {@link Lining}. */
+    private static void cinder(ServerPlayer player, ServerLevel level, Suit suit, Kits.Kit kit, long now) {
+        boolean on = suit.count(Plug.CINDER) > 0 && suit.charge > Plug.CINDER_COSTS * 2;
+        boolean was = kit.lined;
+        kit.lined = on;
+        if (!on && !was) return;
+        boolean hot = player.isInLava() || player.getRemainingFireTicks() > 0 || Lining.hot(level, player);
+        if (!on) {
+            if (!hot) return;
+            player.displayClientMessage(Txt.of("plug.cinder_out", "Your cinder lining is out of charge!").withStyle(ChatFormatting.RED), true);
+            Sounds.SUIT_SHIELD_BREAK.from(player);
+            return;
+        }
+        if (!hot) return;
+        suit.spend(Plug.CINDER_COSTS);
+        player.clearFire();
+        if (now % 10 != 0) return;
+        int left = (int) (suit.charge / Plug.CINDER_COSTS / 20);
+        boolean soon = left < 12;
+        player.displayClientMessage(Txt.of("plug.cinder_left", "Cinder lining: %s seconds", left).withStyle(soon ? ChatFormatting.RED : ChatFormatting.GOLD), true);
+        // It calls out faster and higher the less is left
+        if (soon && (now % 20 == 0 || left < 5)) Sounds.NOTICE_ALERT.to(player, 0.7f, left < 5 ? 1.5f : 1.1f);
     }
 
     private static void body(ServerPlayer player, double pace, boolean springs) {
@@ -122,7 +149,7 @@ final class SuitPlay {
         near.sort(java.util.Comparator.comparingDouble(e -> e.distanceToSqr(player)));
         int most = suit.count(Plug.ZAPPER) * Plug.ZAP_AT_ONCE;
         DamageSource source = GearDamage.of(level, GearDamage.ZAP, player, player);
-        float damage = (float) (Plug.ZAP_DAMAGE * GearDamage.guns(level));
+        float damage = (float) (Plug.ZAP_DAMAGE * GearDamage.guns(level, player));
         List<Vec3> arcs = new ArrayList<>();
         for (LivingEntity e : near) {
             if (arcs.size() >= most) break;
@@ -133,7 +160,7 @@ final class SuitPlay {
         }
         if (arcs.isEmpty()) return;
         GearNet.arcs(level, from, arcs);
-        level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.FIREWORK_ROCKET_TWINKLE, SoundSource.PLAYERS, 0.35f, 1.8f);
+        Sounds.SUIT_ZAP.from(player);
     }
 
     /** When three or more are close: a thud that makes them drag their feet. */
@@ -150,7 +177,7 @@ final class SuitPlay {
             double a = i / 40.0 * Math.PI * 2;
             level.sendParticles(ParticleTypes.CLOUD, at.x + Math.cos(a), at.y + 0.2, at.z + Math.sin(a), 0, Math.cos(a), 0, Math.sin(a), 0.6);
         }
-        level.playSound(null, at.x, at.y, at.z, SoundEvents.BELL_BLOCK, SoundSource.PLAYERS, 1, 0.5f);
+        Sounds.SUIT_PULSE.from(player);
         return true;
     }
 
@@ -173,8 +200,7 @@ final class SuitPlay {
         if (through < left) {
             ServerLevel level = player.serverLevel();
             level.sendParticles(ParticleTypes.ENCHANTED_HIT, player.getX(), player.getY() + 1, player.getZ(), 8, 0.35, 0.5, 0.35, 0.1);
-            level.playSound(null, player.getX(), player.getY(), player.getZ(), suit.shield <= 0 ? SoundEvents.SHIELD_BREAK : SoundEvents.SHIELD_BLOCK, SoundSource.PLAYERS,
-                    0.5f, 1.6f);
+            (suit.shield <= 0 ? Sounds.SUIT_SHIELD_BREAK : Sounds.SUIT_SHIELD).from(player);
         }
         return through;
     }

@@ -2,7 +2,9 @@ package io.github.pirut.clamorworks.skarn;
 
 import io.github.pirut.clamorworks.core.DinField;
 import io.github.pirut.clamorworks.core.TechTree;
-import io.github.pirut.clamorworks.machine.TechState;
+import io.github.pirut.clamorworks.team.Teams;
+import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Lands;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -23,13 +25,12 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.saveddata.SavedData;
 
 /**
- * One level's {@link DinField}, saved with it, and what feeds it: who made the noise, and how much each chunk's blocks soak
+ * One level's {@link DinField}s, one for open land and one for nether land, which echoes, saved with it, and what feeds them: who made the noise, and how much each chunk's blocks soak
  * up. The field is stepped once a second; looking at the blocks is spread over the ticks between, a chunk at a time.
  */
 final class DinData extends SavedData {
@@ -42,6 +43,8 @@ final class DinData extends SavedData {
     private static final float WOOL = 0.3f, CARPET = 0.12f, MOSS = 0.03f, SNOW = 0.008f, LEAF = 0.003f, WOOL_MOST = 30, LAND_MOST = 5;
 
     final DinField field = new DinField();
+    /** For places in nether land ({@link io.github.pirut.clamorworks.world.Nether}): all of a level of the game's own Nether, or what lies under an Overworld. */
+    final DinField echo = new DinField(true);
 
     /** What a look at a chunk found: what wool and carpets soak up, what the land does, and whether it is mostly water. */
     record Look(float wool, float land, boolean water, boolean guessed, long at) {}
@@ -50,6 +53,7 @@ final class DinData extends SavedData {
     private static final class Source {
         BlockPos pos = BlockPos.ZERO;
         double loud, best;
+        boolean nether;
     }
 
     private final Long2ObjectOpenHashMap<Look> looks = new Long2ObjectOpenHashMap<>();
@@ -60,29 +64,45 @@ final class DinData extends SavedData {
         return level.getDataStorage().computeIfAbsent(new SavedData.Factory<>(DinData::new, DinData::load, DataFixTypes.LEVEL), NAME);
     }
 
+    /** The field of nether land, or the other. */
+    DinField in(boolean nether) {
+        return nether ? echo : field;
+    }
+
     void emit(BlockPos pos, double amount) {
-        int cx = pos.getX() >> 4, cz = pos.getZ() >> 4;
-        field.add(cx, cz, amount);
-        long key = ChunkPos.asLong(cx, cz);
+        emit(pos, amount, false);
+    }
+
+    void emit(BlockPos pos, double amount, boolean nether) {
+        emit(pos.getX() >> 4, pos, amount, nether);
+    }
+
+    /** @param cx see {@link Din#column} */
+    void emit(int cx, BlockPos pos, double amount, boolean nether) {
+        int cz = pos.getZ() >> 4;
+        in(nether).add(cx, cz, amount);
+        long key = key(cx, cz, nether);
         Source s = sources.get(key);
         if (s == null) sources.put(key, s = new Source());
         s.loud += amount;
         if (amount >= s.best) {
             s.best = amount;
+            s.nether = nether;
             if (!s.pos.equals(pos)) s.pos = pos.immutable();
         }
     }
 
-    double at(int cx, int cz) {
-        return field.at(cx, cz);
+    double at(int cx, int cz, boolean nether) {
+        return in(nether).at(cx, cz);
     }
 
-    /** The loudest works near a place, nearer ones counting for more; null if all is quiet. */
+    /** The loudest works near a place, nearer ones counting for more; null if all is quiet. Those of nether land, or the others. */
     @Nullable
-    BlockPos loudest(BlockPos near, int blocks) {
+    BlockPos loudest(BlockPos near, int blocks, boolean nether) {
         BlockPos best = null;
         double bestScore = 0.2;
         for (Source s : sources.values()) {
+            if (s.nether != nether) continue;
             double d = Math.sqrt(near.distSqr(s.pos));
             double score = s.loud / (1 + d / 80);
             if (d > blocks || score <= bestScore) continue;
@@ -92,28 +112,45 @@ final class DinData extends SavedData {
         return best;
     }
 
+    /** A chunk of nether land and one of open land over it, in the same level, are two things: see {@link Lands#chunkX}. */
+    private static long key(int cx, int cz, boolean nether) {
+        return ChunkPos.asLong(nether ? Lands.chunkX(cx, Lands.BELOW) : cx, cz);
+    }
+
+    private static boolean nether(long key) {
+        return Lands.landOf(ChunkPos.getX(key)) == Lands.BELOW;
+    }
+
     /** True if something in this chunk has made noise in the last few seconds. */
     boolean works(int cx, int cz) {
-        return sources.containsKey(ChunkPos.asLong(cx, cz));
+        return works(cx, cz, false) || works(cx, cz, true);
+    }
+
+    boolean works(int cx, int cz, boolean nether) {
+        return sources.containsKey(key(cx, cz, nether));
     }
 
     private void soak(ServerLevel level, long key, Look look) {
         // Research makes wool work better
-        double better = 1 + Math.max(0, TechState.get(level.getServer()).research().bonus(TechTree.FELT));
-        field.soak(ChunkPos.getX(key), ChunkPos.getZ(key), look.wool * better + look.land);
+        boolean nether = nether(key);
+        int cx = Lands.realX(ChunkPos.getX(key)), cz = ChunkPos.getZ(key);
+        double better = 1 + Math.max(0, Teams.near(level, cx, cz).bonus(TechTree.FELT));
+        in(nether).soak(nether ? cx : ChunkPos.getX(key), cz, look.wool * better + look.land);
     }
 
     /** Every server tick. */
     void tick(ServerLevel level) {
         long now = level.getGameTime();
-        if (now % 20 == 0 && (!sources.isEmpty() || field.size() > 0)) second();
+        if (now % 20 == 0 && (!sources.isEmpty() || field.size() > 0 || echo.size() > 0)) second();
         if (due.isEmpty()) {
             if (now % 100 != 50) return;
-            field.forEach((cx, cz, din) -> {
-                long key = ChunkPos.asLong(cx, cz);
-                Look l = looks.get(key);
-                if (l == null || now - l.at > (l.guessed ? GUESS_AGAIN : sources.containsKey(key) ? LOOK_AT_WORKS : LOOK_AGAIN)) due.enqueue(key);
-            });
+            for (boolean nether : new boolean[] {false, true}) {
+                in(nether).forEach((cx, cz, din) -> {
+                    long key = key(cx, cz, nether);
+                    Look l = looks.get(key);
+                    if (l == null || now - l.at > (l.guessed ? GUESS_AGAIN : sources.containsKey(key) ? LOOK_AT_WORKS : LOOK_AGAIN)) due.enqueue(key);
+                });
+            }
         }
         // One chunk a tick: a loaded one is counted through in a fraction of a millisecond
         if (!due.isEmpty()) look(level, due.dequeueLong());
@@ -122,6 +159,7 @@ final class DinData extends SavedData {
     /** The noise spreads and fades. */
     private void second() {
         field.step();
+        echo.step();
         setDirty();
         for (ObjectIterator<Long2ObjectMap.Entry<Source>> i = sources.long2ObjectEntrySet().fastIterator(); i.hasNext(); ) {
             Source s = i.next().getValue();
@@ -132,12 +170,12 @@ final class DinData extends SavedData {
     }
 
     /** A second in one go, in a store that is thrown away afterwards: see {@link SkarnWorld#forecast}. The land is looked at as soon as it is reached. */
-    void forward(ServerLevel level, BlockPos works, double noise) {
-        emit(works, noise);
+    void forward(ServerLevel level, BlockPos works, double noise, boolean nether) {
+        emit(works, noise, nether);
         second();
         LongArrayList fresh = new LongArrayList();
-        field.forEach((cx, cz, din) -> {
-            long key = ChunkPos.asLong(cx, cz);
+        in(nether).forEach((cx, cz, din) -> {
+            long key = key(cx, cz, nether);
             if (!looks.containsKey(key)) fresh.add(key);
         });
         for (int i = 0; i < fresh.size(); i++) look(level, fresh.getLong(i));
@@ -145,47 +183,57 @@ final class DinData extends SavedData {
 
     /** The last look at a chunk, or null if nobody has looked yet. */
     @Nullable
-    Look known(int cx, int cz) {
-        return looks.get(ChunkPos.asLong(cx, cz));
+    Look known(int cx, int cz, boolean nether) {
+        return looks.get(key(cx, cz, nether));
     }
 
     /** Whether a chunk soaks up a good deal of sound. */
-    boolean soft(int cx, int cz) {
-        return field.soakAt(cx, cz) >= 1.5;
+    boolean soft(int cx, int cz, boolean nether) {
+        return in(nether).soakAt(cx, cz) >= 1.5;
     }
 
     /** Looks at a chunk's blocks now. */
-    Look look(ServerLevel level, int cx, int cz) {
-        return look(level, ChunkPos.asLong(cx, cz));
+    Look look(ServerLevel level, int cx, int cz, boolean nether) {
+        return look(level, key(cx, cz, nether));
     }
 
     private Look look(ServerLevel level, long key) {
-        int cx = ChunkPos.getX(key), cz = ChunkPos.getZ(key);
-        LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
-        Look l = chunk == null ? guess(level, cx, cz) : sample(level, chunk);
+        int cx = Lands.realX(ChunkPos.getX(key)), cz = ChunkPos.getZ(key), land = Lands.landOf(ChunkPos.getX(key));
+        Look l = there(level, cx, cz, land) ? sample(level, cx, cz, land) : guess(level, cx, cz);
         looks.put(key, l);
         soak(level, key, l);
         return l;
+    }
+
+    /** About where the ground of a chunk is, in tall worlds. In others that makes no difference: a whole chunk is there or it isn't. */
+    private static int ground(ServerLevel level, int cx, int cz, int land) {
+        return Lands.cubic(level) ? Lands.surface(level, Heightmap.Types.MOTION_BLOCKING, cx * 16 + 8, cz * 16 + 8, Lands.height(level, land)) - 1 : level.getSeaLevel();
+    }
+
+    private static boolean there(ServerLevel level, int cx, int cz, int land) {
+        return Chunks.there(level, new BlockPos(cx * 16 + 8, ground(level, cx, cz, land), cz * 16 + 8));
     }
 
     /**
      * Counts what soaks up sound in the whole chunk, walls and cellars too. A section says from its palette alone whether it holds any, so
      * most are passed over.
      */
-    private static Look sample(ServerLevel level, LevelChunk chunk) {
+    private static Look sample(ServerLevel level, int cx, int cz, int land) {
         float[] sum = new float[2];
-        for (LevelChunkSection section : chunk.getSections()) {
+        for (LevelChunkSection section : Chunks.sections(level, cx, cz, ground(level, cx, cz, land), Chunks.ALL)) {
             if (section.hasOnlyAir() || !section.maybeHas(s -> softness(s) > 0)) continue;
             section.getStates().count((state, n) -> {
                 float soft = softness(state);
                 if (soft > 0) sum[soft >= CARPET ? 0 : 1] += soft * n;
             });
         }
-        int water = 0, x0 = chunk.getPos().getMinBlockX(), z0 = chunk.getPos().getMinBlockZ();
+        int water = 0;
         BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
         for (int i = 0; i < 16; i++) {
-            int x = x0 + 2 + (i & 3) * 4, z = z0 + 2 + (i >> 2) * 4;
-            if (!chunk.getBlockState(at.set(x, chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z), z)).getFluidState().isEmpty()) water++;
+            int x = cx * 16 + 2 + (i & 3) * 4, z = cz * 16 + 2 + (i >> 2) * 4;
+            BlockState top = Chunks.state(level, at.set(x, Lands.cubic(level) ? Lands.surface(level, Heightmap.Types.MOTION_BLOCKING, x, z, Lands.height(level, land)) - 1
+                    : level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z) - 1, z));
+            if (top != null && !top.getFluidState().isEmpty()) water++;
         }
         return new Look(Math.min(WOOL_MOST, sum[0]), Math.min(LAND_MOST, sum[1]), water > 8, false, level.getGameTime());
     }
@@ -216,6 +264,12 @@ final class DinData extends SavedData {
 
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
+        save(tag, field, "");
+        save(tag, echo, "echo_");
+        return tag;
+    }
+
+    private static void save(CompoundTag tag, DinField field, String name) {
         LongArrayList at = new LongArrayList();
         IntArrayList din = new IntArrayList();
         field.forEach((cx, cz, v) -> {
@@ -223,17 +277,19 @@ final class DinData extends SavedData {
             at.add(ChunkPos.asLong(cx, cz));
             din.add(Float.floatToIntBits((float) v));
         });
-        tag.putLongArray("at", at.toLongArray());
-        tag.putIntArray("din", din.toIntArray());
-        return tag;
+        tag.putLongArray(name + "at", at.toLongArray());
+        tag.putIntArray(name + "din", din.toIntArray());
     }
 
     private static DinData load(CompoundTag tag, HolderLookup.Provider registries) {
         DinData d = new DinData();
-        long[] at = tag.getLongArray("at");
-        int[] din = tag.getIntArray("din");
-        for (int i = 0; i < Math.min(at.length, din.length); i++) {
-            d.field.set(ChunkPos.getX(at[i]), ChunkPos.getZ(at[i]), Float.intBitsToFloat(din[i]));
+        for (boolean nether : new boolean[] {false, true}) {
+            String name = nether ? "echo_" : "";
+            long[] at = tag.getLongArray(name + "at");
+            int[] din = tag.getIntArray(name + "din");
+            for (int i = 0; i < Math.min(at.length, din.length); i++) {
+                d.in(nether).set(ChunkPos.getX(at[i]), ChunkPos.getZ(at[i]), Float.intBitsToFloat(din[i]));
+            }
         }
         return d;
     }

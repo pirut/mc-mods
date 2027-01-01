@@ -115,6 +115,11 @@ public class LodeBlock extends Block {
         }
     }
 
+    /** Goes of a drill that bring up one unit: 1 but for what sits very fast. */
+    public int toil() {
+        return 1;
+    }
+
     /** What a unit of this lode is. */
     public Item item() {
         return unit.get();

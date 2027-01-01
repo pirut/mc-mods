@@ -6,7 +6,9 @@ import io.github.pirut.clamorworks.machine.TuningForkItem;
 import io.github.pirut.clamorworks.skarn.SkarnEntity;
 import io.github.pirut.clamorworks.skarn.SkarnSpire;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
+import io.github.pirut.clamorworks.world.Lands;
 import io.github.pirut.clamorworks.world.PowerNode;
+import io.github.pirut.clamorworks.world.Sounds;
 import io.github.pirut.clamorworks.world.Works;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -16,13 +18,12 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
@@ -73,10 +74,22 @@ public final class ListeningPostBlockEntity extends DefenceBlockEntity implement
         return false;
     }
 
+    /** The same for something so loud that they hear it from {@code far} blocks off. */
+    public static boolean hears(ServerLevel level, double x, double z, double far) {
+        for (ListeningPostBlockEntity p : at(level)) if (Math.hypot(x - p.worldPosition.getX(), z - p.worldPosition.getZ()) <= far) return true;
+        return false;
+    }
+
     /** All columns that working posts hear, the largest first; each once, although several posts may hear it. */
     public static List<Blips.Column> heard(ServerLevel level) {
+        return heard(level, null);
+    }
+
+    /** Those of the land a place is in, for a level in which several lie over one another. */
+    public static List<Blips.Column> heard(ServerLevel level, @Nullable BlockPos in) {
         List<Blips.Column> out = new ArrayList<>();
         for (ListeningPostBlockEntity p : at(level)) {
+            if (in != null && !Lands.same(level, in, p.worldPosition)) continue;
             for (Blips.Column c : p.blips.last()) {
                 boolean known = false;
                 for (Blips.Column o : out) known |= Math.hypot(o.x - c.x, o.z - c.z) < 20;
@@ -100,16 +113,16 @@ public final class ListeningPostBlockEntity extends DefenceBlockEntity implement
                 out.line(x + Math.cos(a) * RANGE, z + Math.sin(a) * RANGE, x + Math.cos(b) * RANGE, z + Math.sin(b) * RANGE, 0x80E9A17C);
             }
         }
-        SkarnWorld.of(level).forEachGeode((pos, fill) -> {
+        SkarnWorld.each(level, skarn -> skarn.forEachGeode((pos, fill) -> {
             if (out.sees(pos.getX(), pos.getZ()) && hears(level, pos.getX(), pos.getZ())) {
                 out.mark(pos.getX() + 0.5, pos.getZ() + 0.5, Float.NaN, 0xFF9A7BFF, Txt.of("radar.nest", "Skarn nest"));
             }
-        });
-        SkarnWorld.of(level).forEachSpire((pos, grade) -> {
+        }));
+        SkarnWorld.each(level, skarn -> skarn.forEachSpire((pos, grade) -> {
             if (out.sees(pos.getX(), pos.getZ()) && hears(level, pos.getX(), pos.getZ())) {
                 out.mark(pos.getX() + 0.5, pos.getZ() + 0.5, Float.NaN, 0xFFD05CFF, Txt.of("radar.spire", "Skarn Spire"));
             }
-        });
+        }));
         for (Blips.Column c : heard(level)) {
             boolean moves = Math.hypot(c.goX, c.goZ) > 0.6;
             out.mark(c.x, c.z, moves ? (float) (Mth.atan2(c.goZ, c.goX) * Mth.RAD_TO_DEG) - 90 : Float.NaN, moves ? 0xFFF0602A : 0xFFB98A5A, Txt.of("radar.column", "%s Skarn", c.size));
@@ -147,7 +160,8 @@ public final class ListeningPostBlockEntity extends DefenceBlockEntity implement
             signal(level, 0);
             return;
         }
-        List<? extends SkarnEntity> all = level.getEntities(EntityTypeTest.forClass(SkarnEntity.class), e -> e.isAlive() && !(e instanceof SkarnSpire) && near(e.getX(), e.getZ()));
+        List<? extends SkarnEntity> all = level.getEntities(EntityTypeTest.forClass(SkarnEntity.class), e -> e.isAlive() && !(e instanceof SkarnSpire) && near(e.getX(), e.getZ())
+                && Lands.same(level, e.blockPosition(), worldPosition));
         int[] count = {all.size()};
         double[][] dots = {new double[all.size() * 2 + 64]};
         for (int i = 0; i < all.size(); i++) {
@@ -155,19 +169,19 @@ public final class ListeningPostBlockEntity extends DefenceBlockEntity implement
             dots[0][i * 2 + 1] = all.get(i).getZ();
         }
         // And those out where the land sleeps, which are only known as columns
-        SkarnWorld.of(level).swarm().forEachFar((x, z, size) -> {
+        Targets.skarn(level, worldPosition, skarn -> skarn.swarm().forEachFar((x, z, size) -> {
             if (!near(x, z)) return;
             for (int i = 0; i < size; i++) {
                 if (count[0] * 2 + 1 >= dots[0].length) dots[0] = Arrays.copyOf(dots[0], dots[0].length * 2);
                 dots[0][count[0] * 2] = x;
                 dots[0][count[0]++ * 2 + 1] = z;
             }
-        });
+        }));
         heard = count[0];
         int[] n = {0};
-        SkarnWorld.of(level).forEachGeode((pos, fill) -> {
+        Targets.skarn(level, worldPosition, skarn -> skarn.forEachGeode((pos, fill) -> {
             if (near(pos.getX(), pos.getZ())) n[0]++;
-        });
+        }));
         nests = n[0];
         for (Blips.Column c : blips.look(dots[0], heard)) warn(level, c);
         if (told.size() > 200) told.clear();
@@ -192,9 +206,9 @@ public final class ListeningPostBlockEntity extends DefenceBlockEntity implement
         for (ServerPlayer p : level.players()) {
             if (p.distanceToSqr(Vec3.atCenterOf(worldPosition)) > 256 * 256) continue;
             p.displayClientMessage(line, false);
-            p.playNotifySound(SoundEvents.BELL_BLOCK, SoundSource.BLOCKS, 0.7f, 0.8f);
+            if (p.distanceToSqr(Vec3.atCenterOf(worldPosition)) > 48 * 48) Sounds.POST_WARN.to(p, 0.6f, 1);
         }
-        level.playSound(null, worldPosition, SoundEvents.BELL_BLOCK, SoundSource.BLOCKS, 4, 0.8f);
+        Sounds.POST_WARN.at(level, worldPosition, 1, 1);
     }
 
     @Override

@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.logic;
 
+import io.github.pirut.clamorworks.core.Spots;
 import io.github.pirut.clamorworks.core.logic.Calculator;
 import io.github.pirut.clamorworks.core.logic.Comparer;
 import io.github.pirut.clamorworks.core.logic.Condition;
@@ -13,6 +14,7 @@ import io.github.pirut.clamorworks.core.logic.Term;
 import io.github.pirut.clamorworks.core.logic.Tie;
 import io.github.pirut.clamorworks.world.Chunks;
 import io.github.pirut.clamorworks.world.SignalPort;
+import io.github.pirut.clamorworks.world.Spot;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
@@ -137,14 +139,14 @@ public final class SignalWorld extends SavedData {
     /** Whether the condition of the block here is met; true without one. {@link SignalPort#allowed}. */
     static boolean allowed(Level level, BlockPos pos) {
         SignalWorld w = level instanceof ServerLevel ? WORLDS.get(level) : null;
-        Knot k = w == null ? null : w.knots.get(pos.asLong());
+        Knot k = w == null ? null : w.knots.get(Spot.key(pos));
         return k == null || met(k);
     }
 
     /** {@link SignalPort#rule}. */
     static SignalPort.Rule rule(Level level, BlockPos pos) {
         SignalWorld w = level instanceof ServerLevel ? WORLDS.get(level) : null;
-        Knot k = w == null ? null : w.knots.get(pos.asLong());
+        Knot k = w == null ? null : w.knots.get(Spot.key(pos));
         if (k == null || k.tie == null || k.tie.set().when() == null || k.node.cables() == 0 || !k.tie.sure()) return SignalPort.Rule.NONE;
         return k.tie.met() ? SignalPort.Rule.MET : SignalPort.Rule.UNMET;
     }
@@ -156,7 +158,7 @@ public final class SignalWorld extends SavedData {
 
     @Nullable
     Knot knot(BlockPos pos) {
-        return knots.get(pos.asLong());
+        return knots.get(Spot.key(pos));
     }
 
     SignalGraph graph() {
@@ -167,6 +169,19 @@ public final class SignalWorld extends SavedData {
     int strength(BlockPos pos) {
         Knot k = knot(pos);
         return k != null && k.node.brain() instanceof Comparer c ? c.strength() : 0;
+    }
+
+    /** What the others say on the cables of the block here, both colours together and without what it says itself. Nothing if it has no cable. */
+    public static Signals others(ServerLevel level, BlockPos pos) {
+        SignalWorld w = of(level);
+        Knot k = w.knot(pos);
+        if (k == null || k.node.cables() == 0) return Signals.NONE;
+        Signals all = w.graph.heard(k.node, SignalGraph.IN), own = k.node.said();
+        if (own.isEmpty()) return all;
+        In.Pad p = new In.Pad();
+        all.forEach(p::add);
+        own.forEach((signal, n) -> p.add(signal, -(long) n));
+        return p.done();
     }
 
     // ------------------------------------------------------------------ building
@@ -189,10 +204,10 @@ public final class SignalWorld extends SavedData {
     private Knot add(BlockPos pos, KnotKind kind, String set) {
         pos = pos.immutable();
         Tie tie = kind == KnotKind.TIE ? new Tie(Tie.Settings.parse(set)) : kind == KnotKind.SENSOR ? new Tie(Tie.Settings.parse(KnotKind.TIE.fresh())) : null;
-        Knot k = new Knot(pos, kind, graph.put(pos.asLong(), tie != null ? tie : brain(kind, set, false)), tie);
+        Knot k = new Knot(pos, kind, graph.put(Spot.key(pos), tie != null ? tie : brain(kind, set, false)), tie);
         k.set = k.first = set;
         if (kind == KnotKind.SENSOR) k.sense = Sense.parse(set);
-        knots.put(pos.asLong(), k);
+        knots.put(Spot.key(pos), k);
         if (tie != null) lookers.add(k);
         setDirty();
         return k;
@@ -305,7 +320,7 @@ public final class SignalWorld extends SavedData {
     private void touched(Knot k) {
         versions.addTo(ChunkPos.asLong(k.pos), 1);
         // A cable is sent with one of its ends, which may be the other one
-        k.node.cables((color, side, other, otherSide) -> versions.addTo(ChunkPos.asLong(BlockPos.of(other)), 1));
+        k.node.cables((color, side, other, otherSide) -> versions.addTo(ChunkPos.asLong(Spot.of(other)), 1));
         sync.hurry = true;
     }
 
@@ -444,7 +459,7 @@ public final class SignalWorld extends SavedData {
         if (k.node.cables() > 0) {
             ListTag cables = new ListTag();
             k.node.cables((color, side, other, otherSide) -> {
-                BlockPos o = BlockPos.of(other).subtract(pos);
+                BlockPos o = Spot.of(other).subtract(pos);
                 CompoundTag c = new CompoundTag();
                 c.putIntArray("to", new int[] {o.getX(), o.getY(), o.getZ(), color, side, otherSide});
                 cables.add(c);
@@ -519,7 +534,7 @@ public final class SignalWorld extends SavedData {
             });
         }
         tag.put("knots", list);
-        tag.putLongArray("cables", cables);
+        tag.putLongArray("cables", Spots.out(cables.stream().mapToLong(Long::longValue).toArray()));
         return tag;
     }
 
@@ -530,7 +545,7 @@ public final class SignalWorld extends SavedData {
             CompoundTag t = list.getCompound(i);
             KnotKind kind = KnotKind.byId(t.getByte("kind"));
             String set = t.getString("set");
-            Knot k = w.add(BlockPos.of(t.getLong("at")), kind, kind.good(set) ? set : kind.fresh());
+            Knot k = w.add(Spot.get(t, "at"), kind, kind.good(set) ? set : kind.fresh());
             if (t.contains("first")) k.first = t.getString("first");
             int[] knobs = t.getIntArray("knobs");
             if (knobs.length == k.knobs.length) System.arraycopy(knobs, 0, k.knobs, 0, knobs.length);
@@ -539,13 +554,13 @@ public final class SignalWorld extends SavedData {
             if (t.contains("next")) w.graph.say(k.node, read(t.getCompound("next")));
             if (k.tie != null) k.tie.words(k.node.next());
         }
-        long[] cables = tag.getLongArray("cables");
+        long[] cables = Spots.in(tag.getLongArray("cables"));
         for (int i = 0; i + 2 < cables.length; i += 3) {
             int bits = (int) cables[i + 2];
             if (!w.graph.link(bits & 1, cables[i], bits >> 1 & 1, cables[i + 1], bits >> 2 & 1)) continue;
             if ((bits & 8) != 0) w.gifts.add(Cord.of(bits & 1, cables[i], bits >> 1 & 1, cables[i + 1], bits >> 2 & 1));
-            w.versions.put(ChunkPos.asLong(BlockPos.of(cables[i])), 1);
-            w.versions.put(ChunkPos.asLong(BlockPos.of(cables[i + 1])), 1);
+            w.versions.put(ChunkPos.asLong(Spot.of(cables[i])), 1);
+            w.versions.put(ChunkPos.asLong(Spot.of(cables[i + 1])), 1);
         }
         w.setDirty(false);
         return w;

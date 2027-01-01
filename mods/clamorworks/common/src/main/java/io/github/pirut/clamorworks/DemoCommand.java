@@ -17,10 +17,13 @@ import io.github.pirut.clamorworks.logic.Finds;
 import io.github.pirut.clamorworks.machine.TechState;
 import io.github.pirut.clamorworks.machine.TuningForkItem;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.settings.SettingsCommand;
 import io.github.pirut.clamorworks.skarn.Din;
 import io.github.pirut.clamorworks.skarn.LodeScan;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
 import io.github.pirut.clamorworks.skarn.Swarm;
+import io.github.pirut.clamorworks.team.Teams;
+import io.github.pirut.clamorworks.world.Lands;
 import io.github.pirut.lib.ServerEvents;
 import java.util.Arrays;
 import java.util.List;
@@ -85,6 +88,8 @@ public final class DemoCommand {
                         .then(operator("check").executes(c -> lodesCheck(c.getSource()))))
                 .then(operator("forecast").executes(c -> forecast(c.getSource()))
                         .then(operator("send").executes(c -> hurry(c.getSource()))))
+                .then(SettingsCommand.under(operator("settings")))
+                .then(operator("world").executes(c -> world(c.getSource())))
                 .then(operator("din").executes(c -> din(c.getSource()))));
     }
 
@@ -165,14 +170,14 @@ public final class DemoCommand {
     private static int wave(CommandSourceStack source, int count, int grade) {
         ServerLevel level = source.getLevel();
         BlockPos target = BlockPos.containing(source.getPosition()), at = target.relative(look(source), 34);
-        int came = SkarnWorld.spawn(level, at, target, wave(count, grade < 0 ? SkarnWorld.of(level).grade() : grade), 4);
+        int came = SkarnWorld.spawn(level, at, target, wave(count, grade < 0 ? SkarnWorld.at(level, at).grade() : grade), 4);
         source.sendSuccess(() -> Txt.of("demo.wave", "%s Skarn on their way to you", came), true);
         return came;
     }
 
     /** An attack of {@code count} from several sides at once, for a look at how the level bears it: see {@link #din} for the timing. */
     private static int swarm(CommandSourceStack source, int count, int distance) {
-        int came = SkarnWorld.of(source.getLevel()).swarm(BlockPos.containing(source.getPosition()), count, distance);
+        int came = SkarnWorld.at(source.getLevel(), BlockPos.containing(source.getPosition())).swarm(BlockPos.containing(source.getPosition()), count, distance);
         source.sendSuccess(() -> Txt.of("demo.swarm", "%s Skarn on their way here from %s blocks off", came, distance), true);
         return came;
     }
@@ -183,14 +188,19 @@ public final class DemoCommand {
         return new Waking.Wave(count - monoliths - rams - lobbers, rams, lobbers, monoliths, grade);
     }
 
+    /** That of the team of whoever gives the command; from the console, Everyone's. */
+    private static TechState research(CommandSourceStack source) {
+        return Teams.research(source.getLevel(), source.getEntity());
+    }
+
     private static int techAll(CommandSourceStack source) {
-        TechState.get(source.getServer()).finishAll();
+        research(source).finishAll();
         source.sendSuccess(() -> Txt.of("demo.tech_all", "All research done"), true);
         return TechTree.all().size();
     }
 
     private static int techNone(CommandSourceStack source) {
-        TechState.get(source.getServer()).reset();
+        research(source).reset();
         source.sendSuccess(() -> Txt.of("demo.tech_none", "All research forgotten"), true);
         return 1;
     }
@@ -201,7 +211,7 @@ public final class DemoCommand {
             source.sendFailure(Txt.of("demo.tech_unknown", "No research called %s", id));
             return 0;
         }
-        int n = DemoTech.learn(TechState.get(source.getServer()), id);
+        int n = DemoTech.learn(research(source), id);
         source.sendSuccess(() -> Txt.of("demo.tech", "Done: %s, with everything it needs (%s new)", tech.name(), n), true);
         return n;
     }
@@ -226,9 +236,22 @@ public final class DemoCommand {
         return n;
     }
 
+    /** The level in which the world begins: the Overworld, or if the command is given in a level on Chunks3 or on the Earth, that one. */
+    private static ServerLevel land(CommandSourceStack source) {
+        return Lands.cubic(source.getLevel()) ? source.getLevel() : source.getServer().overworld();
+    }
+
+    /** How a level's land is kept, and how much of what has to be sown in it has been. For looking into problems, and for tests. */
+    private static int world(CommandSourceStack source) {
+        String line = Lands.describe(source.getLevel()) + SkarnWorld.describe(source.getLevel());
+        Clamorworks.LOG.info("World {}: {}", source.getLevel().dimension().location(), line);
+        source.sendSuccess(() -> Component.literal(line), false);
+        return 1;
+    }
+
     /** The four lodes every world has near its spawn: where, how far, and whether they are really there. */
     private static int lodesCheck(CommandSourceStack source) {
-        Map<String, String> found = LodeScan.home(source.getServer().overworld());
+        Map<String, String> found = LodeScan.home(land(source));
         String line = found.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).collect(Collectors.joining(" "));
         Clamorworks.LOG.info("Lodes: {}", line);
         source.sendSuccess(() -> Component.literal(line), false);
@@ -243,12 +266,12 @@ public final class DemoCommand {
      * with the nests of this world and with those of some others. Returns 1 if all of it is as {@link Growth} wants it. Takes some seconds.
      */
     private static int forecast(CommandSourceStack source) {
-        ServerLevel level = source.getServer().overworld();
+        ServerLevel level = land(source);
         BlockPos start = SkarnWorld.start(level);
         StringBuilder out = new StringBuilder();
         boolean well = true;
         for (int other = 0; other <= OTHERS; other++) {
-            SkarnWorld.Forecast f = SkarnWorld.of(level).forecast(start, Growth.game(Growth.HOURS), other);
+            SkarnWorld.Forecast f = SkarnWorld.at(level, start).forecast(start, Growth.game(Growth.HOURS), other);
             // Another seed may have put none at all within reach
             if (other > 0 && f.fields() == 0) continue;
             List<String> faults = Growth.faults(f.attacks(), f.fields());
@@ -274,7 +297,7 @@ public final class DemoCommand {
 
     /** The nests round here have heard enough, now: the attack they would send sets out from where they lie. */
     private static int hurry(CommandSourceStack source) {
-        int sent = SkarnWorld.of(source.getLevel()).hurry(BlockPos.containing(source.getPosition()));
+        int sent = SkarnWorld.at(source.getLevel(), BlockPos.containing(source.getPosition())).hurry(BlockPos.containing(source.getPosition()));
         source.sendSuccess(() -> Component.literal("sent=" + sent), true);
         return sent;
     }
@@ -282,7 +305,7 @@ public final class DemoCommand {
     private static int din(CommandSourceStack source) {
         ServerLevel level = source.getLevel();
         BlockPos pos = BlockPos.containing(source.getPosition());
-        SkarnWorld skarn = SkarnWorld.of(level);
+        SkarnWorld skarn = SkarnWorld.at(level, pos);
         BlockPos geode = skarn.nearestGeode(pos);
         Swarm.Stats s = skarn.swarm().stats();
         double tick = source.getServer().getAverageTickTimeNanos() / 1e6;

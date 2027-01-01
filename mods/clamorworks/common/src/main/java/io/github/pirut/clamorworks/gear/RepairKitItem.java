@@ -4,13 +4,15 @@ import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.TipItem;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.Mending;
+import io.github.pirut.clamorworks.world.Sounds;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.InteractionResultHolder;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -49,9 +51,39 @@ public final class RepairKitItem extends TipItem {
         return InteractionResult.CONSUME;
     }
 
+    /** On board of something: mends that, slowly, while it drives or flies. */
+    @Override
+    public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
+        ItemStack held = player.getItemInHand(hand);
+        if (!(player.getVehicle() instanceof Vehicle v) || v.health() >= 1) return super.use(level, player, hand);
+        if (level instanceof ServerLevel server) {
+            v.mend(0.1f);
+            used(server, player.position().add(0, 1, 0), player, held, hand);
+            player.getCooldowns().addCooldown(this, 30);
+            player.displayClientMessage(Txt.of("vehicle.health", "%s%% whole", Math.round(v.health() * 100)), true);
+        }
+        return InteractionResultHolder.sidedSuccess(held, level.isClientSide());
+    }
+
+    /**
+     * On something that is no block: a vehicle, a car of a train.
+     *
+     * @param mend mends a share of it, 0..1, and says whether there was anything to mend. Only called on the server
+     */
+    public static InteractionResult mend(Player player, InteractionHand hand, Entity what, Predicate<Float> mend) {
+        if (!(what.level() instanceof ServerLevel level)) return InteractionResult.SUCCESS;
+        if (!mend.test(0.25f)) {
+            player.displayClientMessage(Txt.of("kit.whole", "Nothing is damaged here"), true);
+            return InteractionResult.CONSUME;
+        }
+        level.sendParticles(ParticleTypes.HAPPY_VILLAGER, what.getX(), what.getY() + what.getBbHeight() / 2, what.getZ(), 10, 0.7, 0.5, 0.7, 0);
+        used(level, what.position().add(0, 1, 0), player, player.getItemInHand(hand), hand);
+        return InteractionResult.CONSUME;
+    }
+
     static void used(ServerLevel level, Vec3 at, Player player, ItemStack kit, InteractionHand hand) {
         kit.hurtAndBreak(1, player, LivingEntity.getSlotForHand(hand));
-        level.playSound(null, at.x, at.y, at.z, SoundEvents.DEEPSLATE_BRICKS_PLACE, SoundSource.PLAYERS, 1, 1.1f);
+        Sounds.TOOL_REPAIR.at(level, at.x, at.y, at.z);
         player.getCooldowns().addCooldown(kit.getItem(), 8);
     }
 }

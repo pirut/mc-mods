@@ -23,15 +23,16 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class Drums {
     /** What a drum can hold; steam and hot water would be cold before they got anywhere. */
-    static final List<String> FLUIDS = List.of("water", "crude", "heavy", "light", "vapor", "acid", "grease");
+    static final List<String> FLUIDS = List.of("water", "crude", "heavy", "light", "vapor", "acid", "grease", "lava");
     public static final int HOLDS = Ways.DRUM;
     /** Arms stack up this many changed drums in a tank before it takes no more. */
     private static final int WAITING = 8;
 
-    /** What is in a full drum (or a water bucket); null for anything else. */
+    /** What is in a full drum (or a bucket of water or lava); null for anything else. */
     @Nullable
     private static Fluid in(ItemStack stack) {
         if (stack.is(Items.WATER_BUCKET)) return Fluid.WATER;
+        if (stack.is(Items.LAVA_BUCKET)) return Fluid.LAVA;
         String id = ModItems.id(stack);
         return id.startsWith("clamorworks:drum_") ? Fluid.byId(id.substring("clamorworks:drum_".length())) : null;
     }
@@ -52,7 +53,7 @@ public final class Drums {
     public static ItemStack change(ServerLevel level, BlockPos tank, ItemStack stack, boolean simulate) {
         FluidGrid grid = FluidGrid.of(level);
         Fluid full = in(stack);
-        boolean bucket = stack.is(Items.BUCKET) || stack.is(Items.WATER_BUCKET);
+        boolean bucket = stack.is(Items.BUCKET) || stack.is(Items.WATER_BUCKET) || stack.is(Items.LAVA_BUCKET);
         if (full != null) {
             if (!grid.takes(tank, full, HOLDS)) return ItemStack.EMPTY;
             if (!simulate) {
@@ -67,7 +68,7 @@ public final class Drums {
         }
         if (!empty(stack)) return ItemStack.EMPTY;
         Fluid have = grid.gives(tank, HOLDS);
-        if (have == null || (bucket ? have != Fluid.WATER : !FLUIDS.contains(have.id()))) return ItemStack.EMPTY;
+        if (have == null || (bucket ? have != Fluid.WATER && have != Fluid.LAVA : !FLUIDS.contains(have.id()))) return ItemStack.EMPTY;
         if (!simulate) {
             int out = grid.pull(tank, have, HOLDS);
             if (out < HOLDS) {
@@ -75,7 +76,7 @@ public final class Drums {
                 return ItemStack.EMPTY;
             }
         }
-        return bucket ? new ItemStack(Items.WATER_BUCKET) : ModItems.stack("drum_" + have.id(), 1);
+        return bucket ? new ItemStack(have == Fluid.LAVA ? Items.LAVA_BUCKET : Items.WATER_BUCKET) : ModItems.stack("drum_" + have.id(), 1);
     }
 
     /** By hand. True if it was a drum or a bucket, whatever came of it. */

@@ -1,31 +1,28 @@
 package io.github.pirut.clamorworks.rail;
 
-import io.github.pirut.clamorworks.Clamorworks;
-import io.github.pirut.lib.Loader;
-import io.github.pirut.mcmods.lib.PropertiesFile;
-import java.nio.file.Path;
-import java.util.Locale;
-import java.util.Properties;
-import net.minecraft.util.Mth;
+import io.github.pirut.clamorworks.core.settings.AllSettings;
 
-/** The trains' settings in {@code config/clamorworks.properties}. The file itself, with its comments, is written by {@code skarn.SkarnConfig}. */
+/** What the settings say about trains. They can change while the game runs. */
 final class RailConfig {
     /** When trains keep the land around them loaded. They run on through land that isn't, in any case. */
     enum Load { NEVER, STATIONS, ALWAYS }
 
-    static Load load = Load.STATIONS;
+    static volatile Load load = Load.STATIONS;
     /** The most chunks that are kept loaded for trains, in each dimension. */
-    static int cap = 200;
+    static volatile int cap = 200;
 
     static void load() {
-        Path file = Loader.get().configDir().resolve("clamorworks.properties");
-        Properties p = PropertiesFile.read(file, (path, e) -> Clamorworks.LOG.warn("Could not read {}; using the defaults", path, e));
-        load = switch (PropertiesFile.string(p, "train_chunks", "stations").trim().toLowerCase(Locale.ROOT)) {
+        AllSettings.listen(RailConfig::take);
+        take();
+    }
+
+    private static void take() {
+        load = switch (AllSettings.TRAIN_CHUNKS.value()) {
             case "never" -> Load.NEVER;
             case "always" -> Load.ALWAYS;
             default -> Load.STATIONS;
         };
-        cap = Mth.clamp(PropertiesFile.integer(p, "train_chunk_cap", 200), 0, 2000);
+        cap = AllSettings.TRAIN_CHUNK_CAP.whole();
     }
 
     private RailConfig() {}

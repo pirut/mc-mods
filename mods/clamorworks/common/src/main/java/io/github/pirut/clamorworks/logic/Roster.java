@@ -1,7 +1,10 @@
 package io.github.pirut.clamorworks.logic;
 
 import io.github.pirut.clamorworks.ModItems;
+import io.github.pirut.clamorworks.core.Spots;
 import io.github.pirut.clamorworks.machine.Status;
+import io.github.pirut.clamorworks.team.Teams;
+import io.github.pirut.clamorworks.world.Spot;
 import io.github.pirut.clamorworks.world.Works;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -75,11 +78,11 @@ public final class Roster {
     /** From every machine, once a second. */
     static void say(ServerLevel level, BlockPos pos, Block block, int status, int arg, double rate) {
         Long2ObjectOpenHashMap<Entry> here = ALL.computeIfAbsent(level, l -> new Long2ObjectOpenHashMap<>());
-        Entry e = here.get(pos.asLong());
+        Entry e = here.get(Spot.key(pos));
         Status s = Status.byOrdinal(status);
         boolean moves = s.moving();
         if (e == null || e.block != block) {
-            here.put(pos.asLong(), e = new Entry(block));
+            here.put(Spot.key(pos), e = new Entry(block));
             e.pace = moves ? (float) rate : 0;
         }
         e.pace += ((moves ? (float) rate : 0) - e.pace) * SLOW;
@@ -109,8 +112,8 @@ public final class Roster {
         for (Kind k : new Kind[] {Kind.TROUBLE, Kind.FULL, Kind.WAITS}) {
             for (Long2ObjectMap.Entry<Entry> e : here.long2ObjectEntrySet()) {
                 Entry m = e.getValue();
-                int x = BlockPos.getX(e.getLongKey()), z = BlockPos.getZ(e.getLongKey());
-                if (m.still < STILL || Kind.of(m.status) != k || !out.sees(x, z)) continue;
+                int x = Spots.x(e.getLongKey()), z = Spots.z(e.getLongKey());
+                if (m.still < STILL || Kind.of(m.status) != k || !out.sees(x, z) || Teams.team(level, Spot.of(e.getLongKey())) != out.team()) continue;
                 out.mark(x + 0.5, z + 0.5, Float.NaN, k.color, Component.empty().append(m.block.getName()).append(": ").append(m.status.text(m.arg)));
             }
         }
@@ -126,10 +129,12 @@ public final class Roster {
     }
 
     /** One line for each kind of machine, those that waste the most time first: {id, n, moving, pace, why: [status, arg, how many, ...]}. */
-    static ListTag page() {
+    static ListTag page(int team) {
         Map<Block, Sum> sums = new LinkedHashMap<>();
-        for (Long2ObjectOpenHashMap<Entry> here : ALL.values()) {
-            for (Entry e : here.values()) {
+        for (Map.Entry<ServerLevel, Long2ObjectOpenHashMap<Entry>> here : ALL.entrySet()) {
+            for (Long2ObjectMap.Entry<Entry> one : here.getValue().long2ObjectEntrySet()) {
+                if (Teams.team(here.getKey(), Spot.of(one.getLongKey())) != team) continue;
+                Entry e = one.getValue();
                 Sum s = sums.computeIfAbsent(e.block, b -> new Sum());
                 s.n++;
                 s.pace += e.pace;

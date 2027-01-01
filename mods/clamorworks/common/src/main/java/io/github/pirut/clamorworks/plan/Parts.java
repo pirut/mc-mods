@@ -152,8 +152,24 @@ public final class Parts {
     public static boolean natural(BlockState s) {
         if (s.is(BlockTags.DIRT) || s.is(BlockTags.SAND) || s.is(BlockTags.BASE_STONE_OVERWORLD) || s.is(BlockTags.BASE_STONE_NETHER) || s.is(BlockTags.REPLACEABLE)
                 || s.is(BlockTags.FLOWERS) || s.is(BlockTags.COAL_ORES) || s.is(BlockTags.IRON_ORES) || s.is(BlockTags.COPPER_ORES) || s.is(Blocks.GRAVEL) || s.is(Blocks.CLAY)
-                || s.is(Blocks.SANDSTONE) || s.is(Blocks.SNOW_BLOCK) || s.is(Blocks.BEDROCK)) return true;
+                || s.is(Blocks.SANDSTONE) || s.is(Blocks.SNOW_BLOCK) || s.is(Blocks.BEDROCK)
+                || s.is(BlockTags.GOLD_ORES) || s.is(BlockTags.REDSTONE_ORES) || s.is(BlockTags.LAPIS_ORES) || s.is(BlockTags.DIAMOND_ORES) || s.is(BlockTags.EMERALD_ORES)
+                || s.is(Blocks.RED_SANDSTONE) || s.is(Blocks.ICE) || s.is(Blocks.PACKED_ICE) || s.is(Blocks.POWDER_SNOW) || s.is(Blocks.END_STONE) || nether(s)) return true;
         return s.is(BlockTags.LEAVES) && !(s.hasProperty(LeavesBlock.PERSISTENT) && s.getValue(LeavesBlock.PERSISTENT));
+    }
+
+    /** What the land of the Nether is made of, besides its rock. */
+    private static boolean nether(BlockState s) {
+        return s.is(BlockTags.NYLIUM) || s.is(BlockTags.WART_BLOCKS) || s.is(Blocks.SOUL_SAND) || s.is(Blocks.SOUL_SOIL) || s.is(Blocks.MAGMA_BLOCK) || s.is(Blocks.GLOWSTONE)
+                || s.is(Blocks.SHROOMLIGHT) || s.is(Blocks.NETHER_QUARTZ_ORE) || s.is(Blocks.ANCIENT_DEBRIS) || s.is(Blocks.CRIMSON_FUNGUS) || s.is(Blocks.WARPED_FUNGUS)
+                || s.is(Blocks.WEEPING_VINES) || s.is(Blocks.WEEPING_VINES_PLANT) || s.is(Blocks.TWISTING_VINES) || s.is(Blocks.TWISTING_VINES_PLANT);
+    }
+
+    /** What ground that was broken is mended with, where something has to lie on it: earth for earth, rubble for rock. */
+    static BlockState patch(BlockState ground) {
+        if (ground.is(BlockTags.DIRT)) return Blocks.DIRT.defaultBlockState();
+        if (ground.is(BlockTags.BASE_STONE_NETHER) || nether(ground)) return Blocks.NETHERRACK.defaultBlockState();
+        return ground.is(BlockTags.SAND) || ground.is(Blocks.GRAVEL) ? ground.getBlock().defaultBlockState() : Blocks.COBBLESTONE.defaultBlockState();
     }
 
     /** Whether what stands there is what is planned, but for what it is doing. */

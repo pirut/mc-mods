@@ -40,6 +40,7 @@ public final class ClamorworksFabric implements ModInitializer {
             if (done.add(registry.key())) registerAll(registry);
         }
 
+        FabricPipes.init();
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> BlockUse.click(player, hand, hit));
         FuelRegistry.INSTANCE.add(HeatContent.FUEL_BRICK.get(), HeatContent.FUEL_BRICK_TICKS);
         SkarnContent.attributes(FabricDefaultAttributeRegistry::register);

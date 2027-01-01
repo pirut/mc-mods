@@ -2,13 +2,18 @@ package io.github.pirut.clamorworks.gear;
 
 import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.skarn.GeodeBlockEntity;
+import io.github.pirut.clamorworks.skarn.SkarnEntity;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
+import io.github.pirut.clamorworks.team.Teams;
+import io.github.pirut.clamorworks.world.Lands;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
@@ -32,14 +37,24 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 public final class Targets {
     /** Skarn and other monsters, and whatever is after a player right now: what blasts, flames and turrets go for. */
     public static boolean foe(Entity e) {
-        return e instanceof LivingEntity l && l.isAlive() && (e instanceof Enemy || e instanceof Mob m && m.getTarget() instanceof Player);
+        return e instanceof LivingEntity l && l.isAlive() && !tuned(e) && (e instanceof Enemy || e instanceof Mob m && m.getTarget() instanceof Player);
+    }
+
+    /** One of ours: woken by a player at a tuning stand. */
+    private static boolean tuned(Entity e) {
+        return e instanceof SkarnEntity s && s.tuned();
+    }
+
+    private static boolean teamed(Player p) {
+        return p instanceof ServerPlayer s && Teams.team(s) != Teams.EVERYONE;
     }
 
     /** What a bolt may hit: anything living but friends, and other players only where that is allowed. */
     static boolean fair(@Nullable Entity shooter, Entity e) {
-        if (!(e instanceof LivingEntity l) || !l.isAlive() || e.isSpectator() || e == shooter || e instanceof ArmorStand) return false;
+        if (!(e instanceof LivingEntity l) || !l.isAlive() || e.isSpectator() || e == shooter || e instanceof ArmorStand || tuned(e)) return false;
         if (shooter != null && e.isPassengerOfSameVehicle(shooter)) return false;
-        if (e instanceof Player p) return shooter instanceof Player s && s.canHarmPlayer(p);
+        // Between players only as the server has it, and never where there are teams: not at one's own, nor at anybody else's
+        if (e instanceof Player p) return shooter instanceof Player s && s.canHarmPlayer(p) && !teamed(s) && !teamed(p);
         return !(e instanceof AbstractVillager || e instanceof AbstractGolem || e instanceof TamableAnimal t && t.isTame()
                 || e instanceof AbstractHorse h && h.isTamed() || e instanceof OwnableEntity o && o.getOwnerUUID() != null);
     }
@@ -120,12 +135,21 @@ public final class Targets {
         return level.getBlockEntity(BigBlock.resolve(level, pos)) instanceof GeodeBlockEntity g ? g : null;
     }
 
+    /**
+     * The Skarn that a place has to do with: all there are in its level, but where a Nether lies under the same land only those of the land it is in.
+     * What goes by x and z alone would take those far below for its neighbours.
+     */
+    static void skarn(ServerLevel level, BlockPos pos, Consumer<SkarnWorld> what) {
+        if (Lands.stacked(level)) what.accept(SkarnWorld.at(level, pos));
+        else SkarnWorld.each(level, what);
+    }
+
     /** Known nests within {@code radius} of a point whose chunk is loaded. */
     static List<BlockPos> nests(ServerLevel level, Vec3 at, double radius) {
         List<BlockPos> out = new ArrayList<>();
-        SkarnWorld.of(level).forEachGeode((pos, fill) -> {
+        SkarnWorld.each(level, skarn -> skarn.forEachGeode((pos, fill) -> {
             if (gap(at, BigBlock.box(pos, 1, 2)) <= radius && level.isLoaded(pos)) out.add(pos);
-        });
+        }));
         return out;
     }
 

@@ -5,6 +5,7 @@ import io.github.pirut.clamorworks.client.skarn.ShotRenderer;
 import io.github.pirut.clamorworks.client.skarn.SkarnRenderer;
 import io.github.pirut.clamorworks.client.skarn.SpireRenderer;
 import io.github.pirut.clamorworks.client.skarn.TurretRenderer;
+import io.github.pirut.clamorworks.client.sound.Loops;
 import io.github.pirut.clamorworks.skarn.DinMap;
 import io.github.pirut.clamorworks.skarn.GeodeBlockEntity;
 import io.github.pirut.clamorworks.skarn.SkarnContent;
@@ -13,12 +14,12 @@ import io.github.pirut.clamorworks.skarn.SkarnKind;
 import io.github.pirut.clamorworks.skarn.SkarnShot;
 import io.github.pirut.clamorworks.skarn.SkarnSpire;
 import io.github.pirut.clamorworks.skarn.TurretBlockEntity;
+import io.github.pirut.clamorworks.world.Sounds;
 import io.github.pirut.lib.Net;
 import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
@@ -60,29 +61,34 @@ public final class SkarnClient {
     private static int rumble;
 
     /**
-     * The tread of many feet. The server sends no steps for a crowd; this makes a few up, where they are, and the more there are the deeper
-     * and louder it gets.
+     * What a crowd sounds like as a whole. Their steps are their own ({@link SkarnEntity}); from a dozen on there is a rumble under them, which comes
+     * from where they are and carries much farther. And now and then one of those close by has something to say.
      */
     private static void rumble() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || mc.isPaused()) return;
-        int walking = 0;
-        SkarnEntity[] some = new SkarnEntity[3];
+        int walking = 0, close = 0;
+        SkarnEntity one = null;
         RandomSource random = mc.level.random;
+        float each = swell;
         for (Entity e : mc.level.entitiesForRendering()) {
-            if (!(e instanceof SkarnEntity s) || s.pace(1) < 0.5f || s.distanceToSqr(mc.player) > 44 * 44) continue;
-            walking++;
+            if (!(e instanceof SkarnEntity s) || s.isDeadOrDying() || s.tuned()) continue;
+            double d = s.distanceToSqr(mc.player);
             // Each of them with the same chance, without a list
-            int at = random.nextInt(walking);
-            if (at < some.length) some[at] = s;
+            if (d < 24 * 24 && s.kind() != SkarnKind.COLOSSUS && random.nextInt(++close) == 0) one = s;
+            if (d > 96 * 96 || s.pace(1) < 0.5f) continue;
+            walking++;
+            float heavy = s.kind() == SkarnKind.CHIPPER ? 0.1f : s.kind() == SkarnKind.MONOLITH ? 0.35f : 0.18f;
+            if (each > 0) Loops.tell(Sounds.SKARN_HORDE, 0, s.getId(), s.getX(), s.getY(), s.getZ(), 1, heavy * each);
         }
-        float many = Math.min(1, walking / 60f);
-        for (int i = 0; i < Math.min(some.length, 1 + walking / 8); i++) {
-            if (some[i] == null) continue;
-            mc.level.playLocalSound(some[i].getX(), some[i].getY(), some[i].getZ(), SoundEvents.DEEPSLATE_STEP, SoundSource.HOSTILE, 0.25f + 0.9f * many,
-                    0.95f - 0.4f * many + random.nextFloat() * 0.15f, false);
-        }
+        swell = Mth.clamp((walking - 10) / 20f, 0, 1);
+        if (one == null || random.nextFloat() > 0.05f + Math.min(0.2f, close * 0.01f)) return;
+        one.voice().idle().from(one, 1, one.getVoicePitch());
+        if (one.cinder()) Sounds.SKARN_CINDER_IDLE.from(one);
     }
+
+    /** 0 for a few of them, 1 from about thirty on: how much of a horde they are. As of the last look. */
+    private static float swell;
 
     /** Asks the server for a fresh map. Call it as often as you like while a map or a fork is in view; it asks once a second. */
     public static void askDinMap() {

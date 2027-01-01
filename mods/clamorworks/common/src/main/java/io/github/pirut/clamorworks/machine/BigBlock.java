@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.machine;
 
+import io.github.pirut.clamorworks.world.Lands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.item.context.BlockPlaceContext;
@@ -34,7 +35,7 @@ public interface BigBlock {
                 for (int z = -radius; z <= radius; z++) {
                     if (x == 0 && y == 0 && z == 0) continue;
                     at.set(controller.getX() + x, controller.getY() + y, controller.getZ() + z);
-                    if (level.isOutsideBuildHeight(at)) continue;
+                    if (Lands.outside(level, at)) continue;
                     level.setBlock(at, FillerBlock.at(x, y, z), 3);
                 }
             }

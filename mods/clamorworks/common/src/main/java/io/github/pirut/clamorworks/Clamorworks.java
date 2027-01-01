@@ -1,5 +1,8 @@
 package io.github.pirut.clamorworks;
 
+import io.github.pirut.clamorworks.core.settings.Setting;
+import io.github.pirut.clamorworks.settings.SettingsFiles;
+import io.github.pirut.clamorworks.settings.SettingsNet;
 import net.minecraft.resources.ResourceLocation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,6 +18,9 @@ public final class Clamorworks {
 
     /** Declares content and hooks. Nothing is created in the registries until the loader asks {@link Reg} for it. */
     public static void init() {
+        // First: others ask for them as they start
+        SettingsFiles.load(Setting.Side.WORLD);
+        SettingsNet.init();
         Content.init();
     }
 

@@ -3,7 +3,9 @@ package io.github.pirut.clamorworks.skarn;
 import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.logic.Finds;
+import io.github.pirut.clamorworks.world.Spot;
 import io.github.pirut.lib.Net;
+import io.github.pirut.clamorworks.world.Nether;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -92,7 +94,7 @@ public record DinMap(int centreX, int centreZ, float[] din, byte[] ground, List<
     }
 
     static void receiveWave(CompoundTag tag) {
-        wave = new Wave(BlockPos.of(tag.getLong("at")), tag.getInt("grade"), System.nanoTime());
+        wave = new Wave(Spot.get(tag, "at"), tag.getInt("grade"), System.nanoTime());
     }
 
     static void receive(CompoundTag tag) {
@@ -105,7 +107,7 @@ public record DinMap(int centreX, int centreZ, float[] din, byte[] ground, List<
         ListTag list = tag.getList("geodes", Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) {
             CompoundTag g = list.getCompound(i);
-            geodes.add(new Nest(BlockPos.of(g.getLong("pos")), g.getInt("grade"), g.getFloat("fill")));
+            geodes.add(new Nest(Spot.get(g, "pos"), g.getInt("grade"), g.getFloat("fill")));
         }
         if (tag.contains("found")) {
             int[] f = tag.getIntArray("found");
@@ -131,28 +133,29 @@ public record DinMap(int centreX, int centreZ, float[] din, byte[] ground, List<
         ANSWERED.put(player, now);
 
         DinData data = DinData.of(level);
-        SkarnWorld world = SkarnWorld.of(level);
-        int cx = player.chunkPosition().x, cz = player.chunkPosition().z, looks = LOOKS;
+        boolean nether = Nether.at(level, player.blockPosition());
+        SkarnWorld world = SkarnWorld.of(level, nether);
+        int cx = player.chunkPosition().x, cz = player.chunkPosition().z, looks = LOOKS, aside = Din.column(level, player.blockPosition()) - cx;
         int[] din = new int[SIZE * SIZE];
         byte[] ground = new byte[SIZE * SIZE];
         for (int dz = -RADIUS; dz <= RADIUS; dz++) {
             for (int dx = -RADIUS; dx <= RADIUS; dx++) {
-                int i = index(dx, dz), x = cx + dx, z = cz + dz;
-                din[i] = (int) Math.min(1e8, Math.round(data.at(x, z) * 10));
-                DinData.Look look = data.known(x, z);
+                int i = index(dx, dz), x = cx + dx + aside, z = cz + dz;
+                din[i] = (int) Math.min(1e8, Math.round(data.at(x, z, nether) * 10));
+                DinData.Look look = data.known(x, z, nether);
                 // Chunks nobody has looked at yet: a few per answer, so a map that is kept open fills in quickly
                 if (look == null && looks > 0) {
                     looks--;
-                    look = data.look(level, x, z);
+                    look = data.look(level, x, z, nether);
                 }
-                ground[i] = (byte) ((data.works(x, z) ? WORKS : 0) | (data.soft(x, z) ? SOFT : 0) | (look != null && look.water() ? WATER : 0));
+                ground[i] = (byte) ((data.works(x, z, nether) ? WORKS : 0) | (data.soft(x, z, nether) ? SOFT : 0) | (look != null && look.water() ? WATER : 0));
             }
         }
         ListTag geodes = new ListTag();
         world.forEachGeode((pos, fill) -> {
             if (Math.abs((pos.getX() >> 4) - cx) > RADIUS || Math.abs((pos.getZ() >> 4) - cz) > RADIUS) return;
             CompoundTag g = new CompoundTag();
-            g.putLong("pos", pos.asLong());
+            Spot.put(g, "pos", pos);
             g.putFloat("fill", (float) fill);
             BlockState s = level.isLoaded(pos) ? level.getBlockState(pos) : null;
             g.putInt("grade", s != null && s.hasProperty(GeodeBlock.GRADE) ? s.getValue(GeodeBlock.GRADE) : world.grade());
@@ -186,7 +189,7 @@ public record DinMap(int centreX, int centreZ, float[] din, byte[] ground, List<
     /** Tells the players near a mustering wave (or the works it is heading for). */
     static void announce(ServerLevel level, BlockPos at, BlockPos target, int grade) {
         CompoundTag tag = new CompoundTag();
-        tag.putLong("at", at.asLong());
+        Spot.put(tag, "at", at);
         tag.putInt("grade", grade);
         for (ServerPlayer p : level.players()) {
             if (p.blockPosition().closerThan(at, 160) || p.blockPosition().closerThan(target, 96)) Net.send(p, WAVE, tag);

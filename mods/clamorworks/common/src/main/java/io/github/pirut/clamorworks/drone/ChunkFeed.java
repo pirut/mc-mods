@@ -7,6 +7,7 @@ import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2IntMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -46,9 +47,12 @@ public final class ChunkFeed {
         this.channel = channel;
     }
 
+    /** Blocks that the lowest world goes down below 0, and more. */
+    private static final int DEEPEST = 32_768;
+
     /** A place inside its chunk as one number. */
     public static int pack(int x, int y, int z) {
-        return x & 15 | (z & 15) << 4 | y + 2048 << 8;
+        return x & 15 | (z & 15) << 4 | y + DEEPEST << 8;
     }
 
     public static int unpackX(int p) {
@@ -56,7 +60,7 @@ public final class ChunkFeed {
     }
 
     public static int unpackY(int p) {
-        return (p >>> 8) - 2048;
+        return (p >>> 8) - DEEPEST;
     }
 
     public static int unpackZ(int p) {
@@ -80,6 +84,22 @@ public final class ChunkFeed {
         }
         c.news.add(at);
         c.news.add(value);
+    }
+
+    public interface Cells {
+        void cell(int x, int z, int value);
+    }
+
+    /** Every place that has a number in a rectangle, both corners included. */
+    public void each(int x0, int z0, int x1, int z1, Cells out) {
+        for (Long2ObjectMap.Entry<Cell> e : cells.long2ObjectEntrySet()) {
+            int cx = ChunkPos.getX(e.getLongKey()) << 4, cz = ChunkPos.getZ(e.getLongKey()) << 4;
+            if (cx > x1 || cz > z1 || cx + 15 < x0 || cz + 15 < z0) continue;
+            for (Int2IntMap.Entry v : e.getValue().values.int2IntEntrySet()) {
+                int x = cx + unpackX(v.getIntKey()), z = cz + unpackZ(v.getIntKey());
+                if (x >= x0 && x <= x1 && z >= z0 && z <= z1) out.cell(x, z, v.getIntValue());
+            }
+        }
     }
 
     /** Every server tick. */

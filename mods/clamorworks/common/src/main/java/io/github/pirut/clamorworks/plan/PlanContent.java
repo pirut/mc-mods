@@ -20,6 +20,7 @@ public final class PlanContent {
         PersonalDrones.core = new DockWork();
         PlanNet.init();
         Ghosts.listen();
+        Remote.hands = new RemoteWork();
         // A tool in the main hand works on blocks that would open otherwise
         BlockUse.listen((player, hand, hit) -> {
             if (!PlanTool.is(player.getMainHandItem())) return false;
@@ -31,10 +32,12 @@ public final class PlanContent {
         ServerEvents.onTick(HandWork::tickAll);
         ServerEvents.onTick(DockWork::tickAll);
         ServerEvents.onTick(PlanNet::tick);
+        ServerEvents.onTick(RemoteWork::tick);
         ServerEvents.onStopped(server -> {
             Ghosts.clear();
             HandWork.clear();
             DockWork.clear();
+            RemoteWork.clear();
         });
     }
 

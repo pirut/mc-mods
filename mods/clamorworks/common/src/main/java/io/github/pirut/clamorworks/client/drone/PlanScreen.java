@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.client.drone;
 
 import io.github.pirut.clamorworks.ModItems;
+import io.github.pirut.clamorworks.client.logic.LibraryScreen;
 import io.github.pirut.clamorworks.client.screen.Theme;
 import io.github.pirut.clamorworks.client.screen.Ui;
 import io.github.pirut.clamorworks.core.plan.PlanShape;
@@ -73,9 +74,10 @@ final class PlanScreen extends Screen {
         name.setValue(typed);
         name.setResponder(s -> typed = s);
         addRenderableWidget(name);
-        button(8, 138, 58, Txt.of("plan.turn", "Turn"), b -> PlanClient.turn(PlanClient.turn().clockwise()));
-        button(69, 138, 58, Txt.of("plan.flip", "Mirror"), b -> PlanClient.turn(PlanClient.turn().flipped(true)));
-        button(130, 138, 58, Txt.of("plan.copy_text", "As text"), b -> write());
+        button(8, 138, 43, Txt.of("plan.turn", "Turn"), b -> PlanClient.turn(PlanClient.turn().clockwise()));
+        button(54, 138, 43, Txt.of("plan.flip", "Mirror"), b -> PlanClient.turn(PlanClient.turn().flipped(true)));
+        button(99, 138, 43, Txt.of("plan.copy_text", "As text"), b -> write());
+        button(145, 138, 43, Txt.of("library.button", "Library"), b -> library());
         button(8, 160, 119, way(), b -> {
             clear = !clear;
             b.setMessage(way());
@@ -106,6 +108,15 @@ final class PlanScreen extends Screen {
 
     private Component way() {
         return clear ? Txt.of("plan.way_clear", "In the way: take down") : Txt.of("plan.way_skip", "In the way: leave it");
+    }
+
+    /** To the player's own plans, with this one picked; under the name it has here, saved or not. */
+    private void library() {
+        PlanRef r = ref;
+        if (r == null || minecraft == null) return;
+        r = new PlanRef(r.id(), typed, icon, r.blocks(), r.sx(), r.sy(), r.sz(), clear);
+        if (!r.equals(ref)) PlanNet.name(typed, icon, clear);
+        minecraft.setScreen(LibraryScreen.of(this, r));
     }
 
     private void write() {

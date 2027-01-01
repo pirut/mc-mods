@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.core.drone.DroneGrid;
 import io.github.pirut.clamorworks.core.drone.Role;
 import io.github.pirut.clamorworks.drone.DroneLevel;
 import io.github.pirut.clamorworks.plan.Ghosts;
+import io.github.pirut.clamorworks.world.Spot;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -26,6 +27,8 @@ final class DronePart extends Part {
             {"nnnnn", "ppppp", "ppppp", "ppppp", "sssss"}};
 
     private BlockPos tower, asks, store, hut, wallA, wallB;
+    /** One more plan, ordered from the map. */
+    private MapPlan map;
     /** The most power the tower drew, and what a piece cost when that was last known. */
     private double most, each;
 
@@ -73,11 +76,13 @@ final class DronePart extends Part {
         hut = new BlockPos(Math.min(a.getX(), b.getX()), a.getY(), Math.min(a.getZ(), b.getZ()));
         // Drones first have to be let into the tower, and somebody may want to see the hut as a plan
         later(60, () -> Ghosts.of(level).demo(hut, wallA, wallB, HUT));
+        map = new MapPlan(level, site.at(-3, 0, 28));
+        later(100, map::order);
     }
 
     @Nullable
     private DroneGrid.Net<?> net() {
-        DroneGrid.Tower<?> t = DroneLevel.of(level).grid().tower(tower.asLong());
+        DroneGrid.Tower<?> t = DroneLevel.of(level).grid().tower(Spot.key(tower));
         return t == null ? null : t.net();
     }
 
@@ -92,6 +97,7 @@ final class DronePart extends Part {
     @Override
     protected void facts(Facts f) {
         usual(f);
+        map.facts(f);
         DroneGrid.Net<?> net = net();
         if (net != null) {
             f.put("drones_resting", net.idle(DroneGrid.Kind.CARRIER) + net.idle(DroneGrid.Kind.BUILDER))

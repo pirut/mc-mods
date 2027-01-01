@@ -1,6 +1,8 @@
 package io.github.pirut.clamorworks;
 
 import com.mojang.authlib.GameProfile;
+import io.github.pirut.clamorworks.access.PipedFluid;
+import io.github.pirut.clamorworks.core.Fluid;
 import java.util.Collection;
 import java.util.function.BiFunction;
 import net.minecraft.core.BlockPos;
@@ -23,6 +25,9 @@ public interface Platform {
     <T extends AbstractContainerMenu> MenuType<T> menuType(BiFunction<Integer, Inventory, T> factory);
 
     CreativeModeTab.Builder creativeTab();
+
+    /** One of our fluids, for the registry; some loaders want to know more about it. */
+    PipedFluid fluid(Fluid ours);
 
     /** Ticks an item burns in a furnace, 0 if it doesn't. Ask {@link io.github.pirut.clamorworks.machine.Fuel} instead. */
     int burnTicks(ItemStack stack);

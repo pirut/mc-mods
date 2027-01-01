@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "clamorworks:block/din_dynamo"
+    },
+    "facing=east": {
+      "model": "clamorworks:block/din_dynamo",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "clamorworks:block/din_dynamo",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "clamorworks:block/din_dynamo",
+      "y": 270
+    }
+  }
+}

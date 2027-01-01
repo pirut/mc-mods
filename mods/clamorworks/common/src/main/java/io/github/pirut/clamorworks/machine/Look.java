@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.machine;
 
 import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.ModItems;
+import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Research;
@@ -19,9 +20,11 @@ import io.github.pirut.clamorworks.logistics.BeltTier;
 import io.github.pirut.clamorworks.logistics.DiveBlock;
 import io.github.pirut.clamorworks.logistics.FlowBlock;
 import io.github.pirut.clamorworks.logistics.FluidGrid;
+import io.github.pirut.clamorworks.logistics.GateBlockEntity;
 import io.github.pirut.clamorworks.logistics.PipeBlockEntity;
 import io.github.pirut.clamorworks.logistics.PostBlockEntity;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
+import io.github.pirut.clamorworks.nether.RelayBlockEntity;
 import io.github.pirut.clamorworks.plan.Ghosts;
 import io.github.pirut.clamorworks.rail.RailWorld;
 import io.github.pirut.clamorworks.skarn.BoltTurretBlockEntity;
@@ -30,6 +33,7 @@ import io.github.pirut.clamorworks.skarn.GeodeBlockEntity;
 import io.github.pirut.clamorworks.skarn.LodeBlock;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
 import io.github.pirut.clamorworks.skarn.TurretBlockEntity;
+import io.github.pirut.clamorworks.team.Teams;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -61,12 +65,16 @@ public final class Look {
             case "stone_belt" -> Txt.of("look.stone_belt", "Carries items the way its arrow points");
             case "iron_belt" -> Txt.of("look.iron_belt", "Carries items the way its arrow points, twice as fast");
             case "diamond_belt" -> Txt.of("look.diamond_belt", "Carries items the way its arrow points, four times as fast");
+            case "netherite_belt" -> Txt.of("look.netherite_belt", "Carries items the way its arrow points, eight times as fast");
             case "stone_dive" -> Txt.of("look.stone_dive", "Takes a belt underground and up again");
             case "iron_dive" -> Txt.of("look.iron_dive", "Takes an iron belt underground and up again");
             case "diamond_dive" -> Txt.of("look.diamond_dive", "Takes a diamond belt underground and up again");
+            case "netherite_dive" -> Txt.of("look.netherite_dive", "Takes a netherite belt underground and up again");
             case "stone_divider" -> Txt.of("look.stone_divider", "Splits one belt into three");
             case "iron_divider" -> Txt.of("look.iron_divider", "Splits one iron belt into three");
             case "diamond_divider" -> Txt.of("look.diamond_divider", "Splits one diamond belt into three");
+            case "echo_gate" -> Txt.of("look.echo_gate", "Walk or ride through it, and come out of another one of your team's");
+            case "netherite_divider" -> Txt.of("look.netherite_divider", "Splits one netherite belt into three");
             case "burner_arm" -> Txt.of("look.burner_arm", "Moves items from behind it to in front of it. Burns fuel");
             case "swing_arm" -> Txt.of("look.swing_arm", "Moves items from behind it to in front of it");
             case "long_arm" -> Txt.of("look.long_arm", "Moves items from two blocks behind it to two blocks in front");
@@ -99,6 +107,7 @@ public final class Look {
             case "bolt_turret" -> Txt.of("look.bolt_turret", "Shoots Skarn with the clips you put in");
             case "lens_turret" -> Txt.of("look.lens_turret", "Burns Skarn with light. Needs power");
             case "flame_turret" -> Txt.of("look.flame_turret", "Burns whole crowds of Skarn. Needs oil from a pipe");
+            case "howler" -> Txt.of("look.howler", "Drinks the noise around it and shouts it back at packs of Skarn. Needs power");
             case "long_gun" -> Txt.of("look.long_gun", "Shells Skarn nests far away. Needs long shells and power");
             case "blast_charge" -> Txt.of("look.blast_charge", "Goes off when a Skarn steps near. Use it with an empty hand to take it out");
             case "listening_post" -> Txt.of("look.listening_post", "Hears Skarn coming from far off and warns you. Needs power");
@@ -110,6 +119,18 @@ public final class Look {
             case "heat_exchanger" -> Txt.of("look.heat_exchanger", "Turns water into dry steam with heat from a reactor");
             case "turbine" -> Txt.of("look.turbine", "Turns dry steam into a lot of power");
             case "lode_ember" -> Txt.of("look.lode_ember", "Ember. Put a powered drill on top and pipe acid to it");
+            case "lava_engine" -> Txt.of("look.lava_engine", "Turns lava into power. Very loud");
+            case "echo_chamber" -> Txt.of("look.echo_chamber", "Makes things by sound: the louder it is around it, the faster it works");
+            case "hush_post" -> Txt.of("look.hush_post", "Swallows the noise around it. Needs echo crystals and power");
+            case "din_dynamo" -> Txt.of("look.din_dynamo", "Makes power out of the noise around it");
+            case "deep_drill" -> Txt.of("look.deep_drill", "Brings any ore up through bedrock, without end. Needs grease and a lot of power");
+            case "netherite_fabricator" -> Txt.of("look.netherite_fabricator", "Crafts the recipe you pick, at twice the pace of diamond");
+            case "echo_relay" -> Txt.of("look.echo_relay", "Passes a signal cable's numbers on to its twin, in any world");
+            case "lode_quartz" -> Txt.of("look.lode_quartz", "Quartz. Put a drill on top");
+            case "lode_glow" -> Txt.of("look.lode_glow", "Glowstone. Put a drill on top");
+            case "lode_ancient" -> Txt.of("look.lode_ancient", "Ancient scrap. Put a powered drill on top, and be patient");
+            case "mother_seam" -> Txt.of("look.mother_seam", "Something large sleeps under it. It gets up when this is hurt");
+            case "tuner" -> Txt.of("look.tuner", "Makes Skarn that are on your side. Needs power");
             case "geode" -> Txt.of("look.geode", "Skarn sleep inside. Noise wakes them");
             case "lode_iron" -> Txt.of("look.lode_iron", "Iron ore. Put a drill on top");
             case "lode_copper" -> Txt.of("look.lode_copper", "Copper ore. Put a drill on top");
@@ -181,11 +202,13 @@ public final class Look {
             };
         }
         if (be instanceof AbstractFurnaceBlockEntity furnace) return Furnaces.now(level, furnace);
+        if (be instanceof RelayBlockEntity relay) return relay.describe();
         if (state.getBlock() instanceof PipeDiveBlock) return PipeDiveBlock.describe(level, pos, state);
         if (state.getBlock() instanceof HeatPipeBlock) return HeatLook.degrees(HeatGrid.at(level, pos));
         if (be instanceof PipeBlockEntity) return FluidGrid.of(level).describe(pos);
         Component rail = RailWorld.describe(level, pos, state);
         if (rail != null) return rail;
+        if (be instanceof GateBlockEntity gate) return gate.describe(level);
         if (be instanceof PostBlockEntity post) return post.whyOff() != null ? post.whyOff() : post(PowerGrid.statsAt(level, pos));
         if (be instanceof BoltTurretBlockEntity turret && turret.shotsLeft() <= 0) return todo(Txt.of("look.now.no_bolts", "Empty. Put clips in"));
         if (be instanceof TurretBlockEntity turret) return turret.status();
@@ -235,17 +258,17 @@ public final class Look {
     private static MutableComponent working(ServerLevel level, MachineBlockEntity m, int percent) {
         MachineSpec spec = m.spec();
         return switch (spec.category()) {
-            case CRAFT, CHEM, REFINE -> Txt.of("look.now.making", "Making %s: %s%%", product(m.recipe()), percent);
+            case CRAFT, CHEM, REFINE, ECHO, DEEP, TUNE -> Txt.of("look.now.making", "Making %s: %s%%", product(m.recipe()), percent);
             case SMELT -> Txt.of("look.now.smelting", "Smelting %s: %s%%", m.workpiece().isEmpty() ? "" : m.workpiece().getHoverName(), percent);
             case DRILL -> m.product().isEmpty() ? Txt.of("look.now.mining_any", "Mining: %s%%", percent)
                     : Txt.of("look.now.mining", "Mining %s: %s%%", m.product().getHoverName(), percent);
-            case PUMP -> Txt.of("look.now.pump", "Pumping water");
+            case PUMP -> m.work().dial(0) == Fluid.LAVA.ordinal() ? Txt.of("look.now.pump_lava", "Pumping lava") : Txt.of("look.now.pump", "Pumping water");
             case SEEP -> Txt.of("look.now.seep_jack", "Pumping oil");
             case BOIL -> Txt.of("look.now.boil", "Making steam");
             case SUN -> Txt.of("look.now.power", "Making %s of %s power", Math.round(m.supply()), Math.round(spec.powerMake()));
             case FLYWHEEL -> Txt.of("look.now.stored", "Holds %s of %s power", Math.round(m.stored()), Math.round(m.capacity()));
             case RESEARCH -> {
-                Research r = TechState.get(level.getServer()).research();
+                Research r = Teams.research(m).research();
                 Tech t = r.current == null ? null : TechTree.byId(r.current);
                 yield t == null ? Txt.of("look.now.thinking", "Thinking")
                         : Txt.of("look.now.research", "Researching %s: %s%%", t.name(), Mth.floor(r.fraction() * 100));

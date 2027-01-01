@@ -1,7 +1,11 @@
 package io.github.pirut.clamorworks.skarn;
 
+import io.github.pirut.clamorworks.core.Spots;
 import io.github.pirut.clamorworks.core.Waking;
 import io.github.pirut.clamorworks.core.gear.Blast;
+import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Lands;
+import io.github.pirut.clamorworks.world.Spot;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -144,7 +148,7 @@ final class NestField {
             fallen.clear(fallen.nextSetBit(0));
         }
         // Somebody stands where it should be, and there is nothing
-        if (planned > 0 && near < 40 && level.isPositionEntityTicking(centre) && ++empty > 10) planned = 0;
+        if (planned > 0 && near < 40 && Chunks.alive(level, centre.getX(), centre.getY(), centre.getZ()) && ++empty > 10) planned = 0;
         if (geodes.isEmpty()) return;
         if (open) fill(level, swarm, waking);
         spires(level, swarm, waking, near, now);
@@ -184,8 +188,8 @@ final class NestField {
     }
 
     private void raise(ServerLevel level, Swarm swarm, double waking, Post p, long now) {
-        if (!level.isPositionEntityTicking(new BlockPos(p.x, 64, p.z))) return;
-        int top = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, p.x, p.z) - 1;
+        if (!Chunks.alive(level, p.x, centre.getY(), p.z)) return;
+        int top = Lands.surface(level, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, p.x, p.z, centre.getY()) - 1;
         boolean wet = !level.getBlockState(new BlockPos(p.x, top, p.z)).getFluidState().isEmpty();
         SkarnEntity e = wet ? null : swarm.placeAt(SkarnKind.SPIRE, Waking.grade(waking), p.x + 0.5, p.z + 0.5, Integer.MIN_VALUE, true);
         if (!(e instanceof SkarnSpire s)) {
@@ -248,7 +252,7 @@ final class NestField {
             BlockPos g = geodes.get(i % geodes.size());
             double a = r.nextDouble() * Math.PI * 2, d = 3 + r.nextDouble() * 9;
             double x = g.getX() + 0.5 + Math.cos(a) * d, z = g.getZ() + 0.5 + Math.sin(a) * d;
-            if (!level.isPositionEntityTicking(BlockPos.containing(x, 64, z))) continue;
+            if (!Chunks.alive(level, x, centre.getY(), z)) continue;
             made++;
             // The big ones have the first berths
             SkarnKind kind = i < guard.monoliths() ? SkarnKind.MONOLITH : i < guard.monoliths() + guard.rams() ? SkarnKind.RAM
@@ -334,10 +338,10 @@ final class NestField {
 
     CompoundTag save() {
         CompoundTag t = new CompoundTag();
-        t.putLong("at", centre.asLong());
+        Spot.put(t, "at", centre);
         long[] g = new long[geodes.size()];
-        for (int i = 0; i < g.length; i++) g[i] = geodes.get(i).asLong();
-        t.putLongArray("geodes", g);
+        for (int i = 0; i < g.length; i++) g[i] = Spot.key(geodes.get(i));
+        t.putLongArray("geodes", Spots.out(g));
         t.putLongArray("fallen", fallen.toLongArray());
         t.putDouble("fill", fill);
         t.putLong("rest", restUntil);
@@ -360,8 +364,8 @@ final class NestField {
     }
 
     static NestField load(CompoundTag t) {
-        NestField n = new NestField(BlockPos.of(t.getLong("at")));
-        for (long g : t.getLongArray("geodes")) n.geodes.add(BlockPos.of(g));
+        NestField n = new NestField(Spot.get(t, "at"));
+        for (long g : Spots.in(t.getLongArray("geodes"))) n.geodes.add(Spot.of(g));
         n.fallen.or(BitSet.valueOf(t.getLongArray("fallen")));
         n.fill = Mth.clamp(t.getDouble("fill"), 0, 1e4);
         n.restUntil = t.getLong("rest");

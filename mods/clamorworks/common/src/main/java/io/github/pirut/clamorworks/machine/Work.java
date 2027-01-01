@@ -26,10 +26,10 @@ abstract class Work {
         return switch (m.spec().category()) {
             case DRILL -> new DrillWork(m);
             case SMELT -> new SmeltWork(m);
-            case CRAFT, CHEM, REFINE -> new RecipeWork(m);
+            case CRAFT, CHEM, REFINE, ECHO, DEEP, TUNE -> new RecipeWork(m);
             case PUMP, SEEP -> new PumpWork(m);
             case BOIL -> new BoilWork(m);
-            case ENGINE -> new EngineWork(m);
+            case ENGINE, LAVA -> new EngineWork(m);
             case SUN -> new SunWork(m);
             case FLYWHEEL -> new FlywheelWork(m);
             case RESEARCH -> new ResearchWork(m);
@@ -39,6 +39,8 @@ abstract class Work {
             case REACTOR -> new ReactorWork(m);
             case EXCHANGE -> new ExchangeWork(m);
             case TURBINE -> new TurbineWork(m);
+            case HUSH -> new HushWork(m);
+            case DYNAMO -> new DynamoWork(m);
             case NONE -> new IdleWork(m);
         };
     }

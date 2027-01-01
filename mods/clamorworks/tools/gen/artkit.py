@@ -23,6 +23,10 @@ RAMP = {  # the guide's ramps with one more shadow and one more light at the end
     'raw': ['5b3a30', '8c6150', 'b98972', 'dcb298', 'f3d6bf', 'fff0e2'], 'bolt': ['6b4a06', 'a87a10', 'e0ae22', 'ffd93e', 'fff084', 'fffbd2'],
     'go': ['0d3a1c', '1a6a32', '2fa34e', '56d676', 'a6f7b4', 'e6ffe6'], 'blue': ['16264f', '2f4f9e', '3f6fd0', '5f8fe4', '79a6f0', 'c4dafb'],
     'yellow': ['5e430b', 'a8791a', 'e0ae34', 'eec456', 'f8dc7a', 'fdf3c4'], 'basalt': ['0d0c0f', '18171b', '232127', '2f2d34', '3d3a42', '504c55'],
+    'nether': ['14070b', '251015', '36181d', '492228', '5e3036', '7b464b'], 'black': ['0d0b10', '1b181f', '2a262f', '39343f', '4b4551', '655e6c'],
+    'quartz': ['9a8b81', 'c0b2a6', 'dbd0c5', 'ebe3da', 'f6f1ea', 'ffffff'], 'rack': ['351011', '4f1b1b', '6a2827', '833634', '9c4946', 'b86560'],
+    'scrap': ['120e10', '1f181a', '2e2528', '3f3539', '55484d', '766669'],
+    'echo': ['0c4247', '1f7f82', '49bdb7', '8ff0df', 'c8fff2', 'f6fffc'], 'debris': ['2a1a14', '40291f', '5a3c2e', '7a5542', '98715a', 'bd967a'], 'gild': ['5a3408', '9a6412', 'd1992a', 'f2c94c', 'fde88a', 'fffbd6'],
     'ember': ['3a0d08', '7d1f0c', 'c7420f', 'f07a1e', 'ffb84a', 'fff0b8'],
     'spark': ['3d0508', '7d0c0e', 'c81d1a', 'ff4a30', 'ff9070', 'ffe0c8'], 'pitch': ['050407', '0e0c13', '1a1722', '2b2738', '4f4864', '8f88ad'],
     'glass': ['3f7f86', '64aab0', '94d0d2', 'c2ecea', 'e6fbf8', 'ffffff'], 'brew': ['1d4a1c', '2f7a2a', '4fae3c', '7fd858', 'b4f58a', 'ecffd0'],
@@ -209,6 +213,26 @@ def diamond(w, h, ox, oy, r):
     return c
 
 
+@mat(1)
+def netherite(w, h, ox, oy, r):
+    """Near-black plates with a warm sheen, one to a block, a gold stud in each corner."""
+    c = blocks_of(w, h, ox, oy, r, 'scrap', 2.7, .5, -.5, run=6)
+    for y in range(h):
+        for x in range(w):
+            a, b = (ox + x) % 16, (oy + y) % 16
+            if not SMALL[0] and {a, 15 - a} & {3} and {b, 15 - b} & {3}: c.put(x, y, 3.2, 'gild')
+    return c
+
+
+@mat(1.2)
+def gilt(w, h, ox, oy, r):
+    """Heavy old gold."""
+    c, g = Tones(w, h, 'gild', 2.6), clusters(r, w, h, .5, 5, .5)
+    for y in range(h):
+        for x in range(w): c.put(x, y, 2.5 + g[y][x])
+    return c
+
+
 @mat(.7)
 def cobble(w, h, ox, oy, r):
     """Cobbles: rounded stones of several sizes, lit from the top left, packed in dark gaps."""
@@ -364,6 +388,12 @@ PICTURES = {
     'reactor': ['...WWWW...', '.WW....WW.', '.W..o...W.', 'W..oo....W', 'W..oroo..W', 'W.orryro.W', 'W.oryYyo.W', '.W.oyyo.W.', '.WW....WW.', '...WWWW...'],
     'exchange': ['..o.......', '..oo......', '.orro.....', '.oryro....', '.oyYyo.c..', '..oyo.cc..', '.....cccC.', '.....cccC.', '.....cPCC.', '......CC..'],
     'turbine': ['.ww....zz.', '.www..zz..', '..ww.zzzz.', '....d.zz..', 'ww.ddd.z..', 'wwwddd....', 'ww..d.....', '...ww.....', '..www.....', '..ww......'],
+    'lava': ['..o.....zz', '.oo....zz.', '.oro..zz..', 'orro.zzzz.', 'oryro..zz.', 'oyYro.zz..', 'oyYyo.z...', 'oryyo.....', '.ooo......', '..........'],
+    'ear': ['.bbbb..e..', 'bb..bb..e.', 'b....b.e.e', 'b.bb.b.e.e', 'b.b..b.e.e', 'b.bbb..e.e', 'b..b..e.e.', '.b.b..e...', '.bbb......', '..b.......'],
+    'gate': ['..eeeeee..', '.ee....ee.', 'ee..pp..ee', 'e...pp...e', 'e..pppp..e', 'e.p.pp.p.e', 'e...pp...e', 'e..p..p..e', 'e..p..p..e', 'ee.p..p.ee'],
+    'deep': ['.ww....ww.', 'wwWW..WWww', '...WbbW...', '....bb....', '....bb....', '.pppppppp.', '..pppppp..', '...pppp...', '....pp....', 'oroyyyyoro'],
+    'dynamo': ['e...e..zzz', '.e...e.zz.', '..e...zzz.', 'e..e.zzzzz', '.e.e...zz.', '.e.e..zz..', 'e..e..z...', '..e..z....', '.e...z....', 'e.........'],
+    'hush': ['q...zz...q', '.q.zzzz.q.', '..qzzzzq..', '..zqzzqz..', '..zzqqzz..', '..zzqqzz..', '.zzqzzqzz.', '.zqzzzzqz.', '.qZZZZZZq.', 'q...ZZ...q'],
     'left': ['...pp.....', '..ppp.....', '.ppppppppp', 'pppppppppp', 'pppppppppp', '.ppppppppp', '..ppp.....', '...pp.....'], 'right': ['.....pp...', '.....ppp..', 'ppppppppp.', 'pppppppppp', 'pppppppppp', 'ppppppppp.', '.....ppp..', '.....pp...'],
 }
 SMALL_PICTURES = {  # the same in 6 x 6, for plates of 8
@@ -372,7 +402,7 @@ SMALL_PICTURES = {  # the same in 6 x 6, for plates of 8
     'left': ['..p...', '.pp...', 'pppppp', 'pppppp', '.pp...', '..p...'], 'right': ['...p..', '...pp.', 'pppppp', 'pppppp', '...pp.', '...p..'],
 }
 INKS = {'w': ('metal', 5), 'W': ('metal', 3.6), 'd': ('metal', 2), 'b': ('planks', 5), 'B': ('planks', 3.2), 'o': ('glow', 1), 'r': ('glow', 2), 'y': ('glow', 3), 'Y': ('glow', 5),
-        'c': ('water', 3), 'C': ('water', 2), 'P': ('water', 5), 'z': ('bolt', 3), 'Z': ('bolt', 2), 'g': ('leaf', 4), 'G': ('leaf', 5), 'p': ('paper', 3), 'k': ('pitch', .6), 'q': ('spark', 3), 'n': ('copper', 3)}
+        'c': ('water', 3), 'C': ('water', 2), 'P': ('water', 5), 'z': ('bolt', 3), 'Z': ('bolt', 2), 'g': ('leaf', 4), 'G': ('leaf', 5), 'p': ('paper', 3), 'k': ('pitch', .6), 'q': ('spark', 3), 'n': ('copper', 3), 'e': ('echo', 3)}
 
 
 def sign_plate(w, h, r, picture=None):
@@ -502,6 +532,19 @@ def workbench(w, h, ox, oy, r):
             bx, by = x % 12, y % 12
             if bx < 2 or by < 2: c.put(x0 + x, y0 + y, .4, 'planks')
             else: c.put(x0 + x, y0 + y, 4.1 + g[y][x] * .6 + (.9 if bx == 2 or by == 2 else -.9 if bx == 11 or by == 11 else 0), 'planks')
+    return c
+
+
+@mat(.8, sized=True)
+def workbench_hot(w, h, ox, oy, r):
+    """The same table in near-black metal: the grooves between the nine squares glow."""
+    c = MATS['workbench'](w, h, 0, 0, r)
+    x0, y0 = (w - 38) // 2, (h - 38) // 2
+    for y in range(h):
+        for x in range(w):
+            a, b = x - x0, y - y0
+            if 0 <= a < 38 and 0 <= b < 38 and (a % 12 < 2 or b % 12 < 2): c.put(x, y, (3.4 if a % 12 in (2, 0) or b % 12 == 0 else 2.6) + r.choice((0, 0, .9)), 'ember')
+            else: c.put(x, y, c.t[y][x] - 1.5, 'scrap')
     return c
 
 

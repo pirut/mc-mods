@@ -9,6 +9,55 @@ real-world firearms, no camouflage, no military markings, no chrome.
 
 "No quads" means the bone is only a point for code. All coordinates are pixels, front north (-z).
 
+## 0. Wanted first (part 4): the Skyship, for art-skarn
+
+The top vehicle of the mod, and it has to look it from a hundred blocks away: **a wooden boat hanging under a patched balloon, lifted by a heart of lava.** Overworld carpentry (spruce, iron, copper, rope, white and brown wool patches)
+round a piece of the Nether that should not be there: the **Seam Heart**, a fist of black rock with teal seams, sits in a copper cage over a lava burner amidships and glows. Heavy, hand-made, a little too big for its own ropes. Not a steamer, not a zeppelin,
+no metal hull, no bombs painted on. y = 0 is the underside of the keel, centred on x = 8, z = 8, front north (-z), left is -x. Players stand on the deck and must show from the knees up.
+
+### `cw_models/skyship.json`: size [6,9,12]
+
+| part | from .. to |
+| --- | --- |
+| boat | x -16..32 (48 wide), z -56..72 (128 long), keel y 0, deck (what one stands on) **y = 12**, rails to y = 26, bow raised to y 34, stern to y 40 |
+| balloon | x -36..52 (88 wide), z -84..100 (184 long), y 76..140: a long stepped egg of wool patches with copper ribs, a wool tail fin above and below at the back |
+| between | nothing but ropes, the heart's cage and its chimney: riders are 32 px high and look out between deck and balloon (y 44..76 stays free round the edge) |
+
+| bone | parent | moves | what it is |
+| --- | --- | --- | --- |
+| `hull` | | | boat, deck, rails, hatch of the trunk in the floor at z -36..-16, a stool for the passenger near the bow: [3,12,-45]..[13,18,-35], they sit on it and look out. Keep free, people stand there: the pilot round [8,60], the gunners round [-8,14] and [24,14] (x, z), 10 px each way |
+| `helm` | hull | turned by code about z | steering wheel on its post, pivot [8,30,50]. The pilot stands behind it at [8,12,60] and looks north |
+| `ropes` | hull | | eight thick ropes from the rails to the balloon, and the heart's cage |
+| `balloon` | | moved a pixel or two by code, `idle` | the balloon, pivot [8,76,8] |
+| `heart` | hull | glow, scaled by code 0.9..1.15 | the Seam Heart in its cage, pivot [8,46,8], about 12 px across |
+| `flame` | hull | glow, scaled by code 0..1 in y | the burner's flame above it, pivot [8,54,8], up to 18 high, into the chimney under the balloon |
+| `lava` | hull | scaled by code 0..1 in y | lava seen through the window of the tank below the heart, pivot [8,14,8] at its bottom, up to 16 high |
+| `prop` | hull | turned by code about z | big four-bladed wooden propeller on a copper shaft behind the stern, pivot [8,26,82], 44 across |
+| `rudder` | hull | turned by code about y, -30..30 | wooden board below and behind the prop, pivot [8,14,78] |
+| `mount_l`, `mount_r` | hull | | an iron bracket out over the rail on each side, with a round plate for the gun: top of the plate at [-26,14,8] and [42,14,8]. Free below and outwards: the guns point straight down too |
+| `rack` | hull | | iron rack for charges under the keel amidships, open below |
+| `charges_1`, `charges_2` | rack | hidden by code | two blast charges hanging in it, and four more (shown from five on) |
+| `lamps` | hull | glow | a lantern at the bow, one at the stern |
+| `anchor` | hull | hidden by code | small iron anchor at the bow, left, pivot [-14,22,-44]. Code draws a rope from there when the ship is tied up |
+| `hurt`, `hurt_2` | hull | shown by code | as on the train cars: below half, below a quarter |
+| `torn`, `torn_2` | balloon | shown by code | the same for the balloon: a flapping patch, then holes with ribs showing |
+| `wound` | hull | no quads | where it smokes |
+
+anims: `idle` loop 4.0 s: ropes and balloon breathe by a pixel, the lanterns swing, the patches of `torn` flap. Nothing else: bank, pitch, sway and sinking are code's.
+
+### `cw_models/skyship_gun.json`: size [1,2,2], drawn twice by code, on the plates of `mount_l` and `mount_r`
+The head of the Crossbow Turret on a low swivel, the same as on the Gun Wagon, so that they read as one family. y = 0 stands on the plate.
+
+| bone | parent | moves | what it is |
+| --- | --- | --- | --- |
+| `yaw` | | turned by code about y | swivel and yoke, pivot [8,2,8] |
+| `pitch` | yaw | turned by code about x, -85..60 | pivot [8,10,8]; must be able to point straight down past its own yoke |
+| `bow`, `string1`, `string2`, `bolt1`..`bolt5`, `tube1`..`tube5` | pitch / bow | | as on `gun_wagon` |
+
+anims: `fire` 0.5 s and `idle` 3.0 s, as on `gun_wagon`.
+
+**Icons** `skyship` (three-quarter view: balloon and boat), `plug_cinder` (the plug-in plate with an iron boot standing on lava; `plug_echo` is done).
+
 ## 1. Held weapons: vanilla item models `models/item/<id>.json`
 
 They are drawn by the game, not by PartModel: an ordinary item model made of `elements` (axis-aligned boxes; you may use vanilla's single 22.5 / 45 degree element rotation), texels from the

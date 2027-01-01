@@ -5,6 +5,7 @@ import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Recipes;
+import io.github.pirut.clamorworks.team.Teams;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.Container;
@@ -196,7 +197,7 @@ public final class MachineMenu extends AbstractContainerMenu {
 
     /** A recipe was clicked. Null clears it. */
     void pick(Player by, @Nullable Recipe recipe) {
-        if (owner == null || by.getServer() == null || recipe != null && !TechState.get(by.getServer()).unlocked(recipe)) return;
+        if (owner == null || by.getServer() == null || recipe != null && !Teams.research(owner).unlocked(recipe)) return;
         owner.choose(recipe, by);
     }
 
@@ -272,7 +273,7 @@ public final class MachineMenu extends AbstractContainerMenu {
 
         @Override
         public boolean isActive() {
-            if (spec.category() != Category.CRAFT && spec.category() != Category.CHEM || hasItem()) return true;
+            if (spec.category() != Category.CRAFT && spec.category() != Category.CHEM && spec.category() != Category.ECHO && spec.category() != Category.TUNE || hasItem()) return true;
             Recipe r = recipe();
             return r != null && getContainerSlot() < r.in().size();
         }
@@ -317,7 +318,7 @@ public final class MachineMenu extends AbstractContainerMenu {
 
         @Override
         public boolean isActive() {
-            if (spec.category() != Category.CHEM || hasItem()) return true;
+            if (spec.category() != Category.CHEM && spec.category() != Category.ECHO && spec.category() != Category.DEEP || hasItem()) return true;
             Recipe r = recipe();
             return r != null && getContainerSlot() - spec.inputs() < r.out().size();
         }

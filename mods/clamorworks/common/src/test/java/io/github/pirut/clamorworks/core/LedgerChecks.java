@@ -82,15 +82,18 @@ final class LedgerChecks {
 
     static void alerts() {
         AlertBook b = new AlertBook();
-        Check.that(b.raise(1, 0, 64, 0, "Chest", 100) != null, "news");
-        for (int t = 101; t < 1200; t++) Check.that(b.raise(1, t % 20, 64, 5, "Chest", t) == null, "no news");
-        Check.that(b.raise(2, 0, 64, 0, "Chest", 200) != null && b.raise(1, 100, 64, 0, "Arm", 200) != null, "another kind, another place");
-        Check.equal(1, b.going(1300).size(), "what goes on");
-        Check.that(b.raise(1, 3, 64, 0, "Chest", 1310) != null, "still going on: told again");
+        Check.that(b.raise(0, 1, 0, 64, 0, "Chest", 100) != null, "news");
+        for (int t = 101; t < 1200; t++) Check.that(b.raise(0, 1, t % 20, 64, 5, "Chest", t) == null, "no news");
+        Check.that(b.raise(0, 2, 0, 64, 0, "Chest", 200) != null && b.raise(0, 1, 100, 64, 0, "Arm", 200) != null, "another kind, another place");
+        Check.equal(1, b.going(0, 1300).size(), "what goes on");
+        Check.that(b.raise(0, 1, 3, 64, 0, "Chest", 1310) != null, "still going on: told again");
         b.tidy(1400);
-        Check.that(b.raise(1, 100, 64, 0, "Arm", 1500) != null, "over and back again");
-        for (int i = 0; i < 500; i++) b.raise(3, i * 100, 0, 0, "x", 2000);
-        Check.that(b.going(2000).size() <= 64, "an end to it");
+        Check.that(b.raise(0, 1, 100, 64, 0, "Arm", 1500) != null, "over and back again");
+        for (int i = 0; i < 500; i++) b.raise(0, 3, i * 100, 0, 0, "x", 2000);
+        Check.that(b.going(0, 2000).size() <= 64, "an end to it");
+        // Somebody else's trouble at the same place is another matter
+        Check.that(b.raise(1, 3, 499 * 100, 0, 0, "x", 2001) != null, "the other team hears of it too");
+        Check.equal(1, b.going(1, 2001).size(), "and of nothing else");
     }
 
     static void benchmark() {

@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.skarn;
 
 import io.github.pirut.clamorworks.core.swarm.FlowField;
+import io.github.pirut.clamorworks.world.Lands;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -28,13 +29,16 @@ final class Land implements io.github.pirut.clamorworks.core.swarm.Ground {
     private LevelChunk chunk;
     private int chunkX = Integer.MIN_VALUE, chunkZ;
     private final int bottom;
+    /** Its land is kept in cubes: then a chunk only says that a column may be there, and the level is asked for blocks. */
+    private final boolean cubic;
 
     private int lastX = Integer.MIN_VALUE, lastZ;
     private float lastCost;
 
     Land(ServerLevel level) {
         this.level = level;
-        bottom = level.getMinBuildHeight();
+        bottom = Lands.bottom(level);
+        cubic = Lands.cubic(level);
     }
 
     /** Once a tick: chunks may have come and gone. */
@@ -54,7 +58,27 @@ final class Land implements io.github.pirut.clamorworks.core.swarm.Ground {
         return chunk;
     }
 
+    /** A block of a chunk that {@link #chunk} gave. */
+    private BlockState block(LevelChunk c, int x, int y, int z) {
+        at.set(x, y, z);
+        return cubic ? level.getBlockState(at) : c.getBlockState(at);
+    }
+
+    /** Whether a place in such a chunk is there as well. */
+    private boolean there(int x, int y, int z) {
+        return !cubic || level.isLoaded(at.set(x, y, z));
+    }
+
+    /** The topmost block of a column that one can't walk through. */
+    private int top(LevelChunk c, int x, int z) {
+        return cubic ? Lands.surface(level, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z, Lands.height(level, Lands.OPEN)) - 1 : c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+    }
+
     boolean loaded(int chunkX, int chunkZ) {
+        if (cubic) {
+            int x = (chunkX << 4) + 8, z = (chunkZ << 4) + 8;
+            return level.isLoaded(new BlockPos(x, top(null, x, z), z));
+        }
         return level.getChunkSource().getChunkNow(chunkX, chunkZ) != null;
     }
 
@@ -62,7 +86,7 @@ final class Land implements io.github.pirut.clamorworks.core.swarm.Ground {
     @Nullable
     BlockState state(int x, int y, int z) {
         LevelChunk c = chunk(x, z);
-        return c == null ? null : c.getBlockState(at.set(x, y, z));
+        return c == null || !there(x, y, z) ? null : block(c, x, y, z);
     }
 
     // ------------------------------------------------------------------ for the flow field
@@ -74,14 +98,20 @@ final class Land implements io.github.pirut.clamorworks.core.swarm.Ground {
         lastCost = 0;
         LevelChunk c = chunk(x, z);
         if (c == null) return NONE;
-        int top = c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+        int top = top(c, x, z);
         if (top < bottom) return NONE;
+        if (!there(x, top, z)) {
+            // Only what the world will be like there is known, if that
+            if (Lands.at(level, top) != Lands.OPEN || Lands.ground(level, x, z, false) == Lands.NONE) return NONE;
+            lastCost = 1.5f;
+            return top + 1;
+        }
         float wall = 0;
         // A tree's crown is nothing to them: the ground is looked for below it
         boolean crown = true;
         int y = top;
         for (; y >= bottom && y > top - DEEP; y--) {
-            Solid s = Solid.of(c.getBlockState(at.set(x, y, z)));
+            Solid s = Solid.of(block(c, x, y, z));
             if (s.fluid) {
                 // They wade: slow, but there is always a way
                 lastCost = 2.5f + wall;
@@ -133,24 +163,24 @@ final class Land implements io.github.pirut.clamorworks.core.swarm.Ground {
      */
     double stand(int x, int z, double y, float step, float tall) {
         LevelChunk c = chunk(x, z);
-        if (c == null) return WALL;
         int from = floor(y + step + 0.001);
+        if (c == null || !there(x, from, z) || !there(x, from - 2, z)) return WALL;
         for (int by = from; by >= from - 8 && by >= bottom; by--) {
-            Solid s = Solid.of(c.getBlockState(at.set(x, by, z)));
+            Solid s = Solid.of(block(c, x, by, z));
             double top;
             if (s.top > 0) {
                 top = by + s.top;
                 if (top > y + step + 0.001) return WALL;
             } else if (s.fluid) {
                 // At the surface they stand in it to the knees; farther down it holds them up
-                boolean deep = by < from && Solid.of(c.getBlockState(at.set(x, by + 1, z))).fluid;
+                boolean deep = by < from && Solid.of(block(c, x, by + 1, z)).fluid;
                 top = deep ? by + 1 : by + 0.4;
                 if (top > y + step) continue;
             } else {
                 continue;
             }
             for (int up = floor(top + 0.02); up < top + tall - 0.1; up++) {
-                if (up != by && Solid.of(c.getBlockState(at.set(x, up, z))).top > 0) return WALL;
+                if (up != by && Solid.of(block(c, x, up, z)).top > 0) return WALL;
             }
             return top;
         }
@@ -164,7 +194,7 @@ final class Land implements io.github.pirut.clamorworks.core.swarm.Ground {
         if (c == null) return null;
         int feet = floor(y + 0.01), head = floor(y + Math.max(tall, step + 0.9));
         for (int by = feet; by <= head; by++) {
-            Solid s = Solid.of(c.getBlockState(at.set(x, by, z)));
+            Solid s = Solid.of(block(c, x, by, z));
             if (s.top <= 0 || s.toughness < 0) continue;
             // What can be stepped on stays, unless nothing else is in the way
             if (by + s.top <= y + step + 0.001) continue;

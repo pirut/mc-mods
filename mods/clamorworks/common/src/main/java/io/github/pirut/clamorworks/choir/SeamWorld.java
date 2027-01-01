@@ -1,0 +1,623 @@
+package io.github.pirut.clamorworks.choir;
+
+import io.github.pirut.clamorworks.Clamorworks;
+import io.github.pirut.clamorworks.core.book.NetherBook;
+import io.github.pirut.clamorworks.core.choir.Giant;
+import io.github.pirut.clamorworks.core.choir.Hide;
+import io.github.pirut.clamorworks.core.choir.Seams;
+import io.github.pirut.clamorworks.core.settings.AllSettings;
+import io.github.pirut.clamorworks.gear.ListeningPostBlockEntity;
+import io.github.pirut.clamorworks.machine.TuningForkItem;
+import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.skarn.SkarnWorld;
+import io.github.pirut.clamorworks.team.Teams;
+import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Lands;
+import io.github.pirut.clamorworks.world.Nether;
+import io.github.pirut.clamorworks.world.Sounds;
+import io.github.pirut.clamorworks.world.Spot;
+import io.github.pirut.clamorworks.world.Works;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import javax.annotation.Nullable;
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.util.Mth;
+import net.minecraft.util.datafix.DataFixTypes;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.ExperienceOrb;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * The Mother Seams of one level: where they are, or will be, and how each one's Colossus is doing. A seam grows when somebody comes within a few
+ * hundred blocks of its place for the first time, out of sight; so there are some in worlds that are older than this mod, too. The Colossus has a body
+ * only while somebody is near. Apart from that he is the few numbers here, and mends slowly: unloading the land, or the server, gets nobody anywhere.
+ */
+public final class SeamWorld extends SavedData {
+    private static final String NAME = "clamorworks_seams";
+    /** Blocks: from how near the land of a seam is made ready; within which somebody has to be for the Colossus to have a body. */
+    private static final int GROWS = 230, NEAR = 80;
+    private static final int DAY = 24_000;
+
+    enum Stage {
+        /** Nobody has been near. */
+        PLANNED,
+        /** Its hall is being dug; it stands and sleeps; its Colossus is up; it is broken, and the region rests. */
+        DUG, ASLEEP, AWAKE, BROKEN
+    }
+
+    /** What somebody did in a fight. */
+    static final class Part {
+        /** Share of its health, and seconds within reach of it. */
+        double dealt;
+        int seconds;
+
+        /** Took part: did some harm, or stood there long enough to have been in danger. */
+        boolean counts() {
+            return dealt >= 0.01 || seconds >= 30;
+        }
+    }
+
+    static final class Seam {
+        /** Null for one that somebody has put down. */
+        @Nullable
+        Seams.Place place;
+        /** The middle of its floor, where the block is; null as long as there is none. */
+        @Nullable
+        BlockPos at;
+        Stage stage = Stage.PLANNED;
+        /** When it was broken. */
+        long since;
+        /** Somebody has heard it beat: from then on it is on the map. */
+        boolean heard;
+
+        // The Colossus
+        double health = 1;
+        int phase = 1, people = 1;
+        double x, y, z;
+        long hurtAt;
+        final Map<UUID, Part> parts = new HashMap<>();
+        @Nullable
+        Colossus body;
+        @Nullable
+        HallWork work;
+        private int tries;
+
+        void remember(Colossus c) {
+            health = c.hide.health();
+            phase = c.phase();
+            people = c.hide.people();
+            x = c.getX();
+            y = c.getY();
+            z = c.getZ();
+            hurtAt = Math.max(hurtAt, c.hurtAt());
+            parts.putAll(c.parts);
+        }
+
+        void forget() {
+            health = 1;
+            phase = people = 1;
+            parts.clear();
+            body = null;
+        }
+
+        int x() {
+            return at != null ? at.getX() : place == null ? 0 : place.x();
+        }
+
+        int z() {
+            return at != null ? at.getZ() : place == null ? 0 : place.z();
+        }
+
+        double flat(double x, double z) {
+            return Math.hypot(x() - x, z() - z);
+        }
+    }
+
+    private final List<Seam> seams = new ArrayList<>();
+    /** Hearts of players who weren't there any more when they could be given. */
+    private final Map<UUID, Integer> owed = new HashMap<>();
+    /** Who has been told that something is near. */
+    private final Set<UUID> told = new HashSet<>();
+
+    public static SeamWorld of(ServerLevel level) {
+        return level.getDataStorage().computeIfAbsent(new SavedData.Factory<>(SeamWorld::new, SeamWorld::load, DataFixTypes.LEVEL), NAME);
+    }
+
+    // ------------------------------------------------------------------ which there are
+
+    /** The seam of a region, planned if nobody has asked for it before; null if that region has none. */
+    @Nullable
+    private Seam region(ServerLevel level, int squareX, int squareZ) {
+        for (Seam s : seams) if (s.place != null && s.place.squareX() == squareX && s.place.squareZ() == squareZ) return s;
+        Seams.Place p = place(level, squareX, squareZ, 0);
+        if (p == null) return null;
+        Seam s = new Seam();
+        s.place = p;
+        seams.add(s);
+        setDirty();
+        return s;
+    }
+
+    /** Far from where the land begins for people: the start of the world, as far off as it is in this level. */
+    @Nullable
+    private static Seams.Place place(ServerLevel level, int squareX, int squareZ, int turn) {
+        BlockPos home = SkarnWorld.start(level);
+        double scale = Math.max(1, level.dimensionType().coordinateScale());
+        return Seams.at(level.getSeed(), squareX, squareZ, turn, (int) (home.getX() / scale), (int) (home.getZ() / scale));
+    }
+
+    /** The nearest one that stands or will stand, in nether land near somebody; null if there is none within two regions. */
+    @Nullable
+    Seam nearest(ServerLevel level, BlockPos from) {
+        Seam best = null;
+        int sx = Seams.square(from.getX()), sz = Seams.square(from.getZ());
+        for (int x = sx - 1; x <= sx + 1; x++) {
+            for (int z = sz - 1; z <= sz + 1; z++) {
+                Seam s = region(level, x, z);
+                if (s != null && s.stage != Stage.BROKEN && (best == null || s.flat(from.getX(), from.getZ()) < best.flat(from.getX(), from.getZ()))) best = s;
+            }
+        }
+        for (Seam s : seams) if (s.place == null && s.stage != Stage.BROKEN && (best == null || s.flat(from.getX(), from.getZ()) < best.flat(from.getX(), from.getZ()))) best = s;
+        return best;
+    }
+
+    /** The seam whose block stands at a place. One that somebody has put down themselves is taken on as it is. */
+    private Seam with(BlockPos at) {
+        for (Seam s : seams) if (at.equals(s.at)) return s;
+        Seam s = new Seam();
+        s.at = at.immutable();
+        s.stage = Stage.ASLEEP;
+        seams.add(s);
+        setDirty();
+        return s;
+    }
+
+    /** How the seam whose block stands at a place is doing. */
+    Stage stage(BlockPos at) {
+        return with(at).stage;
+    }
+
+    // ------------------------------------------------------------------ every tick
+
+    static void tickAll(MinecraftServer server) {
+        if (!server.tickRateManager().runsNormally()) return;
+        for (ServerLevel level : server.getAllLevels()) {
+            Deafened.tick(level);
+            if (level.players().isEmpty() && level.getForcedChunks().isEmpty()) continue;
+            of(level).tick(level);
+        }
+    }
+
+    private void tick(ServerLevel level) {
+        long now = level.getGameTime();
+        for (Seam s : seams) {
+            if (s.stage == Stage.DUG) dig(level, s);
+            // Gone with its chunk, or by command: it goes on as numbers
+            if (s.body != null && s.body.isRemoved()) s.body = null;
+        }
+        if (now % 20 != 7) return;
+        boolean resting = !AllSettings.SKARN.on() || level.getDifficulty() == Difficulty.PEACEFUL;
+        if (!resting) {
+            for (ServerPlayer p : level.players()) if (!p.isSpectator() && Nether.at(level, p.blockPosition())) approach(level, p);
+        }
+        for (Seam s : seams) {
+            switch (s.stage) {
+                case ASLEEP -> beat(level, s, now);
+                case AWAKE -> second(level, s, now);
+                case BROKEN -> {
+                    if (s.place != null && now - s.since > (long) AllSettings.SEAM_DAYS.whole() * DAY) again(level, s);
+                }
+                default -> {}
+            }
+        }
+        // One that somebody put down is forgotten with its block
+        seams.removeIf(s -> s.place == null && s.stage == Stage.BROKEN && s.at != null && Chunks.state(level, s.at) != null && !(Chunks.state(level, s.at).getBlock() instanceof MotherSeamBlock));
+        if (!owed.isEmpty()) pay(level);
+    }
+
+    /** Somebody is on the way: makes the land of a seam ready before they see it. */
+    private void approach(ServerLevel level, ServerPlayer p) {
+        Seam s = region(level, Seams.square(p.getBlockX()), Seams.square(p.getBlockZ()));
+        if (s == null || s.place == null) return;
+        double d = s.flat(p.getX(), p.getZ());
+        if (s.stage == Stage.ASLEEP && d < 110 && told.add(p.getUUID())) {
+            s.heard = true;
+            setDirty();
+            p.displayClientMessage(Txt.of("seam.near", "Something beats in the rock to the %s. Slowly.", TuningForkItem.way(s.x() - p.getX(), s.z() - p.getZ())).withStyle(ChatFormatting.GOLD), false);
+        }
+        if (d > 300) told.remove(p.getUUID());
+        if (s.stage != Stage.PLANNED || d > GROWS) return;
+        ready(level, s, p.getY());
+    }
+
+    private void ready(ServerLevel level, Seam s, double near) {
+        BlockPos mid = new BlockPos(s.place.x(), Mth.floor(near), s.place.z());
+        int reach = Seams.REACH / 16 + 2;
+        level.getChunkSource().addRegionTicket(TicketType.PORTAL, new ChunkPos(mid), reach, mid);
+        Chunks.keep(level, "clamorworks:seam", 300, mid, reach);
+        for (int x = -Seams.REACH; x <= Seams.REACH; x += 16) {
+            for (int z = -Seams.REACH; z <= Seams.REACH; z += 16) if (!Chunks.there(level, mid.offset(x, 0, z))) return;
+        }
+        BlockPos at = floor(level, mid);
+        if (at == null || lived(level, at)) {
+            // No nether here, or somebody's home: somewhere else in the region. After some tries there is none
+            Seams.Place next = s.tries++ > 20 ? null : place(level, s.place.squareX(), s.place.squareZ(), s.place.turn() + 1);
+            if (next != null) s.place = next;
+            else {
+                s.stage = Stage.BROKEN;
+                s.since = level.getGameTime();
+            }
+            setDirty();
+            return;
+        }
+        s.at = at;
+        s.stage = Stage.DUG;
+        setDirty();
+    }
+
+    /** The best floor for a hall round a column, in nether land near a height; null if there is no nether land. */
+    @Nullable
+    static BlockPos floor(ServerLevel level, BlockPos mid) {
+        int around = Lands.cubic(level) ? Lands.height(level, Lands.at(level, mid)) : (Lands.bottom(level) + Math.min(Lands.top(level), Lands.bottom(level) + 128)) / 2;
+        int low = Math.max(Lands.bottom(level) + 8, around - 56), high = Math.min(Lands.top(level) - 4, around + 60);
+        BlockPos best = null;
+        double bestWorth = -100;
+        BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
+        for (int i = 0; i < 9; i++) {
+            int x = mid.getX() + (i % 3 - 1) * 18, z = mid.getZ() + (i / 3 - 1) * 18, open = 0;
+            for (int y = high; y > low; y--) {
+                BlockState s = level.getBlockState(p.set(x, y, z));
+                if (s.getFluidState().isEmpty() && s.getCollisionShape(level, p).isEmpty()) {
+                    open++;
+                    continue;
+                }
+                if (open >= 4 && y + 1 + Seams.HIGH + 3 < high && Nether.at(level, p)) {
+                    double worth = Seams.worth(open, !s.getFluidState().isEmpty()) - Math.abs(y - around) * 0.1;
+                    if (worth > bestWorth) {
+                        bestWorth = worth;
+                        best = new BlockPos(x, y + 1, z);
+                    }
+                }
+                open = 0;
+            }
+        }
+        // All rock: then in the middle of it
+        if (best == null && Nether.at(level, mid.atY(around - 8)) && around - 8 + Seams.HIGH + 3 < high) best = mid.atY(around - 8);
+        return best;
+    }
+
+    /** Whether somebody has built there. */
+    private static boolean lived(ServerLevel level, BlockPos at) {
+        for (int cx = at.getX() - Seams.REACH >> 4; cx <= at.getX() + Seams.REACH >> 4; cx++) {
+            for (int cz = at.getZ() - Seams.REACH >> 4; cz <= at.getZ() + Seams.REACH >> 4; cz++) {
+                for (BlockEntity be : Chunks.things(level, cx, cz, at.getY(), 32)) {
+                    if (Math.abs(be.getBlockPos().getY() - at.getY()) > 32 || be instanceof io.github.pirut.clamorworks.skarn.GeodeBlockEntity) continue;
+                    if (BuiltInRegistries.BLOCK.getKey(be.getBlockState().getBlock()).getNamespace().equals(Clamorworks.MOD_ID)) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void dig(ServerLevel level, Seam s) {
+        if (s.at == null) return;
+        if (s.work == null) s.work = new HallWork(s.at, level.getSeed() ^ s.at.hashCode() * 31L);
+        if (level.getGameTime() % 100 == 0) {
+            level.getChunkSource().addRegionTicket(TicketType.PORTAL, new ChunkPos(s.at), Seams.REACH / 16 + 2, s.at);
+            Chunks.keep(level, "clamorworks:seam", 300, s.at, Seams.REACH / 16 + 2);
+        }
+        if (!s.work.work(level)) return;
+        s.work = null;
+        s.stage = Stage.ASLEEP;
+        s.forget();
+        setDirty();
+    }
+
+    /** It can be heard from some way off, the nearer the faster. */
+    private void beat(ServerLevel level, Seam s, long now) {
+        if (s.at == null) return;
+        double near = Double.MAX_VALUE;
+        for (ServerPlayer p : level.players()) near = Math.min(near, Math.sqrt(s.at.distToCenterSqr(p.position())));
+        if (near > 64 || (now / 20 + s.at.getX()) % (near < 16 ? 2 : near < 32 ? 3 : 4) != 0) return;
+        Sounds.SEAM_BEAT.at(level, s.at.above(2));
+    }
+
+    // ------------------------------------------------------------------ the fight
+
+    /** Somebody, or something, has hurt a seam that sleeps. */
+    void struck(ServerLevel level, BlockPos at, @Nullable LivingEntity by) {
+        Seam s = with(at);
+        if (s.stage != Stage.ASLEEP || s.at == null || !AllSettings.SKARN.on() || level.getDifficulty() == Difficulty.PEACEFUL) return;
+        s.forget();
+        Vec3 mid = Vec3.atBottomCenterOf(at), to = by == null ? mid.add(0, 0, 9) : mid.add(by.position().subtract(mid).multiply(1, 0, 1).normalize().scale(9));
+        Vec3 stands = Colossus.spot(level, to, 0, 4);
+        if (stands == null) stands = Colossus.spot(level, mid, 7, 12);
+        if (!body(level, s, stands == null ? to : stands, Giant.Move.RISE)) return;
+        s.stage = Stage.AWAKE;
+        Sounds.SEAM_SHUT.at(level, at);
+        SkarnWorld.at(level, at).rouse(at, 30, by);
+        for (ServerPlayer p : level.players()) {
+            if (p.distanceToSqr(mid) < 120 * 120) p.displayClientMessage(Txt.of("seam.wakes", "The rock splits. The Colossus stands up.").withStyle(ChatFormatting.RED), false);
+        }
+        setDirty();
+    }
+
+    private boolean body(ServerLevel level, Seam s, Vec3 at, Giant.Move as) {
+        Colossus c = ChoirContent.COLOSSUS.get().create(level);
+        if (c == null) return false;
+        c.seam = s;
+        c.moveTo(at.x, at.y, at.z, level.random.nextFloat() * 360, 0);
+        c.parts.putAll(s.parts);
+        c.as(s.health, s.phase, s.people);
+        if (!level.addFreshEntity(c)) return false;
+        c.begin(as);
+        s.body = c;
+        s.hurtAt = Math.max(s.hurtAt, level.getGameTime());
+        s.remember(c);
+        return true;
+    }
+
+    private void second(ServerLevel level, Seam s, long now) {
+        setDirty();
+        if (s.body != null) {
+            if (!s.body.isDeadOrDying()) s.remember(s.body);
+            return;
+        }
+        Vec3 was = new Vec3(s.x, s.y, s.z), home = s.at == null ? was : Vec3.atBottomCenterOf(s.at);
+        for (ServerPlayer p : level.players()) {
+            if (!p.isAlive() || p.isSpectator()) continue;
+            Vec3 at = p.distanceToSqr(was) < NEAR * NEAR ? was : p.distanceToSqr(home) < 40 * 40 ? home : null;
+            if (at == null || !Chunks.alive(level, at.x, at.y, at.z)) continue;
+            Vec3 stands = Colossus.spot(level, at, 0, 8);
+            body(level, s, stands == null ? at : stands, Giant.Move.GATHER);
+            return;
+        }
+        if (now - s.hurtAt < Hide.GRACE * 20L) return;
+        s.health = Math.min(1, s.health + Hide.MENDS);
+        s.phase = s.health > Hide.PHASES[0] ? 1 : s.health > Hide.PHASES[1] ? 2 : 3;
+        if (s.health < 1) return;
+        // Whole again, and nobody there: he lies down, and it opens
+        s.forget();
+        s.stage = Stage.ASLEEP;
+    }
+
+    /**
+     * He has fallen. Everybody who took part gets a heart of their own. One for all would make friends quarrel over who builds the stand and who the
+     * ship, and would make every friend brought along a loss; and each of them has made him tougher by more than half, so each heart is paid for.
+     * If nobody was there, because long guns did it alone, one lies where the seam was.
+     */
+    void fell(ServerLevel level, Colossus c) {
+        Seam s = c.seam;
+        Set<Integer> teams = new HashSet<>();
+        int hearts = 0;
+        for (Map.Entry<UUID, Part> e : c.parts.entrySet()) {
+            if (!e.getValue().counts()) continue;
+            hearts++;
+            owed.merge(e.getKey(), 1, Integer::sum);
+            teams.add(Teams.team(level.getServer(), e.getKey()));
+        }
+        if (teams.isEmpty()) {
+            List<BlockEntity> guns = Deafened.turrets(level, c.position(), 160);
+            teams.add(guns.isEmpty() ? Teams.EVERYONE : Teams.team(guns.get(0)));
+        }
+        for (int t : teams) Teams.research(level.getServer(), t).deed(level.getServer(), NetherBook.COLOSSUS);
+        Vec3 at = s != null && s.at != null ? Vec3.atBottomCenterOf(s.at).add(0, 1, 0) : c.position();
+        if (hearts == 0) {
+            ItemEntity heart = new ItemEntity(level, at.x, at.y + 1, at.z, new ItemStack(ChoirContent.SEAM_HEART.get()));
+            heart.setUnlimitedLifetime();
+            heart.setDeltaMovement(0, 0.3, 0);
+            level.addFreshEntity(heart);
+        }
+        ExperienceOrb.award(level, c.position().add(0, 1, 0), 1200);
+        Component line = Txt.of("seam.falls", "The Colossus has fallen").withStyle(ChatFormatting.GOLD);
+        for (ServerPlayer p : level.players()) if (p.distanceToSqr(c) < 200 * 200) p.displayClientMessage(line, false);
+        if (s != null) {
+            s.stage = Stage.BROKEN;
+            s.since = level.getGameTime();
+            s.forget();
+            if (s.at != null && level.getBlockEntity(s.at) instanceof MotherSeamBlockEntity seam) seam.burst(level);
+        }
+        setDirty();
+    }
+
+    private void pay(ServerLevel level) {
+        for (Iterator<Map.Entry<UUID, Integer>> i = owed.entrySet().iterator(); i.hasNext(); ) {
+            Map.Entry<UUID, Integer> e = i.next();
+            ServerPlayer p = level.getServer().getPlayerList().getPlayer(e.getKey());
+            if (p == null || !p.isAlive() || p.isSpectator()) continue;
+            i.remove();
+            setDirty();
+            ItemStack hearts = new ItemStack(ChoirContent.SEAM_HEART.get(), e.getValue());
+            if (!p.getInventory().add(hearts)) p.drop(hearts, false);
+            p.displayClientMessage(Txt.of("seam.heart", "What beat in the rock beats in your hand now: a Seam Heart").withStyle(ChatFormatting.AQUA), false);
+            Works.made(p.serverLevel(), ChoirContent.SEAM_HEART.get(), e.getValue());
+        }
+    }
+
+    /** The region has rested long enough. The next one grows somewhere else in it. */
+    private void again(ServerLevel level, Seam s) {
+        Seams.Place next = place(level, s.place.squareX(), s.place.squareZ(), s.place.turn() + 1);
+        if (next == null) return;
+        s.place = next;
+        s.at = null;
+        s.tries = 0;
+        s.heard = false;
+        s.stage = Stage.PLANNED;
+        s.forget();
+        setDirty();
+    }
+
+    /** Its block is gone in some other way: a command, or a hand in creative. */
+    void gone(ServerLevel level, BlockPos at) {
+        for (Seam s : seams) {
+            if (!at.equals(s.at) || s.stage == Stage.BROKEN) continue;
+            if (s.body != null) s.body.discard();
+            s.forget();
+            s.stage = Stage.BROKEN;
+            s.since = level.getGameTime();
+            setDirty();
+        }
+    }
+
+    // ------------------------------------------------------------------ finding it
+
+    /** Blocks within which a listening post hears one, and a fork points to it without any research. */
+    private static final int POST_HEARS = 450, FORK_HEARS = 160;
+
+    /** Whether somebody's research lets them know of seams nobody has been to. */
+    private static boolean finds(ServerPlayer p) {
+        return Teams.research(p).bonus(NetherBook.SEAM_FINDER) > 0;
+    }
+
+    /** For the works map: those the land is known for, those a listening post hears, and with the right research all near somebody. */
+    static void map(ServerLevel level, Works.MapSink out) {
+        SeamWorld w = of(level);
+        Set<Seam> known = new HashSet<>();
+        for (ServerPlayer p : level.players()) {
+            if (!Nether.at(level, p.blockPosition()) || !finds(p)) continue;
+            Seam s = w.nearest(level, p.blockPosition());
+            if (s != null) known.add(s);
+        }
+        for (Seam s : w.seams) {
+            if (s.stage == Stage.BROKEN || !out.sees(s.x(), s.z())) continue;
+            if (!known.contains(s) && !s.heard && !ListeningPostBlockEntity.hears(level, s.x(), s.z(), POST_HEARS)) continue;
+            boolean up = s.stage == Stage.AWAKE;
+            out.mark(up ? s.x : s.x(), up ? s.z : s.z(), Float.NaN, up ? 0xFFFF5A2A : 0xFF8FF0DF, up ? Txt.of("seam.map_up", "The Colossus") : Txt.of("seam.map", "Mother Seam"));
+        }
+    }
+
+    /** What a tuning fork says of it, or null. */
+    @Nullable
+    public static Component fork(ServerPlayer p) {
+        ServerLevel level = p.serverLevel();
+        if (!Nether.at(level, p.blockPosition())) return null;
+        Seam s = of(level).nearest(level, p.blockPosition());
+        if (s == null) return null;
+        double dx = s.x() - p.getX(), dz = s.z() - p.getZ(), d = Math.hypot(dx, dz);
+        if (d > FORK_HEARS && !finds(p)) return null;
+        return Txt.of("fork.seam", "Something large beats %s blocks %s", Mth.floor(d / 10) * 10, TuningForkItem.way(dx, dz)).withStyle(ChatFormatting.AQUA);
+    }
+
+    // ------------------------------------------------------------------ for the demo and for commands
+
+    /** A seam at a place, block and all, without a hall. */
+    public static void plant(ServerLevel level, BlockPos at) {
+        level.setBlock(at, ChoirContent.MOTHER_SEAM.get().defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_ALL);
+        of(level).with(at);
+    }
+
+    /** "asleep", "awake, 0.53 left" ...; null if there is no seam there. */
+    @Nullable
+    public static String state(ServerLevel level, BlockPos at) {
+        for (Seam s : of(level).seams) if (at.equals(s.at)) return s.stage.name().toLowerCase(java.util.Locale.ROOT) + (s.stage == Stage.AWAKE ? ":" + Math.round(s.health * 100) : "");
+        return null;
+    }
+
+    // ------------------------------------------------------------------ saving
+
+    private static SeamWorld load(CompoundTag tag, HolderLookup.Provider registries) {
+        SeamWorld w = new SeamWorld();
+        ListTag list = tag.getList("seams", Tag.TAG_COMPOUND);
+        for (int i = 0; i < list.size(); i++) {
+            CompoundTag t = list.getCompound(i);
+            Seam s = new Seam();
+            if (t.contains("turn")) s.place = new Seams.Place(t.getInt("sx"), t.getInt("sz"), t.getInt("turn"), t.getInt("px"), t.getInt("pz"));
+            if (t.contains("at")) s.at = Spot.get(t, "at");
+            s.stage = Stage.values()[Mth.clamp(t.getInt("stage"), 0, Stage.values().length - 1)];
+            s.since = t.getLong("since");
+            s.heard = t.getBoolean("heard");
+            s.health = t.contains("health") ? Mth.clamp(t.getDouble("health"), 0.001, 1) : 1;
+            s.phase = Mth.clamp(t.getInt("phase"), 1, 3);
+            s.people = Math.max(1, t.getInt("people"));
+            s.x = t.getDouble("x");
+            s.y = t.getDouble("y");
+            s.z = t.getDouble("z");
+            s.hurtAt = t.getLong("hurt");
+            ListTag parts = t.getList("parts", Tag.TAG_COMPOUND);
+            for (int k = 0; k < parts.size(); k++) {
+                CompoundTag p = parts.getCompound(k);
+                if (!p.hasUUID("who")) continue;
+                Part part = new Part();
+                part.dealt = p.getDouble("dealt");
+                part.seconds = p.getInt("seconds");
+                s.parts.put(p.getUUID("who"), part);
+            }
+            if (s.place != null || s.at != null) w.seams.add(s);
+        }
+        ListTag owed = tag.getList("owed", Tag.TAG_COMPOUND);
+        for (int i = 0; i < owed.size(); i++) if (owed.getCompound(i).hasUUID("who")) w.owed.put(owed.getCompound(i).getUUID("who"), Math.max(1, owed.getCompound(i).getInt("n")));
+        return w;
+    }
+
+    @Override
+    public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
+        ListTag list = new ListTag();
+        for (Seam s : seams) {
+            CompoundTag t = new CompoundTag();
+            if (s.place != null) {
+                t.putInt("sx", s.place.squareX());
+                t.putInt("sz", s.place.squareZ());
+                t.putInt("turn", s.place.turn());
+                t.putInt("px", s.place.x());
+                t.putInt("pz", s.place.z());
+            }
+            if (s.at != null) Spot.put(t, "at", s.at);
+            t.putInt("stage", s.stage.ordinal());
+            t.putLong("since", s.since);
+            if (s.heard) t.putBoolean("heard", true);
+            if (s.stage == Stage.AWAKE) {
+                t.putDouble("health", s.health);
+                t.putInt("phase", s.phase);
+                t.putInt("people", s.people);
+                t.putDouble("x", s.x);
+                t.putDouble("y", s.y);
+                t.putDouble("z", s.z);
+                t.putLong("hurt", s.hurtAt);
+                ListTag parts = new ListTag();
+                s.parts.forEach((who, part) -> {
+                    CompoundTag p = new CompoundTag();
+                    p.putUUID("who", who);
+                    p.putDouble("dealt", part.dealt);
+                    p.putInt("seconds", part.seconds);
+                    parts.add(p);
+                });
+                t.put("parts", parts);
+            }
+            list.add(t);
+        }
+        tag.put("seams", list);
+        ListTag out = new ListTag();
+        owed.forEach((who, n) -> {
+            CompoundTag t = new CompoundTag();
+            t.putUUID("who", who);
+            t.putInt("n", n);
+            out.add(t);
+        });
+        tag.put("owed", out);
+        return tag;
+    }
+}

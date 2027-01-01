@@ -10,9 +10,12 @@ import io.github.pirut.clamorworks.core.Ing;
 import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Recipes;
+import io.github.pirut.clamorworks.core.echo.Echo;
 import io.github.pirut.clamorworks.machine.Crafts;
 import io.github.pirut.clamorworks.machine.MachineBlockEntity;
 import io.github.pirut.clamorworks.machine.TechState;
+import io.github.pirut.clamorworks.skarn.Din;
+import io.github.pirut.clamorworks.world.Nether;
 import io.github.pirut.clamorworks.world.PowerNode;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,13 +30,14 @@ import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
 /**
  * For tests, and not among the parts of {@code demo all}: every recipe is made once, in a machine of its own. A barrel holds exactly what the
  * recipe asks for, an arm carries that in, pipes hold exactly the fluids, and another arm carries away what comes out. Then there has to be
  * exactly what the recipe promises, and nothing left over. It finishes the research that the recipes need.
  *
- * <p>Fabricators take turns, so all three tiers have their share; what takes long goes to the fastest. Our furnace recipes are made in furnaces.
+ * <p>Fabricators take turns, so all four tiers have their share; what takes long goes to the fastest. Our furnace recipes are made in furnaces.
  */
 final class RecipePart extends Part {
     private static final int ACROSS = 16, LEFT_EDGE = -30;
@@ -73,7 +77,7 @@ final class RecipePart extends Part {
     }
 
     private final List<Job> jobs = new ArrayList<>();
-    private final List<BlockPos> batteries = new ArrayList<>();
+    private final List<BlockPos> batteries = new ArrayList<>(), chambers = new ArrayList<>();
 
     RecipePart(Site site) {
         super(site);
@@ -87,10 +91,10 @@ final class RecipePart extends Part {
     @Override
     protected void build() {
         TechState state = TechState.get(level.getServer());
-        List<Recipe> dry = new ArrayList<>(), wet = new ArrayList<>();
+        List<Recipe> dry = new ArrayList<>(), wet = new ArrayList<>(), deep = new ArrayList<>();
         for (Recipe r : Recipes.all()) {
             if (r.tech() != null) DemoTech.learn(state, r.tech());
-            (r.category() == Category.CHEM || r.category() == Category.REFINE ? wet : dry).add(r);
+            (r.category() == Category.DEEP ? deep : r.category() == Category.CHEM || r.category() == Category.REFINE || r.category() == Category.ECHO ? wet : dry).add(r);
         }
         for (String id : TABLE) {
             Recipe r = Crafts.recipe(level, id);
@@ -102,8 +106,12 @@ final class RecipePart extends Part {
         ours(cooked, RecipeType.BLASTING);
         ours(cooked, RecipeType.SMOKING);
 
-        int dryRows = (dry.size() + ACROSS - 1) / ACROSS, wetRows = (wet.size() + ACROSS - 1) / ACROSS, wetZ = 3 + 6 * dryRows, lastZ = wetZ + 7 * wetRows + 1;
+        // Deep drills are five across: eight in a row, ten apart
+        int dryRows = (dry.size() + ACROSS - 1) / ACROSS, wetRows = (wet.size() + ACROSS - 1) / ACROSS, deepRows = (deep.size() + ACROSS / 2 - 1) / (ACROSS / 2);
+        int wetZ = 3 + 6 * dryRows, deepZ = wetZ + 7 * wetRows + 1, lastZ = deepZ + 10 * deepRows;
         floor(LEFT_EDGE - 3, -LEFT_EDGE + 3, -2, lastZ + 6, 8);
+        // For the echo chambers, which would take four times as long anywhere else
+        Nether.pretend(level, BoundingBox.fromCorners(site.at(LEFT_EDGE - 3, -2, -2), site.at(-LEFT_EDGE + 3, 8, lastZ + 6)));
         for (int r = 0; r < dryRows; r += 2) pylons(3 + 6 * r + 2);
         for (int r = 0; r < wetRows; r++) pylons(wetZ + 7 * r + 2);
         int turn = 0;
@@ -112,15 +120,23 @@ final class RecipePart extends Part {
             int x = LEFT_EDGE + 4 * (i % ACROSS), z = 3 + 6 * (i / ACROSS);
             MachineSpec spec = MachineSpec.ARC_KILN;
             if (r.category() == Category.CRAFT) {
-                MachineSpec[] tiers = {MachineSpec.STONE_FABRICATOR, MachineSpec.IRON_FABRICATOR, MachineSpec.DIAMOND_FABRICATOR};
-                spec = r.ticks() > LONG ? MachineSpec.DIAMOND_FABRICATOR : tiers[turn++ % 3];
+                MachineSpec[] tiers = {MachineSpec.STONE_FABRICATOR, MachineSpec.IRON_FABRICATOR, MachineSpec.DIAMOND_FABRICATOR, MachineSpec.NETHERITE_FABRICATOR};
+                spec = r.ticks() > LONG ? tiers[2 + turn++ % 2] : tiers[turn++ % 4];
                 if (r.in().size() > spec.inputs()) spec = MachineSpec.IRON_FABRICATOR;
             }
             make(r, spec, x, z);
         }
         for (int i = 0; i < wet.size(); i++) {
             Recipe r = wet.get(i);
-            make(r, r.category() == Category.CHEM ? MachineSpec.MIXER : MachineSpec.STILL, LEFT_EDGE + 4 * (i % ACROSS), wetZ + 7 * (i / ACROSS));
+            MachineSpec spec = r.category() == Category.CHEM ? MachineSpec.MIXER : r.category() == Category.ECHO ? MachineSpec.ECHO_CHAMBER : MachineSpec.STILL;
+            make(r, spec, LEFT_EDGE + 4 * (i % ACROSS), wetZ + 7 * (i / ACROSS));
+            if (spec == MachineSpec.ECHO_CHAMBER) chambers.add(machines.get(r.id() + "@" + spec.id()));
+        }
+        for (int i = 0; i < deep.size(); i++) {
+            int x = LEFT_EDGE + 1 + 8 * (i % (ACROSS / 2)), z = deepZ + 3 + 10 * (i / (ACROSS / 2));
+            put(x, -2, z, Blocks.BEDROCK.defaultBlockState());
+            make(deep.get(i), MachineSpec.DEEP_DRILL, x, z);
+            if (i % 2 == 0) pylon(x + 4, z);
         }
         for (int i = 0; i < cooked.size(); i++) cook(cooked.get(i), LEFT_EDGE + 6 * i, lastZ);
         for (int x = LEFT_EDGE + 3; x < LEFT_EDGE + 6 * cooked.size(); x += 12) pylon(x, lastZ + 2);
@@ -152,23 +168,25 @@ final class RecipePart extends Part {
             fail(j, "the machine doesn't take the recipe");
             return;
         }
+        // The arms stand right before it, the pipes right behind
+        int side = spec.radius() + 1;
         if (!r.in().isEmpty()) {
-            j.from = box(x - 1, z - 3);
+            j.from = box(x - 1, z - side - 1);
             for (Ing i : r.in()) stock(j.from, ModItems.item(i.item()), i.count());
-            arm("quick_arm", x - 1, z - 2, AHEAD);
+            arm("quick_arm", x - 1, z - side, AHEAD);
         }
         if (!r.out().isEmpty()) {
-            arm("quick_arm", x + 1, z - 2, BACK);
-            j.to = box(x + 1, z - 3);
+            arm("quick_arm", x + 1, z - side, BACK);
+            j.to = box(x + 1, z - side - 1);
         }
         for (int i = 0; i < r.fluidIn().size(); i++) {
-            List<BlockPos> run = run("pipe", x - 1 + 2 * i, z + 2, x - 1 + 2 * i, z + 3);
+            List<BlockPos> run = run("pipe", x - 1 + 2 * i, z + side, x - 1 + 2 * i, z + side + 1);
             FluidAmount f = r.fluidIn().get(i);
             if (f.amount() > run.size() * FluidNet.PIPE) throw new IllegalStateException(name + " needs more " + f.fluid() + " than fits its pipes");
             pour(f.fluid(), f.amount(), run);
             j.pipes.add(run.get(0));
         }
-        if (r.fluidOut() != null) j.pipes.add(run("pipe", x, z - 2, x, z - 3).get(0));
+        if (r.fluidOut() != null) j.pipes.add(run("pipe", x, z - side, x, z - side - 1).get(0));
     }
 
     private void cook(RecipeHolder<? extends AbstractCookingRecipe> h, int x, int z) {
@@ -206,6 +224,8 @@ final class RecipePart extends Part {
     protected void watch() {
         for (BlockPos p : batteries) if (level.getBlockEntity(p) instanceof PowerNode n) n.addStored(n.capacity() - n.stored());
         int now = level.getServer().getTickCount();
+        // As loud as it gets: echo chambers work at their fastest then
+        if (now % 20 == 0) for (BlockPos p : chambers) Din.emit(level, p, Echo.FULL - Din.at(level, p));
         if (now % 5 != 0) return;
         for (Job j : jobs) {
             if (!j.open()) continue;

@@ -2,7 +2,6 @@ package io.github.pirut.clamorworks.skarn;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -59,9 +58,9 @@ public class SkarnRam extends SkarnEntity {
     @Override
     void land(ServerLevel level) {
         Vec3 ahead = Vec3.directionFromRotation(0, getYRot());
-        Swarm swarm = SkarnWorld.of(level).swarm();
+        Swarm swarm = world(level).swarm();
         AABB front = getBoundingBox().move(ahead.scale(1.2)).inflate(0.35, 0.2, 0.35);
-        for (LivingEntity e : swarm.victims(front, foe)) blow(e, 1, 1.9, 0.32);
+        for (LivingEntity e : swarm.victims(this, front, foe)) blow(e, 1, 1.9, 0.32);
         BlockPos block = strikeBlock();
         if (block == null || gap(getBoundingBox(), swarm.box(block)) > kind().reach) {
             // It missed, or something stood between it and its aim: that takes the blow
@@ -74,7 +73,7 @@ public class SkarnRam extends SkarnEntity {
             breakBlock(level, BlockPos.containing(Vec3.atCenterOf(block).add(-ahead.z, 0, ahead.x)), 0.5);
             breakBlock(level, BlockPos.containing(Vec3.atCenterOf(block).add(ahead.z, 0, -ahead.x)), 0.5);
         }
-        playSound(SoundEvents.DEEPSLATE_BREAK, 1.2f, 0.55f);
+        voice().land().from(this, 1, getVoicePitch());
         chips(5);
     }
 }

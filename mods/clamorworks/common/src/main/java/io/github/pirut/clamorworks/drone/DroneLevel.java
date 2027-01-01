@@ -1,6 +1,6 @@
 package io.github.pirut.clamorworks.drone;
 
-import io.github.pirut.clamorworks.core.Research;
+import io.github.pirut.clamorworks.core.Spots;
 import io.github.pirut.clamorworks.core.book.DroneBook;
 import io.github.pirut.clamorworks.core.drone.Cost;
 import io.github.pirut.clamorworks.core.drone.DroneGrid;
@@ -9,15 +9,18 @@ import io.github.pirut.clamorworks.core.drone.DroneGrid.Kind;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Load;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Net;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Site;
-import io.github.pirut.clamorworks.core.drone.DroneGrid.Spot;
 import io.github.pirut.clamorworks.core.drone.DroneGrid.Tower;
 import io.github.pirut.clamorworks.core.drone.Role;
 import io.github.pirut.clamorworks.machine.TechState;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.plan.Ghosts;
 import io.github.pirut.clamorworks.skarn.Din;
+import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.clamorworks.world.Chunks;
+import io.github.pirut.clamorworks.world.Sounds;
+import io.github.pirut.clamorworks.world.Spot;
 import io.github.pirut.clamorworks.world.Step;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -28,15 +31,16 @@ import java.util.function.UnaryOperator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.world.Container;
@@ -44,6 +48,7 @@ import net.minecraft.world.Containers;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -65,9 +70,13 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
         final Direction face;
         final Role role;
         final Wishes wishes;
-        Spot<ItemKey> spot;
+        /** Who stuck it on: it is for their team's drones. */
+        @Nullable
+        final UUID by;
+        DroneGrid.Spot<ItemKey> spot;
 
-        Tagged(DroneLevel in, BlockPos pos, Direction face, Role role) {
+        Tagged(DroneLevel in, BlockPos pos, Direction face, Role role, @Nullable UUID by) {
+            this.by = by;
             this.pos = pos.immutable();
             this.face = face;
             this.role = role;
@@ -130,7 +139,7 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
     /** A tower's block entity is here (again). */
     void tower(TowerBlockEntity be) {
         BlockPos p = be.getBlockPos();
-        Tower<ItemKey> t = grid.addTower(p.asLong(), p.getX() + 0.5, p.getY() + TowerBlock.DECK, p.getZ() + 0.5, TowerBlock.RANGE);
+        Tower<ItemKey> t = grid.addTower(Spot.key(p), p.getX() + 0.5, p.getY() + TowerBlock.DECK, p.getZ() + 0.5, TowerBlock.RANGE);
         t.tag = be;
         grid.awake(t, true);
         setDirty();
@@ -139,7 +148,7 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
     /** Its chunk was unloaded. */
     static void asleep(ServerLevel level, TowerBlockEntity be) {
         DroneLevel d = ALL.get(level);
-        Tower<ItemKey> t = d == null ? null : d.grid.tower(be.getBlockPos().asLong());
+        Tower<ItemKey> t = d == null ? null : d.grid.tower(Spot.key(be.getBlockPos()));
         if (t == null || t.tag != be) return;
         t.tag = null;
         d.grid.awake(t, false);
@@ -148,18 +157,29 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
     /** It was broken. */
     static void gone(ServerLevel level, BlockPos pos) {
         DroneLevel d = of(level);
-        d.grid.removeTower(pos.asLong());
+        d.grid.removeTower(Spot.key(pos));
         d.setDirty();
     }
 
     @Nullable
     Tower<ItemKey> tower(BlockPos pos) {
-        return grid.tower(pos.asLong());
+        return grid.tower(Spot.key(pos));
+    }
+
+    /** {@link Whose#side}, for something at a place. */
+    int side(BlockPos pos, int team) {
+        return Whose.side(level, pos.getY(), team);
+    }
+
+    /** The nearest tower that reaches a place, whoever it belongs to. */
+    @Nullable
+    private Tower<ItemKey> any(BlockPos pos) {
+        return grid.towerAt(pos.getX() + 0.5, pos.getZ() + 0.5, side(pos, DroneGrid.ANY));
     }
 
     /** Whether some tower reaches here. */
     public boolean covers(BlockPos pos) {
-        return grid.towerAt(pos.getX() + 0.5, pos.getZ() + 0.5) != null;
+        return any(pos) != null;
     }
 
     // ------------------------------------------------------------------ tags
@@ -174,9 +194,9 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
         return other == null ? null : tags.get(other);
     }
 
-    Tagged tag(BlockPos pos, Direction face, Role role) {
+    Tagged tag(BlockPos pos, Direction face, Role role, @Nullable UUID by) {
         untag(pos);
-        Tagged t = new Tagged(this, pos, face, role);
+        Tagged t = new Tagged(this, pos, face, role, by);
         add(t);
         look(t);
         setDirty();
@@ -186,8 +206,9 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
     private void add(Tagged t) {
         tags.put(t.pos, t);
         round.add(t);
-        t.spot = grid.addSpot(t.pos.asLong(), t.role, t.pos.getX() + 0.5, t.pos.getY() + 1, t.pos.getZ() + 0.5);
+        t.spot = grid.addSpot(Spot.key(t.pos), t.role, t.pos.getX() + 0.5, t.pos.getY() + 1, t.pos.getZ() + 0.5);
         t.spot.tag = t;
+        grid.team(t.spot, side(t.pos, Whose.team(level.getServer(), t.by)));
         grid.awake(t.spot, false);
         apply(t);
         plates.put(t.pos, TagUse.code(t.role, t.face));
@@ -198,7 +219,7 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
         Tagged t = tags.remove(pos);
         if (t == null) return false;
         round.remove(t);
-        grid.removeSpot(t.pos.asLong());
+        grid.removeSpot(Spot.key(t.pos));
         plates.put(t.pos, 0);
         setDirty();
         return true;
@@ -243,9 +264,14 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
 
     /** Puts a planned tag on a block. False if it has one, or can't have one. */
     public boolean stick(BlockPos pos, CompoundTag c, UnaryOperator<Direction> turn) {
+        return stick(pos, c, null, turn);
+    }
+
+    /** The same in somebody's name. */
+    public boolean stick(BlockPos pos, CompoundTag c, @Nullable UUID by, UnaryOperator<Direction> turn) {
         Role role = Role.byId(c.getString("role"));
         if (role == Role.PLAYER || !Boxes.there(level, pos) || tagged(pos) != null || Boxes.at(level, pos) == null) return false;
-        Tagged t = tag(pos, turn.apply(Direction.from3DDataValue(c.getByte("face"))), role);
+        Tagged t = tag(pos, turn.apply(Direction.from3DDataValue(c.getByte("face"))), role, by);
         t.wishes.load(c, level.registryAccess());
         rewished(t);
         return true;
@@ -297,8 +323,9 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
             Radios.Radio radio = Radios.of(p);
             if (radio.wishes.isEmpty() && radio.bin.isEmpty() && !callers.containsKey(p.getUUID())) continue;
             here.put(p.getUUID(), p.getId());
+            int team = side(p.blockPosition(), Whose.team(level.getServer(), p.getUUID()));
             long id = PLAYERS + 2L * p.getId();
-            Spot<ItemKey> wants = grid.spot(id), bin = grid.spot(id + 1);
+            DroneGrid.Spot<ItemKey> wants = grid.spot(id), bin = grid.spot(id + 1);
             if (wants == null || wants.tag != p) {
                 wants = grid.addSpot(id, Role.PLAYER, p.getX(), p.getY() + 1, p.getZ());
                 wants.tag = p;
@@ -307,6 +334,8 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
                 grid.walks(bin, true);
                 grid.clear(bin, true);
             }
+            grid.team(wants, team);
+            grid.team(bin, team);
             grid.move(wants, p.getX(), p.getY() + 1, p.getZ());
             grid.move(bin, p.getX(), p.getY() + 1, p.getZ());
             grid.wants(wants, radio.wishes.map());
@@ -342,14 +371,16 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
             return;
         }
         if (now % 20 == 0) {
-            Research r = TechState.get(level.getServer()).research();
-            grid.speed = 0.42 * (1 + r.bonus(DroneBook.DRONE_SPEED));
-            grid.load = Mth.clamp(Cost.CRATE + (int) Math.round(r.bonus(DroneBook.DRONE_LOAD)), 1, 64);
+            for (Tower<ItemKey> t : grid.towers()) {
+                TechState s = Teams.research(level, Spot.of(t.id));
+                grid.research(t, 0.42 * (1 + s.bonus(DroneBook.DRONE_SPEED)), Mth.clamp(Cost.CRATE + (int) Math.round(s.bonus(DroneBook.DRONE_LOAD)), 1, 64));
+            }
         }
+        if (now % 100 == 11) teams();
         if (now % 200 == 0) {
             // A tower that was taken away while its chunk was out of our sight
             for (Tower<ItemKey> t : new ArrayList<>(grid.towers())) {
-                BlockPos p = BlockPos.of(t.id);
+                BlockPos p = Spot.of(t.id);
                 if (t.tag == null && Chunks.there(level, p) && !(level.getBlockState(p).getBlock() instanceof TowerBlock)) gone(level, p);
             }
         }
@@ -360,21 +391,28 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
         feed.tick(level);
     }
 
+    /** People found teams, join and leave: whose is what, again. */
+    private void teams() {
+        for (Tower<ItemKey> t : grid.towers()) grid.team(t, side(Spot.of(t.id), Whose.team(level, Spot.of(t.id))));
+        for (Tagged t : round) grid.team(t.spot, side(t.pos, Whose.team(level.getServer(), t.by)));
+        Ghosts.of(level).teams();
+    }
+
     // ------------------------------------------------------------------ hands
 
-    private boolean here(Spot<ItemKey> s) {
+    private boolean here(DroneGrid.Spot<ItemKey> s) {
         return s.tag instanceof ServerPlayer p ? p.isAlive() && !p.hasDisconnected() && p.level() == level : Boxes.there(level, ((Tagged) s.tag).pos);
     }
 
     @Override
-    public int take(Spot<ItemKey> from, ItemKey item, int n) {
+    public int take(DroneGrid.Spot<ItemKey> from, ItemKey item, int n) {
         if (!here(from)) return -1;
         if (from.tag instanceof ServerPlayer p) return Radios.of(p).take(item, n);
         return Boxes.take(level, ((Tagged) from.tag).pos, item, n);
     }
 
     @Override
-    public int put(Spot<ItemKey> to, ItemKey item, int n) {
+    public int put(DroneGrid.Spot<ItemKey> to, ItemKey item, int n) {
         if (!here(to)) return -1;
         if (!(to.tag instanceof ServerPlayer p)) {
             BlockPos at = ((Tagged) to.tag).pos;
@@ -389,12 +427,12 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
         p.getInventory().add(s);
         // In creative mode what doesn't fit is thrown away by the game; anyone else gets it at their feet
         if (!s.isEmpty()) p.drop(s, false);
-        level.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.ITEM_PICKUP, SoundSource.PLAYERS, 0.3f, 0.8f);
+        Sounds.DRONE_GIVE.from(p);
         return in;
     }
 
     @Override
-    public int room(Spot<ItemKey> spot, ItemKey item) {
+    public int room(DroneGrid.Spot<ItemKey> spot, ItemKey item) {
         if (!here(spot)) return 0;
         if (!(spot.tag instanceof ServerPlayer p)) return Boxes.room(level, ((Tagged) spot.tag).pos, item);
         int room = 0;
@@ -457,7 +495,7 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
         Tower<ItemKey> t = drone.tower() != null ? drone.tower() : grid.towerAt(drone.x0, drone.z0);
         if (t == null) return;
         double dx = drone.x1 - drone.x0, dy = drone.y1 - drone.y0, dz = drone.z1 - drone.z0;
-        Din.emit(level, BlockPos.of(t.id), Cost.blocks(Math.sqrt(dx * dx + dy * dy + dz * dz)) * Cost.DIN);
+        Din.emit(level, Spot.of(t.id), Cost.blocks(Math.sqrt(dx * dx + dy * dy + dz * dz)) * Cost.DIN);
     }
 
     // ------------------------------------------------------------------ small drones
@@ -474,18 +512,22 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
     // ------------------------------------------------------------------ what it costs
 
     /** Power all Drone Towers there are draw together, evened out over a few seconds. */
-    public static double draw() {
+    public static double draw(int team) {
         double n = 0;
-        for (DroneLevel d : ALL.values()) for (Tower<ItemKey> t : d.grid.towers()) n += t.draw();
+        for (DroneLevel d : ALL.values()) for (Tower<ItemKey> t : d.grid.towers()) if (Teams.team(d.level, Spot.of(t.id)) == team) n += t.draw();
         return n;
     }
 
     /** What should be on a belt: the costliest thing that drones bring the same way all the time, for {@link #note(CompoundTag)}; null if there is none. */
     @Nullable
-    public static CompoundTag habits() {
+    public static CompoundTag habits(int team) {
         DroneGrid.Habit<ItemKey> worst = null;
         for (DroneLevel d : ALL.values()) {
-            for (Net<ItemKey> n : d.grid.nets()) if (n.habit() != null && (worst == null || n.habit().power() > worst.power())) worst = n.habit();
+            for (Net<ItemKey> n : d.grid.nets()) {
+                if (n.habit() == null || worst != null && n.habit().power() <= worst.power()) continue;
+                // A net is one team's: any of its towers says whose
+                if (n.towers().isEmpty() || Teams.team(d.level, Spot.of(n.towers().iterator().next().id)) == team) worst = n.habit();
+            }
         }
         if (worst == null) return null;
         CompoundTag tag = new CompoundTag();
@@ -517,14 +559,14 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
     }
 
     /** About what one piece costs that is brought to a chest or a player from the nearest chest that gives it; -1 if none does, -2 if no tower reaches here. */
-    int quote(@Nullable Spot<ItemKey> to, ItemStack item) {
+    int quote(@Nullable DroneGrid.Spot<ItemKey> to, ItemStack item) {
         return to == null || to.net() == null ? -2 : (int) Math.ceil(grid.quote(to, ItemKey.of(item)));
     }
 
     /** The spot of a player who carries a radio; null if they have none, or ask for nothing. */
     @Nullable
-    Spot<ItemKey> spot(ServerPlayer p) {
-        Spot<ItemKey> s = grid.spot(PLAYERS + 2L * p.getId());
+    DroneGrid.Spot<ItemKey> spot(ServerPlayer p) {
+        DroneGrid.Spot<ItemKey> s = grid.spot(PLAYERS + 2L * p.getId());
         return s != null && s.tag == p ? s : null;
     }
 
@@ -534,12 +576,11 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
         setDirty();
     }
 
-    /** The net a place belongs to, or null. */
+    /** The net that serves a tagged chest; null if no tower of its team reaches it. */
     @Nullable
-    Net<ItemKey> net(BlockPos pos) {
-        Tower<ItemKey> t = grid.towerAt(pos.getX() + 0.5, pos.getZ() + 0.5);
-        if (t != null) grid.nets();
-        return t == null ? null : t.net();
+    Net<ItemKey> net(Tagged t) {
+        grid.nets();
+        return t.spot.net();
     }
 
     // ------------------------------------------------------------------ saving
@@ -552,19 +593,36 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
 
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
-        long[] towers = grid.towers().stream().mapToLong(t -> t.id).toArray();
-        tag.putLongArray("towers", towers);
+        tag.putLongArray("towers", Spots.out(grid.towers().stream().mapToLong(t -> t.id).toArray()));
+        // Who is at home in those that sleep: needed before anybody can look
+        for (Kind k : Kind.values()) tag.putIntArray("resting_" + k.ordinal(), grid.towers().stream().mapToInt(t -> t.idle(k)).toArray());
+        Map<Item, Integer> items = new LinkedHashMap<>();
         ListTag list = new ListTag();
         for (Tagged t : tags.values()) {
             CompoundTag c = new CompoundTag();
-            c.putLong("pos", t.pos.asLong());
+            Spot.put(c, "pos", t.pos);
             c.putByte("face", (byte) t.face.get3DDataValue());
             c.putString("role", t.role.id);
             CompoundTag w = t.wishes.save(registries);
             if (!w.isEmpty()) c.put("wishes", w);
+            if (t.by != null) c.putUUID("by", t.by);
+            // What was last seen in it, as far as that are plain items
+            if (t.role.gives()) {
+                IntArrayList has = new IntArrayList();
+                grid.contents(t.spot, (item, n) -> {
+                    if (!item.plain()) return;
+                    has.add(items.computeIfAbsent(item.item(), i -> items.size()));
+                    has.add(n);
+                });
+                if (!has.isEmpty()) c.putIntArray("has", has.toIntArray());
+                c.putInt("free", grid.free(t.spot));
+            }
             list.add(c);
         }
         tag.put("tags", list);
+        ListTag names = new ListTag();
+        for (Item i : items.keySet()) names.add(StringTag.valueOf(BuiltInRegistries.ITEM.getKey(i).toString()));
+        tag.put("items", names);
         ListTag air = new ListTag();
         for (Drone<ItemKey> d : grid.drones()) {
             CompoundTag c = new CompoundTag();
@@ -600,17 +658,36 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
     /** The rest of loading, once it is known which level this is. */
     private void wake() {
         for (CompoundTag tag : waiting) {
-            for (long p : tag.getLongArray("towers")) {
-                BlockPos pos = BlockPos.of(p);
-                grid.awake(grid.addTower(p, pos.getX() + 0.5, pos.getY() + TowerBlock.DECK, pos.getZ() + 0.5, TowerBlock.RANGE), false);
+            long[] towers = Spots.in(tag.getLongArray("towers"));
+            for (int i = 0; i < towers.length; i++) {
+                BlockPos pos = Spot.of(towers[i]);
+                Tower<ItemKey> t = grid.addTower(towers[i], pos.getX() + 0.5, pos.getY() + TowerBlock.DECK, pos.getZ() + 0.5, TowerBlock.RANGE);
+                grid.awake(t, false);
+                grid.team(t, side(pos, Whose.team(level, pos)));
+                for (Kind k : Kind.values()) {
+                    int[] n = tag.getIntArray("resting_" + k.ordinal());
+                    if (i < n.length) grid.resting(t, k, n[i]);
+                }
+            }
+            ListTag names = tag.getList("items", Tag.TAG_STRING);
+            ItemKey[] items = new ItemKey[names.size()];
+            for (int i = 0; i < items.length; i++) {
+                Item item = BuiltInRegistries.ITEM.get(ResourceLocation.parse(names.getString(i)));
+                items[i] = item == Items.AIR ? null : ItemKey.of(item);
             }
             ListTag list = tag.getList("tags", Tag.TAG_COMPOUND);
             for (int i = 0; i < list.size(); i++) {
                 CompoundTag c = list.getCompound(i);
                 Role role = Role.byId(c.getString("role"));
-                Tagged t = new Tagged(this, BlockPos.of(c.getLong("pos")), Direction.from3DDataValue(c.getByte("face")), role == Role.PLAYER ? Role.SUPPLY : role);
+                Tagged t = new Tagged(this, Spot.get(c, "pos"), Direction.from3DDataValue(c.getByte("face")), role == Role.PLAYER ? Role.SUPPLY : role,
+                        c.hasUUID("by") ? c.getUUID("by") : null);
                 t.wishes.load(c.getCompound("wishes"), registries);
-                if (!tags.containsKey(t.pos)) add(t);
+                if (tags.containsKey(t.pos)) continue;
+                add(t);
+                int[] has = c.getIntArray("has");
+                contents.clear();
+                for (int k = 0; k + 1 < has.length; k += 2) if (has[k] >= 0 && has[k] < items.length && items[has[k]] != null) contents.put(items[has[k]], has[k + 1]);
+                if (!contents.isEmpty() || c.contains("free")) grid.seen(t.spot, contents, c.getInt("free"));
             }
             ListTag air = tag.getList("drones", Tag.TAG_COMPOUND);
             for (int i = 0; i < air.size(); i++) {

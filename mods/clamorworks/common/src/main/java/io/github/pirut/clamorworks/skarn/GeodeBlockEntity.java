@@ -1,5 +1,7 @@
 package io.github.pirut.clamorworks.skarn;
 
+import io.github.pirut.clamorworks.world.Hum;
+import io.github.pirut.clamorworks.world.Sounds;
 import io.github.pirut.clamorworks.world.Step;
 import java.util.HashMap;
 import java.util.Map;
@@ -12,8 +14,6 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
@@ -22,13 +22,14 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 /** A geode's health, and on the client the time of its animations. */
 public class GeodeBlockEntity extends BlockEntity {
     private static final int HURT_EVENT = 1, SWING_EVERY = 10;
-    private static final float[] HEALTH = {150, 240, 360, 520};
+    private static final float[] HEALTH = {150, 240, 360, 520, 440};
 
     /** Damage taken; 0 is whole. */
     private float worn;
@@ -41,7 +42,11 @@ public class GeodeBlockEntity extends BlockEntity {
     private int age, hurtSeen = -1000;
 
     public GeodeBlockEntity(BlockPos pos, BlockState state) {
-        super(SkarnContent.GEODE_ENTITY.get(), pos, state);
+        this(SkarnContent.GEODE_ENTITY.get(), pos, state);
+    }
+
+    protected GeodeBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
+        super(type, pos, state);
     }
 
     public int grade() {
@@ -79,14 +84,13 @@ public class GeodeBlockEntity extends BlockEntity {
         level.blockEvent(worldPosition, getBlockState().getBlock(), HURT_EVENT, 0);
         Vec3 heart = heart();
         level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, SkarnEntity.rubble(grade())), heart.x, heart.y, heart.z, 8, 0.9, 0.5, 0.9, 0.05);
-        level.playSound(null, worldPosition, SoundEvents.DEEPSLATE_HIT, SoundSource.HOSTILE, 1, 0.6f);
+        Sounds.NEST_HIT.at(level, worldPosition);
         // The whole field wakes, and pays it back
-        SkarnWorld.of(level).defend(level, worldPosition, by);
+        SkarnWorld.at(level, worldPosition).defend(level, worldPosition, by);
         if (worn >= full) {
             bursting = true;
             level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, SkarnEntity.rubble(grade())), heart.x, heart.y, heart.z, 70, 1.2, 0.8, 1.2, 0.15);
-            level.playSound(null, worldPosition, SoundEvents.DEEPSLATE_BREAK, SoundSource.HOSTILE, 2.5f, 0.5f);
-            level.playSound(null, worldPosition, SoundEvents.STONE_BREAK, SoundSource.HOSTILE, 2, 0.5f);
+            Sounds.NEST_BREAK.at(level, worldPosition);
             level.destroyBlock(worldPosition, true, by);
             if (by instanceof ServerPlayer p) Step.NEST.to(p);
             else Step.NEST.near(level, worldPosition);
@@ -97,7 +101,7 @@ public class GeodeBlockEntity extends BlockEntity {
         if (!(level instanceof ServerLevel server)) return;
         if (!geode.known) {
             geode.known = true;
-            SkarnWorld.of(server).geodeFound(pos);
+            SkarnWorld.at(server, pos).geodeFound(pos);
         }
         // Left alone for half a minute, it grows back
         if (geode.worn > 0 && level.getGameTime() - geode.lastHurt > 600 && level.getGameTime() % 20 == 0) {
@@ -109,6 +113,7 @@ public class GeodeBlockEntity extends BlockEntity {
 
     public static void clientTick(Level level, BlockPos pos, BlockState state, GeodeBlockEntity geode) {
         geode.age++;
+        if ((geode.age & 7) == 0) Hum.block(level, pos, Sounds.NEST_HUM, 1, 0.8f);
     }
 
     @Override

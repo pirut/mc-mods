@@ -10,11 +10,15 @@ import java.util.Map;
  * <p>What {@link #speed()} means depends on the category:
  * <ul>
  * <li>DRILL: one item every {@link #DRILL_TICKS} / speed ticks
- * <li>SMELT, CRAFT, CHEM, REFINE: a recipe takes ticks / speed
+ * <li>SMELT, CRAFT, CHEM, REFINE, TUNE: a recipe takes ticks / speed
+ * <li>ECHO: the same, times what the noise around it makes of it ({@link io.github.pirut.clamorworks.core.echo.Echo#pace})
+ * <li>DEEP: a recipe takes ticks / speed, and only grease
+ * <li>DYNAMO: its full output is what it makes in the loudest yard ({@link io.github.pirut.clamorworks.core.echo.Echo#hum})
  * <li>RESEARCH: a unit takes ticks / speed
  * <li>PUMP, SEEP: fluid units made per tick
  * <li>BOIL: water turned into the same amount of steam, units per tick
- * <li>ENGINE, TURBINE: steam used per tick at full output
+ * <li>ENGINE, TURBINE, LAVA: steam or lava used per tick at full output
+ * <li>HUSH: noise swallowed per second, at most
  * <li>MOVE: fluid units moved per tick
  * <li>EXCHANGE: dry steam made per tick when hot enough
  * </ul>
@@ -36,13 +40,20 @@ public enum MachineSpec {
     STEAM_ENGINE    (1, 2, 0,   60, 0.75, 5.00, Category.ENGINE,   0, 0, false, 300, 0),
     SUNPLATE        (1, 1, 0,   6,  0.00, 1.00, Category.SUN,      0, 0, false, 0,   0),
     FLYWHEEL        (1, 2, 0,   0,  0.15, 1.00, Category.FLYWHEEL, 0, 0, false, 0,   2000),
-    RECKONER        (1, 2, 8,   0,  0.15, 1.00, Category.RESEARCH, 6, 0, false, 0,   0),
+    RECKONER        (1, 2, 8,   0,  0.15, 1.00, Category.RESEARCH, 7, 0, false, 0,   0),
     GREAT_BELL      (2, 6, 200, 0,  4.00, 1.00, Category.BELL,     1, 0, false, 0,   0),
     TUNING_MAST     (1, 4, 18,  0,  0.35, 1.00, Category.MAST,     0, 0, false, 0,   0),
     PUMP            (0, 1, 3,   0,  0.10, 25.0, Category.MOVE,     0, 0, false, 100, 0),
     EMBER_REACTOR   (1, 3, 0,   0,  0.00, 1.00, Category.REACTOR,  2, 1, false, 0,   0),
     HEAT_EXCHANGER  (1, 2, 0,   0,  0.25, 12.0, Category.EXCHANGE, 0, 0, false, 600, 0),
-    TURBINE         (1, 2, 0,   360, 2.00, 10.0, Category.TURBINE, 0, 0, false, 600, 0);
+    TURBINE         (1, 2, 0,   360, 2.00, 10.0, Category.TURBINE, 0, 0, false, 600, 0),
+    LAVA_ENGINE     (1, 2, 0,   150, 3.20, 6.00, Category.LAVA,    0, 0, false, 300, 0),
+    ECHO_CHAMBER    (1, 3, 16,  0,  0.30, 1.00, Category.ECHO,     3, 2, false, 600, 0),
+    HUSH_POST       (0, 3, 40,  0,  0.00, 400,  Category.HUSH,     1, 0, false, 0,   0),
+    DIN_DYNAMO      (1, 3, 0,   240, 0.00, 1.00, Category.DYNAMO,  0, 0, false, 0,   0),
+    DEEP_DRILL      (2, 6, 220, 0,  3.40, 1.00, Category.DEEP,     0, 1, false, 400, 0),
+    NETHERITE_FABRICATOR(1, 2, 40, 0, 1.50, 4.00, Category.CRAFT,  6, 1, false, 0,   0),
+    TUNER           (1, 3, 60,  0,  0.80, 1.00, Category.TUNE,     3, 1, false, 0,   0);
 
     /** Ticks a drill of speed 1 needs for one item. */
     public static final int DRILL_TICKS = 70;
@@ -99,9 +110,9 @@ public enum MachineSpec {
     public int plates() {
         return switch (this) {
             case BURNER_DRILL, STONE_FABRICATOR, INTAKE_PUMP, PUMP -> 1;
-            case ARC_KILN, IRON_FABRICATOR, SEEP_JACK, RECKONER -> 2;
-            case BORE, MIXER, STILL, TUNING_MAST -> 3;
-            case DIAMOND_FABRICATOR -> 4;
+            case ARC_KILN, IRON_FABRICATOR, SEEP_JACK, RECKONER, ECHO_CHAMBER -> 2;
+            case BORE, MIXER, STILL, TUNING_MAST, DEEP_DRILL -> 3;
+            case DIAMOND_FABRICATOR, NETHERITE_FABRICATOR -> 4;
             default -> 0;
         };
     }

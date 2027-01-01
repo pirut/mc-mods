@@ -3,9 +3,12 @@ package io.github.pirut.clamorworks.logic;
 import io.github.pirut.clamorworks.core.ledger.Ledger;
 import io.github.pirut.clamorworks.core.ledger.Span;
 import io.github.pirut.clamorworks.core.logic.Sig;
+import io.github.pirut.clamorworks.core.team.TeamBook;
 import io.github.pirut.clamorworks.drone.DroneLevel;
 import io.github.pirut.clamorworks.logistics.PowerGrid;
+import io.github.pirut.clamorworks.team.Teams;
 import io.github.pirut.lib.Stores;
+import java.util.Arrays;
 import java.util.List;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -15,7 +18,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
 
-/** The world's Works Ledger: one for all dimensions, saved with the overworld. Server thread only. */
+/** The Works Ledgers: one for each team, for all dimensions together, saved with the overworld. Server thread only. */
 final class LedgerData extends SavedData {
     private static final String NAME = "clamorworks_ledger";
     /** What a page can be about. */
@@ -26,21 +29,32 @@ final class LedgerData extends SavedData {
     private static final String[] TROUBLE_LINES = {Ledger.NOISE, Ledger.LOST, Ledger.FELLED};
 
     private static MinecraftServer cachedFor;
-    private static LedgerData cached;
+    /** By the team's number. */
+    private static LedgerData[] cached = {};
 
     final Ledger ledger = new Ledger();
+    private final int team;
 
-    static LedgerData of(MinecraftServer server) {
+    private LedgerData(int team) {
+        this.team = team;
+    }
+
+    static LedgerData of(MinecraftServer server, int team) {
         if (cachedFor != server) {
-            cached = Stores.get(server, NAME, LedgerData::new, LedgerData::load);
+            cached = new LedgerData[4];
             cachedFor = server;
         }
-        return cached;
+        if (team >= cached.length) cached = Arrays.copyOf(cached, team * 2);
+        LedgerData d = cached[team];
+        if (d == null) {
+            d = cached[team] = Stores.get(server, team == Teams.EVERYONE ? NAME : NAME + "_" + team, () -> new LedgerData(team), (tag, registries) -> load(tag, team));
+        }
+        return d;
     }
 
     static void stopped(MinecraftServer server) {
         cachedFor = null;
-        cached = null;
+        cached = new LedgerData[0];
     }
 
     void count(String what, long n, boolean made) {
@@ -56,18 +70,22 @@ final class LedgerData extends SavedData {
 
     static void tick(MinecraftServer server) {
         if (!server.tickRateManager().runsNormally() || server.getTickCount() % 20 != 0) return;
-        LedgerData d = of(server);
-        PowerGrid.Totals p = PowerGrid.totals();
-        if (p.posts() > 0 || d.ledger.find(Ledger.POWER_MADE) != null) {
-            d.stat(Ledger.POWER_MADE, p.supply());
-            d.stat(Ledger.POWER_WANTED, p.demand());
-            d.stat(Ledger.POWER_USED, p.used());
-            d.stat(Ledger.POWER_STORED, p.stored());
-            d.stat(Ledger.POWER_ROOM, p.capacity());
-            double drones = DroneLevel.draw();
-            if (drones > 0 || d.ledger.find(Ledger.POWER_DRONES) != null) d.stat(Ledger.POWER_DRONES, drones);
+        of(server, Teams.EVERYONE).second();
+        for (TeamBook.Team t : Teams.book(server).teams()) of(server, t.id).second();
+    }
+
+    private void second() {
+        PowerGrid.Totals p = PowerGrid.totals(team);
+        if (p.posts() > 0 || ledger.find(Ledger.POWER_MADE) != null) {
+            stat(Ledger.POWER_MADE, p.supply());
+            stat(Ledger.POWER_WANTED, p.demand());
+            stat(Ledger.POWER_USED, p.used());
+            stat(Ledger.POWER_STORED, p.stored());
+            stat(Ledger.POWER_ROOM, p.capacity());
+            double drones = DroneLevel.draw(team);
+            if (drones > 0 || ledger.find(Ledger.POWER_DRONES) != null) stat(Ledger.POWER_DRONES, drones);
         }
-        d.ledger.second();
+        ledger.second();
     }
 
     // ------------------------------------------------------------------ for the screen
@@ -113,10 +131,10 @@ final class LedgerData extends SavedData {
             case POWER -> {
                 for (String s : POWER_LINES) graphs.putIntArray(s, bits(ledger.levels(s, span)));
                 if (ledger.find(Ledger.POWER_DRONES) != null) graphs.putIntArray(Ledger.POWER_DRONES, bits(ledger.levels(Ledger.POWER_DRONES, span)));
-                CompoundTag habit = DroneLevel.habits();
+                CompoundTag habit = DroneLevel.habits(team);
                 if (habit != null) out.put("habit", habit);
             }
-            case MACHINES -> out.put("machines", Roster.page());
+            case MACHINES -> out.put("machines", Roster.page(team));
             default -> {
                 for (String s : TROUBLE_LINES) {
                     // Per minute, as the goods are
@@ -154,8 +172,8 @@ final class LedgerData extends SavedData {
         return tag;
     }
 
-    private static LedgerData load(CompoundTag tag, HolderLookup.Provider registries) {
-        LedgerData d = new LedgerData();
+    private static LedgerData load(CompoundTag tag, int team) {
+        LedgerData d = new LedgerData(team);
         d.ledger.load(tag.getLong("now"));
         CompoundTag all = tag.getCompound("all");
         for (String id : all.getAllKeys()) {

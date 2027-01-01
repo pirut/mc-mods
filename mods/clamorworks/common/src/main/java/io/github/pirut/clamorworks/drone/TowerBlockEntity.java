@@ -11,6 +11,7 @@ import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.plan.Ghosts;
 import io.github.pirut.clamorworks.world.PowerNode;
 import io.github.pirut.clamorworks.world.SignalPort;
+import io.github.pirut.clamorworks.world.Sounds;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,8 +26,6 @@ import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Container;
 import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.MenuProvider;
@@ -143,7 +142,7 @@ public final class TowerBlockEntity extends BlockEntity implements Container, Po
             return;
         }
         stack.consume(n, player);
-        if (level != null) level.playSound(null, worldPosition, SoundEvents.BARREL_CLOSE, SoundSource.BLOCKS, 0.5f, 1.2f);
+        if (level != null) Sounds.DRONE_TOWER_PUT.at(level, worldPosition);
     }
 
     @Override

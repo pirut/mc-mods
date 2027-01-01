@@ -29,7 +29,6 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -196,9 +195,7 @@ public final class PoleRange {
         int cx = me.getX() >> 4, cz = me.getZ() >> 4;
         for (int x = cx - CHUNKS; x <= cx + CHUNKS; x++) {
             for (int z = cz - CHUNKS; z <= cz + CHUNKS; z++) {
-                LevelChunk c = Chunks.now(level, x, z);
-                if (c == null) continue;
-                for (BlockEntity be : c.getBlockEntities().values()) {
+                for (BlockEntity be : Chunks.things(level, x, z, me.getY(), Chunks.ALL)) {
                     if (be instanceof PostBlockEntity post) {
                         Seen s = new Seen(post.getBlockPos(), post.kind(), post);
                         poles.add(s);

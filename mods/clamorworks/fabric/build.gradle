@@ -5,6 +5,19 @@ plugins {
 dependencies {
     // javax.annotation.Nullable, which NeoForge brings along and Fabric does not.
     compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+    // The button for our settings in its list; used only where it is installed
+    modCompileOnly("maven.modrinth:modmenu:${modmenu_version}") { transitive = false }
+    // Cables of other mods: theirs is a library (from Fabric's own maven) that those mods bring along
+    modCompileOnly("teamreborn:energy:${energy_version}") { transitive = false }
+    // Recipes in its list. The whole mod, as its API alone comes in other names; only mezz.jei.api is for us
+    modCompileOnly("maven.modrinth:jei:${jei_fabric_version}") { transitive = false }
+}
+
+// Other mods next to ours in the runs of this folder, for CI's checks: CLAMORWORKS_WITH=energy,jei. Without it we run alone.
+def with = providers.environmentVariable('CLAMORWORKS_WITH').getOrElse('').split(',')*.trim()
+dependencies {
+    if ('energy' in with) modLocalRuntime("teamreborn:energy:${energy_version}") { transitive = false }
+    if ('jei' in with) modLocalRuntime("maven.modrinth:jei:${jei_fabric_version}") { transitive = false }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -88,6 +88,9 @@ public final class Train {
     /** No faster than this in the next tick, whatever the track allows. */
     double cap = Double.MAX_VALUE;
 
+    /** From the research of whoever it belongs to: factors on its speed, pull and brakes. */
+    public double quick = 1, strong = 1, firm = 1;
+
     private int refuel;
     boolean hot;
     /** A rail under it is gone. */
@@ -224,7 +227,7 @@ public final class Train {
             fire += c.top;
             lit++;
         }
-        double top = Math.min(fast ? FAST_MOST : PLAIN_MOST, net.top(fast) * (lit == 0 ? 1 : fire / lit));
+        double top = Math.min(fast ? FAST_MOST : PLAIN_MOST, net.top(fast, quick) * (lit == 0 ? 1 : fire / lit));
         return cars.get(0).kind == CarKind.ENGINE ? top : top * PUSHING;
     }
 
@@ -513,7 +516,13 @@ public final class Train {
 
     // ------------------------------------------------------------------ rolling
 
-    private double mass() {
+    /** Blocks a tick per tick. */
+    double brake(RailNet net) {
+        return BRAKE * net.brakes * firm;
+    }
+
+    /** What it weighs with all that is in it; an engine by itself is 40. */
+    public double mass() {
         double m = 0;
         for (Car c : cars) m += c.mass();
         return m;
@@ -531,7 +540,8 @@ public final class Train {
 
     /** -1 left, 1 right, 0 straight on. */
     private int turn(int i) {
-        if (i < 0 || i >= size) return 0;
+        // The sides of a portal say nothing about where it leads
+        if (i < 0 || i >= size || cellOf(i).mouth >= 0) return 0;
         int t = outOf(i) - (inOf(i) + 2) & 3;
         return t == 1 ? 1 : t == 3 ? -1 : 0;
     }
@@ -552,7 +562,7 @@ public final class Train {
             if (ahead > far) break;
             Cell c = cellOf(i);
             double most = c.fast ? fast : plain;
-            if (sharp(i)) most = Math.min(most, net.bend(c.fast));
+            if (sharp(i)) most = Math.min(most, net.bend(c.fast, quick));
             if (most < limit) limit = Math.min(limit, fit(ahead, most, brake));
         }
         return limit;
@@ -578,7 +588,7 @@ public final class Train {
      * @param crawl whether it creeps on when it has no fuel, so it doesn't block the line for ever
      */
     void roll(double want, boolean crawl, RailNet net) {
-        double brake = BRAKE * net.brakes, room = room() / B, engines = 0;
+        double brake = brake(net), room = room() / B, engines = 0;
         if (room > 1e-6 && want > 0) for (Car c : cars) if (c.kind == CarKind.ENGINE && lit(c, net)) engines += c.pull;
         want = Math.min(Math.min(want, cap), limit(speed + 0.1, brake, net));
         cap = Double.MAX_VALUE;
@@ -588,7 +598,7 @@ public final class Train {
         } else {
             double mass = mass(), hill = SLOPE * slope(), drag = ROLLING * mass + hill * mass;
             hot = engines > 0;
-            double pull = THRUST * net.pull * engines * Math.min(1, FULL_THRUST_TO / Math.max(FULL_THRUST_TO, v));
+            double pull = THRUST * net.pull * strong * engines * Math.min(1, FULL_THRUST_TO / Math.max(FULL_THRUST_TO, v));
             if (v > want) {
                 v = Math.max(want, v - brake);
             } else {

@@ -24,12 +24,17 @@ BLOCKS = {
     'stone_belt': ('Stone Belt', 'Two lanes, 10 items a second.'),
     'iron_belt': ('Iron Belt', 'Two lanes, 20 items a second.'),
     'diamond_belt': ('Diamond Belt', 'Two lanes, 40 items a second.'),
+    'netherite_belt': ('Netherite Belt', 'Two lanes, 80 items a second. Made from diamond belts.'),
     'stone_dive': ('Stone Belt Tunnel', 'Reaches up to 4 blocks. Place one at each end.'),
     'iron_dive': ('Iron Belt Tunnel', 'Reaches up to 6 blocks. Place one at each end.'),
     'diamond_dive': ('Diamond Belt Tunnel', 'Reaches up to 8 blocks. Place one at each end.'),
+    'netherite_dive': ('Netherite Belt Tunnel', 'Reaches up to 10 blocks. Place one at each end.'),
     'stone_divider': ('Stone Belt Divider', 'Use an item on it to send that item straight on.'),
     'iron_divider': ('Iron Belt Divider', 'Use an item on it to send that item straight on.'),
     'diamond_divider': ('Diamond Belt Divider', 'Use an item on it to send that item straight on.'),
+    'netherite_divider': ('Netherite Belt Divider', 'Use an item on it to send that item straight on.'),
+    'echo_gate': ('Echo Gate', 'Walk or ride into one and come out of another, in either world. It takes you, what you carry, ride and lead. Loose items stay: for goods there are trains.'),
+    'echo_gate_part': ('Echo Gate', None),
     'burner_arm': ('Burner Arm', 'Keeps itself going with fuel it carries. Redstone stops it.'),
     'swing_arm': ('Swing Arm', 'Redstone stops it.'),
     'long_arm': ('Long Arm', 'Reaches over a belt. Redstone stops it.'),
@@ -102,7 +107,7 @@ EXTRA = {
 
 # ---------------------------------------------------------------------------------------------------------- blocks
 # Blocks that drop nothing by themselves: their code decides, or they can't be picked up.
-NO_LOOT = {'lode_iron', 'lode_copper', 'lode_coal', 'lode_stone', 'seep', 'filler', 'geode'}
+NO_LOOT = {'lode_iron', 'lode_copper', 'lode_coal', 'lode_stone', 'seep', 'filler', 'geode', 'echo_gate_part'}
 AXE = set()
 SHOVEL = {'seep'}
 NEEDS_STONE = {'lode_iron', 'lode_copper', 'geode'}
@@ -148,6 +153,19 @@ def fallbacks():
     return out
 
 
+def settings():
+    """{key: english} of the table of settings: names, lines, choices and presets. Their keys are put together in settings/Words.java."""
+    with open(os.path.join(JAVA, 'core/settings/AllSettings.java'), encoding='utf-8') as f: src = f.read()
+    out, last, three = {}, None, STRING + r',\s*' + STRING + r',\s*' + STRING
+    for m in re.finditer(r'(?:\bSetting\.(onOff|whole|number|choice)\(Side\.\w+,\s*Holds\.\w+,|\b(tell|preset)\(|\bnew (Choice)\()\s*' + three, src):
+        what, (id, name, line) = m.group(1) or m.group(2) or m.group(3), map(unescape, m.groups()[3:])
+        if what == 'Choice': key = f'setting.{last}.{id}'
+        elif what == 'preset': key = f'preset.{id}'
+        else: key, last = f'setting.{id}', id
+        out[f'{NS}.{key}'], out[f'{NS}.{key}.line'] = name, line
+    return out
+
+
 def language():
     lang = {}
     for kind, entries in (('block', BLOCKS), ('item', ITEMS)):
@@ -157,6 +175,7 @@ def language():
     for id, name in ENTITIES.items(): lang[f'entity.{NS}.{id}'] = name
     lang.update(EXTRA)
     lang.update(steps.lang())
+    lang.update(settings())
     for key, english in fallbacks().items(): lang.setdefault(key, english)
     return dict(sorted(lang.items()))
 
@@ -188,7 +207,9 @@ def hand_recipes():
     env = {k: v for k, v in os.environ.items() if k not in ('JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS')}
     try:
         files = sorted(glob.glob(os.path.join(JAVA, 'core/**/*.java'), recursive=True))
-        subprocess.run(['javac', '-encoding', 'UTF-8', '-d', tmp, *files, os.path.join(HERE, 'DumpRecipes.java')], check=True, env=env)
+        # core may use plain enums that live elsewhere (ArmKind, BeltTier): javac finds those by itself
+        source = os.path.join(HERE, '../../common/src/main/java')
+        subprocess.run(['javac', '-encoding', 'UTF-8', '-implicit:class', '-sourcepath', source, '-d', tmp, *files, os.path.join(HERE, 'DumpRecipes.java')], check=True, env=env)
         out = subprocess.run(['java', '-cp', tmp, 'DumpRecipes'], check=True, env=env, stdout=subprocess.PIPE, text=True).stdout
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

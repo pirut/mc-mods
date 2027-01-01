@@ -7,7 +7,9 @@ import io.github.pirut.clamorworks.client.screen.Ui;
 import io.github.pirut.clamorworks.core.gear.Gun;
 import io.github.pirut.clamorworks.core.gear.Rig;
 import io.github.pirut.clamorworks.gear.GunItem;
+import io.github.pirut.clamorworks.gear.Skyship;
 import io.github.pirut.clamorworks.gear.Vehicle;
+import io.github.pirut.clamorworks.gear.WagonGun;
 import io.github.pirut.clamorworks.machine.Txt;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -77,6 +79,7 @@ public final class GearHud {
         LocalPlayer p = mc.player;
         if (p == null || mc.level == null || mc.options.hideGui || p.isSpectator()) return;
         Muzzle.draw(g, partial);
+        EarView.render(g, partial);
         int mid = g.guiWidth() / 2, bottom = g.guiHeight();
         if (holds > 0 || full > 0) suit(g, mid - 91 - 36 - BAR, bottom - 20);
         // The noise gauge comes up in that corner when a wave wakes
@@ -84,6 +87,15 @@ public final class GearHud {
         Gun held = GunItem.of(p.getMainHandItem());
         if (held != null) {
             hand(g, mc.font, x, y, p, held, partial);
+            y -= 20;
+        }
+        if (held == null && p.getVehicle() instanceof WagonGun.Seat s && s.wagonGun(p) != null) {
+            WagonGun gun = s.wagonGun(p);
+            shots(g, mc.font, x, y, new ItemStack(gun.clip().item()), (int) gun.shots(), s instanceof Skyship ship ? ship.shots(false) : 0);
+            if (s instanceof Skyship) y -= 20;
+        }
+        if (held == null && p.getVehicle() instanceof Skyship s && s.place(p) == Skyship.PILOT) {
+            shots(g, mc.font, x, y, s.loaded(), s.charges(), 0);
             y -= 20;
         }
         if (p.getVehicle() instanceof Vehicle v) vehicle(g, mc.font, x, y, v, held == null && v.armed() && v.gunner() == p);
@@ -132,7 +144,10 @@ public final class GearHud {
 
     /** What is loaded, how much of it, and what is left in the bag. {@code now} -1: no end of it. */
     private static void shots(GuiGraphics g, Font font, int x, int y, String item, int now, int more) {
-        ItemStack s = ModItems.stack("clamorworks:" + item, 1);
+        shots(g, font, x, y, ModItems.stack("clamorworks:" + item, 1), now, more);
+    }
+
+    private static void shots(GuiGraphics g, Font font, int x, int y, ItemStack s, int now, int more) {
         if (!s.isEmpty()) g.renderItem(s, x, y - 1);
         if (now < 0) {
             g.drawString(font, "\u221E", x + 19, y + 4, Theme.WHITE, true);
@@ -162,6 +177,7 @@ public final class GearHud {
         if (v.ordered()) g.drawString(font, "\u2691", x + BAR + 4, y + 4, Theme.WHITE, true);
         else if (!v.running() && System.currentTimeMillis() / 400 % 2 == 0) g.drawString(font, "!", x + BAR + 5, y + 4, 0xFFFF6A4A, true);
         else if (v.running()) g.drawString(font, Txt.of("vehicle.speed", "%s blocks/s", Math.round(Feel.speed())), x, y - 10, Theme.WHITE, true);
+        if (v instanceof Skyship && SkyView.height() > 0) g.drawString(font, Txt.of("skyship.height", "%s blocks up", SkyView.height()), x, y - 20, Theme.WHITE, true);
     }
 
     /** Four short strokes round the crosshair; red when something fell. */

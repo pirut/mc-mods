@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "clamorworks:block/mother_seam"
+    },
+    "facing=east": {
+      "model": "clamorworks:block/mother_seam",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "clamorworks:block/mother_seam",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "clamorworks:block/mother_seam",
+      "y": 270
+    }
+  }
+}

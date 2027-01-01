@@ -1,13 +1,15 @@
 package io.github.pirut.clamorworks.machine;
 
+import io.github.pirut.clamorworks.choir.SeamWorld;
+import io.github.pirut.clamorworks.gear.EchoSight;
 import io.github.pirut.clamorworks.skarn.Din;
+import io.github.pirut.clamorworks.world.Sounds;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
@@ -43,10 +45,12 @@ public final class TuningForkItem extends TipItem {
                 int away = Mth.floor(Math.sqrt(dx * dx + dz * dz));
                 line.append(away < 6 ? Txt.of("fork.close", "A nest is right here") : Txt.of("fork.geode", "A nest hums %s blocks %s", away, way(dx, dz)));
             }
+            Component seam = SeamWorld.fork((ServerPlayer) player);
+            if (seam != null) line.append("  ").append(seam);
             player.displayClientMessage(line, true);
             // The louder the land, the lower it rings
-            float pitch = 1.9f - (float) Math.min(1.1, din / 40);
-            level.playSound(null, at, SoundEvents.AMETHYST_BLOCK_RESONATE, SoundSource.PLAYERS, 0.8f, pitch);
+            Sounds.TOOL_FORK.at(level, at, 1, 1.5f - (float) Math.min(0.9, din / 45));
+            EchoSight.strike((ServerPlayer) player);
             player.getCooldowns().addCooldown(this, 15);
         }
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
