@@ -86,6 +86,8 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
 
     private final Trigger main = new Trigger(), second = new Trigger();
     private final Kits.Chamber mainClip = new Kits.Chamber(), secondClip = new Kits.Chamber();
+    /** Ticks for which the gunner counts as firing by hand: then a walker's gun doesn't choose for itself. */
+    private int byHand;
     private double burn;
     private Vec3 was = Vec3.ZERO, good = Vec3.ZERO;
     private int warned;
@@ -181,7 +183,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         return !ordered() && getFirstPassenger() instanceof Player p ? p : null;
     }
 
-    /** Who has the gun: the last one aboard who doesn't hold a gun of his own. */
+    /** Who has the gun: the last one aboard who doesn't hold a gun of their own. */
     @Nullable
     public Player gunner() {
         List<Entity> all = getPassengers();
@@ -452,7 +454,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         level.playSound(null, getX(), getY(), getZ(), SoundEvents.DEEPSLATE_BREAK, SoundSource.NEUTRAL, 0.7f, 0.6f);
     }
 
-    /** Once a second: a driver can't have gone farther than his vehicle can. The game itself only stops what is faster than an arrow. */
+    /** Once a second: a driver can't have gone farther than the vehicle can. The game itself only stops what is faster than an arrow. */
     private void check(ServerPlayer driver, Vec3 now) {
         double far = Math.hypot(now.x - good.x, now.z - good.z), most = (fuelSeconds() > 0 ? rig.top : rig.top * 0.5) * 20 * 1.35 + 2.5;
         if (far <= most || driver.isCreative()) {
@@ -477,6 +479,7 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
     /** From the gunner's client: {@code which} 1 is the gun, 2 the sprayer. */
     void trigger(ServerPlayer by, int which, boolean on) {
         if (by != gunner() || !armed()) return;
+        if (which == 1) byHand = on ? Trigger.STALE : 0;
         Trigger t = which == 2 ? second : main;
         if (on) t.press();
         else t.release();
@@ -535,7 +538,8 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
         if (rig == Rig.WALKER) {
             // It looks out for itself, unless the one at the gun does
             int id = entityData.get(TARGET);
-            if (main.held()) {
+            boolean manual = g != null && byHand > 0 && byHand-- > 0;
+            if (manual) {
                 id = -1;
             } else if (tickCount % 7 == 0 || id >= 0 && !(level.getEntity(id) instanceof LivingEntity l && l.isAlive())) {
                 Vec3 from = pivot();
@@ -544,8 +548,8 @@ public class Vehicle extends Glide implements HasCustomInventoryScreen, MenuProv
             }
             if (id != entityData.get(TARGET)) entityData.set(TARGET, id);
             self = id >= 0 && level.getEntity(id) instanceof LivingEntity l && l.isAlive() ? l : null;
-            if (self != null) main.press();
-            else if (g == null || !main.held()) main.release();
+            if (self != null || manual) main.press();
+            else main.release();
         }
         double rate = GearDamage.pace(level);
         for (int n = main.tick(pace(), rate); n > 0; n--) fire(level, g, self);

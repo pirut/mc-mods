@@ -76,6 +76,18 @@ One row: cells have items at y = 34, the arrow is at y = 42, blocks start at y =
 | great_bell | cell (8,34); block (32, w 82) "Castings", "12 of 60"; block (138) "Power"; button `(7,62,162,16)` "Ring", off until it can |
 | bolt_turret | cells (8,34) (26,34); block (56, w 113) "Shots", "42" |
 | lens_turret | block (8, w 161) "Power" |
+| turbine | blocks (8, w 52) "Dry steam", (66, w 50) "Hot water", (124, w 45) "Power" |
+
+**Heavy industry** has its insides in `client/heat/` (`HeatPanel` and one class a machine); panel, title, slots, power and the side panel are the machine screen's. In tune = GREEN 6fb093, alarm = RED c23a2c.
+
+| machine | place |
+| --- | --- |
+| ember_reactor, 176 x 200 | heat: standing glass `sunken(8, 20, 14, 76)`, 0 to 1150 degrees from the bottom up, filled in FIRE, GREEN in the band, RED from 900. Band 560 to 760 tinted 2f5446 inside and bracketed in GREEN at x 23; red line at 900. Degrees at (28, height of the fill, at most y 76). Alarm: a red frame round the glass, blinking, and a bell under the degrees. Cracked: a black crack down the glass, and a blinking copper frame round the frame's slot |
+| | cells (74,28); `arrow(94, 36, 24, burnt)`; ash, big, (127,28); frame (152,28). Blocks (74, 54, w 44) "In tune" "84%", (125, 54, w 44) "Makes" "656" |
+| | drive, y 84, 14 high: "Drive" right-aligned at 71; button "-" (74, w 16); five raised plates 11 wide at 92+12i with their number, COPPER up to the drive, DIM while redstone holds it or it is cracked; button "+" (153, w 16). A click on a plate sets that drive. Status (8, 101) |
+| tuning_mast, 176 x 166 | "Shared at 40%" (8,20); plates (8,34) (26,34) (44,34), in the panel and not at its side; "Reach 6 blocks" (8,54); map `sunken(88, 17, 47, 47)`: 15 x 15 blocks, 3 px each, north up, the mast in the middle, machines that take plates as raised footprints, COPPER while it runs, else DIM; block (138) "Power" |
+| pump, 176 x 166 | button (126, 4, 43, 14) "On" / "Off", dead while redstone holds it; block (8, w 44) the side of the world it takes from, "64%"; "480/s" centred over `arrow(56, 46, 28)` with drops running along it, a gate across it when shut; block (88, w 44) the side it pushes to; block (138) "Power" |
+| heat_exchanger, 176 x 166 | rows "Water" (8,28) and "Hot water" (8,42) with `gauge(60, y, 32, 8)`; standing glass `sunken(99, 20, 12, 42)`, 0 to 900 degrees, marks at 260 and 700; block (118, w 51) "Dry steam" |
 
 ## 5. Loom board (research): W x H grows with the window
 

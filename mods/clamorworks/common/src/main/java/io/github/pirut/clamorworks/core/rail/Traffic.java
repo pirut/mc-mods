@@ -13,14 +13,13 @@ import java.util.List;
  * move up from signal to signal until one can. If some train is left over that would not be otherwise, the asking one has to wait and let others by.
  */
 final class Traffic {
-    private static final int MOST_PIECES = 40;
+    private static final int MOST_PIECES = 40, MOST_STEPS = 300;
 
     /** What a train has before it, as sections, and where on it the train may wait. */
     static final class Way {
         static final Way NONE = new Way();
         final List<Section> path = new ArrayList<>();
-        /** For each section: others that lead from the one before to the one after just as well, as the two tracks of a passing place do. */
-        final List<List<Section>> other = new ArrayList<>();
+        private final List<List<Section>> other = new ArrayList<>();
         /** For each place to wait: how many sections it has passed into then, and the first one it still stands in (-1: also where it is now). */
         final List<int[]> stops = new ArrayList<>();
 
@@ -36,8 +35,21 @@ final class Traffic {
                 w.add(now, leg, ahead != null && ahead.signal(side) == RailGraph.CHAIN, t.length, at, ends);
             }
             if (next != null) w.add(next, 0, false, t.length, at, ends);
-            for (int i = 0; i < w.path.size(); i++) w.other.add(i == 0 || i == w.path.size() - 1 ? List.of() : beside(w.path.get(i - 1), w.path.get(i), w.path.get(i + 1)));
             return w;
+        }
+
+        /** Sections that lead from the one before to the one after just as well, as the two tracks of a passing place do. */
+        List<Section> other(int i) {
+            while (other.size() <= i) other.add(null);
+            List<Section> o = other.get(i);
+            if (o == null) other.set(i, o = i == 0 || i == path.size() - 1 ? List.of() : beside(path.get(i - 1), path.get(i), path.get(i + 1)));
+            return o;
+        }
+
+        /** False once part of the track it goes over was put together anew. */
+        boolean stands() {
+            for (int i = 0; i < path.size(); i++) if (path.get(i).dead) return false;
+            return true;
         }
 
         private static List<Section> beside(Section from, Section s, Section to) {
@@ -89,18 +101,15 @@ final class Traffic {
     /** The first train that would be stuck, after a no; null if only the asking one. */
     Train victim;
 
+    /** Whether a train could go all the way right now: then it is soon out of everyone's way. */
+    boolean clear(Train t, List<Section> path) {
+        for (Section s : path) if (s.taken(t) && !s.has(t)) return false;
+        return true;
+    }
+
     /** Whether a train may take these sections too. */
     boolean allows(Collection<Train> all, Train by, List<Section> more) {
         victim = null;
-        boolean clear = true;
-        for (Section s : by.way.path) {
-            if (s.taken(by) && !s.has(by)) {
-                clear = false;
-                break;
-            }
-        }
-        // It could go all the way right now: then it is out of everyone's way
-        if (clear) return true;
         asking = by;
         extra = new ArrayList<>();
         for (Section s : more) if (!s.has(by)) extra.add(s);
@@ -174,12 +183,14 @@ final class Traffic {
         int n = left.size();
         int[] was = new int[n];
         for (int i = 0; i < n; i++) was[i] = left.get(i).aside;
-        for (boolean any = true; any; ) {
+        int steps = 0;
+        for (boolean any = true; any && steps < MOST_STEPS; ) {
             any = false;
             for (int k = 0; k < n; k++) {
                 Train t = left.get(backwards ? n - 1 - k : k);
                 if (!step(t)) continue;
                 any = true;
+                steps++;
                 for (Train o : left) if (clear(o)) return true;
             }
         }
@@ -208,7 +219,14 @@ final class Traffic {
     /** Whether all of the rest of its way is free. */
     private boolean clear(Train t) {
         List<Section> path = t.way.path;
-        for (int i = t.aside < 0 ? 0 : t.way.stops.get(t.aside)[0]; i < path.size(); i++) if (!free(path.get(i), t) && free(t.way.other.get(i), t) < 0) return false;
+        int from = t.aside < 0 ? 0 : t.way.stops.get(t.aside)[0];
+        // What was in the way last time most likely still is
+        if (t.probe >= from && t.probe < path.size() && !free(path.get(t.probe), t) && free(t.way.other(t.probe), t) < 0) return false;
+        for (int i = from; i < path.size(); i++) {
+            if (free(path.get(i), t) || free(t.way.other(i), t) >= 0) continue;
+            t.probe = i;
+            return false;
+        }
         return true;
     }
 
@@ -219,18 +237,19 @@ final class Traffic {
 
     /** Settles on one of the tracks it could take at a place of its way. */
     private boolean pick(Train t, int i) {
-        int by = free(t.way.path.get(i), t) ? 0 : free(t.way.other.get(i), t) + 1;
+        int by = free(t.way.path.get(i), t) ? 0 : free(t.way.other(i), t) + 1;
         if (by == 0 && !free(t.way.path.get(i), t)) return false;
         t.picks[i] = (byte) by;
         return true;
     }
 
     private static Section taken(Train t, int i) {
-        return t.picks[i] == 0 ? t.way.path.get(i) : t.way.other.get(i).get(t.picks[i] - 1);
+        return t.picks[i] == 0 ? t.way.path.get(i) : t.way.other(i).get(t.picks[i] - 1);
     }
 
     private boolean free(Section s, Train t) {
-        return s.mark != mark || s.count == 0 || s.one == t || t.aside < 0 && s.has(t);
+        if (s.mark != mark || s.count == 0 || s.one == t) return true;
+        return s.one == null && t.aside < 0 && s.has(t);
     }
 
     private void enter(Section s, Train t) {

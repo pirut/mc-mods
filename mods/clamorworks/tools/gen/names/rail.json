@@ -1,1 +1,15 @@
-{"blocks": {}, "items": {}, "entities": {}, "no_loot": [], "axe": []}
+{
+  "blocks": {
+    "station_post": ["Station Post", "Stand where the train comes from and put it beside the rail. Use it to name the station."],
+    "rail_signal": ["Rail Signal", "Stand where the train comes from and put it beside the rail. One train at a time goes past it."],
+    "chain_signal": ["Chain Signal", "Put it before a crossing: trains only go in if they can get out again."]
+  },
+  "items": {
+    "engine": ["Engine", "Pulls a train. Burns coal. Put it on any rail, get in and drive, or give it a route."],
+    "cargo_car": ["Cargo Car", "36 stacks. Put it on the rail behind a train to couple it."],
+    "tank_car": ["Tank Car", "Carries 2400 of one fluid. Pipes at a Station Post fill and empty it."]
+  },
+  "entities": {"engine": "Engine", "cargo_car": "Cargo Car", "tank_car": "Tank Car", "coupled_cart": "Minecart"},
+  "no_loot": [],
+  "axe": ["station_post"]
+}

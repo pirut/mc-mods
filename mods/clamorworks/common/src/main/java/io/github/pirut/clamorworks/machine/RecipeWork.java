@@ -7,6 +7,7 @@ import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Recipes;
 import io.github.pirut.clamorworks.core.plate.Tuning;
+import io.github.pirut.clamorworks.world.Works;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Player;
@@ -187,7 +188,12 @@ final class RecipeWork extends Work {
         if (made != null && tanks[FLUIDS_IN].room() < made.amount()) return;
         extra -= 1;
         for (int i = 0; i < out.length; i++) m.put(i, new ItemStack(out[i], recipe.out().get(i).count()));
-        if (made != null) tanks[FLUIDS_IN].amount += made.amount();
+        if (made != null) made(made);
+    }
+
+    private void made(FluidAmount f) {
+        tanks[FLUIDS_IN].amount += f.amount();
+        Works.made(m.getLevel(), f.fluid(), f.amount());
     }
 
     @Override
@@ -196,10 +202,16 @@ final class RecipeWork extends Work {
     }
 
     private void finish() {
-        for (int i = 0; i < in.length; i++) m.input(i).shrink(recipe.in().get(i).count());
-        for (int i = 0; i < recipe.fluidIn().size(); i++) tanks[i].amount -= recipe.fluidIn().get(i).amount();
+        for (int i = 0; i < in.length; i++) {
+            Works.used(m.getLevel(), m.input(i).getItem(), recipe.in().get(i).count());
+            m.input(i).shrink(recipe.in().get(i).count());
+        }
+        for (int i = 0; i < recipe.fluidIn().size(); i++) {
+            Works.used(m.getLevel(), tanks[i].fluid, recipe.fluidIn().get(i).amount());
+            tanks[i].amount -= recipe.fluidIn().get(i).amount();
+        }
         for (int i = 0; i < out.length; i++) m.put(i, new ItemStack(out[i], recipe.out().get(i).count()));
-        if (recipe.fluidOut() != null) tanks[FLUIDS_IN].amount += recipe.fluidOut().amount();
+        if (recipe.fluidOut() != null) made(recipe.fluidOut());
         extra();
         m.setChanged();
     }

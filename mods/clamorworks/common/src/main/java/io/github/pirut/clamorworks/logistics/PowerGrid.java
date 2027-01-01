@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.MinecraftServer;
@@ -37,7 +38,12 @@ public final class PowerGrid {
         final List<PostBlockEntity> posts = new ArrayList<>();
         final List<BlockEntity> machines = new ArrayList<>();
         Stats stats = Stats.NONE;
+        /** Ticks it has given less than half of what was wanted. */
+        int shortFor;
     }
+
+    /** All networks of all levels together, as of the last tick. */
+    public record Totals(double supply, double demand, double used, double stored, double capacity, int posts) {}
 
     /** Wires strung from one new post, and the most any post takes. */
     private static final int NEW_WIRES = 5, MOST_WIRES = 10;
@@ -83,6 +89,48 @@ public final class PowerGrid {
             BlockPos at = p.getBlockPos();
             if (Math.abs(at.getX() - pos.getX()) <= r && Math.abs(at.getZ() - pos.getZ()) <= r) p.rescan = true;
         }
+    }
+
+    public static Totals totals() {
+        double supply = 0, demand = 0, used = 0, stored = 0, capacity = 0;
+        int posts = 0;
+        for (PowerGrid g : GRIDS.values()) {
+            for (Net n : g.nets) {
+                supply += n.stats.supply;
+                demand += n.stats.demand;
+                // What was wanted and given: that is what the machines used, whether it came from engines or from batteries
+                used += n.stats.demand * n.stats.satisfaction;
+                stored += n.stats.stored;
+                capacity += n.stats.capacity;
+                posts += n.stats.posts;
+            }
+        }
+        return new Totals(supply, demand, used, stored, capacity, posts);
+    }
+
+    /** Visits one post of every network that has been short of power for this long. */
+    public static void forShort(ServerLevel level, int ticks, Consumer<BlockPos> visitor) {
+        PowerGrid g = GRIDS.get(level);
+        if (g != null) for (Net n : g.nets) if (n.shortFor >= ticks && !n.posts.isEmpty()) visitor.accept(n.posts.get(0).getBlockPos());
+    }
+
+    public interface PostVisitor {
+        /** @param reach blocks around it that get power. @param met 0..1 of what its network wants, -1 if nothing there wants or makes any */
+        void post(BlockPos pos, int reach, double met);
+    }
+
+    public static void forEachPost(ServerLevel level, PostVisitor visitor) {
+        PowerGrid g = GRIDS.get(level);
+        if (g == null) return;
+        for (PostBlockEntity p : g.posts.values()) {
+            Stats s = p.net == null ? Stats.NONE : p.net.stats;
+            visitor.post(p.getBlockPos(), p.kind().supply, s.machines == 0 ? -1 : s.satisfaction);
+        }
+    }
+
+    /** A post's switch was thrown. */
+    void switched() {
+        rewire = true;
     }
 
     private Net netAt(BlockPos pos) {
@@ -194,13 +242,15 @@ public final class PowerGrid {
             while (!queue.isEmpty()) {
                 PostBlockEntity p = queue.remove(queue.size() - 1);
                 net.posts.add(p);
+                // Switched off: still feeds what is around it, if anything there makes power, but nothing goes along its wires
+                if (!p.conducts()) continue;
                 for (int i = p.wireCount() - 1; i >= 0; i--) {
                     BlockPos far = p.wire(i);
                     PostBlockEntity other = posts.get(far.asLong());
                     if (other == null) {
                         // Its other end went while this chunk was away
                         if (level.isLoaded(far) && !(level.getBlockState(far).getBlock() instanceof PostBlock)) p.removeWire(far);
-                    } else if (other.net == null) {
+                    } else if (other.net == null && other.conducts()) {
                         other.net = net;
                         queue.add(other);
                     }
@@ -282,6 +332,7 @@ public final class PowerGrid {
             }
             node.powerTick(r.satisfaction(), r.used());
         }
+        net.shortFor = demand > 0 && r.satisfaction() < 0.5 ? net.shortFor + 1 : 0;
         net.stats = new Stats(demand, supply, r.used() * supply, stored + r.storedDelta(), capacity, r.satisfaction(), net.posts.size(), n);
     }
 }

@@ -3,11 +3,14 @@ package io.github.pirut.clamorworks.world;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.logic.Sig;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -37,12 +40,20 @@ public final class Works {
         if (!stack.isEmpty()) used(level, stack.getItem(), stack.getCount());
     }
 
+    /** Boilers count every tick. */
+    private static final String[] FLUIDS = Arrays.stream(Fluid.values()).map(f -> Sig.fluid(f.name())).toArray(String[]::new);
+
     public static void made(Level level, Fluid fluid, long n) {
-        if (level instanceof ServerLevel s && n > 0) hooks.count(s, Sig.fluid(fluid.name()), n, true);
+        if (level instanceof ServerLevel s && n > 0) hooks.count(s, FLUIDS[fluid.ordinal()], n, true);
     }
 
     public static void used(Level level, Fluid fluid, long n) {
-        if (level instanceof ServerLevel s && n > 0) hooks.count(s, Sig.fluid(fluid.name()), n, false);
+        if (level instanceof ServerLevel s && n > 0) hooks.count(s, FLUIDS[fluid.ordinal()], n, false);
+    }
+
+    /** Noise made, in Din. Called by {@code skarn.Din} for everything that is emitted: nobody else has to. */
+    public static void noise(Level level, double amount) {
+        if (level instanceof ServerLevel s && amount > 0) hooks.noise(s, amount);
     }
 
     // ------------------------------------------------------------------ alerts
@@ -100,10 +111,29 @@ public final class Works {
         return LAYERS;
     }
 
+    /**
+     * What a player can order for a place picked on the map: "Fire here", "Walk here". {@code act} runs on the server and answers the player
+     * itself. A map screen lists them for the place under the pointer and calls {@code gear.GearNet.orderFromMap}.
+     */
+    public record MapOrder(String id, Component name, String icon, BiConsumer<ServerPlayer, BlockPos> act) {}
+
+    private static final Map<String, MapOrder> ORDERS = new LinkedHashMap<>();
+
+    /** Adds an order, while the mod starts up. The position's height is that of the ground if it is known, and 0 if not. */
+    public static void mapOrder(String id, Component name, String icon, BiConsumer<ServerPlayer, BlockPos> act) {
+        ORDERS.put(id, new MapOrder(id, name, icon, act));
+    }
+
+    public static Map<String, MapOrder> mapOrders() {
+        return ORDERS;
+    }
+
     // ------------------------------------------------------------------ filled in by the logic package
 
     public interface Hooks {
         void count(ServerLevel level, String what, long n, boolean made);
+
+        void noise(ServerLevel level, double amount);
 
         void alert(ServerLevel level, BlockPos at, Alert kind, Component what);
     }
@@ -111,6 +141,9 @@ public final class Works {
     private static Hooks hooks = new Hooks() {
         @Override
         public void count(ServerLevel level, String what, long n, boolean made) {}
+
+        @Override
+        public void noise(ServerLevel level, double amount) {}
 
         @Override
         public void alert(ServerLevel level, BlockPos at, Alert kind, Component what) {}

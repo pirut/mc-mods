@@ -53,7 +53,7 @@ final class ReactorWork extends Work {
     void tick(ServerLevel level) {
         HeatGrid grid = HeatGrid.of(level);
         if (node == null) node = grid.add(m.getBlockPos(), Reactor.MASS, temp);
-        if (level.getGameTime() % 5 == 0) cut = powered(level);
+        if (level.getGameTime() % 5 == 0) cut = !m.allowed() || powered(level);
         ItemStack cells = m.input(CELLS);
         if (reactor.empty() && !cut && reactor.drive() > 0 && !cells.isEmpty() && roomForSpent()) {
             reactor.load(cells.is(HeatContent.BRIGHT_CELL.get()));
@@ -94,11 +94,11 @@ final class ReactorWork extends Work {
 
     /** Ash goes to the slot; if the other kind lies there it drops in front, rather than being lost. */
     private void give(ServerLevel level, ItemStack ash) {
-        Works.made(level, ash);
         if (m.fits(0, ash)) {
             m.put(0, ash);
             return;
         }
+        Works.made(level, ash);
         BlockPos at = m.getBlockPos().relative(m.facing(), spec.radius() + 1);
         net.minecraft.world.Containers.dropItemStack(level, at.getX(), at.getY(), at.getZ(), ash);
     }
@@ -191,11 +191,11 @@ final class ReactorWork extends Work {
         return (int) temp();
     }
 
-    /** Drive, song in percent, heat made a tick. */
+    /** Drive (and {@link Reactor#CUT}), song in percent, heat made a tick. */
     @Override
     int dial(int i) {
         return switch (i) {
-            case 0 -> reactor.drive();
+            case 0 -> reactor.drive() + (cut ? Reactor.CUT : 0);
             case 1 -> (int) Math.round(100 * reactor.song());
             default -> (int) Math.max(0, reactor.made());
         };

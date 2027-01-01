@@ -19,6 +19,7 @@ import net.minecraft.server.level.TicketType;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -71,9 +72,11 @@ final class LongShots {
         if (!level.isLoaded(at)) return;
         GeodeBlockEntity nest = Targets.nest(level, at);
         boolean hit = nest != null;
+        // From the map only x and z are known: it goes off on the ground
+        Vec3 to = hit ? s.to : new Vec3(s.to.x, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, at.getX(), at.getZ()), s.to.z);
         // The burst hurts nests in its circle by itself
-        Bursts.burst(level, s.to.add(0, 0.6, 0), RADIUS, s.damage, null, null);
-        level.playSound(null, s.to.x, s.to.y, s.to.z, SoundEvents.DEEPSLATE_BREAK, SoundSource.BLOCKS, 4, 0.5f);
+        Bursts.burst(level, to.add(0, 0.6, 0), RADIUS, s.damage, null, null);
+        level.playSound(null, to.x, to.y, to.z, SoundEvents.DEEPSLATE_BREAK, SoundSource.BLOCKS, 4, 0.5f);
         if (level.isLoaded(s.gun) && level.getBlockEntity(s.gun) instanceof LongGunBlockEntity gun) gun.landed(level, at, hit);
         if (hit) answer(level, at, s.gun);
     }

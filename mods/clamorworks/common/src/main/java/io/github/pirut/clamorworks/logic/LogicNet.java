@@ -28,7 +28,7 @@ public final class LogicNet {
             LIVE = Clamorworks.id("logic_live"), DIVIDER = Clamorworks.id("divider"), PAGE = Clamorworks.id("ledger_page"), ALERT = Clamorworks.id("alert"),
             TILES = Clamorworks.id("map_tiles"), MARKS = Clamorworks.id("map_marks");
     /** To the server. */
-    private static final ResourceLocation ASK = Clamorworks.id("logic_ask"), SET = Clamorworks.id("logic_set"), CUT = Clamorworks.id("logic_cut"),
+    private static final ResourceLocation ASK = Clamorworks.id("logic_ask"), SET = Clamorworks.id("logic_set"), CUT = Clamorworks.id("logic_cut"), EDIT = Clamorworks.id("logic_edit"),
             DIVIDER_SET = Clamorworks.id("divider_set"), ASK_PAGE = Clamorworks.id("ledger_ask"), ASK_MAP = Clamorworks.id("map_ask");
 
     /** What the client does with each; set at its start, so nothing here names a client class. */
@@ -54,10 +54,19 @@ public final class LogicNet {
         Net.toServer(ASK, (player, t) -> {
             SignalWorld.Knot k = knot(player, t);
             if (k != null) Net.send(player, LIVE, live(player.serverLevel(), k));
+            else Net.send(player, LIVE, at(BlockPos.of(t.getLong("pos"))));
+        });
+        Net.toServer(EDIT, (player, t) -> {
+            BlockPos pos = BlockPos.of(t.getLong("pos"));
+            if (near(player, pos)) open(player, pos);
         });
         Net.toServer(SET, (player, t) -> {
-            SignalWorld.Knot k = knot(player, t);
-            if (k == null || !SignalWorld.of(player.serverLevel()).set(k, t.getString("set"))) return;
+            BlockPos pos = BlockPos.of(t.getLong("pos"));
+            SignalWorld w = SignalWorld.of(player.serverLevel());
+            SignalWorld.Knot k = near(player, pos) ? w.make(pos) : null;
+            if (k == null) return;
+            w.set(k, t.getString("set"));
+            w.tidy(k);
             BlockState s = player.level().getBlockState(k.pos);
             if (k.kind == KnotKind.CONSTANT && s.getBlock() instanceof LogicBlock) {
                 player.level().setBlock(k.pos, s.setValue(LogicBlock.ON, k.set.startsWith("1")), 2);
@@ -128,6 +137,7 @@ public final class LogicNet {
         if (sort != null) t.putInt("sort", sort.ordinal());
         t.putBoolean("condition", port != null && port.takesCondition());
         Net.send(player, OPEN, t);
+        SignalWorld.of(level).tidy(k);
     }
 
     /** Opens the small screen of a divider. */
@@ -147,7 +157,8 @@ public final class LogicNet {
         t.putLong("pos", k.pos.asLong());
         t.put("in", write(g.heard(k.node, SignalGraph.IN)));
         t.put("out", write(k.node.said()));
-        t.putBoolean("met", k.tie != null ? k.tie.met() : !(k.node.brain() instanceof Comparer c) || c.on());
+        if (k.kind == KnotKind.TIE) t.putString("set", k.set);
+        t.putBoolean("met", k.tie != null ? SignalWorld.met(k) : !(k.node.brain() instanceof Comparer c) || c.on());
         t.putInt("cables", k.node.cables());
         return t;
     }
@@ -176,6 +187,11 @@ public final class LogicNet {
 
     public static void ask(BlockPos pos) {
         Net.sendToServer(ASK, at(pos));
+    }
+
+    /** Asks for the screen of a block's condition, tied or not. */
+    public static void edit(BlockPos pos) {
+        Net.sendToServer(EDIT, at(pos));
     }
 
     public static void set(BlockPos pos, String set) {

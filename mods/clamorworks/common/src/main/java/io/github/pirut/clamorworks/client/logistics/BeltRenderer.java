@@ -55,7 +55,7 @@ public final class BeltRenderer implements BlockEntityRenderer<BeltBlockEntity> 
         int kind = BeltTracks.kind(cell), dir = cell.spec.dir(), tier = block.tier.ordinal();
         boolean divider = cell.spec.kind() == BeltGraph.Kind.DIVIDER;
         if (away < SURFACE_RANGE) {
-            double moved = world.clock(partialTick) * cell.spec.speed() / BeltGraph.UNIT;
+            double moved = cell.stopped() ? 0 : world.clock(partialTick) * cell.spec.speed() / BeltGraph.UNIT;
             int s = divider ? BeltTracks.CROSSING : kind;
             surface(b, BeltTracks.surface(s, dir), BeltTracks.margin(s), sheet(tier), (float) (moved - Math.floor(moved)));
         }
@@ -118,6 +118,8 @@ public final class BeltRenderer implements BlockEntityRenderer<BeltBlockEntity> 
         boolean left = false;
         int dir = cell.spec.dir(), from = BeltTracks.from(kind), to = BeltTracks.to(kind);
         boolean divider = cell.spec.kind() == BeltGraph.Kind.DIVIDER;
+        // Nobody knows which side it came in from, so it is only seen once it has reached the middle
+        if (cell.sideFed()) from = BeltGraph.UNIT / 2 - 32;
         float[] track = BeltTracks.track(kind, dir, lane);
         for (int i = 0; i < n; i++) {
             int prev = cell.prevPos(lane, i), pos = cell.pos(lane, i);
@@ -158,15 +160,20 @@ public final class BeltRenderer implements BlockEntityRenderer<BeltBlockEntity> 
      * out to be full the item goes elsewhere after all and is seen to jump.
      */
     private int way(BeltGraph.Cell<ItemStack> cell, int lane, int i, ItemStack stack) {
-        boolean sides = exits[1] || exits[2];
-        if (cell.filter != null && (cell.filter.test(stack) || !sides)) return BeltTracks.STRAIGHT;
-        boolean front = exits[0] && cell.filter == null;
+        int only = cell.filter == null ? -1 : cell.filterOut();
+        if (only >= 0 && (cell.filter.test(stack) || !exits[(only + 1) % 3] && !exits[(only + 2) % 3])) return turn(only);
+        int first = cell.firstOut();
+        if (first >= 0 && first != only && exits[first] && i == 0) return turn(first);
         int k = cell.phase() >> 1 + 2 * lane & 3;
         for (int seen = 0, tries = 0; tries < 12; tries++, k++) {
             int e = k % 3;
-            if ((e == 0 ? front : exits[e]) && seen++ == i) return e == 0 ? BeltTracks.STRAIGHT : e == 1 ? BeltTracks.TURN_LEFT : BeltTracks.TURN_RIGHT;
+            if (e != only && exits[e] && seen++ == i) return turn(e);
         }
         return BeltTracks.STRAIGHT;
+    }
+
+    private static int turn(int exit) {
+        return exit == 0 ? BeltTracks.STRAIGHT : exit == 1 ? BeltTracks.TURN_LEFT : BeltTracks.TURN_RIGHT;
     }
 
     // ------------------------------------------------------------------ range

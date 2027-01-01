@@ -6,10 +6,15 @@ import io.github.pirut.clamorworks.core.rail.RailGraph.Piece;
 import io.github.pirut.clamorworks.core.rail.RailGraph.Section;
 import io.github.pirut.clamorworks.core.rail.RailGraph.Signal;
 import io.github.pirut.clamorworks.core.rail.RailGraph.Station;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import java.util.TreeMap;
 
 /**
@@ -32,8 +37,8 @@ public final class RailNet {
 
     /** Ticks a train stands at a station at least, and between two looks for a way. */
     static final int SHORTEST_STAND = 20;
-    private static final int LOOK_EVERY = 20, ASK_MOVING = 3, ASK_WAITING = 6, DETOUR_EVERY = 160, FAVOUR_AFTER = 900, FAVOUR_FOR = 400, TURN_AFTER = 1200,
-            STANDSTILL = 800, PATIENCE = 1200;
+    private static final int LOOK_EVERY = 20, ASK_MOVING = 3, ASK_WAITING = 6, ASK_AGAIN = 15, DETOUR_EVERY = 160, FAVOUR_AFTER = 900, FAVOUR_FOR = 400, TURN_AFTER = 1200,
+            STANDSTILL = 300, PATIENCE = 700;
     /** How far apart two trains may stand to be coupled, and how long a train can get. */
     public static final long COUPLE_REACH = (long) (1.8 * RailGraph.BLOCK);
     public static final int MOST_CARS = 32;
@@ -44,7 +49,9 @@ public final class RailNet {
     private final Finder finder = new Finder(graph);
     private final Traffic traffic = new Traffic();
     private int nextTrain = 1, nextCar = 1;
-    private long ticks; public static int[] OVER = new int[4]; public static boolean DBG = Boolean.getBoolean("dbg");
+    private long ticks;
+    /** How many more searches for a way, and looks at the whole traffic, this tick may still make. */
+    private int searches, plays;
     /** Ticks since any train that drives itself moved or stood loading: when nothing goes at all, caution only makes it worse. */
     private int still;
     /** From research: factors on top speed, pull and brakes. */
@@ -463,6 +470,8 @@ public final class RailNet {
         settle();
         ticks++;
         still++;
+        searches = 3 + trains.size() / 30;
+        plays = 2 + trains.size() / 50;
         favour();
         // Who waited longest asks first
         List<Train> waiting = null;
@@ -487,6 +496,7 @@ public final class RailNet {
             t.mood = Mood.BROKEN_TRACK;
             return;
         }
+        if (t.unplanned && searches > 0 && t.auto) plan(t);
         if (!t.auto) {
             byHand(t);
             return;
@@ -541,9 +551,15 @@ public final class RailNet {
         };
     }
 
-    /** Looks for the way from the station it stands at, or is bound for, to the stop after it. */
+    /** Looks for the way from the station it stands at, or is bound for, to the stop after it. Put off if many others were looked for this tick. */
     private void plan(Train t) {
         t.next = null;
+        t.unplanned = searches <= 0;
+        if (t.unplanned) {
+            reclaim(t);
+            return;
+        }
+        searches--;
         if (t.stops.size() > 1) {
             if (t.state == Train.State.LOADING) {
                 t.next = finder.find(t, t.stops.get((t.stop + 1) % t.stops.size()).station, true, true);
@@ -570,6 +586,12 @@ public final class RailNet {
             t.state = Train.State.GOING;
             return;
         }
+        if (searches <= 0 || plays <= 0) {
+            t.lastTry = 1;
+            return;
+        }
+        searches--;
+        plays--;
         String name = t.stops.get(t.stop).station;
         // Standing there already
         Station here = standsAt(t, name);
@@ -605,8 +627,7 @@ public final class RailNet {
         // Like is compared with like: the way after this one joins in once it goes
         t.next = null;
         reclaim(t);
-        boolean nw = traffic.noWorse(trains.values(), before); if (!nw && still >= STANDSTILL) { OVER[1]++; if (DBG) System.out.println(ticks + " caution " + t); }
-        if (still < STANDSTILL && t.waited < PATIENCE && !nw) {
+        if (still < STANDSTILL && t.waited < PATIENCE && !traffic.noWorse(trains.values(), before)) {
             t.route = null;
             t.next = hope;
             t.way = was;
@@ -705,8 +726,8 @@ public final class RailNet {
         long need = (long) ((Train.braking(v, brake) + 2 * v + 1) * RailGraph.BLOCK);
         if (t.route != null && t.room() < need && t.leg < t.route.pieces.length && --t.retry <= 0) {
             for (int i = 0; i < 8 && t.room() < need && t.leg < t.route.pieces.length; i++) {
-                if (extend(t)) continue;
                 t.retry = t.speed > 0 ? ASK_MOVING : ASK_WAITING;
+                if (extend(t)) continue;
                 break;
             }
         }
@@ -729,8 +750,22 @@ public final class RailNet {
 
     /** On the way without a way: the track changed, or it was sent elsewhere. */
     private void reroute(Train t) {
+        if (searches <= 0) {
+            t.lastTry = 0;
+            return;
+        }
+        searches--;
         String name = t.stops.get(t.stop).station;
-        Route r = finder.find(t, name, t.speed == 0, false);
+        Route r = finder.find(t, name, t.speed == 0, t.extra);
+        if (r == null && finder.known && !finder.free) {
+            // It can't wait out here on the line for a place
+            r = finder.find(t, name, t.speed == 0, true);
+            if (r != null) {
+                take(t, r);
+                t.extra = true;
+                return;
+            }
+        }
         if (r == null) {
             if (t.speed == 0) t.mood = !finder.known ? Mood.NO_STATION : finder.free ? Mood.NO_WAY : Mood.STATION_FULL;
             reclaim(t);
@@ -767,6 +802,9 @@ public final class RailNet {
 
     /** Waiting for a while: perhaps there is another way round, or another post, that is clear by now. */
     private void detour(Train t) {
+        if (searches <= 0 || plays <= 0) return;
+        searches--;
+        plays--;
         boolean circle = circle(t), turn = t.waited >= (circle ? TURN_AFTER / 4 : TURN_AFTER) && t.waited % DETOUR_EVERY == 0;
         String name = t.stops.get(t.stop).station;
         Route r = null;
@@ -781,7 +819,6 @@ public final class RailNet {
             if (r != null && r.cost > finder.cost(t, t.route, t.leg) - 12) r = null;
         }
         unlock();
-        if (DBG && ticks > 15000 && ticks < 15080) System.out.println(ticks + " detour " + t + " circle " + circle + " turn " + turn + " -> " + (r == null ? null : r.length + " " + r.sections().stream().map(RailNet::name).toList()));
         if (r == null) return;
         boolean[] before = traffic.picture(trains.values());
         Route was = t.route, next = t.next;
@@ -867,27 +904,24 @@ public final class RailNet {
             t.wanted.addAll(newSections);
             return wait(t, why, who);
         }
-        if (!traffic.allows(trains.values(), t, newSections)) { if (still < STANDSTILL && t.waited < PATIENCE) return wait(t, Mood.LETTING_BY, traffic.victim); OVER[0]++; if (DBG) { System.out.println(ticks + " standstill " + t); dump(); } }
+        if (still < STANDSTILL && t.waited < PATIENCE && !traffic.clear(t, t.way.path)) {
+            if (plays <= 0) {
+                t.retry = 1;
+                return false;
+            }
+            plays--;
+            if (!traffic.allows(trains.values(), t, newSections)) {
+                if (t.speed == 0) t.retry = ASK_AGAIN;
+                return wait(t, Mood.LETTING_BY, traffic.victim);
+            }
+        }
         still = 0;
-        if (DBG && ticks < 0) { System.out.println(ticks + " grant " + t + " " + newSections.stream().map(RailNet::name).toList()); dump(); }
         for (int i = 0; i < newCells.size(); i++) t.lay(newCells.get(i), newWays.get(i) & 3, newWays.get(i) >> 2, graph);
         t.leg = k;
         t.cellAt = at;
         reclaim(t);
         return true;
     }
-
-    void dump() {
-        Map<Section, String> names = new java.util.IdentityHashMap<>();
-        for (Train t : trains.values()) for (Section s : t.held) names.put(s, name(s));
-        for (Train t : trains.values()) {
-            StringBuilder b = new StringBuilder("  " + t + " " + t.state + " " + t.mood + " waited " + t.waited + " behind " + t.behind + " len " + t.length() + " at " + t.cellOf(t.front()) + " tail " + t.cellOf(0) + " stop " + t.stops.get(t.stop).station + " goal " + (t.route == null ? null : t.route.goal.cell + (t.route.back ? " back" : "")) + "\n     way:");
-            int n = 0;
-            for (Section s : t.way.path) { b.append(" ").append(name(s)); for (Train o : s.in) b.append("[" + o.id + "]"); for (int[] st : t.way.stops) if (st[0] == n + 1) b.append("|"); n++; }
-            System.out.println(b);
-        }
-    }
-    static String name(Section s) { Cell c = s.pieces.get(0).cells[0]; for (Piece p : s.pieces) for (Cell x : p.cells) if (x.x < c.x || x.x == c.x && x.z < c.z) c = x; return c.x + "," + c.z; }
 
     private static boolean inWay(Train t, Train of) {
         for (Section s : of.wanted) if (s.has(t)) return true;
@@ -973,11 +1007,16 @@ public final class RailNet {
 
     /** Trains look at their track again: rails put back in place count as the same, and track ahead that is gone is given up. */
     private void mend() {
+        List<Train> hit = new ArrayList<>();
         for (Train t : trains.values()) {
+            boolean dead = t.torn;
+            for (Section s : t.held) dead |= s.dead;
+            if (!dead) continue;
+            hit.add(t);
             for (Section s : t.held) s.in.remove(t);
             t.forget();
         }
-        for (Train t : trains.values()) {
+        for (Train t : hit) {
             int cut = -1;
             t.torn = false;
             for (int i = 0; i < t.size(); i++) {
@@ -993,26 +1032,178 @@ public final class RailNet {
                 else if (cut < 0) cut = i;
             }
             for (int i = 0; i < t.size(); i++) if (!t.cellOf(i).gone) t.hold(t.cellOf(i), graph);
-            if (cut >= 0) {
-                t.trim(cut, graph);
-                t.route = null;
-            }
-            if (t.route != null && !t.route.stands(t.leg)) t.route = null;
-            if (t.route == null && t.state == Train.State.GOING) t.lastTry = 0;
+            if (cut < 0) continue;
+            t.trim(cut, graph);
+            t.route = null;
         }
         for (Train t : trains.values()) {
             if (!t.auto) continue;
-            if (t.next != null && !t.next.stands(0)) t.next = null;
-            if (t.next == null && (t.route != null || t.state == Train.State.LOADING)) plan(t);
-            else reclaim(t);
+            if (t.route != null && !t.route.stands(t.leg)) t.route = null;
+            if (t.route == null && t.state == Train.State.GOING) t.lastTry = 0;
+            if (t.next != null && !t.next.stands(0)) {
+                t.next = null;
+                t.unplanned = t.route != null || t.state == Train.State.LOADING;
+            }
+            if (!t.way.stands()) reclaim(t);
         }
+    }
+
+    // ------------------------------------------------------------------ saving
+
+    private static final int FORMAT = 1;
+
+    /** Everything but what is in the cars. Trains come back standing where they were; those that drive themselves go on from there. */
+    public byte[] write() {
+        settle();
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream(64 + graph.size() * 14);
+        try (DataOutputStream out = new DataOutputStream(bytes)) {
+            out.writeInt(FORMAT);
+            out.writeInt(nextTrain);
+            out.writeInt(nextCar);
+            out.writeInt(graph.size());
+            for (Cell c : graph.cells()) {
+                place(out, c.x, c.y, c.z);
+                out.writeByte(c.shape | (c.bendy ? 16 : 0));
+                out.writeByte(c.points);
+            }
+            out.writeInt(graph.signals.size());
+            for (Signal s : graph.signals.values()) {
+                place(out, s.x, s.y, s.z);
+                out.writeByte(s.dir | s.kind << 2);
+            }
+            out.writeInt(graph.stations.size());
+            for (Station s : graph.stations.values()) {
+                place(out, s.x, s.y, s.z);
+                out.writeByte(s.dir);
+                out.writeUTF(s.name);
+                out.writeInt(s.color);
+                out.writeInt(s.limit);
+            }
+            out.writeInt(trains.size());
+            for (Train t : trains.values()) write(out, t);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return bytes.toByteArray();
+    }
+
+    private static void write(DataOutputStream out, Train t) throws IOException {
+        out.writeInt(t.id);
+        out.writeUTF(t.name);
+        out.writeBoolean(t.auto);
+        out.writeInt(t.stop);
+        // Standing at a station, it has not finished there
+        out.writeInt(t.state == Train.State.LOADING ? t.since : -1);
+        out.writeInt(t.stops.size());
+        for (Stop s : t.stops) {
+            out.writeUTF(s.station);
+            out.writeByte(s.leave.ordinal());
+            out.writeInt(s.seconds);
+            out.writeInt(s.atMost);
+        }
+        out.writeInt(t.cars.size());
+        for (Car c : t.cars) {
+            out.writeInt(c.id);
+            out.writeByte(c.kind.ordinal() | (c.flipped ? 64 : 0));
+            out.writeDouble(c.load);
+            out.writeDouble(c.heat);
+        }
+        int n = t.front() + 1;
+        out.writeInt(n);
+        for (int i = 0; i < n; i++) {
+            place(out, t.cellOf(i).x, t.cellOf(i).y, t.cellOf(i).z);
+            out.writeByte(t.inOf(i) | t.outOf(i) << 2);
+        }
+        out.writeLong(t.endOf(n - 1) - t.nose());
+    }
+
+    private static void place(DataOutputStream out, int x, int y, int z) throws IOException {
+        out.writeInt(x);
+        out.writeInt(y);
+        out.writeInt(z);
+    }
+
+    /** Fills an empty net. Trains whose track is not there are left out; {@code lost} gets their cars. */
+    public void read(byte[] bytes, java.util.function.Consumer<Car> lost) {
+        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
+            if (in.readInt() != FORMAT) return;
+            nextTrain = in.readInt();
+            nextCar = in.readInt();
+            for (int n = in.readInt(); n > 0; n--) {
+                int x = in.readInt(), y = in.readInt(), z = in.readInt(), shape = in.readByte(), points = in.readByte();
+                graph.put(x, y, z, shape & 15, (shape & 16) != 0);
+                graph.addPoints(graph.get(x, y, z), points);
+            }
+            for (int n = in.readInt(); n > 0; n--) {
+                int x = in.readInt(), y = in.readInt(), z = in.readInt(), s = in.readByte();
+                graph.signal(x, y, z, s & 3, s >> 2);
+            }
+            for (int n = in.readInt(); n > 0; n--) {
+                Station s = graph.station(in.readInt(), in.readInt(), in.readInt(), in.readByte());
+                s.name = in.readUTF();
+                s.color = in.readInt();
+                s.limit = in.readInt();
+            }
+            settle();
+            for (int n = in.readInt(); n > 0; n--) readTrain(in, lost);
+            for (Train t : trains.values()) {
+                if (t.state != Train.State.LOADING) continue;
+                Station s = standsAt(t, t.stops.get(t.stop).station);
+                int since = t.since;
+                if (s == null) t.state = Train.State.READY;
+                else arrive(t, s);
+                t.since = since;
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public void read(byte[] bytes) {
+        read(bytes, c -> {});
+    }
+
+    private void readTrain(DataInputStream in, java.util.function.Consumer<Car> lost) throws IOException {
+        Train t = new Train(in.readInt(), in.readUTF());
+        t.auto = in.readBoolean();
+        t.stop = in.readInt();
+        t.since = in.readInt();
+        for (int n = in.readInt(); n > 0; n--) t.stops.add(new Stop(in.readUTF(), Stop.Leave.of(in.readByte()), in.readInt(), in.readInt()));
+        for (int n = in.readInt(); n > 0; n--) {
+            int id = in.readInt(), kind = in.readByte();
+            Car c = new Car(id, CarKind.of(kind & 63));
+            c.flipped = (kind & 64) != 0;
+            c.load = in.readDouble();
+            c.heat = in.readDouble();
+            t.cars.add(c);
+        }
+        t.measure();
+        boolean fits = !t.cars.isEmpty();
+        List<Cell> cells = new ArrayList<>();
+        List<Integer> ways = new ArrayList<>();
+        for (int n = in.readInt(); n > 0; n--) {
+            Cell c = graph.get(in.readInt(), in.readInt(), in.readInt());
+            int way = in.readByte();
+            fits &= c != null && c.user == null && c.passes(way & 3, way >> 2 & 3);
+            cells.add(c);
+            ways.add(way);
+        }
+        long ahead = in.readLong();
+        if (!fits) {
+            t.cars.forEach(lost);
+            return;
+        }
+        for (int i = 0; i < cells.size(); i++) t.lay(cells.get(i), ways.get(i) & 3, ways.get(i) >> 2 & 3, graph);
+        t.setNose(t.end() - ahead, graph);
+        t.stop = t.stops.isEmpty() ? 0 : Math.max(0, Math.min(t.stops.size() - 1, t.stop));
+        t.state = !t.auto ? Train.State.PARKED : t.since >= 0 && !t.stops.isEmpty() ? Train.State.LOADING : Train.State.READY;
+        trains.put(t.id, t);
     }
 
     // ------------------------------------------------------------------ signals
 
     private void lights() {
         for (Section s; (s = graph.stirred.poll()) != null; ) for (Signal g : s.signals) if (g.section() == s) light(g);
-        if (DBG && ticks == 15000) dump();
         if (ticks % 5 == 0) for (Signal g : graph.signals.values()) light(g);
     }
 

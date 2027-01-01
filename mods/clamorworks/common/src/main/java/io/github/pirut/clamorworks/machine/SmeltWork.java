@@ -5,6 +5,7 @@ import io.github.pirut.clamorworks.core.Category;
 import io.github.pirut.clamorworks.core.Ing;
 import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Recipes;
+import io.github.pirut.clamorworks.world.Works;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
@@ -78,6 +79,7 @@ final class SmeltWork extends Work {
         progress += m.speed() * power;
         if (progress < ticks) return;
         progress -= ticks;
+        Works.used(level, in.getItem(), take);
         in.shrink(take);
         m.put(0, result.copy());
         // Only of our own recipes: a furnace can dry a sponge, and a wet one is easily had

@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.logistics.ArmBlock;
 import io.github.pirut.clamorworks.logistics.FlowBlock;
 import io.github.pirut.clamorworks.skarn.Din;
 import io.github.pirut.clamorworks.world.ItemPort;
+import io.github.pirut.clamorworks.world.Works;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -67,6 +68,7 @@ public final class Furnaces {
             if (simulate) return have.copyWithCount(n);
             ItemStack got = box.removeItem(slot, n);
             box.setChanged();
+            if (slot == RESULT) Works.made(box.getLevel(), got);
             return got;
         }
 
@@ -95,6 +97,7 @@ public final class Furnaces {
                 if (have.isEmpty()) box.setItem(slot, stack.copyWithCount(n));
                 else have.grow(n);
                 box.setChanged();
+                Works.used(box.getLevel(), stack.getItem(), n);
             }
             return n == stack.getCount() ? ItemStack.EMPTY : stack.copyWithCount(stack.getCount() - n);
         }

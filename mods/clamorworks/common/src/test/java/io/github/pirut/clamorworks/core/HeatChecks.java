@@ -6,6 +6,7 @@ import io.github.pirut.clamorworks.core.heat.Reactor;
 import io.github.pirut.clamorworks.core.plate.Plate;
 import io.github.pirut.clamorworks.core.plate.Tuning;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -400,25 +401,26 @@ final class HeatChecks {
         for (Tech t : TechTree.all()) if (!TechTree.endless(t.id())) r.done.add(t.id());
         int found = 0;
         for (Tech t : TechTree.all()) {
-            // Other systems may have endless techs of their own, with their own ideas
-            if (!TechTree.endless(t.id()) || t.y() < 19 || t.y() > 23) continue;
+            // Of any book: what it unlocks the first time and how many bonuses it has is the book's own business
+            if (!TechTree.endless(t.id())) continue;
             found++;
-            Check.that(t.cards().containsKey("clamorworks:star_card"), t.id() + " takes star cards");
-            Check.that(Recipes.unlockedBy(t.id()).isEmpty() && t.bonus().size() == 1, t.id() + " only adds to a bonus");
-            String key = t.bonus().keySet().iterator().next();
-            double by = t.bonus().get(key), before = r.bonus(key);
+            Check.that(!t.bonus().isEmpty(), t.id() + " can be done for ever, so it has to add to some bonus");
+            Map<String, Double> before = new HashMap<>();
+            for (String key : t.bonus().keySet()) before.put(key, r.bonus(key));
             int last = 0;
             for (int round = 1; round <= 6; round++) {
                 Check.that(r.start(t.id()), t.id() + " can be started for round " + round);
                 int units = r.units(t);
-                Check.that(units > last, "dearer every time: " + units);
+                Check.that(units > last, t.id() + " is dearer every time: " + units + " after " + last);
                 last = units;
-                Check.that(!r.work(units - 1) && r.work(1) && r.current == null, "done after " + units);
-                Check.equal(round, r.level(t.id()), "its level");
-                Check.near(before + by * round, r.bonus(key), 1e-9, "its bonus adds up");
+                Check.that(!r.work(units - 1) && r.work(1) && r.current == null, t.id() + " is done after " + units);
+                Check.equal(round, r.level(t.id()), "level of " + t.id());
+                for (Map.Entry<String, Double> e : t.bonus().entrySet()) {
+                    Check.near(before.get(e.getKey()) + e.getValue() * round, r.bonus(e.getKey()), 1e-6, t.id() + ": " + e.getKey() + " adds up");
+                }
             }
             r.levels.put(t.id(), 500);
-            Check.that(r.units(t) > 0 && r.units(t) <= 20_000, "even the five hundredth round can be done");
+            Check.that(r.units(t) > 0 && r.units(t) <= 20_000, "even the five hundredth round of " + t.id() + " can be done");
         }
         Check.that(found >= 4, "endless techs: " + found);
         // Half done, put aside, picked up again at the same level

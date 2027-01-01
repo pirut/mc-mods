@@ -175,7 +175,7 @@ public final class FluidGrid {
     }
 
     /** What a pump between two pipes (or tanks) moved, and why it was no more. */
-    public record Moved(@Nullable Fluid fluid, int amount, float fromLevel, boolean from, boolean to) {}
+    public record Moved(@Nullable Fluid fluid, int amount, float fromLevel, float toLevel, boolean from, boolean to) {}
 
     /**
      * Moves up to {@code max} out of the pipe or tank at one position into the one at another, both next to the machine at {@code pump}.
@@ -185,7 +185,9 @@ public final class FluidGrid {
     public Moved move(BlockPos pump, BlockPos from, BlockPos to, int max, boolean downhill) {
         settle();
         Net a = beside(pump, from), b = beside(pump, to);
-        if (a == null || b == null || a == b) return new Moved(a == null ? null : a.kind, 0, a == null ? 0 : (float) a.content.level(), a != null, b != null);
+        if (a == null || b == null || a == b) {
+            return new Moved(a == null ? null : a.kind, 0, a == null ? 0 : (float) a.content.level(), b == null ? 0 : (float) b.content.level(), a != null, b != null);
+        }
         Fluid f = a.content.fluid();
         int n = 0;
         if (f != null && (b.kind == null || b.kind == f)) {
@@ -199,7 +201,7 @@ public final class FluidGrid {
                 b.kind = f;
             }
         }
-        return new Moved(f, n, (float) a.content.level(), true, true);
+        return new Moved(f, n, (float) a.content.level(), (float) b.content.level(), true, true);
     }
 
     /** The network of the pipe or tank at a position, if it is open to the machine next to it. */

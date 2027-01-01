@@ -18,6 +18,7 @@ final class HeatLook {
         return switch (s) {
             case NO_PLATES -> todo(Txt.of("look.now.no_plates", "Empty. Open it and put tuning plates in"));
             case SWITCHED_OFF -> Txt.of("look.now.switched_off", "Switched off by redstone");
+            case SHUT -> Txt.of("look.now.shut", "Switched off. Open it to switch it on");
             case VALVE -> Txt.of("look.now.valve", "No power: lets %s run through by itself, one way", Status.fluid(arg));
             case NO_PIPE_BEHIND -> todo(Txt.of("look.now.no_pipe_behind", "Put a pipe or a tank behind it"));
             case NO_PIPE_AHEAD -> todo(Txt.of("look.now.no_pipe_ahead", "Put a pipe or a tank in front of it"));

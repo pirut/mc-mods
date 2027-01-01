@@ -165,7 +165,7 @@ final class RailChecks {
                 Check.that(t.endStep() > t.firstStep(), "a train has track");
                 for (long i = t.firstStep(); i < t.endStep(); i++) {
                     Cell c = t.stepCell(i);
-                    if (i > t.firstStep()) Check.that(t.stepCell(i - 1).link(t.stepWay(i - 1) >> 2 & 3) == c, "its track hangs together");
+                    if (i > t.firstStep() && t.mood() != Mood.BROKEN_TRACK) Check.that(t.stepCell(i - 1).link(t.stepWay(i - 1) >> 2 & 3) == c, "its track hangs together");
                     if (t.stepStart(i) >= t.nose()) continue;
                     Train o = under.put(RailGraph.key(c.x, c.y, c.z), t);
                     Check.that(o == null || o == t, "one train on a rail at a time: " + o + " and " + t + " at " + c);
@@ -523,9 +523,9 @@ final class RailChecks {
     static void loop() {
         for (int trains = 1; trains <= 6; trains++) {
             Yard y = ring(trains, trains > 4 ? 2 : 3);
-            y.run(6000, 2);
+            y.run(6000, 7);
             y.progress(5, trains + " trains on a ring");
-            y.run(6000, 2);
+            y.run(6000, 7);
             y.progress(5, trains + " trains still on a ring");
         }
     }
@@ -652,11 +652,13 @@ final class RailChecks {
     static void grid() {
         for (int seed = 0; seed < 14; seed++) {
             boolean open = seed % 2 == 1;
-            Yard y = city(seed, 2 + seed % 3, 2 + seed % 2, 6 + seed * 2, seed % 3 == 0 ? 7 : 4, open);
+            // At most half of the places in front of crossings are full: a grid with a train in every one can't move at all
+            int across = 2 + seed % 3, down = 2 + seed % 2;
+            Yard y = city(seed, across, down, Math.min(6 + seed * 2, across * down * 2), seed % 3 == 0 ? 7 : 4, open);
             int cars = y.cars();
-            y.run(6000, 5);
+            y.run(6000, 17);
             y.progress(1, "city " + seed);
-            y.run(10000, 5);
+            y.run(10000, 17);
             y.progress(2, "city " + seed + " later");
             Check.equal(cars, y.cars(), "no car is lost or made");
         }
@@ -711,17 +713,103 @@ final class RailChecks {
         for (int seed = 0; seed < 24; seed++) {
             Yard y = tangle(seed, 3 + seed % 3, 3 + seed % 9);
             int cars = y.cars();
-            y.run(8000, 3);
+            y.run(8000, 13);
             y.arrivals.clear();
-            y.run(8000, 3);
+            y.run(8000, 13);
             Check.equal(cars, y.cars(), "no car is lost or made");
             for (Train t : y.net.trains()) {
                 trains++;
                 if (y.arrivals.getOrDefault(t.id, 0) == 0) late++;
             }
-            if (System.getProperty("tangles") != null) System.out.println(seed + "\n" + y.moods());
         }
         System.out.printf("      random track: %d of %d trains found no way or no room in 400 s%n", late, trains);
+    }
+
+    /** The same railway run twice does the same to the last unit. */
+    static void sameAgain() {
+        Yard a = city(3, 3, 3, 14, 5, true), b = city(3, 3, 3, 14, 5, true);
+        for (int i = 0; i < 40; i++) {
+            a.run(100, 1000);
+            b.run(100, 1000);
+            Check.equal(a.hash(), b.hash(), "two runs agree after " + (i + 1) * 100 + " ticks");
+        }
+    }
+
+    /** Rails and signals taken away and put back while trains run: nothing touches, nothing is lost, and it all gets going again. */
+    static void roadworks() {
+        for (int seed = 0; seed < 8; seed++) {
+            Random r = new Random(seed);
+            Yard y = city(seed, 3, 2, 8, 4, seed % 2 == 0);
+            int cars = y.cars();
+            for (int round = 0; round < 60; round++) {
+                List<Cell> all = new ArrayList<>(y.net.graph.cells());
+                all.sort((p, q) -> p.x != q.x ? p.x - q.x : p.z - q.z);
+                List<int[]> out = new ArrayList<>();
+                int n = 1 + r.nextInt(4);
+                for (int i = 0; i < n; i++) {
+                    Cell c = all.get(r.nextInt(all.size()));
+                    if (!y.net.graph.remove(c.x, c.y, c.z)) continue;
+                    out.add(new int[] {c.x, c.y, c.z, c.shape()});
+                }
+                y.run(40 + r.nextInt(60), 3);
+                for (int[] c : out) y.net.graph.put(c[0], c[1], c[2], c[3], true);
+                y.run(40, 3);
+            }
+            Check.equal(cars, y.cars(), "no car is lost");
+            y.arrivals.clear();
+            y.run(9000, 9);
+            y.progress(1, "after the roadworks, city " + seed);
+        }
+    }
+
+    static void saving() {
+        Yard y = city(7, 3, 2, 9, 5, false);
+        y.run(700, 50);
+        byte[] kept = y.net.write();
+        Yard z = new Yard();
+        z.net.read(kept);
+        z.net.settle();
+        Check.equal(y.net.trains().size(), z.net.trains().size(), "as many trains");
+        Check.equal(y.net.graph.size(), z.net.graph.size(), "as much track");
+        Check.equal(y.net.graph.describe(), z.net.graph.describe(), "the same pieces");
+        for (Train t : y.net.trains()) {
+            Train o = z.net.train(t.id);
+            Check.equal(t.name, o.name, "name");
+            Check.equal(t.stops().size(), o.stops().size(), "route");
+            Check.equal(t.auto(), o.auto(), "running");
+            Check.equal(t.cars().size(), o.cars().size(), "cars");
+            for (int i = 0; i < t.cars().size(); i++) Check.equal(t.cars().get(i).id, o.cars().get(i).id, "the same cars in the same order");
+            float[] a = Yard.spot(t, t.nose()), b = Yard.spot(o, o.nose());
+            Check.near(0, Math.abs(a[0] - b[0]) + Math.abs(a[2] - b[2]), 1e-3, "in the same place");
+        }
+        z.look();
+        z.run(6000, 5);
+        z.progress(1, "after loading");
+    }
+
+    static void benchmark() {
+        Yard y = city(42, 8, 7, 100, 9, false);
+        y.run(1500, 1_000_000);
+        long start = System.nanoTime(), worst = 0;
+        int n = 4000;
+        for (int i = 0; i < n; i++) {
+            long t = System.nanoTime();
+            y.net.tick();
+            worst = Math.max(worst, System.nanoTime() - t);
+        }
+        double us = (System.nanoTime() - start) / 1e3 / n;
+        int going = 0;
+        for (Train t : y.net.trains()) if (t.speed() > 0) going++;
+        System.out.printf("rail: %d trains, %d cars, %,d rails: %.0f us a tick, slowest %.1f ms, %d moving%n", y.net.trains().size(), y.cars(),
+                y.net.graph.size(), us, worst / 1e6, going);
+        start = System.nanoTime();
+        for (int i = 0; i < 200; i++) {
+            y.net.graph.remove(40, 0, 14);
+            y.net.settle();
+            y.net.graph.put(40, 0, 14, RailGraph.EW, true);
+            y.net.settle();
+        }
+        System.out.printf("rail: one rail taken or put back: %.0f us%n", (System.nanoTime() - start) / 1e3 / 400);
     }
 
     private RailChecks() {}

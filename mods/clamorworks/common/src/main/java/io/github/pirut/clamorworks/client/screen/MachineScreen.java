@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.client.screen;
 import com.mojang.blaze3d.platform.InputConstants;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.client.ClientTech;
+import io.github.pirut.clamorworks.client.heat.HeatPanel;
 import io.github.pirut.clamorworks.core.Category;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.FluidAmount;
@@ -12,9 +13,6 @@ import io.github.pirut.clamorworks.core.Recipes;
 import io.github.pirut.clamorworks.core.Research;
 import io.github.pirut.clamorworks.core.Tech;
 import io.github.pirut.clamorworks.core.TechTree;
-import io.github.pirut.clamorworks.core.heat.Exchange;
-import io.github.pirut.clamorworks.core.heat.Reactor;
-import io.github.pirut.clamorworks.core.plate.Tuning;
 import io.github.pirut.clamorworks.machine.Crafts;
 import io.github.pirut.clamorworks.machine.MachineBlockEntity;
 import io.github.pirut.clamorworks.machine.MachineLayout;
@@ -88,14 +86,14 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
 
     /** The bell's, and the still's; null on other machines. */
     private Button ring, cut;
-    /** The reactor's drive. */
-    private Button less, more;
-    private static final int DRIVE_X = 111;
+    /** What a reactor, a mast, a pump or an exchanger has inside; null on other machines. */
+    private final HeatPanel heavy;
 
     public MachineScreen(MachineMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
         spec = menu.spec;
         layout = MachineLayout.of(spec);
+        heavy = HeatPanel.of(menu);
         imageWidth = MachineLayout.WIDTH;
         imageHeight = layout.height;
     }
@@ -116,15 +114,12 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
             search.visible = searching;
         }
         fillTray();
-        ring = cut = less = more = null;
+        ring = cut = null;
+        if (heavy != null) heavy.init(this::button);
         switch (spec.category()) {
             case RESEARCH -> {
                 button(Txt.of("screen.open_loom", "Open research"), 7, BUTTON_Y, 109, 16, () -> minecraft.setScreen(new LoomScreen(this, menu)));
                 button(Txt.of("screen.din", "Noise"), 122, BUTTON_Y, 47, 16, () -> minecraft.setScreen(new DinScreen(this)));
-            }
-            case REACTOR -> {
-                less = button(Component.literal("-"), DRIVE_X, 4, 14, 14, () -> MachineNet.turn(menu, menu.dial(0) - 1));
-                more = button(Component.literal("+"), DRIVE_X + 44, 4, 14, 14, () -> MachineNet.turn(menu, menu.dial(0) + 1));
             }
             case BELL -> ring = button(Txt.of("screen.ring", "Ring"), 7, BUTTON_Y, 162, 16, () -> MachineNet.ringBell(menu));
             case REFINE -> cut = button(Component.empty(), CUT_X, CUT_Y, CUT_W, CUT_H, this::nextCut);
@@ -155,8 +150,6 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
     private void refresh() {
         turnToChosen();
         if (ring != null) ring.active = menu.status() == Status.BELL_READY;
-        if (less != null) less.active = menu.dial(0) > 0;
-        if (more != null) more.active = menu.dial(0) < Reactor.DRIVES;
         if (cut == null) return;
         Recipe r = menu.recipe();
         cut.visible = r != null;
@@ -168,6 +161,7 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
     @Override
     protected void containerTick() {
         refresh();
+        if (heavy != null) heavy.tick();
         if (--oreIn <= 0) {
             oreIn = 20;
             if (spec.category() == Category.DRILL) lookDown();
@@ -204,7 +198,10 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
         slots(g);
         arrow(g);
         for (MachineLayout.Block b : layout.blocks) block(g, b);
-        switch (spec.category()) {
+        if (heavy != null) {
+            List<Component> says = heavy.draw(g, mx, my);
+            if (!says.isEmpty()) note = says;
+        } else switch (spec.category()) {
             case RESEARCH -> research(g);
             case BELL -> {
                 if (menu.status() != Status.BELL_READY && Ui.in(mx, my, 7, BUTTON_Y, 162, 16)) note = List.of(menu.status().text(menu.statusArg()));
@@ -216,16 +213,6 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
             case REFINE -> {
                 Recipe r = menu.recipe();
                 if (r != null && Ui.in(mx, my, CUT_X, CUT_Y, CUT_W, CUT_H)) note = Words.recipe(r, spec, true);
-                status(g);
-            }
-            case REACTOR -> {
-                int drive = menu.dial(0);
-                Component of = of(drive, Reactor.DRIVES);
-                Ui.text(g, of, DRIVE_X + 29 - font.width(of) / 2, 7, Theme.LABEL);
-                if (Ui.in(mx, my, DRIVE_X, 3, 58, 16)) {
-                    note = List.of(Txt.of("reactor.drive", "Drive: how hard it is pushed"), Txt.of("reactor.drive_heat", "%s heat a tick", (int) Reactor.heatAt(drive)),
-                            Txt.of("reactor.drive_cost", "More drive is louder and wrings less out of a cell"));
-                }
                 status(g);
             }
             default -> status(g);
@@ -314,7 +301,9 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
             case LOAD -> Ui.block(g, Txt.of("screen.load", "Load"), percent(menu.progress()), b.x(), b.y(), b.w(), menu.progress(), Theme.COPPER);
             case MADE -> {
                 int now = Math.round(menu.progress() * (float) spec.powerMake());
-                Ui.block(g, Txt.of("screen.power", "Power"), menu.wired() ? of(now, (int) spec.powerMake()) : Txt.of("screen.power_off", "Off"),
+                Component made = of(now, (int) spec.powerMake());
+                if (font.width(made) > b.w() + 2) made = number(now);
+                Ui.block(g, Txt.of("screen.power", "Power"), menu.wired() ? made : Txt.of("screen.power_off", "Off"),
                         b.x(), b.y(), b.w(), menu.progress(), Theme.COPPER);
                 if (hot) power();
             }
@@ -329,39 +318,6 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
             case STORED -> {
                 Ui.block(g, Txt.of("screen.stored", "Stored"), of(menu.count(), menu.dial(0)), b.x(), b.y(), b.w(), menu.count() / Math.max(1f, menu.dial(0)), Theme.COPPER);
                 if (hot) power();
-            }
-            case HEAT -> {
-                float top = spec.category() == Category.REACTOR ? (float) Reactor.CRACK : (float) Exchange.HIGH;
-                int t = menu.count();
-                boolean reactor = spec.category() == Category.REACTOR, tuned = t >= Reactor.SONG_LOW && t <= Reactor.SONG_HIGH;
-                int color = !reactor ? Theme.FIRE : t >= Reactor.ALARM ? Theme.ALERT : tuned ? 0xFF6FB093 : Theme.FIRE;
-                Ui.block(g, Txt.of("screen.heat", "Heat"), Txt.of("screen.degrees", "%s°", t), b.x(), b.y(), b.w(), t / top, color);
-                if (reactor) {
-                    // Where it sings
-                    Ui.fill(g, b.x() + (int) (b.w() * Reactor.SONG_LOW / top), b.y() + 19, 1, 10, 0xFF6FB093);
-                    Ui.fill(g, b.x() + (int) (b.w() * Reactor.SONG_HIGH / top), b.y() + 19, 1, 10, 0xFF6FB093);
-                }
-                if (hot) {
-                    note = reactor ? List.of(Txt.of("reactor.band", "In tune from %s to %s degrees", (int) Reactor.SONG_LOW, (int) Reactor.SONG_HIGH),
-                            Txt.of("reactor.crack", "Cracks at %s", (int) Reactor.CRACK)) : List.of(Txt.of("exchange.band", "Steam from %s degrees, full pace at %s", (int) Exchange.LOW, (int) Exchange.HIGH));
-                }
-            }
-            case SONG -> {
-                Ui.block(g, Txt.of("screen.song", "In tune"), percent(menu.dial(1) / 100f), b.x(), b.y(), b.w(), menu.dial(1) / 100f, 0xFF6FB093);
-                if (hot) note = List.of(Txt.of("reactor.song", "Grows while it is kept warm and steady"), Txt.of("reactor.song_gives", "Cells last longer and come out glowing"));
-            }
-            case CELL -> Ui.block(g, Txt.of("screen.cell", "Cell"), percent(menu.progress()), b.x(), b.y(), b.w(), menu.progress(), Theme.FIRE);
-            case GLOW -> Ui.block(g, Txt.of("screen.makes", "Makes"), number(menu.dial(2)), b.x(), b.y(), b.w(), menu.dial(2) / (float) Reactor.heatAt(Reactor.DRIVES), Theme.COPPER);
-            case FLOW -> {
-                int f = menu.dial(0) - 1;
-                float fill = menu.dial(1) / (float) (20 * spec.speed() * Math.max(1, menu.pace()) / 100);
-                Ui.block(g, f < 0 || f >= Fluid.values().length ? Txt.of("screen.nothing", "Nothing") : Status.fluidTitle(Fluid.values()[f]),
-                        Txt.of("screen.a_second", "%s a second", menu.dial(1)), b.x(), b.y(), b.w(), fill, f < 0 || f >= Fluid.values().length ? Theme.PLATE : Fluid.values()[f].color());
-            }
-            case REACH -> {
-                Ui.text(g, Txt.of("screen.tunes", "Machines tuned"), b.x(), b.y(), Theme.SOFT);
-                Ui.text(g, number(menu.count()), b.x(), b.y() + 10, Theme.LABEL);
-                if (hot) note = List.of(Txt.of("mast.reach", "Up to %s blocks away", Tuning.REACH), Txt.of("mast.share", "Its plates count %s%% there", Math.round(Tuning.SHARE * 100)));
             }
             case CASTS -> {
                 boolean full = menu.count() >= MachineSpec.BELL_CASTS;
@@ -560,7 +516,7 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
     }
 
     private boolean click() {
-        if (pageClicked()) return true;
+        if (pageClicked() || heavy != null && heavy.click(mx, my)) return true;
         if (onCondition()) {
             editCondition.accept(menu);
             return true;
@@ -612,13 +568,13 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
 
     /** How high the plates are, with the bar under them. */
     private int plateRows() {
-        int n = menu.plateCount();
+        int n = layout.plates == null ? menu.plateCount() : 0;
         return n == 0 ? 0 : Mth.positiveCeilDiv(n, MachineLayout.PLATE_COLUMNS) * 18 + 10;
     }
 
     /** What the plates come to, and how close the next thing for nothing is. */
     private void plates(GuiGraphics g) {
-        int n = menu.plateCount(), y = MachineLayout.SIDE_Y + 7 + plateRows() - 9;
+        int n = layout.plates == null ? menu.plateCount() : 0, y = MachineLayout.SIDE_Y + 7 + plateRows() - 9;
         if (n == 0) return;
         Ui.gauge(g, MachineLayout.SIDE_X + 7, y, MachineLayout.SIDE_W - 14, 6, menu.bonus(), BONUS);
         boolean slot = false;
@@ -626,13 +582,11 @@ public final class MachineScreen extends AbstractContainerScreen<MachineMenu> {
         if (!slot && !Ui.in(mx, my, MachineLayout.SIDE_X + 6, y - 1, MachineLayout.SIDE_W - 12, 8)) return;
         List<Component> lines = new ArrayList<>();
         if (slot) lines.add(Txt.of("screen.plate_slot", "For a tuning plate"));
-        if (spec.category() != Category.MAST) {
-            lines.add(Txt.of("tuned.pace", "Speed %s%%", menu.pace()));
-            if (spec.powerUse() > 0 || spec.fuel()) lines.add(spec.fuel() ? Txt.of("tuned.fuel", "Fuel %s%%", menu.use()) : Txt.of("tuned.power", "Power %s%%", menu.use()));
-            lines.add(Txt.of("tuned.noise", "Noise %s%%", menu.noise()));
-            lines.add(Txt.of("tuned.extra", "Extra output %s%%", menu.extra()));
-            if (!slot && menu.extra() > 0) lines.add(Txt.of("tuned.next", "Next one for nothing: %s%%", Math.round(menu.bonus() * 100)));
-        }
+        lines.add(Txt.of("tuned.pace", "Speed %s%%", menu.pace()));
+        if (spec.powerUse() > 0 || spec.fuel()) lines.add(spec.fuel() ? Txt.of("tuned.fuel", "Fuel %s%%", menu.use()) : Txt.of("tuned.power", "Power %s%%", menu.use()));
+        lines.add(Txt.of("tuned.noise", "Noise %s%%", menu.noise()));
+        lines.add(Txt.of("tuned.extra", "Extra output %s%%", menu.extra()));
+        if (!slot && menu.extra() > 0) lines.add(Txt.of("tuned.next", "Next one for nothing: %s%%", Math.round(menu.bonus() * 100)));
         note = lines;
     }
 

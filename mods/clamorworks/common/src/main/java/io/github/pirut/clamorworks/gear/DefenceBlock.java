@@ -78,7 +78,7 @@ public final class DefenceBlock extends BaseEntityBlock implements BigBlock, Pip
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {
         Direction look = context.getHorizontalDirection();
-        // A turret looks away from who places it, the post's door towards him
+        // A turret looks away from who places it, the post's door towards them
         return defaultBlockState().setValue(FACING, piped ? look : look.getOpposite());
     }
 

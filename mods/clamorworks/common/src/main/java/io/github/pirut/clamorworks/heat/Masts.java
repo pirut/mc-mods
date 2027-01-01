@@ -38,12 +38,17 @@ public final class Masts {
         return m.tuned;
     }
 
+    /** Whether a mast reaches a machine with this radius. Both sides: the mast's screen shows who is near. */
+    public static boolean reaches(BlockPos mast, BlockPos machine, int radius) {
+        int reach = Tuning.REACH + 1 + radius;
+        return Math.abs(mast.getX() - machine.getX()) <= reach && Math.abs(mast.getZ() - machine.getZ()) <= reach && Math.abs(mast.getY() - machine.getY()) <= HIGH;
+    }
+
     /** The plates of every mast that reaches a machine. */
     static List<List<Plate>> around(ServerLevel level, BlockPos pos, int radius) {
         Long2ObjectOpenHashMap<Mast> here = ALL.get(level);
         if (here == null || here.isEmpty()) return List.of();
         long now = level.getGameTime();
-        int reach = Tuning.REACH + 1 + radius;
         List<List<Plate>> out = null;
         boolean old = false;
         for (Mast m : here.values()) {
@@ -51,7 +56,7 @@ public final class Masts {
                 old = true;
                 continue;
             }
-            if (Math.abs(m.pos.getX() - pos.getX()) > reach || Math.abs(m.pos.getZ() - pos.getZ()) > reach || Math.abs(m.pos.getY() - pos.getY()) > HIGH) continue;
+            if (!reaches(m.pos, pos, radius)) continue;
             m.asked++;
             if (m.plates.isEmpty()) continue;
             if (out == null) out = new ArrayList<>(2);

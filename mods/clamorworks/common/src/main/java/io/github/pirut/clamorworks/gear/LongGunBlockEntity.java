@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.gear;
 
 import io.github.pirut.clamorworks.core.gear.Blast;
 import io.github.pirut.clamorworks.core.gear.Blips;
+import io.github.pirut.clamorworks.core.logic.Sig;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.Din;
 import io.github.pirut.clamorworks.skarn.SkarnWorld;
@@ -247,7 +248,7 @@ public final class LongGunBlockEntity extends DefenceBlockEntity implements Item
     @Override
     public void writeSignals(Out out) {
         out.item(shells);
-        out.add("stat:shots", shells.getCount());
+        out.add(Sig.SHOTS, shells.getCount());
     }
 
     @Override

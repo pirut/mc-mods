@@ -6,6 +6,7 @@ import io.github.pirut.clamorworks.core.MachineSpec;
 import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Recipes;
 import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.core.logic.Sig;
 import io.github.pirut.clamorworks.core.plate.Tuning;
 import io.github.pirut.clamorworks.heat.HeatContent;
 import io.github.pirut.clamorworks.heat.Plates;
@@ -16,6 +17,8 @@ import io.github.pirut.clamorworks.world.Builder;
 import io.github.pirut.clamorworks.world.ItemPort;
 import io.github.pirut.clamorworks.world.PlateHolder;
 import io.github.pirut.clamorworks.world.PowerNode;
+import io.github.pirut.clamorworks.world.SignalPort;
+import io.github.pirut.clamorworks.world.Works;
 import java.util.List;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
@@ -59,7 +62,7 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>Slots are the inputs, then fuel (if it burns any), then the outputs.
  */
-public final class MachineBlockEntity extends BlockEntity implements WorldlyContainer, ItemPort, PowerNode, PlateHolder, MenuProvider, Builder {
+public final class MachineBlockEntity extends BlockEntity implements WorldlyContainer, ItemPort, PowerNode, PlateHolder, MenuProvider, Builder, SignalPort {
     /** Numbers an open screen is sent; see {@link #data}. Each travels as 16 bits. */
     public static final int D_PROGRESS = 0, D_POWER = 1, D_STATUS = 2, D_ARG = 3, D_BURN = 4, D_TANKS = 5, D_RECIPE = 11, D_COUNT = 12, D_POS = 13,
             D_DEMAND = 18, D_SUPPLY = 19, D_BANK = 20,
@@ -91,6 +94,10 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
     /** The network it hangs on, as of a moment ago. */
     private PowerGrid.Stats grid = PowerGrid.Stats.NONE;
     private boolean changed = true;
+    /** By its condition on a signal cable. */
+    private boolean allowed = true;
+    /** Seconds without fuel since it last ran; -1 if it never did, or that has been told. */
+    private int idle = -1;
     private long lastSent = -100;
     private int sentRate = -1, sentWindow = -1, lastSignal = -1;
 
@@ -157,12 +164,20 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
         }
         if (time % FLOW_EVERY == 0) flow(level);
         rate = 0;
-        work.tick(level);
+        // A reactor can't just stand still: it sees to being switched off by itself
+        if (allowed || spec.category() == Category.REACTOR) work.tick(level);
+        else halt(Status.HELD, 0);
         din += work.din() * hush * rate;
         if (time % 20 == 0) {
             if (din > 0) Din.emit(level, worldPosition, din);
             din = 0;
             if (rate > 0) level.blockEntityChanged(worldPosition);
+            // Ran a while ago and has stood without fuel since: somebody forgot it. One that was never lit is no news
+            if (rate > 0) idle = 0;
+            else if (status == Status.NO_FUEL && idle >= 0 && ++idle >= 8) {
+                idle = -1;
+                Works.alert(level, worldPosition, Works.Alert.NO_FUEL, getBlockState().getBlock().getName());
+            }
         }
         if (time % 8 == 0) signal(level);
         sync(level);
@@ -235,6 +250,7 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
             if (ticks <= 0) return false;
             burn = burnFull = ticks;
             Item left = fuel.getItem().getCraftingRemainingItem();
+            Works.used(level, fuel.getItem(), 1);
             fuel.shrink(1);
             if (fuel.isEmpty() && left != null) items.set(fuelSlot, new ItemStack(left));
             setChanged();
@@ -270,8 +286,9 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
         return have.isEmpty() || ItemStack.isSameItemSameComponents(have, stack) && have.getCount() + stack.getCount() <= have.getMaxStackSize();
     }
 
-    /** Call {@link #fits} first. */
+    /** Something it made. Call {@link #fits} first. */
     void put(int output, ItemStack stack) {
+        Works.made(level, stack);
         ItemStack have = output(output);
         if (have.isEmpty()) items.set(firstOutput + output, stack);
         else have.grow(stack.getCount());
@@ -378,11 +395,46 @@ public final class MachineBlockEntity extends BlockEntity implements WorldlyCont
         }
     }
 
+    // ------------------------------------------------------------------ signal cables
+
+    /** Everything but the bell, which is rung by hand, and what makes power by itself. */
+    @Override
+    public boolean takesCondition() {
+        return switch (spec.category()) {
+            case BELL, SUN, FLYWHEEL -> false;
+            default -> true;
+        };
+    }
+
+    @Override
+    public void conditionChanged(boolean met) {
+        allowed = met;
+        changed();
+    }
+
+    /** False while its condition on a signal cable isn't met. */
+    boolean allowed() {
+        return allowed;
+    }
+
+    /** What is inside: items, fluids, stored power; and how the work goes. */
+    @Override
+    public void writeSignals(Out out) {
+        for (ItemStack s : items) out.item(s);
+        for (Tank t : work.tanks()) if (t.fluid != null) out.fluid(t.fluid, t.amount);
+        if (capacity() > 0) {
+            out.add(Sig.POWER_STORED, Math.round(stored()));
+            out.add(Sig.POWER_ROOM, Math.round(capacity()));
+        }
+        if (rate > 0) out.add(Sig.WORKING, 1);
+        out.add(Sig.PROGRESS, Mth.floor(Mth.clamp(work.progress(), 0, 1) * 100));
+    }
+
     // ------------------------------------------------------------------ power
 
     @Override
     public double demand() {
-        return spec.powerUse() > 0 && work.wantsPower() ? spec.powerUse() * tuning.power() : 0;
+        return spec.powerUse() > 0 && allowed && work.wantsPower() ? spec.powerUse() * tuning.power() : 0;
     }
 
     @Override

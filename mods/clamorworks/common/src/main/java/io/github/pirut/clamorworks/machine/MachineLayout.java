@@ -19,9 +19,7 @@ public final class MachineLayout {
     private static final Map<MachineSpec, MachineLayout> ALL = new EnumMap<>(MachineSpec.class);
 
     /** What a name-value-bar block shows. TANK_n is the machine's n-th tank. */
-    public enum Show { POWER, FUEL, ORE, TANK_0, TANK_1, TANK_2, LOAD, MADE, SUN, STORED, CASTS,
-        /** Heavy industry: degrees, how well a reactor sings, what is left of its cell, heat made, machines in a mast's reach, what a pump moves. */
-        HEAT, SONG, CELL, GLOW, REACH, FLOW }
+    public enum Show { POWER, FUEL, ORE, TANK_0, TANK_1, TANK_2, LOAD, MADE, SUN, STORED, CASTS }
 
     public record Block(Show show, int x, int y, int w) {}
 
@@ -40,6 +38,9 @@ public final class MachineLayout {
     @Nullable
     public Line line;
     public List<Block> blocks = List.of();
+    /** Tuning plates in the panel itself; null = in the side panel. */
+    @Nullable
+    public int[][] plates;
 
     private MachineLayout(int height, boolean picker, int statusY) {
         this.height = height;
@@ -54,6 +55,11 @@ public final class MachineLayout {
     /** Where the i-th tuning plate goes, in the side panel. */
     public static int[] plate(int i) {
         return at(SIDE_X + 7 + 18 * (i % PLATE_COLUMNS), SIDE_Y + 7 + 18 * (i / PLATE_COLUMNS));
+    }
+
+    /** Where the i-th tuning plate of this machine goes. */
+    public int[] plateAt(int i) {
+        return plates == null ? plate(i) : plates[i];
     }
 
     /** The player's own slots start here; the hotbar is 58 further down. */
@@ -124,16 +130,20 @@ public final class MachineLayout {
                 for (int i = 0; i < 6; i++) l.inputs[i] = at(8 + 18 * i, 34);
                 l.blocks = List.of(power);
             }
-            case MAST -> l.blocks = List.of(new Block(Show.REACH, 8, 28, 118), power);
-            case MOVE -> l.blocks = List.of(new Block(Show.FLOW, 8, 28, 118), power);
-            case REACTOR -> {
-                l.inputs = new int[][] {{8, 34}, {8, 68}};
-                l.result(147, 34);
-                l.blocks = List.of(new Block(Show.HEAT, 32, 28, 50), new Block(Show.SONG, 88, 28, 46), new Block(Show.CELL, 32, 62, 50), new Block(Show.GLOW, 88, 62, 46));
+            // What else is on the screens of these four is in client/heat
+            case MAST -> {
+                l.plates = new int[][] {{8, 34}, {26, 34}, {44, 34}};
+                l.blocks = List.of(power);
             }
-            case EXCHANGE -> l.blocks = List.of(new Block(Show.TANK_0, 8, 28, 34), new Block(Show.TANK_1, 48, 28, 40), new Block(Show.HEAT, 94, 28, 30),
-                    new Block(Show.TANK_2, 130, 28, 39));
-            case TURBINE -> l.blocks = List.of(new Block(Show.TANK_0, 8, 28, 48), new Block(Show.TANK_1, 66, 28, 48), new Block(Show.MADE, 124, 28, 45));
+            case MOVE -> l.blocks = List.of(power);
+            case REACTOR -> {
+                // Cells, then the frame that mends it
+                l.inputs = new int[][] {{74, 28}, {152, 28}};
+                l.result(127, 28);
+            }
+            case EXCHANGE -> {
+            }
+            case TURBINE -> l.blocks = List.of(new Block(Show.TANK_0, 8, 28, 52), new Block(Show.TANK_1, 66, 28, 50), new Block(Show.MADE, 124, 28, 45));
             case BELL -> {
                 l.inputs = new int[][] {{8, 34}};
                 l.blocks = List.of(new Block(Show.CASTS, 32, 28, 82), power);

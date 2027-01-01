@@ -12,6 +12,8 @@ package io.github.pirut.clamorworks.core.heat;
  */
 public final class Reactor {
     public static final int DRIVES = 5;
+    /** Added to the drive's number on the way to the screen while redstone holds it down. */
+    public static final int CUT = 8;
     /** Heat units to warm the reactor by a degree. */
     public static final double MASS = 900;
     public static final double SONG_LOW = 560, SONG_HIGH = 760, ALARM = 900, CRACK = 1150;

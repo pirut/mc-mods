@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.machine;
 
 import io.github.pirut.clamorworks.core.Fluid;
+import io.github.pirut.clamorworks.world.Works;
 import net.minecraft.server.level.ServerLevel;
 
 /** The steam engine: makes what the network draws, and uses steam for that much. */
@@ -31,6 +32,7 @@ final class EngineWork extends Work {
         int n = Math.min((int) part, steam.amount);
         part = Math.min(1, part - n);
         steam.amount -= n;
+        Works.used(level, Fluid.STEAM, n);
         m.run(load);
     }
 

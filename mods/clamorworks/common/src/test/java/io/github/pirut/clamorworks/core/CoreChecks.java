@@ -72,6 +72,22 @@ public final class CoreChecks {
         ALL.put("plan bad text", PlanChecks::badText);
         ALL.put("plan limits", PlanChecks::limits);
         ALL.put("plan tiers", PlanChecks::tiers);
+        ALL.put("rail curve", RailChecks::curve);
+        ALL.put("rail track", RailChecks::track);
+        ALL.put("rail edits", RailChecks::edits);
+        ALL.put("rail one train", RailChecks::oneTrain);
+        ALL.put("rail braking", RailChecks::braking);
+        ALL.put("rail leave rules", RailChecks::leaveRules);
+        ALL.put("rail coupling", RailChecks::coupling);
+        ALL.put("rail by hand", RailChecks::byHand);
+        ALL.put("rail loop", RailChecks::loop);
+        ALL.put("rail passing places", RailChecks::passing);
+        ALL.put("rail crossing", RailChecks::crossing);
+        ALL.put("rail grid", RailChecks::grid);
+        ALL.put("rail tangles", RailChecks::tangles);
+        ALL.put("rail determinism", RailChecks::sameAgain);
+        ALL.put("rail roadworks", RailChecks::roadworks);
+        ALL.put("rail saving", RailChecks::saving);
     }
 
     public static void main(String[] args) {
@@ -92,6 +108,7 @@ public final class CoreChecks {
         System.out.printf("%d groups, %d failed, %,d checks%n", ALL.size(), failed, Check.count);
         if (args.length == 0 || !args[0].equals("quick")) {
             BeltChecks.benchmark();
+            RailChecks.benchmark();
             HeatChecks.benchmark();
             SwarmChecks.benchmark();
             DroneChecks.benchmark();

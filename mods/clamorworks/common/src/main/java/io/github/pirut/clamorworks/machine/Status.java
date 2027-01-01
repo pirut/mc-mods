@@ -8,7 +8,9 @@ import net.minecraft.world.item.Item;
 public enum Status {
     WORKING, IDLE, NO_WIRE, NO_POWER, NEEDS_ITEM, NEEDS_FLUID, NO_FUEL, FULL, FLUID_FULL, CHOOSE, LOCKED, NO_LODE, NO_WATER, NO_SEEP,
     NO_TECH, DARK, BELL_CASTS, BELL_TUNING, BELL_READY, BELL_RINGING,
-    NO_PLATES, SWITCHED_OFF, VALVE, NO_PIPE_BEHIND, NO_PIPE_AHEAD, SINGING, TOO_HOT, TOO_COLD, CRACKED_HOT, CRACKED, MENDING;
+    NO_PLATES, SWITCHED_OFF, SHUT, VALVE, NO_PIPE_BEHIND, NO_PIPE_AHEAD, SINGING, TOO_HOT, TOO_COLD, CRACKED_HOT, CRACKED, MENDING,
+    /** By its condition on a signal cable. */
+    HELD;
 
     private static final Status[] ALL = values();
 
@@ -45,6 +47,7 @@ public enum Status {
             case BELL_RINGING -> Txt.of("status.bell_ringing", "Ringing");
             case NO_PLATES -> Txt.of("status.no_plates", "Put tuning plates in");
             case SWITCHED_OFF -> Txt.of("status.switched_off", "Off: redstone");
+            case SHUT -> Txt.of("status.shut", "Switched off");
             case VALVE -> Txt.of("status.valve", "Runs by itself");
             case NO_PIPE_BEHIND -> Txt.of("status.no_pipe_behind", "No pipe behind it");
             case NO_PIPE_AHEAD -> Txt.of("status.no_pipe_ahead", "No pipe in front");
@@ -53,6 +56,7 @@ public enum Status {
             case TOO_COLD -> Txt.of("status.too_cold", "Too cold");
             case CRACKED_HOT -> Txt.of("status.cracked_hot", "Cracked. Still %s degrees", arg);
             case CRACKED -> Txt.of("status.cracked", "Cracked. Put a frame in");
+            case HELD -> Txt.of("status.held", "Held by its signal cable");
             case MENDING -> Txt.of("status.mending", "Mending: %s%%", arg);
         };
     }

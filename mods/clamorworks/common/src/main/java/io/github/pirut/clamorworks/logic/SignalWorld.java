@@ -19,6 +19,7 @@ import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -53,7 +54,8 @@ public final class SignalWorld extends SavedData {
         /** Ties and sensors. */
         @Nullable
         final Tie tie;
-        String set;
+        /** How it is set, and how it was when it was new. */
+        String set, first;
         /** Where its cables end, per colour: see {@link Cables#knob}. 0 until one is tied. */
         final int[] knobs = new int[SignalGraph.COLORS];
         Sense sense;
@@ -113,7 +115,12 @@ public final class SignalWorld extends SavedData {
     static boolean allowed(Level level, BlockPos pos) {
         SignalWorld w = level instanceof ServerLevel ? WORLDS.get(level) : null;
         Knot k = w == null ? null : w.knots.get(pos.asLong());
-        return k == null || k.tie == null || k.node.cables() == 0 || k.tie.met();
+        return k == null || met(k);
+    }
+
+    /** A condition only counts while there is a cable to hear. */
+    static boolean met(Knot k) {
+        return k.tie == null || k.node.cables() == 0 || k.tie.met();
     }
 
     @Nullable
@@ -152,7 +159,7 @@ public final class SignalWorld extends SavedData {
         pos = pos.immutable();
         Tie tie = kind == KnotKind.TIE ? new Tie(Tie.Settings.parse(set)) : kind == KnotKind.SENSOR ? new Tie(Tie.Settings.parse(KnotKind.TIE.fresh())) : null;
         Knot k = new Knot(pos, kind, graph.put(pos.asLong(), tie != null ? tie : brain(kind, set, false)), tie);
-        k.set = set;
+        k.set = k.first = set;
         if (kind == KnotKind.SENSOR) k.sense = Sense.parse(set);
         knots.put(pos.asLong(), k);
         if (tie != null) lookers.add(k);
@@ -198,6 +205,10 @@ public final class SignalWorld extends SavedData {
         else graph.link(color, a.node.id, sideA, b.node.id, sideB);
         touched(a);
         touched(b);
+        a.look = b.look = Math.min(a.look, time);
+        // Also those that hear nothing new have to be told that they are on a cable now, or no longer
+        graph.wake(a.node);
+        graph.wake(b.node);
         setDirty();
         if (there) {
             tidy(a);
@@ -206,9 +217,11 @@ public final class SignalWorld extends SavedData {
         return !there;
     }
 
-    /** A block that isn't made for cables needs no place here without one. */
+    /** A block that isn't made for cables needs no place here without one, unless the player has set something already. */
     void tidy(Knot k) {
-        if (k.kind == KnotKind.TIE && k.node.cables() == 0) remove(k);
+        if (k.kind != KnotKind.TIE || k.node.cables() > 0) return;
+        if (k.set.equals(k.first)) remove(k);
+        else tell(k);
     }
 
     /** Takes a block away with all its cables. Returns how many there were of each colour. */
@@ -339,10 +352,11 @@ public final class SignalWorld extends SavedData {
 
     /** Lets a block know whether its condition is met, if that is news. */
     private void tell(Knot k) {
+        if (!level.isLoaded(k.pos)) return;
         SignalPort port = Ties.port(level, k.pos);
         if (port == null) return;
         Object now = level.getBlockEntity(k.pos);
-        boolean met = k.tie.met(), fresh = now != k.told;
+        boolean met = met(k), fresh = now != k.told;
         if (fresh ? !met : met != k.toldMet) port.conditionChanged(met);
         k.told = now;
         k.toldMet = met;
@@ -380,7 +394,7 @@ public final class SignalWorld extends SavedData {
      *
      * @return how many cables of each colour were strung: they are to be paid for by whoever builds
      */
-    public static int[] paste(ServerLevel level, BlockPos pos, CompoundTag tag, java.util.function.UnaryOperator<BlockPos> turn) {
+    public static int[] paste(ServerLevel level, BlockPos pos, CompoundTag tag, UnaryOperator<BlockPos> turn) {
         int[] strung = new int[SignalGraph.COLORS];
         SignalWorld w = of(level);
         Knot k = w.make(pos);
@@ -426,6 +440,7 @@ public final class SignalWorld extends SavedData {
             t.putLong("at", n.id);
             t.putByte("kind", (byte) k.kind.ordinal());
             t.putString("set", k.set);
+            if (!k.first.equals(k.set)) t.putString("first", k.first);
             if (k.knobs[0] != 0 || k.knobs[1] != 0) t.putIntArray("knobs", k.knobs);
             if (!n.said().isEmpty()) t.put("said", write(n.said()));
             if (!n.next().equals(n.said())) t.put("next", write(n.next()));
@@ -452,6 +467,7 @@ public final class SignalWorld extends SavedData {
             KnotKind kind = KnotKind.byId(t.getByte("kind"));
             String set = t.getString("set");
             Knot k = w.add(BlockPos.of(t.getLong("at")), kind, kind.good(set) ? set : kind.fresh());
+            if (t.contains("first")) k.first = t.getString("first");
             int[] knobs = t.getIntArray("knobs");
             if (knobs.length == k.knobs.length) System.arraycopy(knobs, 0, k.knobs, 0, knobs.length);
             if (t.getBoolean("on")) w.graph.put(k.node.id, brain(kind, k.set, true));

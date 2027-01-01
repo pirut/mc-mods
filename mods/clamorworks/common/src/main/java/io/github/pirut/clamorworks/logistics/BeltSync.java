@@ -109,7 +109,7 @@ final class BeltSync {
             if (at >= data.length) return;
             int head = data[at++], a = head >> 8 & 255, b = head >> 16 & 255;
             if (at + a + b > data.length) return;
-            world.arrive(BlockPos.of(cell), BeltLoad.read(head & 255, a, data, at, a + b, kinds), null, tick);
+            world.arrive(BlockPos.of(cell), BeltLoad.read(head & 255, a, data, at, a + b, kinds), null, 0, tick);
             at += a + b;
         }
     }

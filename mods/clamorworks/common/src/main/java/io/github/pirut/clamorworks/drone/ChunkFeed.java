@@ -184,11 +184,11 @@ public final class ChunkFeed {
             return chunks.isEmpty();
         }
 
-        /** Drops what the server thinks is dropped. Call it now and then. */
+        /** Drops what is far off: a little later than the server takes it for dropped, never sooner. Call it now and then. */
         public void trim(BlockPos around) {
             if (chunks.isEmpty()) return;
             int px = around.getX() >> 4, pz = around.getZ() >> 4;
-            long[] far = chunks.keySet().longStream().filter(k -> Math.abs(ChunkPos.getX(k) - px) > REACH + 2 || Math.abs(ChunkPos.getZ(k) - pz) > REACH + 2).toArray();
+            long[] far = chunks.keySet().longStream().filter(k -> Math.abs(ChunkPos.getX(k) - px) > REACH + 4 || Math.abs(ChunkPos.getZ(k) - pz) > REACH + 4).toArray();
             for (long k : far) {
                 chunks.remove(k);
                 listener.changed(k, ALL);

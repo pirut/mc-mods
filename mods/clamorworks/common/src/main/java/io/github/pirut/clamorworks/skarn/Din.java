@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.skarn;
 
+import io.github.pirut.clamorworks.world.Works;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -11,7 +12,9 @@ public final class Din {
      * worth or every second with a second's worth. The loudest recent caller in a chunk is what a wave heads for.
      */
     public static void emit(ServerLevel level, BlockPos pos, double amount) {
-        if (amount > 0) DinData.of(level).emit(pos, amount);
+        if (amount <= 0) return;
+        DinData.of(level).emit(pos, amount);
+        Works.noise(level, amount);
     }
 
     /** How loud it is in the chunk at {@code pos} right now. */

@@ -1,6 +1,7 @@
 package io.github.pirut.clamorworks.machine;
 
 import io.github.pirut.clamorworks.core.Fluid;
+import io.github.pirut.clamorworks.world.Works;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 
@@ -38,6 +39,8 @@ final class BoilWork extends Work {
         part = Math.min(1, part - n);
         water.amount -= n;
         steam.amount += n;
+        Works.used(level, Fluid.WATER, n);
+        Works.made(level, Fluid.STEAM, n);
         // Fuel burns by the steam made, so a boiler nobody draws from hardly uses any
         burnt += n / spec.speed();
         while (burnt >= 1) {

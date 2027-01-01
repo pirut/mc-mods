@@ -25,7 +25,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Rarity;
@@ -119,6 +118,7 @@ public final class GearContent {
         // At a vehicle's gun the use key fires: it puts no blocks down
         BlockUse.listen((player, hand, hit) -> player.getVehicle() instanceof Vehicle v && v.armed() && v.gunner() == player);
         EntityPorts.add(Vehicle::portAt);
+        Orders.init();
         Works.mapLayer("radar", Txt.of("radar.layer", "Listening posts"), "clamorworks:listening_post", ListeningPostBlockEntity::map);
     }
 

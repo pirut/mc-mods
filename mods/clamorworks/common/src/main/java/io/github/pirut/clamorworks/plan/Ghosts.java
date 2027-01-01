@@ -35,9 +35,10 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.datafix.DataFixTypes;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import org.jetbrains.annotations.Nullable;
@@ -252,6 +253,32 @@ public final class Ghosts extends SavedData {
     /** Whether a player may have something done here. Never loads a chunk. */
     private boolean may(ServerPlayer p, BlockPos at) {
         return level.isLoaded(at) && level.isInWorldBounds(at) && level.mayInteract(p, at);
+    }
+
+    /**
+     * For the demo: a small plan written down as letters, one string a row (along x), one array a layer, and a wall to take down.
+     *
+     * @param corner the lowest corner of the plan
+     */
+    public void demo(BlockPos corner, BlockPos downA, BlockPos downB, String[][] layers) {
+        for (int y = 0; y < layers.length; y++) {
+            for (int z = 0; z < layers[y].length; z++) {
+                for (int x = 0; x < layers[y][z].length(); x++) {
+                    BlockState s = switch (layers[y][z].charAt(x)) {
+                        case 'l' -> Blocks.SPRUCE_LOG.defaultBlockState();
+                        case 'p' -> Blocks.OAK_PLANKS.defaultBlockState();
+                        case 'g' -> Blocks.GLASS.defaultBlockState();
+                        case 'o' -> Blocks.LANTERN.defaultBlockState().setValue(BlockStateProperties.HANGING, true);
+                        case 'd' -> Blocks.OAK_DOOR.defaultBlockState();
+                        case 'n' -> Blocks.OAK_STAIRS.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.SOUTH);
+                        case 's' -> Blocks.OAK_STAIRS.defaultBlockState();
+                        default -> null;
+                    };
+                    if (s != null) add(new Ghost(corner.offset(x, y, z), s, null, Turn.NONE, 0, false));
+                }
+            }
+        }
+        for (BlockPos p : BlockPos.betweenClosed(downA, downB)) add(new Mark(p, null, 0));
     }
 
     /** Takes the player's last paste back: ghosts vanish, and what was built from it is marked to be taken down. */

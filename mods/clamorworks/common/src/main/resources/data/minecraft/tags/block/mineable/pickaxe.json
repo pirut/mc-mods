@@ -52,6 +52,8 @@
     "clamorworks:heat_pipe",
     "clamorworks:heat_exchanger",
     "clamorworks:turbine",
-    "clamorworks:lode_ember"
+    "clamorworks:lode_ember",
+    "clamorworks:rail_signal",
+    "clamorworks:chain_signal"
   ]
 }

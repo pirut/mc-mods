@@ -6,6 +6,7 @@ import io.github.pirut.clamorworks.machine.Txt;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -108,6 +109,8 @@ public abstract class FlowBlock extends BaseEntityBlock {
     public static boolean leadsOn(BlockGetter level, BlockPos pos, int dir) {
         Direction to = Direction.from2DDataValue(dir + 2);
         BlockState s = level.getBlockState(pos.relative(to));
+        // Dividers don't feed each other from the side
+        if (s.getBlock() instanceof DividerBlock) return s.getValue(FACING) == to;
         return s.getBlock() instanceof FlowBlock f && f.takes(s, to);
     }
 
@@ -293,11 +296,12 @@ public abstract class FlowBlock extends BaseEntityBlock {
     private void upgrade(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player, FlowBlock to) {
         if (!(level.getBlockEntity(pos) instanceof BeltBlockEntity old)) return;
         BeltLoad load = old.unload();
-        ItemStack filter = old.filter();
+        CompoundTag settings = new CompoundTag();
+        old.copySettings(settings);
         level.setBlock(pos, to.withPropertiesOf(state), Block.UPDATE_ALL);
         if (level.getBlockEntity(pos) instanceof BeltBlockEntity be) {
             be.load(load);
-            if (!filter.isEmpty()) be.setFilter(filter);
+            if (!settings.isEmpty()) be.pasteSettings(settings, Mirror.NONE, Rotation.NONE);
         }
         stack.consume(1, player);
         if (!player.hasInfiniteMaterials()) give(player, new ItemStack(this));

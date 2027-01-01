@@ -21,7 +21,7 @@ import net.minecraft.world.phys.AABB;
 public final class TowerRenderer implements BlockEntityRenderer<TowerBlockEntity> {
     private final PartModel model = PartModel.get("drone_tower"), carrier = PartModel.get("carrier_drone"), builder = PartModel.get("builder_drone");
     private final PartModel.Options options = new PartModel.Options(), resting = new PartModel.Options(), lamps = new PartModel.Options();
-    private final Set<String> lampsOff = new HashSet<>(), lampsOn = new HashSet<>(Set.of("root", "mast", "hatch"));
+    private final Set<String> lampsOff = new HashSet<>(), lampsOn = new HashSet<>(Set.of("root", "upper", "glow", "mast", "hatch"));
 
     public TowerRenderer(BlockEntityRendererProvider.Context context) {
         resting.skipBaked = false;
@@ -47,6 +47,7 @@ public final class TowerRenderer implements BlockEntityRenderer<TowerBlockEntity
             // The model's pads turn with it, the grid's don't
             (be.padInUse(i + turned & DroneGrid.PADS - 1) && be.powered() ? lampsOn : lampsOff).add(lamp);
         }
+        options.glow = be.powered() ? 1 : 0;
         ps.pushPose();
         ps.translate(0.5, 0, 0.5);
         ps.mulPose(Axis.YP.rotationDegrees(180 - be.getBlockState().getValue(TowerBlock.FACING).toYRot()));

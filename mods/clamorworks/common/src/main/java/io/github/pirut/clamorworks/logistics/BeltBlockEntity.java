@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.core.belt.BeltGraph;
 import io.github.pirut.clamorworks.core.belt.BeltPath;
 import io.github.pirut.clamorworks.world.Builder;
 import io.github.pirut.clamorworks.world.ItemPort;
+import io.github.pirut.clamorworks.world.SignalPort;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Predicate;
@@ -13,6 +14,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -25,12 +27,16 @@ import net.minecraft.world.level.block.state.BlockState;
  * Ties one belt, dive or divider to its cell in the level's {@link BeltWorld}, where its items live and move. It puts
  * the cell there when it enters the level, takes it out when it leaves, and saves what is on it; it does not tick.
  */
-public final class BeltBlockEntity extends BlockEntity implements ItemPort, Builder {
+public final class BeltBlockEntity extends BlockEntity implements ItemPort, Builder, SignalPort {
     /** Null while this isn't in a level. */
     private BeltGraph.Cell<ItemStack> cell;
     /** What goes on the cell once there is one. */
     private BeltLoad waiting = BeltLoad.NONE;
     private ItemStack filter = ItemStack.EMPTY;
+    /** Dividers: see {@link BeltGraph.Cell#rule}. */
+    private int firstOut = -1, filterOut, firstIn = -1;
+    /** Held by its condition on a signal cable. */
+    private boolean stopped;
 
     // Kept by BeltWorld
     int slot = -1;
@@ -78,6 +84,7 @@ public final class BeltBlockEntity extends BlockEntity implements ItemPort, Buil
         if (level == null || remove || cell != null || !(getBlockState().getBlock() instanceof FlowBlock block)) return;
         cell = BeltWorld.of(level).add(this, block.spec(getBlockState()));
         applyFilter();
+        applyRules();
         BeltLoad load = waiting;
         waiting = BeltLoad.NONE;
         if (!load.isEmpty()) load.into(cell);
@@ -182,16 +189,98 @@ public final class BeltBlockEntity extends BlockEntity implements ItemPort, Buil
         Sync.send(this);
     }
 
-    /** For plans: a divider's filter. */
+    /** The exit served first (0 front, 1 left, 2 right, -1 all in turn), the one for the filter's item, and the side let in first (0 behind ..). */
+    public int firstOut() {
+        return firstOut;
+    }
+
+    public int filterOut() {
+        return filterOut;
+    }
+
+    public int firstIn() {
+        return firstIn;
+    }
+
+    /** Everything on a divider's screen at once. Values that make no sense are put right. */
+    public void setRules(ItemStack filter, int firstOut, int filterOut, int firstIn) {
+        if (!(getBlockState().getBlock() instanceof DividerBlock)) return;
+        this.firstOut = Mth.clamp(firstOut, -1, 2);
+        this.filterOut = Mth.clamp(filterOut, 0, 2);
+        this.firstIn = Mth.clamp(firstIn, -1, 2);
+        applyRules();
+        setFilter(filter);
+    }
+
+    private void applyRules() {
+        if (cell == null) return;
+        cell.rule(firstOut, filterOut, firstIn);
+        cell.stop(stopped);
+    }
+
+    /** All of that in one number, which is never negative. */
+    private int rules() {
+        return firstOut + 1 | filterOut << 2 | firstIn + 1 << 4 | (stopped ? 64 : 0);
+    }
+
+    void rulesArrived(int rules) {
+        firstOut = Mth.clamp((rules & 3) - 1, -1, 2);
+        filterOut = Mth.clamp(rules >> 2 & 3, 0, 2);
+        firstIn = Mth.clamp((rules >> 4 & 3) - 1, -1, 2);
+        stopped = (rules & 64) != 0;
+        applyRules();
+    }
+
+    // ------------------------------------------------------------------ signal cables
+
+    @Override
+    public boolean takesCondition() {
+        return true;
+    }
+
+    @Override
+    public void conditionChanged(boolean met) {
+        if (stopped != met) return;
+        stopped = !met;
+        applyRules();
+        setChanged();
+        Sync.send(this);
+    }
+
+    @Override
+    public int signalsEvery() {
+        return 2;
+    }
+
+    @Override
+    public void writeSignals(Out out) {
+        if (cell == null) return;
+        for (int lane = 0; lane < 2; lane++) {
+            for (int i = 0; i < cell.count(lane); i++) if (cell.pos(lane, i) < BeltGraph.UNIT) out.item(cell.item(lane, i));
+        }
+    }
+
+    /** For plans: a divider's filter and which sides come first. */
     @Override
     public void copySettings(CompoundTag out) {
         if (level != null && !filter.isEmpty()) out.put("filter", filter.save(level.registryAccess()));
+        if (firstOut >= 0) out.putByte("first_out", (byte) firstOut);
+        if (filterOut > 0) out.putByte("filter_out", (byte) filterOut);
+        if (firstIn >= 0) out.putByte("first_in", (byte) firstIn);
     }
 
     @Override
     public void pasteSettings(CompoundTag in, Mirror mirror, Rotation rotation) {
         if (level == null || !(getBlockState().getBlock() instanceof DividerBlock)) return;
-        setFilter(ItemStack.parseOptional(level.registryAccess(), in.getCompound("filter")));
+        // In a mirror left is right
+        boolean swap = mirror != Mirror.NONE;
+        setRules(ItemStack.parseOptional(level.registryAccess(), in.getCompound("filter")), side(in, "first_out", -1, swap), side(in, "filter_out", 0, swap),
+                side(in, "first_in", -1, swap));
+    }
+
+    private static int side(CompoundTag in, String key, int none, boolean swap) {
+        int k = in.contains(key) ? in.getByte(key) : none;
+        return swap && k > 0 ? 3 - k : k;
     }
 
     void filterArrived(ItemStack stack) {
@@ -282,6 +371,8 @@ public final class BeltBlockEntity extends BlockEntity implements ItemPort, Buil
         BeltLoad load = cell == null ? waiting : BeltLoad.of(cell);
         if (!load.isEmpty()) tag.put("belt", load.save(registries));
         if (!filter.isEmpty()) tag.put("filter", filter.save(registries));
+        // Whether it is held is not for the disk: its cable says so again after loading
+        if ((rules() & ~64) != 0) tag.putByte("rules", (byte) (rules() & ~64));
     }
 
     @Override
@@ -290,9 +381,10 @@ public final class BeltBlockEntity extends BlockEntity implements ItemPort, Buil
         ItemStack f = ItemStack.parseOptional(registries, tag.getCompound("filter"));
         BeltLoad load = BeltLoad.load(tag.getCompound("belt"), registries);
         if (cell != null && level.isClientSide && tag.contains("tick")) {
-            BeltWorld.of(level).arrive(worldPosition, load, f, tag.getLong("tick"));
+            BeltWorld.of(level).arrive(worldPosition, load, f, tag.getByte("rules"), tag.getLong("tick"));
         } else {
             filterArrived(f);
+            rulesArrived(tag.getByte("rules"));
             load(load);
         }
     }
@@ -301,6 +393,7 @@ public final class BeltBlockEntity extends BlockEntity implements ItemPort, Buil
     @Override
     public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
         CompoundTag tag = saveCustomOnly(registries);
+        if (stopped) tag.putByte("rules", (byte) rules());
         if (level != null) tag.putLong("tick", BeltWorld.of(level).ticks());
         return tag;
     }

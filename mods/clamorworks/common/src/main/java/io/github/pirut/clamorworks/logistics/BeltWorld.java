@@ -54,8 +54,8 @@ public final class BeltWorld {
         }
     }
 
-    /** @param filter a divider's, when it came along; null if not */
-    private record Arrival(long tick, BlockPos pos, BeltLoad load, @Nullable ItemStack filter) {}
+    /** @param filter a divider's, when the whole block entity was sent, and then also {@code rules}; null if only what lies on it */
+    private record Arrival(long tick, BlockPos pos, BeltLoad load, @Nullable ItemStack filter, int rules) {}
 
     private final Level level;
     private final BeltGraph<ItemStack> graph = new BeltGraph<>();
@@ -265,9 +265,9 @@ public final class BeltWorld {
     }
 
     /** Contents of a cell as they were at a server tick. */
-    void arrive(BlockPos pos, BeltLoad load, @Nullable ItemStack filter, long tick) {
+    void arrive(BlockPos pos, BeltLoad load, @Nullable ItemStack filter, int rules, long tick) {
         hear(tick);
-        arrivals.add(new Arrival(tick, pos, load, filter));
+        arrivals.add(new Arrival(tick, pos, load, filter, rules));
     }
 
     /** Client: a message from {@link BeltSync}. */
@@ -329,7 +329,10 @@ public final class BeltWorld {
             if (a.tick > upTo) continue;
             it.remove();
             BeltGraph.Cell<ItemStack> cell = graph.get(a.pos.getX(), a.pos.getY(), a.pos.getZ());
-            if (a.filter != null && level.getBlockEntity(a.pos) instanceof BeltBlockEntity be) be.filterArrived(a.filter);
+            if (a.filter != null && level.getBlockEntity(a.pos) instanceof BeltBlockEntity be) {
+                be.filterArrived(a.filter);
+                be.rulesArrived(a.rules);
+            }
             if (cell != null) putRight(cell, a.load, (int) Math.max(0, Math.min(20, ticks - a.tick)));
         }
     }

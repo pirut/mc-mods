@@ -91,6 +91,8 @@ for _m in MORE:
 # Keys used by code that carries no English of its own. Everything here is checked against the Java sources by check().
 EXTRA = {
     'itemGroup.clamorworks': 'Clamorworks',
+    'key.categories.clamorworks': 'Clamorworks',
+    'key.clamorworks.plan_turn': 'Plan: turn', 'key.clamorworks.plan_flip': 'Plan: mirror', 'key.clamorworks.plan_undo': 'Plan: take back the last paste',
 }
 
 # ---------------------------------------------------------------------------------------------------------- blocks

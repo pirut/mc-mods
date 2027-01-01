@@ -118,7 +118,7 @@ public final class Walker extends Vehicle {
             for (int k = 0; k < 6; k++) level().addParticle(ParticleTypes.POOF, x + random.nextGaussian() * 0.3, y + 0.1, z + random.nextGaussian() * 0.3, 0, 0.02, 0);
         }
         if (running() && random.nextInt(4) == 0) {
-            Vec3 pipe = position().add(turned(new Vec3(0, 2.6, 1)));
+            Vec3 pipe = position().add(turned(new Vec3(0.78, 2.75, 0.78)));
             level().addParticle(ParticleTypes.LARGE_SMOKE, pipe.x, pipe.y, pipe.z, 0, 0.04, 0);
         }
     }

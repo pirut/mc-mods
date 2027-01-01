@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.Research;
 import io.github.pirut.clamorworks.core.Tech;
 import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.world.Works;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.nbt.CompoundTag;
@@ -50,7 +51,11 @@ final class ResearchWork extends Work {
             return;
         }
         if (left <= 0) {
-            for (Map.Entry<String, Integer> e : now.cards().entrySet()) m.input(CARDS.indexOf(e.getKey())).shrink(e.getValue());
+            for (Map.Entry<String, Integer> e : now.cards().entrySet()) {
+                ItemStack card = m.input(CARDS.indexOf(e.getKey()));
+                Works.used(level, card.getItem(), e.getValue());
+                card.shrink(e.getValue());
+            }
             m.setChanged();
             left = 1;
         }

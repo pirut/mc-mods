@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.machine;
 
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.heat.Exchange;
+import io.github.pirut.clamorworks.world.Works;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 
@@ -38,10 +39,13 @@ final class TurbineWork extends Work {
         int n = Math.min((int) part, steam.amount);
         part = Math.min(1, part - n);
         steam.amount -= n;
+        Works.used(level, Fluid.DRY_STEAM, n);
         back += n * Exchange.BACK;
         int water = (int) back;
         back -= water;
-        hot.amount = Math.min(hot.capacity, hot.amount + water);
+        water = Math.min(water, hot.room());
+        hot.amount += water;
+        Works.made(level, Fluid.HOT_WATER, water);
         m.run(load);
     }
 

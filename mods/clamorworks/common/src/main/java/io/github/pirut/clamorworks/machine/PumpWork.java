@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.machine;
 import io.github.pirut.clamorworks.core.Category;
 import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.skarn.SeepBlock;
+import io.github.pirut.clamorworks.world.Works;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -51,6 +52,7 @@ final class PumpWork extends Work {
         int n = Math.min((int) part, tanks[0].room());
         part = Math.min(1, part - n);
         tanks[0].amount += n;
+        Works.made(level, fluid, n);
         // A tank that only just gets emptied in time is not a pump at full pace
         m.run(power * Math.min(1, (n + 1) / pace));
     }

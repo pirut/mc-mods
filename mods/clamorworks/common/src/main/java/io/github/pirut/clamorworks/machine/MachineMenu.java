@@ -63,7 +63,7 @@ public final class MachineMenu extends AbstractContainerMenu {
         int plates = plateCount();
         Container holder = owner == null ? null : owner.plates();
         if (holder == null) holder = new SimpleContainer(plates);
-        for (int i = 0; i < plates; i++) addSlot(new PlateSlot(holder, i, MachineLayout.plate(i)[0], MachineLayout.plate(i)[1]));
+        for (int i = 0; i < plates; i++) addSlot(new PlateSlot(holder, i, l.plateAt(i)[0], l.plateAt(i)[1]));
         addDataSlots(data);
     }
 

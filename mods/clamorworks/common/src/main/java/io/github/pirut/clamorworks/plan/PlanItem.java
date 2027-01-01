@@ -3,9 +3,11 @@ package io.github.pirut.clamorworks.plan;
 import io.github.pirut.clamorworks.machine.Txt;
 import java.util.List;
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.item.component.CustomData;
 
 /** A plan, blank or with something on it; or the book of them, which acts as the plan it is open at. */
 public final class PlanItem extends PlanTool {
@@ -26,7 +28,9 @@ public final class PlanItem extends PlanTool {
     /** Shines once there is something on it. */
     @Override
     public boolean isFoil(ItemStack stack) {
-        return PlanRef.of(stack) != null || super.isFoil(stack);
+        // Asked for every frame, so without reading the whole thing
+        CustomData data = stack.get(DataComponents.CUSTOM_DATA);
+        return data != null && (data.contains("plan") || data.contains("plans")) || super.isFoil(stack);
     }
 
     @Override

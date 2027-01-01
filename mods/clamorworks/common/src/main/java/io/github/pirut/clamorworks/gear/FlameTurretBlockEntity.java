@@ -1,11 +1,12 @@
 package io.github.pirut.clamorworks.gear;
 
 import io.github.pirut.clamorworks.core.Fluid;
+import io.github.pirut.clamorworks.core.logic.Sig;
 import io.github.pirut.clamorworks.logistics.FluidGrid;
 import io.github.pirut.clamorworks.machine.Status;
 import io.github.pirut.clamorworks.machine.Txt;
 import io.github.pirut.clamorworks.skarn.Din;
-import java.util.List;
+import io.github.pirut.clamorworks.world.Works;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
@@ -75,6 +76,7 @@ public final class FlameTurretBlockEntity extends DefenceBlockEntity {
         }
         if (!firing || age % 4 != 0) return;
         oil -= OIL;
+        if (kind != null) Works.used(level, kind, OIL);
         setChanged();
         double heat = heat();
         GunPlay.flame(level, null, worldPosition.hashCode(), pivot().add(way().scale(0.9)), way(), RANGE, HALF, DAMAGE * heat * bonus, MOST);
@@ -111,6 +113,9 @@ public final class FlameTurretBlockEntity extends DefenceBlockEntity {
         if (t == null || !t.isAlive() || t.level() != level || Targets.gap(from, t.getBoundingBox()) > RANGE - 0.5 || !Targets.clear(level, from, Targets.middle(t))) {
             t = oil < OIL || !allowed() ? null : Targets.nearest(level, from, RANGE - 0.5, e -> Targets.clear(level, from, Targets.middle(e)));
         }
+        if (oil < OIL && age % 60 == 0 && Targets.nearest(level, from, RANGE, e -> true) != null) {
+            Works.alert(level, worldPosition, Works.Alert.NO_AMMO, getBlockState().getBlock().getName());
+        }
         if (t == foe) return;
         foe = t;
         foeId = t == null ? -1 : t.getId();
@@ -132,7 +137,7 @@ public final class FlameTurretBlockEntity extends DefenceBlockEntity {
     @Override
     public void writeSignals(Out out) {
         if (kind != null) out.fluid(kind, oil);
-        out.add("stat:working", firing ? 1 : 0);
+        out.add(Sig.WORKING, firing ? 1 : 0);
     }
 
     // ------------------------------------------------------------------ client

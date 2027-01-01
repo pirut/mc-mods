@@ -7,6 +7,7 @@ import io.github.pirut.clamorworks.heat.EmberLodeBlock;
 import io.github.pirut.clamorworks.logistics.Ports;
 import io.github.pirut.clamorworks.skarn.LodeBlock;
 import io.github.pirut.clamorworks.world.ItemPort;
+import io.github.pirut.clamorworks.world.Works;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -101,7 +102,10 @@ final class DrillWork extends Work {
         if (progress < 1) return;
         progress -= 1;
         next = at + 1;
-        if (level.getBlockState(lodes.get(at)).getBlock() instanceof EmberLodeBlock) tanks[0].amount -= EmberLodeBlock.ACID;
+        if (level.getBlockState(lodes.get(at)).getBlock() instanceof EmberLodeBlock) {
+            tanks[0].amount -= EmberLodeBlock.ACID;
+            Works.used(level, Fluid.ACID, EmberLodeBlock.ACID);
+        }
         ItemStack got = LodeBlock.mine(level, lodes.get(at), level.random);
         if (got.isEmpty()) {
             look = 0;

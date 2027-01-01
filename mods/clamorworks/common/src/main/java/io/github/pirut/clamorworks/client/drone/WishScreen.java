@@ -91,8 +91,10 @@ public final class WishScreen extends AbstractContainerScreen<WishMenu> {
         if (!menu.getCarried().isEmpty() || hoveredSlot != null && hoveredSlot.hasItem()) return;
         if (Ui.in(mx, my, 4, 4, 168, 13)) Ui.note(g, List.of(TagUse.what(kind.role())), mouseX, mouseY);
         int i = picture(mx, my);
-        if (i >= 0) Ui.note(g, List.<Component>of(kind == WishKind.STORE ? Txt.of("wish.how_store", "Click with an item: only chosen items come here") : Txt.of("wish.how", "Click with an item to ask for it"),
-                Txt.of("wish.how_clear", "Right click clears a slot"), Txt.of("wish.how_scroll", "Scroll to change the amount")).subList(0, kind.amounts ? 3 : 2), mouseX, mouseY);
+        if (i < 0) return;
+        Component how = kind == WishKind.STORE ? Txt.of("wish.how_store", "Click with an item: only chosen items come here") : Txt.of("wish.how", "Click with an item to ask for it");
+        Ui.note(g, List.of(how, Txt.of("wish.how_clear", "Right click clears a slot"),
+                kind.amounts ? Txt.of("wish.how_scroll", "Scroll to change the amount") : Component.empty()), mouseX, mouseY);
     }
 
     @Override

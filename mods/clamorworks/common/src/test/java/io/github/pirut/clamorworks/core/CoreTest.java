@@ -73,4 +73,21 @@ class CoreTest {
     @Test void planBadText() { PlanChecks.badText(); }
     @Test void planLimits() { PlanChecks.limits(); }
     @Test void planTiers() { PlanChecks.tiers(); }
+    @Test void railCurve() { RailChecks.curve(); }
+    @Test void railTrack() { RailChecks.track(); }
+    @Test void railEdits() { RailChecks.edits(); }
+    @Test void railOneTrain() { RailChecks.oneTrain(); }
+    @Test void railBraking() { RailChecks.braking(); }
+    @Test void railLeaveRules() { RailChecks.leaveRules(); }
+    @Test void railCoupling() { RailChecks.coupling(); }
+    @Test void railByHand() { RailChecks.byHand(); }
+    @Test void railLoop() { RailChecks.loop(); }
+    @Test void railPassing() { RailChecks.passing(); }
+    @Test void railCrossing() { RailChecks.crossing(); }
+    @Test void railGrid() { RailChecks.grid(); }
+    @Test void railTangles() { RailChecks.tangles(); }
+    @Test void railSameAgain() { RailChecks.sameAgain(); }
+    @Test void railRoadworks() { RailChecks.roadworks(); }
+    @Test void railSaving() { RailChecks.saving(); }
+    @Test void railBenchmark() { RailChecks.benchmark(); }
 }

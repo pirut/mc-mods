@@ -221,7 +221,7 @@ final class Feel {
         pointWas = down;
     }
 
-    /** The driver's keys, read right before his vehicle moves: see {@link Vehicle#keys}. */
+    /** The driver's keys, read right before the vehicle moves: see {@link Vehicle#keys}. */
     static void drive(Vehicle v) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || v.getControllingPassenger() != mc.player || mc.screen != null) return;

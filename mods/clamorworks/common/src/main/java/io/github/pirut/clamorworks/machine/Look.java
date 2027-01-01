@@ -7,6 +7,8 @@ import io.github.pirut.clamorworks.core.Recipe;
 import io.github.pirut.clamorworks.core.Research;
 import io.github.pirut.clamorworks.core.Tech;
 import io.github.pirut.clamorworks.core.TechTree;
+import io.github.pirut.clamorworks.drone.TagUse;
+import io.github.pirut.clamorworks.drone.TowerBlockEntity;
 import io.github.pirut.clamorworks.gear.DefenceBlockEntity;
 import io.github.pirut.clamorworks.heat.HeatGrid;
 import io.github.pirut.clamorworks.heat.HeatPipeBlock;
@@ -38,6 +40,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -103,6 +106,12 @@ public final class Look {
             case "lode_copper" -> Txt.of("look.lode_copper", "Copper ore. Put a drill on top");
             case "lode_coal" -> Txt.of("look.lode_coal", "Coal. Put a drill on top");
             case "lode_stone" -> Txt.of("look.lode_stone", "Stone. Put a drill on top");
+            case "drone_tower" -> Txt.of("look.drone_tower", "Home of drones. They serve tagged chests in its square");
+            case "sensor" -> Txt.of("look.sensor", "Tells a signal cable what is in the block it is on");
+            case "comparer" -> Txt.of("look.comparer", "Compares numbers on a signal cable. Gives redstone when it is so");
+            case "calculator" -> Txt.of("look.calculator", "Does sums with the numbers on a signal cable");
+            case "constant_board" -> Txt.of("look.constant_board", "Puts the numbers you write on it on a signal cable");
+            case "ledger_board" -> Txt.of("look.ledger_board", "Shows what the works make and use, and the map");
             case "seep" -> Txt.of("look.seep", "Oil wells up here. Put an oil pump on top");
             default -> null;
         };
@@ -118,6 +127,9 @@ public final class Look {
     /** The same for a block in the world, which takes in the game's own blocks that are part of a line. */
     @Nullable
     public static MutableComponent what(BlockGetter level, BlockPos pos, BlockState state) {
+        // A tag says more about a chest than its name does
+        MutableComponent tag = level instanceof Level l && state.hasBlockEntity() ? TagUse.what(l, pos) : null;
+        if (tag != null) return tag;
         return Furnaces.inWorks(level, pos, state) ? Furnaces.what(state) : what(state);
     }
 
@@ -142,10 +154,18 @@ public final class Look {
     static Component now(ServerLevel level, BlockPos pos) {
         BlockState state = level.getBlockState(pos);
         BlockEntity be = level.getBlockEntity(pos);
+        if (be instanceof TowerBlockEntity tower) return tower.describe(level);
+        Component tag = be == null ? null : TagUse.now(level, pos);
+        if (tag != null) return tag;
         if (be instanceof MachineBlockEntity m) return machine(level, m);
         if (be instanceof ArmBlockEntity arm) return arm(level, arm);
         if (be instanceof BeltBlockEntity belt && !belt.filter().isEmpty()) {
-            return Txt.of("look.now.filter", "Sends %s straight on", belt.filter().getHoverName());
+            Component item = belt.filter().getHoverName();
+            return switch (belt.filterOut()) {
+                case 1 -> Txt.of("look.now.filter_left", "Sends %s to the left", item);
+                case 2 -> Txt.of("look.now.filter_right", "Sends %s to the right", item);
+                default -> Txt.of("look.now.filter", "Sends %s straight on", item);
+            };
         }
         if (be instanceof AbstractFurnaceBlockEntity furnace) return Furnaces.now(level, furnace);
         if (state.getBlock() instanceof PipeDiveBlock) return PipeDiveBlock.describe(level, pos, state);
@@ -231,6 +251,7 @@ public final class Look {
         CompoundTag saved = arm.saveCustomOnly(level.registryAccess());
         ItemStack held = ItemStack.parseOptional(level.registryAccess(), saved.getCompound("item"));
         if (level.hasNeighborSignal(arm.getBlockPos())) return todo(Txt.of("look.now.arm_stopped", "Stopped by redstone"));
+        if (!arm.allowed()) return Txt.of("arm.held", "Held by its signal cable");
         if (arm.kind().burns()) {
             if (saved.getInt("fuel") <= 0 && held.isEmpty()) return todo(Txt.of("look.now.no_fuel", "Needs fuel, such as coal"));
         } else {

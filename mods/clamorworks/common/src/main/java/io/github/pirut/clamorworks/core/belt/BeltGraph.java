@@ -1187,7 +1187,10 @@ public final class BeltGraph<T> {
         while (true) {
             int p = c.at[lane * c.cap + i];
             if (i > 0) {
-                slack += c.at[lane * c.cap + i - 1] - SPACING - p;
+                int ahead = c.at[lane * c.cap + i - 1] - SPACING;
+                // Left over from a dive that was longer: whatever lies beyond the end makes no room, nothing goes there
+                if (ahead >= c.length) return Math.max(0, Math.min(best, slack + c.length - 1 - p));
+                slack += ahead - p;
                 i--;
             } else {
                 int len = c.length, toEnd = Math.max(0, len - 1 - p);

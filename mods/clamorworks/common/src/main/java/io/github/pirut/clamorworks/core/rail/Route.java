@@ -1,11 +1,7 @@
 package io.github.pirut.clamorworks.core.rail;
 
 import io.github.pirut.clamorworks.core.rail.RailGraph.Piece;
-import io.github.pirut.clamorworks.core.rail.RailGraph.Section;
 import io.github.pirut.clamorworks.core.rail.RailGraph.Station;
-import java.util.ArrayList;
-import java.util.List;
-
 /** A way to a station: the pieces to run through, in order. */
 final class Route {
     final Station goal;
@@ -36,19 +32,5 @@ final class Route {
     boolean stands(int from) {
         for (int i = from; i < pieces.length; i++) if (pieces[i].dead) return false;
         return true;
-    }
-
-    /** The sections from a piece on, each once. */
-    void sections(int from, List<Section> to) {
-        for (int i = from; i < pieces.length; i++) {
-            Section s = pieces[i].section;
-            if (s != null && (to.isEmpty() || to.get(to.size() - 1) != s) && !to.contains(s)) to.add(s);
-        }
-    }
-
-    List<Section> sections() {
-        List<Section> out = new ArrayList<>();
-        sections(0, out);
-        return out;
     }
 }

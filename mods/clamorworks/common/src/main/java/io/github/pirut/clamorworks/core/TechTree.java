@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.core;
 import io.github.pirut.clamorworks.core.book.Book;
 import io.github.pirut.clamorworks.core.book.DroneBook;
 import io.github.pirut.clamorworks.core.book.GearBook;
+import io.github.pirut.clamorworks.core.book.RailBook;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -33,7 +34,8 @@ public final class TechTree {
     public static final String BATTERY = "battery", SUN = "sun";
     /** Every bonus there is. A system with one of its own adds it here. */
     public static final Set<String> BONUSES = Set.of(ARM_SPEED, BORE_YIELD, TURRET_DAMAGE, FELT, WORK_SPEED, PLATES, HUSH, BATTERY, SUN,
-            GearBook.GUN_DAMAGE, GearBook.GUN_SPEED, GearBook.LONG_REACH, DroneBook.DRONE_SPEED, DroneBook.DRONE_LOAD);
+            GearBook.GUN_DAMAGE, GearBook.GUN_SPEED, GearBook.LONG_REACH, DroneBook.DRONE_SPEED, DroneBook.DRONE_LOAD,
+            RailBook.TRAIN_SPEED, RailBook.TRAIN_PULL, RailBook.TRAIN_BRAKE);
 
     private static final Map<String, Tech> BY_ID = new LinkedHashMap<>();
     private static final List<Tech> ALL;

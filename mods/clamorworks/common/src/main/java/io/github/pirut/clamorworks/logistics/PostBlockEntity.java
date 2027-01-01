@@ -1,5 +1,7 @@
 package io.github.pirut.clamorworks.logistics;
 
+import io.github.pirut.clamorworks.core.logic.Sig;
+import io.github.pirut.clamorworks.world.SignalPort;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
@@ -13,7 +15,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
 /** A power pole. Keeps the wires that end here; both ends of a wire know about it. */
-public final class PostBlockEntity extends BlockEntity {
+public final class PostBlockEntity extends BlockEntity implements SignalPort {
     /** The other ends, as offsets from here ({@link BlockPos#asLong}), so a copied or moved group keeps its wires. */
     private final LongArrayList wires = new LongArrayList();
     /** Just placed: the grid will string its wires on the next tick. */
@@ -22,6 +24,8 @@ public final class PostBlockEntity extends BlockEntity {
     PowerGrid.Net net;
     java.util.List<BlockEntity> supplied = java.util.List.of();
     boolean rescan = true;
+    /** By its condition: a pole on a signal cable is a switch. */
+    private boolean open = true;
 
     public PostBlockEntity(BlockPos pos, BlockState state) {
         super(LogisticsContent.POST.get(), pos, state);
@@ -63,6 +67,40 @@ public final class PostBlockEntity extends BlockEntity {
     private void changed() {
         setChanged();
         Sync.send(this);
+    }
+
+    // ------------------------------------------------------------------ signal cables
+
+    /** Whether power goes along its wires. */
+    boolean conducts() {
+        return open;
+    }
+
+    @Override
+    public boolean takesCondition() {
+        return true;
+    }
+
+    @Override
+    public void conditionChanged(boolean met) {
+        if (open == met) return;
+        open = met;
+        if (level instanceof ServerLevel server) PowerGrid.of(server).switched();
+    }
+
+    @Override
+    public int signalsEvery() {
+        return 10;
+    }
+
+    @Override
+    public void writeSignals(Out out) {
+        PowerGrid.Stats s = PowerGrid.statsAt(level, worldPosition);
+        out.add(Sig.POWER_MADE, Math.round(s.supply()));
+        out.add(Sig.POWER_WANTED, Math.round(s.demand()));
+        out.add(Sig.POWER_STORED, Math.round(s.stored()));
+        out.add(Sig.POWER_ROOM, Math.round(s.capacity()));
+        out.add(Sig.POWER_GOT, Math.round(s.satisfaction() * 100));
     }
 
     /** Broken, not just unloaded: the wires come down at both ends. */

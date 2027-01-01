@@ -1,6 +1,9 @@
 package io.github.pirut.clamorworks.gear;
 
+import io.github.pirut.clamorworks.machine.BigBlock;
 import io.github.pirut.clamorworks.machine.Txt;
+import io.github.pirut.clamorworks.skarn.SkarnWorld;
+import io.github.pirut.clamorworks.world.Works;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -67,20 +70,34 @@ public final class Orders {
             player.displayClientMessage(Txt.of("mark.nothing", "Nothing there to point at"), true);
             return;
         }
-        BlockPos at = hit.getBlockPos();
         ServerLevel level = player.serverLevel();
-        if (walk) {
-            boolean goes = walkTo(player, at);
-            player.displayClientMessage(goes ? Txt.of("mark.walks", "The Walker is on its way") : Txt.of("mark.no_walker", "No Walker near enough to hear you"), true);
-            if (!goes) return;
-        } else {
-            BlockPos nest = io.github.pirut.clamorworks.machine.BigBlock.resolve(level, at);
-            int n = fireAt(level, nest);
-            player.displayClientMessage(n == 0 ? Txt.of("mark.no_gun", "No loaded Long Gun reaches that") : n == 1 ? Txt.of("mark.one_gun", "The Long Gun turns to it")
-                    : Txt.of("mark.guns", "%s Long Guns turn to it", n), true);
-            if (n == 0) return;
-        }
+        if (!(walk ? walk(player, hit.getBlockPos()) : fire(player, BigBlock.resolve(level, hit.getBlockPos())))) return;
         level.sendParticles(player, ParticleTypes.END_ROD, true, hit.getLocation().x, hit.getLocation().y + 1, hit.getLocation().z, 30, 0.05, 1.5, 0.05, 0.01);
+    }
+
+    /** Tells the guns, and the player what came of it. */
+    private static boolean fire(ServerPlayer player, BlockPos at) {
+        int n = fireAt(player.serverLevel(), at);
+        player.displayClientMessage(n == 0 ? Txt.of("mark.no_gun", "No loaded Long Gun reaches that") : n == 1 ? Txt.of("mark.one_gun", "The Long Gun turns to it")
+                : Txt.of("mark.guns", "%s Long Guns turn to it", n), true);
+        return n > 0;
+    }
+
+    private static boolean walk(ServerPlayer player, BlockPos at) {
+        boolean goes = walkTo(player, at);
+        player.displayClientMessage(goes ? Txt.of("mark.walks", "The Walker is on its way") : Txt.of("mark.no_walker", "No Walker near enough to hear you"), true);
+        return goes;
+    }
+
+    /** The same from the works map. */
+    static void init() {
+        Works.mapOrder("long_gun", Txt.of("mark.map_fire", "Long Guns: fire here"), "clamorworks:long_shell", (player, at) -> {
+            // A nest close to where the map was clicked is what was meant
+            BlockPos nest = SkarnWorld.of(player.serverLevel()).nearestGeode(at);
+            boolean near = nest != null && Math.hypot(nest.getX() - at.getX(), nest.getZ() - at.getZ()) < 12;
+            fire(player, near ? nest : at);
+        });
+        Works.mapOrder("walker", Txt.of("mark.map_walk", "Walker: come here"), "clamorworks:walker", Orders::walk);
     }
 
     private Orders() {}

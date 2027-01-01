@@ -1,1 +1,16 @@
-{"blocks": {}, "items": {}, "entities": {}, "no_loot": [], "axe": []}
+{
+  "blocks": {
+    "sensor": ["Sensor", "Put it on a chest, belt, tank, machine or anything with redstone."],
+    "comparer": ["Comparer", "Too little or too much? Gives redstone in front, and a signal."],
+    "calculator": ["Calculator", "Each sum takes one tick. Tied to itself, it remembers."],
+    "constant_board": ["Number Board", "Up to 12 numbers of your own."],
+    "ledger_board": ["Ledger Board", "The Works Ledger on the wall. Also on a key."]
+  },
+  "items": {
+    "blue_cable": ["Blue Signal Cable", "Click one block, then another up to 12 away. Sneak and click to set what a block does."],
+    "yellow_cable": ["Yellow Signal Cable", "Click one block, then another up to 12 away. Blue and yellow are kept apart until they meet in a block."]
+  },
+  "entities": {},
+  "no_loot": [],
+  "axe": ["sensor", "comparer", "calculator", "constant_board", "ledger_board"]
+}

@@ -185,6 +185,8 @@ public final class RailGraph {
         final List<Train> in = new ArrayList<>(2);
         /** Whether tracks meet or cross in it: no place to stand and wait. */
         boolean busy;
+        /** Put together anew since: this one is only a memory. */
+        boolean dead;
         /** Signals that a train passes to get in here. */
         final List<Signal> signals = new ArrayList<>(2);
         // For Traffic: how many trains it has standing here, and which if it is one
@@ -573,6 +575,7 @@ public final class RailGraph {
                 if (!p.dead) free.add(p);
             }
             s.pieces.clear();
+            s.dead = true;
         }
         for (Piece p : free) if (p.section == null) flood(p);
         for (Signal s : signals.values()) {

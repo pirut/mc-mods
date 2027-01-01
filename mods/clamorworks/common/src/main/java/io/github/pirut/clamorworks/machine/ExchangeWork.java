@@ -4,6 +4,7 @@ import io.github.pirut.clamorworks.core.Fluid;
 import io.github.pirut.clamorworks.core.heat.Exchange;
 import io.github.pirut.clamorworks.core.heat.HeatNet;
 import io.github.pirut.clamorworks.heat.HeatGrid;
+import io.github.pirut.clamorworks.world.Works;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -70,6 +71,9 @@ final class ExchangeWork extends Work {
         hot.amount -= warm;
         water.amount -= n - warm;
         steam.amount += n;
+        Works.used(level, Fluid.HOT_WATER, warm);
+        Works.used(level, Fluid.WATER, n - warm);
+        Works.made(level, Fluid.DRY_STEAM, n);
         grid.heat(node, -(warm * Exchange.FROM_HOT + (n - warm) * Exchange.FROM_COLD));
         m.run(Status.WORKING, (int) node.temp(), Math.max(0.1, pace));
     }

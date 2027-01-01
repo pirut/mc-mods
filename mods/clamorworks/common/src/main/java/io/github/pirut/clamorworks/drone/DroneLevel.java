@@ -321,7 +321,13 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
             Research r = TechState.get(level.getServer()).research();
             grid.speed = 0.42 * (1 + r.bonus(DroneBook.DRONE_SPEED));
             grid.load = Mth.clamp(8 + (int) Math.round(r.bonus(DroneBook.DRONE_LOAD)), 1, 64);
-            if (!grid.drones().isEmpty()) setDirty();
+        }
+        if (now % 200 == 0) {
+            // A tower that was taken away while its chunk was out of our sight
+            for (Tower<ItemKey> t : new ArrayList<>(grid.towers())) {
+                BlockPos p = BlockPos.of(t.id);
+                if (t.tag == null && level.isLoaded(p) && !(level.getBlockState(p).getBlock() instanceof TowerBlock)) gone(level, p);
+            }
         }
         // Going backwards: a look may take the tag it is at off the list
         for (int i = round.size() - 1; i >= 0; i--) if ((i + now) % LOOK_EVERY == 0) look(round.get(i));
@@ -421,6 +427,7 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
     @Override
     public void landed(Drone<ItemKey> drone) {
         feed.landed(drone);
+        setDirty();
     }
 
     /** The net a place belongs to, or null. */
@@ -432,6 +439,12 @@ public final class DroneLevel extends SavedData implements DroneGrid.Hands<ItemK
     }
 
     // ------------------------------------------------------------------ saving
+
+    /** With a drone in the air something changes all the time. */
+    @Override
+    public boolean isDirty() {
+        return super.isDirty() || !grid.drones().isEmpty();
+    }
 
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {

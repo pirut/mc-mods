@@ -2,22 +2,25 @@ package io.github.pirut.clamorworks.gear;
 
 import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.core.gear.Gun;
+import io.github.pirut.clamorworks.world.Works;
 import io.github.pirut.lib.Net;
 import java.util.List;
 import java.util.function.Consumer;
 import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 
 /** Messages of the gear. Clients only ever say what keys they hold and what they picked on a screen. */
 public final class GearNet {
-    /** To the server: {m, on}; {op, piece, x, y, slot}; {walk}; {}. */
+    /** To the server: {m, on}; {op, piece, x, y, slot}; {walk}; {}; {id, x, z}. */
     public static final ResourceLocation TRIGGER = Clamorworks.id("gear_trigger"), PLUG = Clamorworks.id("gear_plug"), MARK = Clamorworks.id("gear_mark"),
-            TAKE_OVER = Clamorworks.id("gear_take_over");
+            TAKE_OVER = Clamorworks.id("gear_take_over"), MAP_ORDER = Clamorworks.id("gear_map_order");
     private static final ResourceLocation HUD = Clamorworks.id("gear_hud"), SHOT = Clamorworks.id("gear_shot"), HIT = Clamorworks.id("gear_hit"),
             ARCS = Clamorworks.id("gear_arcs"), LONG = Clamorworks.id("gear_long");
     /** How far off others see a shot. */
@@ -34,11 +37,28 @@ public final class GearNet {
         Net.toServer(TAKE_OVER, (player, tag) -> {
             if (player.getVehicle() instanceof Vehicle v && v.getFirstPassenger() == player) v.order(null);
         });
+        Net.toServer(MAP_ORDER, (player, tag) -> {
+            Works.MapOrder order = Works.mapOrders().get(tag.getString("id"));
+            if (order == null || !player.isAlive() || player.isSpectator()) return;
+            int x = tag.getInt("x"), z = tag.getInt("z");
+            BlockPos at = new BlockPos(x, 0, z);
+            if (player.level().isLoaded(at)) at = at.atY(player.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z));
+            order.act().accept(player, at);
+        });
         Net.toClient(HUD, t -> onHud.accept(t));
         Net.toClient(SHOT, t -> onShot.accept(t));
         Net.toClient(HIT, t -> onHit.accept(t));
         Net.toClient(ARCS, t -> onArcs.accept(t));
         Net.toClient(LONG, t -> onLong.accept(t));
+    }
+
+    /** From the client: carries out one of {@link Works#mapOrders} at a place on the map. */
+    public static void orderFromMap(String id, int x, int z) {
+        CompoundTag t = new CompoundTag();
+        t.putString("id", id);
+        t.putInt("x", x);
+        t.putInt("z", z);
+        Net.sendToServer(MAP_ORDER, t);
     }
 
     /** Charge, shield and shots, if they have changed since the last time (or {@code now} in any case). */

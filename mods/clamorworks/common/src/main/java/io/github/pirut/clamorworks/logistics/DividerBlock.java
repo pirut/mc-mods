@@ -2,9 +2,11 @@ package io.github.pirut.clamorworks.logistics;
 
 import com.mojang.serialization.MapCodec;
 import io.github.pirut.clamorworks.core.belt.BeltGraph;
+import io.github.pirut.clamorworks.logic.LogicNet;
 import io.github.pirut.clamorworks.machine.Txt;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.ItemInteractionResult;
@@ -22,7 +24,10 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
-/** Takes a belt from behind and deals its items out to the front, left and right. An item set on it only goes to the front. */
+/**
+ * Takes a belt from behind, and others that run into its sides, and deals the items out to the ways that are left. Its screen says which side
+ * comes first and where an item set on it goes.
+ */
 public final class DividerBlock extends FlowBlock {
     /** Up to the arrow that turns over it: low enough to step onto. */
     private static final VoxelShape SHAPE = box(0, 0, 0, 16, 9, 16);
@@ -57,7 +62,7 @@ public final class DividerBlock extends FlowBlock {
 
     @Override
     boolean takes(BlockState state, Direction to) {
-        return state.getValue(FACING) == to;
+        return state.getValue(FACING) != to.getOpposite();
     }
 
     @Override
@@ -75,7 +80,7 @@ public final class DividerBlock extends FlowBlock {
         return false;
     }
 
-    /** With an item in hand: sets what goes to the front. */
+    /** With an item in hand: sets what goes one way only, the front unless its screen says otherwise. */
     @Override
     public ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player,
                                               InteractionHand hand, BlockHitResult hit) {
@@ -84,19 +89,20 @@ public final class DividerBlock extends FlowBlock {
         if (stack.isEmpty() || building) return super.useItemOn(stack, state, level, pos, player, hand, hit);
         if (!level.isClientSide && level.getBlockEntity(pos) instanceof BeltBlockEntity be) {
             be.setFilter(stack);
-            player.displayClientMessage(Txt.of("divider.filter_set", "%s goes to the front, the rest to the sides", stack.getHoverName()), true);
+            player.displayClientMessage(switch (be.filterOut()) {
+                case 1 -> Txt.of("divider.filter_left", "%s goes left, the rest the other ways", stack.getHoverName());
+                case 2 -> Txt.of("divider.filter_right", "%s goes right, the rest the other ways", stack.getHoverName());
+                default -> Txt.of("divider.filter_set", "%s goes to the front, the rest to the sides", stack.getHoverName());
+            }, true);
         }
         return ItemInteractionResult.sidedSuccess(level.isClientSide);
     }
 
-    /** With an empty hand: clears it again, or takes an item if there is nothing to clear. */
+    /** With an empty hand: opens its screen. Sneaking takes an item off, as on any belt. */
     @Override
     public InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
-        if (!level.isClientSide && level.getBlockEntity(pos) instanceof BeltBlockEntity be && !be.filter().isEmpty()) {
-            be.setFilter(ItemStack.EMPTY);
-            player.displayClientMessage(Txt.of("divider.filter_cleared", "Everything is dealt out in turn"), true);
-            return InteractionResult.CONSUME;
-        }
-        return super.useWithoutItem(state, level, pos, player, hit);
+        if (player.isShiftKeyDown()) return super.useWithoutItem(state, level, pos, player, hit);
+        if (player instanceof ServerPlayer p && level.getBlockEntity(pos) instanceof BeltBlockEntity be) LogicNet.openDivider(p, pos, be);
+        return InteractionResult.sidedSuccess(level.isClientSide);
     }
 }

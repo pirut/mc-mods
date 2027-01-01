@@ -7,6 +7,7 @@ import io.github.pirut.clamorworks.skarn.Din;
 import io.github.pirut.clamorworks.world.Builder;
 import io.github.pirut.clamorworks.world.ItemPort;
 import io.github.pirut.clamorworks.world.PowerNode;
+import io.github.pirut.clamorworks.world.SignalPort;
 import java.util.ArrayDeque;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
@@ -31,7 +32,7 @@ import net.minecraft.world.level.block.state.BlockState;
  * A loader arm at work: waits over the pickup, picks, swings over, drops, swings back. Only the two swings are sent to
  * clients (with how long they take), which is all the animation needs: between them the arm stands still at one end.
  */
-public final class ArmBlockEntity extends BlockEntity implements PowerNode, Builder {
+public final class ArmBlockEntity extends BlockEntity implements PowerNode, Builder, SignalPort {
     public enum Phase { WAIT, OVER, DROP, BACK }
 
     /** Burner arms refuel themselves from what they carry once less than this is left. */
@@ -52,6 +53,8 @@ public final class ArmBlockEntity extends BlockEntity implements PowerNode, Buil
     /** Ticks until an idle arm looks again. */
     private int rest;
     private boolean checkSignal = true, stopped;
+    /** By its condition on a signal cable. */
+    private boolean allowed = true;
 
     /** Client: a swing and the server tick it starts at. Shown when the belts here get to that tick, so hand and belt agree. */
     private record Swing(Phase phase, long start, int length, ItemStack carried) {}
@@ -166,11 +169,40 @@ public final class ArmBlockEntity extends BlockEntity implements PowerNode, Buil
             checkSignal = false;
             stopped = level.hasNeighborSignal(pos);
         }
-        return stopped;
+        return stopped || !allowed;
     }
 
     void signalChanged() {
         checkSignal = true;
+    }
+
+    // ------------------------------------------------------------------ signal cables
+
+    @Override
+    public boolean takesCondition() {
+        return true;
+    }
+
+    @Override
+    public void conditionChanged(boolean met) {
+        allowed = met;
+    }
+
+    /** False while its condition keeps it from moving. */
+    public boolean allowed() {
+        return allowed;
+    }
+
+    /** Every swing counts. */
+    @Override
+    public int signalsEvery() {
+        return 1;
+    }
+
+    /** What is in its hand. */
+    @Override
+    public void writeSignals(Out out) {
+        out.item(carried);
     }
 
     // ------------------------------------------------------------------ power
@@ -228,6 +260,7 @@ public final class ArmBlockEntity extends BlockEntity implements PowerNode, Buil
     Component status() {
         ArmKind kind = kind();
         if (stopped) return Txt.of("arm.stopped", "Stopped by a redstone signal");
+        if (!allowed) return Txt.of("arm.held", "Held by its signal cable");
         if (kind.burns()) {
             return fuel <= 0 ? Txt.of("arm.no_fuel", "Out of fuel") : Txt.of("arm.fuel", "Fuel for %s more swings", Math.max(1, fuel / kind.cycle));
         }

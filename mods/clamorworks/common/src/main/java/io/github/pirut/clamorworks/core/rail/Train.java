@@ -57,6 +57,8 @@ public final class Train {
 
     // Where it is going
     Route route, next;
+    /** The way after this one still has to be looked for. */
+    boolean unplanned;
     /** The next piece of the route to lay, and the cell in it. */
     int leg, cellAt;
     Station at;
@@ -68,7 +70,7 @@ public final class Train {
     final List<Section> wanted = new ArrayList<>();
     // For Traffic
     boolean gone;
-    int aside;
+    int aside, probe;
     byte[] picks = {};
     /** Waits, in the end, for the train that is looking for another way right now. */
     boolean locked;

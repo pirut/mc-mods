@@ -3,6 +3,7 @@ package io.github.pirut.clamorworks.machine;
 import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.core.Category;
 import io.github.pirut.clamorworks.core.Recipe;
+import io.github.pirut.clamorworks.logic.LogicLook;
 import io.github.pirut.lib.Net;
 import io.github.pirut.lib.ServerEvents;
 import java.util.Map;
@@ -84,7 +85,7 @@ public final class MachineNet {
         if (player.blockPosition().distManhattan(pos) > 3 * LOOK_REACH || !level.isLoaded(pos)) return;
         CompoundTag tag = new CompoundTag();
         tag.putLong("pos", pos.asLong());
-        Component text = Look.now(level, pos);
+        Component text = LogicLook.add(level, pos, Look.now(level, pos));
         if (text != null) tag.putString("text", Component.Serializer.toJson(text, RegistryAccess.EMPTY));
         Net.send(player, SEEN, tag);
     }

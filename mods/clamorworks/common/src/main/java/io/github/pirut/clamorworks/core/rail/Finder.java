@@ -98,6 +98,7 @@ final class Finder {
         open = new PriorityQueue<>();
         firstPiece = null;
         Piece p = c.piece;
+        if (p == null) return null;
         if (p.junction) {
             cross(p, -1, out, 0, 0);
         } else {

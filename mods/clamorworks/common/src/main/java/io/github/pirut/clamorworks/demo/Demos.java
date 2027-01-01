@@ -1,0 +1,127 @@
+package io.github.pirut.clamorworks.demo;
+
+import io.github.pirut.clamorworks.Clamorworks;
+import io.github.pirut.lib.ServerEvents;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.LivingEntity;
+
+/**
+ * The parts of {@code /clamorworks demo}, each a small working piece of one system. They know nothing of each other: every
+ * one can be built alone, and one that fails is reported and doesn't keep the others from being built.
+ */
+public final class Demos {
+    public static final String FACTORY = "factory";
+
+    /** How to make a part, and where it stands beside the factory when all are built. */
+    private record Kind(Function<Site, Part> make, int x, int z) {}
+
+    private static final Map<String, Kind> KINDS = new LinkedHashMap<>();
+
+    static {
+        KINDS.put(FACTORY, new Kind(FactoryPart::new, 0, 0));
+        KINDS.put("logic", new Kind(LogicPart::new, -70, 0));
+        KINDS.put("heat", new Kind(HeatPart::new, -78, 24));
+        KINDS.put("trains", new Kind(TrainPart::new, 0, 80));
+        KINDS.put("drones", new Kind(DronePart::new, -76, 80));
+        KINDS.put("gear", new Kind(GearPart::new, 0, 124));
+    }
+
+    /** What came of building: null for a part that stands, else why it doesn't. */
+    public record Built(String id, @Nullable Part part, @Nullable String trouble) {}
+
+    private record Later(int tick, Runnable run) {}
+
+    private static final List<Later> LATER = new ArrayList<>();
+    private static final Map<String, Part> STANDING = new LinkedHashMap<>();
+
+    public static void init() {
+        ServerEvents.onTick(Demos::tick);
+        ServerEvents.onDeath(Demos::died);
+        ServerEvents.onStopped(server -> {
+            LATER.clear();
+            STANDING.clear();
+        });
+    }
+
+    public static List<String> ids() {
+        return List.copyOf(KINDS.keySet());
+    }
+
+    /** The part that was built last, or null. */
+    @Nullable
+    public static Part standing(String id) {
+        return STANDING.get(id);
+    }
+
+    /** Builds one part in front of a spot. Everything in the way is removed. */
+    public static Built build(String id, ServerLevel level, BlockPos at, Direction ahead) {
+        return build(id, new Site(level, at.relative(ahead, 4).immutable(), ahead));
+    }
+
+    /** Builds every part, the factory in front of the spot and the others to its left and behind it. */
+    public static List<Built> buildAll(ServerLevel level, BlockPos at, Direction ahead) {
+        Site middle = new Site(level, at.relative(ahead, 4).immutable(), ahead);
+        List<Built> out = new ArrayList<>();
+        KINDS.forEach((id, kind) -> out.add(build(id, middle.shifted(kind.x, kind.z))));
+        return out;
+    }
+
+    private static Built build(String id, Site site) {
+        Kind kind = KINDS.get(id);
+        if (kind == null) return new Built(id, null, "there is no such part");
+        STANDING.remove(id);
+        try {
+            Part part = kind.make.apply(site);
+            part.raise();
+            STANDING.put(id, part);
+            return new Built(id, part, null);
+        } catch (RuntimeException | LinkageError e) {
+            Clamorworks.LOG.error("The {} part of the demo could not be built", id, e);
+            return new Built(id, null, String.valueOf(e.getMessage()));
+        }
+    }
+
+    /** How a part is doing. Trouble while looking is a failed condition, not a crash. */
+    public static Facts check(Part part) {
+        Facts facts = new Facts();
+        try {
+            part.facts(facts);
+            facts.need("no_trouble", part.trouble() == null);
+        } catch (RuntimeException | LinkageError e) {
+            Clamorworks.LOG.error("The {} part of the demo could not be checked", part.id(), e);
+            facts.need("checkable", false);
+        }
+        if (part.trouble() != null) facts.put("trouble", part.trouble().replace(' ', '_'));
+        return facts;
+    }
+
+    /** Once the blocks have settled. */
+    static void later(MinecraftServer server, int ticks, Runnable run) {
+        LATER.add(new Later(server.getTickCount() + ticks, run));
+    }
+
+    private static void tick(MinecraftServer server) {
+        if (!LATER.isEmpty()) {
+            List<Later> due = LATER.stream().filter(l -> server.getTickCount() >= l.tick).toList();
+            LATER.removeAll(due);
+            due.forEach(l -> l.run.run());
+        }
+        for (Part p : List.copyOf(STANDING.values())) p.watchSafely();
+    }
+
+    private static void died(LivingEntity entity, DamageSource source) {
+        for (Part p : List.copyOf(STANDING.values())) p.died(entity, source);
+    }
+
+    private Demos() {}
+}

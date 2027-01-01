@@ -22,6 +22,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.GameMasterBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.SoundType;
@@ -101,7 +102,13 @@ final class BlockWork {
         if (took >= room && !empty(level, pos, be)) return false;
         BlockState state = level.getBlockState(pos);
         // Before the block goes: what it drops may hang on what is saved in it
-        List<ItemStack> drops = Block.getDrops(state, level, pos, be, null, tool);
+        List<ItemStack> drops = new ArrayList<>(Block.getDrops(state, level, pos, be, null, tool));
+        BlockPos second = Parts.second(state, pos);
+        if (second != null && level.getBlockState(second).is(state.getBlock())) {
+            // One half of a door or bed drops it all, and it depends on the thing which one
+            drops.addAll(Block.getDrops(level.getBlockState(second), level, second, null, null, tool));
+            level.setBlock(second, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS);
+        }
         ItemStack tag = DroneLevel.of(level).peel(pos);
         if (!tag.isEmpty()) out.add(ItemKey.of(tag), 1);
         for (ItemStack s : drops) if (!s.isEmpty()) out.add(ItemKey.of(s), s.getCount());
