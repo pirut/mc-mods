@@ -275,7 +275,7 @@ public final class Far {
      * would otherwise cover it all, and while their many columns came in, the horizon and the
      * square's corners stood empty.
      */
-    private static int hole(int level, int hole, int outer) {
+    public static int hole(int level, int hole, int outer) {
         if (level == MAX_LEVEL) return Math.min(hole, outer - 1);
         if (level == MIN_LEVEL) return Math.min(hole, MAX_BLOCK_HOLE);
         return hole;
