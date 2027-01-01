@@ -140,7 +140,7 @@ class VanillaTerrainCompiledTest {
                     int wx = x0 + (i - 1) * v + half, wz = z0 + (j - 1) * v + half;
                     if (preview) g.previewGround(level, wx, wz, sample);
                     else g.farGround(level, wx, wz, sample);
-                    int floor = sample[1] == SurfaceGenerator.DRY ? Integer.MIN_VALUE : sample[1] - width;
+                    int floor = sample[1] == SurfaceGenerator.DRY ? Integer.MIN_VALUE : sample[1] - Math.max(width, FarColumn.DEEPEST);
                     pg[j * 18 + i] = Math.max(sample[0], floor);
                     pw[j * 18 + i] = sample[1];
                 }
