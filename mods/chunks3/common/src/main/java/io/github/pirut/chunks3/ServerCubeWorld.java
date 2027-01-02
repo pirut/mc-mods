@@ -209,14 +209,44 @@ public final class ServerCubeWorld extends CubeWorld {
     /**
      * A loaded or generated cube; a null section means generating it failed. {@code surface} marks cubes holding the
      * ground still owed their first animals; {@code edited} marks saved cubes changed by play; {@code needsSave} marks fresh
-     * ground and migrated saved palettes to write back.
+     * ground and migrated saved palettes to write back. A provisional cube used a stand-in during generation.
+     * {@code baseline} holds generated sky tops read off the server thread, or null.
      */
-    /** A cube made or read off the server thread; {@code baseline} is its column's generated sky tops, read there too, or null. */
-    private record Ready(long key, int x, int y, int z, @Nullable LevelChunkSection section, List<CompoundTag> blockEntities,
-                         List<CompoundTag> entities, boolean edited, boolean surface, boolean needsSave, @Nullable RuntimeException failure, int open,
-                         @Nullable CubeExtras extras, @Nullable int[] baseline) {
+    record Ready(long key, int x, int y, int z, @Nullable LevelChunkSection section, List<CompoundTag> blockEntities,
+                 List<CompoundTag> entities, boolean edited, boolean surface, boolean needsSave, boolean provisional,
+                 @Nullable RuntimeException failure, int open, @Nullable CubeExtras extras, @Nullable int[] baseline) {
+        /** One generation attempt. Pregeneration already knows the column's band and needs no visibility survey. */
+        static Ready generate(CubeGenerator generator, long key, int x, int y, int z, @Nullable int[] pregenBand) {
+            long mark = generator.generationMark();
+            List<CompoundTag> blockEntities = new ArrayList<>(), entities = new ArrayList<>();
+            CubeExtras extras = new CubeExtras();
+            LevelChunkSection section = generator.generate(x, y, z, blockEntities, entities, extras);
+            int[] band = pregenBand != null ? pregenBand : surfaceBand(generator, x, z);
+            boolean surface = !generator.handlesInitialPopulation() && band[0] + SAVED_BELOW == y;
+            return new Ready(key, x, y, z, section, blockEntities, entities, false, surface, y >= band[0] && y <= band[1],
+                    generator.generationMark() != mark, null, pregenBand == null ? openFaces(section) : 0, extras.isEmpty() ? null : extras, null);
+        }
+
+        Cube cube() {
+            Cube cube = new Cube(x, y, z, section);
+            cube.modified = true;
+            cube.dirty = needsSave;
+            cube.edited = edited;
+            cube.provisional = provisional;
+            // Keep a promoted stand-in loaded if its first write fails, just as for settled extras.
+            cube.syncSave = extras != null || provisional;
+            return cube;
+        }
+
+        @Nullable CompoundTag pregeneratedTag(CubeCodec codec) {
+            if (provisional) return null;
+            CompoundTag tag = codec.writeGenerated(x, y, z, section, blockEntities);
+            writeOwed(tag, surface, entities, extras);
+            return tag;
+        }
+
         Ready withBaseline(@Nullable int[] tops) {
-            return new Ready(key, x, y, z, section, blockEntities, entities, edited, surface, needsSave, failure, open, extras, tops);
+            return new Ready(key, x, y, z, section, blockEntities, entities, edited, surface, needsSave, provisional, failure, open, extras, tops);
         }
 
         /** Not made: {@code failure} is why, or null when nothing should be retried (the server stopping). */
@@ -228,7 +258,7 @@ public final class ServerCubeWorld extends CubeWorld {
         }
 
         static Ready failed(long key, int x, int y, int z, @Nullable RuntimeException failure) {
-            return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, failure, 0, null, null);
+            return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, false, failure, 0, null, null);
         }
     }
     private record Lit(long key, int stamp, @Nullable byte[] values) {}
@@ -410,6 +440,8 @@ public final class ServerCubeWorld extends CubeWorld {
         if (existed) loadedColumns.computeIfPresent(col, (k, count) -> count <= 1 ? null : count - 1);
         LongOpenHashSet editedSet = liveEditedByColumn.get(col);
         if (editedSet != null) { editedSet.remove(cube.key); if (editedSet.isEmpty()) liveEditedByColumn.remove(col); }
+        unpopulated.remove(cube.key);
+        unplacedEntities.remove(cube.key);
         owedExtras.remove(cube.key);
         light.remove(cube.key);
         lightStamps.remove(cube.key);
@@ -568,7 +600,7 @@ public final class ServerCubeWorld extends CubeWorld {
             generator.loaded(x, y, z);
             CubeExtras owed = savedExtras(saved);
             return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES),
-                    !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), decoded.migrated(), null, openFaces(decoded.section()), owed, null);
+                    !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), decoded.migrated(), false, null, openFaces(decoded.section()), owed, null);
         } catch (IOException | RuntimeException failure) {
             Cubic.LOGGER.error("Could not read saved cube {}; regenerating it", CubeKey.toString(key), failure);
             return null;
@@ -581,13 +613,8 @@ public final class ServerCubeWorld extends CubeWorld {
         // a sync worker started.
         if (!admitted(this::admitting)) return Ready.failed(key, x, y, z, (RuntimeException) null);
         try {
-            List<CompoundTag> blockEntities = new ArrayList<>(), entities = new ArrayList<>();
-            CubeExtras extras = new CubeExtras();
-            LevelChunkSection section = generator.generate(x, y, z, blockEntities, entities, extras);
-            int[] band = surfaceBand(x, z);
-            boolean surface = !generator.handlesInitialPopulation() && band[0] + SAVED_BELOW == y;
-            return new Ready(key, x, y, z, section, blockEntities, entities, false, surface, y >= band[0] && y <= band[1], null, openFaces(section),
-                    extras.isEmpty() ? null : extras, server.getServer().isSameThread() ? null : baselineNow(x, z));
+            Ready made = Ready.generate(generator, key, x, y, z, null);
+            return server.getServer().isSameThread() ? made : made.withBaseline(baselineNow(x, z));
         } catch (RuntimeException failure) {
             return Ready.failed(key, x, y, z, failure);
         }
@@ -1118,7 +1145,7 @@ public final class ServerCubeWorld extends CubeWorld {
     private int pregenerated;
 
     /** Any thread; reads map data. The lowest and highest cube Y of a cube column that are saved as generated. */
-    private int[] surfaceBand(int cubeX, int cubeZ) {
+    private static int[] surfaceBand(CubeGenerator generator, int cubeX, int cubeZ) {
         int x = (cubeX << 4) + 8, z = (cubeZ << 4) + 8;
         int ground = generator.surfaceY(x, z) >> 4;
         return new int[]{ground - SAVED_BELOW, Math.max(ground + 1, generator.skyTopY(x, z) >> 4)};
@@ -1146,7 +1173,9 @@ public final class ServerCubeWorld extends CubeWorld {
      */
     public void pregenerate(int cubeX, int cubeZ) {
         if (refusing()) throw new PregenerationRejectedException("The cubic world is closing");
-        int[] band = surfaceBand(cubeX, cubeZ);
+        long mark = generator.generationMark();
+        int[] band = surfaceBand(generator, cubeX, cubeZ);
+        if (mark != generator.generationMark()) return; // even the cube owed first animals is uncertain
         LongArrayList candidates = new LongArrayList(Math.max(0, band[1] - band[0] + 1));
         for (int y = band[0]; y <= band[1]; y++) candidates.add(CubeKey.pack(cubeX, y, cubeZ));
         // Coordinate on the server thread before off-thread storage reads so loaded/pending keys are skipped or flushed first.
@@ -1164,25 +1193,11 @@ public final class ServerCubeWorld extends CubeWorld {
             try { if (storage.read(key) != null) continue; }
             catch (IOException failure) { continue; }
             if (!admitted(this::admitting)) throw new PregenerationRejectedException("The cubic world is closing");
-            List<CompoundTag> blockEntities = new ArrayList<>(), entities = new ArrayList<>();
-            CubeExtras[] made = new CubeExtras[1];
-            int cy = y;
-            // Data on its way is waited for here: pregeneration runs off the workers and may block.
-            LevelChunkSection section = untilReady(() -> {
-                blockEntities.clear(); entities.clear(); made[0] = new CubeExtras();
-                return generator.generate(cubeX, cy, cubeZ, blockEntities, entities, made[0]);
-            }, this::admitting);
-            if (section == null) throw new PregenerationRejectedException("The cubic world is closing");
-            CubeExtras extras = made[0];
-            CompoundTag tag = codec.writeGenerated(cubeX, y, cubeZ, section, blockEntities);
-            if (y == band[0] + SAVED_BELOW && !generator.handlesInitialPopulation()) tag.putBoolean(CubeCodec.UNPOPULATED, true);
-            // Owed to the world until the cube is first loaded, and kept through reloads until then.
-            if (!extras.isEmpty()) tag.put(CubeCodec.EXTRAS, extras.save());
-            if (!entities.isEmpty()) {
-                net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
-                list.addAll(entities);
-                tag.put(CubeCodec.ENTITIES, list);
-            }
+            // Each pending retry starts with fresh lists and extras.
+            Ready made = untilReady(() -> Ready.generate(generator, key, cubeX, y, cubeZ, band), this::admitting);
+            if (made == null) throw new PregenerationRejectedException("The cubic world is closing");
+            CompoundTag tag = made.pregeneratedTag(codec);
+            if (tag == null) continue;
             keys.add(key);
             tags.add(tag);
         }
@@ -1555,12 +1570,7 @@ public final class ServerCubeWorld extends CubeWorld {
         failureRetries.recordSuccess(result.key);
         parked.remove(result.key);
         arrivalAsked.remove(result.key);
-        Cube cube = new Cube(result.x, result.y, result.z, result.section);
-        // Generated ground is saved, as vanilla saves every chunk it generates: a fresh cube in the surface band when it
-        // unloads, and any cube once play changes it.
-        cube.modified = true;
-        cube.dirty = result.needsSave;
-        cube.edited = result.edited;
+        Cube cube = result.cube();
         trackLiveEdited(cube);
         if (result.surface) unpopulated.add(result.key);
         if (!result.entities.isEmpty()) unplacedEntities.put(result.key, result.entities);
@@ -1569,11 +1579,7 @@ public final class ServerCubeWorld extends CubeWorld {
             BlockEntity entity = blockEntity(pos, cube.get(pos.getX(), pos.getY(), pos.getZ()), tag, server.registryAccess());
             if (entity != null) cube.blockEntities.put(pos, entity);
         }
-        if (result.extras != null && !result.extras.isEmpty()) {
-            owedExtras.put(result.key, result.extras);
-            // Its save records what is owed, so it is written as it changes, never left to a write still in flight.
-            cube.syncSave = true;
-        }
+        if (result.extras != null) owedExtras.put(result.key, result.extras);
         adopt(cube);
         surveys.openBehind(cube.x, cube.y, cube.z, result.open, quietCap());
         // Points of interest at cubic heights live only in memory: rebuild them from the blocks.
@@ -1612,6 +1618,8 @@ public final class ServerCubeWorld extends CubeWorld {
             Cube cube = cubes.get(key);
             CubeExtras extras = owedExtras.get(key);
             if (cube == null || extras == null) { owedExtras.remove(key); continue; }
+            // The carrier saves ticks independently. Dispatch only once the cube can remember they ran.
+            if (cube.provisional) continue;
             long chunk = ChunkPos.asLong(cube.x, cube.z);
             boolean ready = server.areEntitiesLoaded(chunk) && server.getChunkSource().isPositionTicking(chunk) && neighborsLoaded(cube);
             boolean edited = cube.edited;
@@ -1658,10 +1666,15 @@ public final class ServerCubeWorld extends CubeWorld {
         return extras.isEmpty() ? null : extras;
     }
 
-    /** What a cube still owes the world, to save with it; null when nothing. */
-    @Nullable private CompoundTag owedTag(long key) {
-        CubeExtras owed = owedExtras.get(key);
-        return owed == null || owed.isEmpty() ? null : owed.save();
+    /** A save made before a one-time action can run still owes it on the next visit. */
+    static void writeOwed(CompoundTag tag, boolean animals, @Nullable List<CompoundTag> entities, @Nullable CubeExtras extras) {
+        if (animals) tag.putBoolean(CubeCodec.UNPOPULATED, true);
+        if (entities != null && !entities.isEmpty()) {
+            net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
+            list.addAll(entities);
+            tag.put(CubeCodec.ENTITIES, list);
+        }
+        if (extras != null && !extras.isEmpty()) tag.put(CubeCodec.EXTRAS, extras.save());
     }
 
     /** Records a near-cube generation failure under {@link PerfFailures.Stage#NEAR_GENERATION} with backoff and rate-limited logging. */
@@ -2453,6 +2466,7 @@ public final class ServerCubeWorld extends CubeWorld {
         for (LongIterator it = unpopulated.iterator(); it.hasNext(); ) {
             Cube cube = cubes.get(it.nextLong());
             if (cube == null) { it.remove(); continue; }
+            if (cube.provisional) continue; // spawning again after regeneration would duplicate animals
             ChunkPos chunk = new ChunkPos(cube.x, cube.z);
             if (!cubes.containsKey(CubeKey.pack(cube.x, cube.y + 1, cube.z)) || !server.isNaturalSpawningAllowed(chunk)) continue;
             it.remove();
@@ -2473,6 +2487,7 @@ public final class ServerCubeWorld extends CubeWorld {
         for (long key : unplacedEntities.keySet().toLongArray()) {
             Cube cube = cubes.get(key);
             if (cube == null) { unplacedEntities.remove(key); continue; }
+            if (cube.provisional) continue;
             if (!server.isNaturalSpawningAllowed(new ChunkPos(cube.x, cube.z))) continue;
             for (CompoundTag tag : unplacedEntities.remove(key)) {
                 Entity entity = EntityType.loadEntityRecursive(tag, server, e -> e);
@@ -2583,25 +2598,19 @@ public final class ServerCubeWorld extends CubeWorld {
     /** Server thread: in-flight untouched async writes, drained before flush/close so dirty cubes are never lost. */
     private final UntouchedStoreQueue<CompoundTag> untouchedStores;
 
+    /** Shared by unload, periodic saves and close, before either synchronous encoding or the worker queue. */
+    static boolean needsStore(Cube cube) { return !cube.provisional && cube.modified && cube.dirty; }
+
     private void store(Cube cube) { store(cube, false); }
 
     /** {@code now} stores even an untouched cube on this thread, as when the world closes. */
     private void store(Cube cube, boolean now) {
-        if (!cube.modified || !cube.dirty) return;
+        if (!needsStore(cube)) return;
         if (storesLater(cube, now)) { storeUntouched(cube); return; }
         untouchedStores.supersede(cube.key);
         try {
             CompoundTag tag = codec.write(cube, server.registryAccess());
-            // Owed first animals, starting entities, or structure ticks stay owed to the next visit.
-            if (unpopulated.contains(cube.key)) tag.putBoolean(CubeCodec.UNPOPULATED, true);
-            List<CompoundTag> owed = unplacedEntities.get(cube.key);
-            if (owed != null && !owed.isEmpty()) {
-                net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
-                list.addAll(owed);
-                tag.put(CubeCodec.ENTITIES, list);
-            }
-            CompoundTag extras = owedTag(cube.key);
-            if (extras != null) tag.put(CubeCodec.EXTRAS, extras);
+            writeOwed(tag, unpopulated.contains(cube.key), unplacedEntities.get(cube.key), owedExtras.get(cube.key));
             storage.put(cube.key, tag);
             cube.dirty = false;
             // Edited rock now comes back from the save, not the generator, so it is never stood in for.
@@ -2628,7 +2637,7 @@ public final class ServerCubeWorld extends CubeWorld {
      * Whether a cube written at once still has changes its save lacks, as when storing it failed: it stays loaded, so
      * an old save (one still owing extras that already ran, say) is never all there is.
      */
-    static boolean unstored(Cube cube) { return cube.syncSave && cube.modified && cube.dirty; }
+    static boolean unstored(Cube cube) { return cube.syncSave && needsStore(cube); }
 
     /**
      * Stores a cube saved just as generated, encoding it on a worker: a traveler leaves many behind, and each would
@@ -2651,12 +2660,7 @@ public final class ServerCubeWorld extends CubeWorld {
         List<CompoundTag> entities = owed == null ? List.of() : List.copyOf(owed);
         untouchedStores.enqueue(cube, owedAnimals, entities, () -> {
             CompoundTag tag = codec.writeGenerated(x, y, z, states, biomeData, blockEntities);
-            if (owedAnimals) tag.putBoolean(CubeCodec.UNPOPULATED, true);
-            if (!entities.isEmpty()) {
-                net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
-                list.addAll(entities);
-                tag.put(CubeCodec.ENTITIES, list);
-            }
+            writeOwed(tag, owedAnimals, entities, null);
             return tag;
         }, workers, server.getServer());
     }

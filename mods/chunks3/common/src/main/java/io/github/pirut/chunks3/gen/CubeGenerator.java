@@ -24,6 +24,13 @@ public interface CubeGenerator {
     /** Adapt a saved block palette before registry decoding. The input belongs to the store and must stay immutable. */
     default CompoundTag savedBlockStates(CompoundTag blocks) { return blocks; }
 
+    /**
+     * A per-thread counter advanced each time a stand-in is used for missing data, including through a cache.
+     * A cube made while the counter changed remains playable. Unless edited it is discarded on unload and made
+     * anew on the next visit. Generators that never return stand-ins need no tracking.
+     */
+    default long generationMark() { return 0; }
+
     String id();
     LevelChunkSection generate(int cubeX, int cubeY, int cubeZ);
     /**

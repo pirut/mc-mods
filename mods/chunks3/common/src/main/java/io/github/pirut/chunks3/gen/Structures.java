@@ -69,11 +69,13 @@ final class Structures {
 
     private interface Planner<T> { Optional<T> plan(int x, int y, int z); }
 
-    private static <T> Optional<T> cached(ConcurrentHashMap<Long, Optional<T>> cache, int x, int y, int z, Planner<T> planner) {
+    private <T> Optional<T> cached(ConcurrentHashMap<Long, Optional<T>> cache, int x, int y, int z, Planner<T> planner) {
         long key = ((long) (x & 0x3FFFFF) << 42) | ((long) (y & 0xFFFFF) << 22) | (z & 0x3FFFFF);
         Optional<T> plan = cache.get(key);
         if (plan != null) return plan;
+        long mark = ground.lackMark();
         plan = planner.plan(x, y, z);
+        if (mark != ground.lackMark()) return plan;
         if (cache.size() > 16384) cache.clear();
         cache.putIfAbsent(key, plan);
         return plan;

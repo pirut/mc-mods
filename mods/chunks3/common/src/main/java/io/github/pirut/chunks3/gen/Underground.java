@@ -1,6 +1,7 @@
 package io.github.pirut.chunks3.gen;
 
 import io.github.pirut.chunks3.CubeWorld;
+import io.github.pirut.chunks3.gen.SurfaceGenerator.Sample;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
@@ -56,14 +57,14 @@ final class Underground {
     private final long seed;
     private final ImprovedNoise tunnelA, tunnelB, cavern, lavaNoise, noodleA, noodleB, noodleRegion, entrance, lush, dripstone, deepDark, veinToggle, veinA, veinB;
     private final Holder<Biome> lushCaves, dripstoneCaves, deepDarkCaves;
-    private final ConcurrentHashMap<Long, Integer> floorNodes = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, Sample<Integer>> floorNodes = new ConcurrentHashMap<>();
     final Structures structures;
     /** Ores other mods add to biomes, placed after vanilla's own veins. */
     private final ModOres modOres;
     /** Vanilla's caves, or null for the caves worlds made before build 70 carry on with. */
     @Nullable private volatile VanillaCaves vanillaCaves;
     /** Cave fields of recent cubes (up to about 3 KB each), by cube: structures test blocks of the cubes around theirs, which then reuse them. */
-    private volatile ConcurrentHashMap<Long, double[]> caveFields = new ConcurrentHashMap<>(), olderCaveFields = new ConcurrentHashMap<>();
+    private volatile ConcurrentHashMap<Long, Sample<double[]>> caveFields = new ConcurrentHashMap<>(), olderCaveFields = new ConcurrentHashMap<>();
     /** Fields kept per generation of the cache: when one fills, the older one is dropped, so the fields in use stay. */
     private static final int CAVE_FIELDS = 1024;
 
@@ -122,14 +123,18 @@ final class Underground {
         return datum != SurfaceGenerator.SMOOTHED ? datum : floor(x, z, terrain.surfaceY(x, z));
     }
 
+    long lackMark() { return terrain.lackMark(); }
+
     private int node(int nx, int nz) {
         long key = it.unimi.dsi.fastutil.HashCommon.mix(((long) nx << 32) | (nz & 0xFFFFFFFFL));
-        Integer cached = floorNodes.get(key);
-        if (cached != null) return cached;
+        Sample<Integer> cached = floorNodes.get(key);
+        if (cached != null && cached.usable()) return cached.value();
+        long mark = lackMark();
         int x = nx * NODE, z = nz * NODE, low = Integer.MAX_VALUE;
         for (int dz = -REACH; dz <= REACH; dz += STEP) for (int dx = -REACH; dx <= REACH; dx += STEP) low = Math.min(low, terrain.surfaceY(x + dx, z + dz));
         if (floorNodes.size() > 65536) floorNodes.clear();
-        floorNodes.putIfAbsent(key, low);
+        // Hundreds of blocks share a node. Reuse even a temporary one, carrying its gaps to each caller.
+        floorNodes.put(key, new Sample<>(low, terrain.lackedSince(mark)));
         return low;
     }
 
@@ -253,18 +258,22 @@ final class Underground {
     double[] caveField(int x0, int y0, int z0) {
         VanillaCaves caves = vanillaCaves;
         long key = caveFieldKey(x0 >> 4, y0 >> 4, z0 >> 4);
-        ConcurrentHashMap<Long, double[]> fields = caveFields;
-        double[] cached = fields.get(key);
-        if (cached != null) return cached;
-        double[] made = olderCaveFields.get(key);
-        if (made == null) made = caves == null ? legacyField(x0, y0, z0) : vanillaField(caves, x0, y0, z0);
+        ConcurrentHashMap<Long, Sample<double[]>> fields = caveFields;
+        Sample<double[]> cached = fields.get(key);
+        if (cached != null && cached.usable()) return cached.value();
+        Sample<double[]> made = olderCaveFields.get(key);
+        if (made == null || !made.usable()) {
+            long mark = lackMark();
+            double[] field = caves == null ? legacyField(x0, y0, z0) : vanillaField(caves, x0, y0, z0);
+            made = new Sample<>(field, terrain.lackedSince(mark));
+        }
         if (fields.size() >= CAVE_FIELDS) {
             synchronized (this) {
                 if (caveFields == fields) { olderCaveFields = fields; caveFields = new ConcurrentHashMap<>(); }
             }
         }
-        caveFields.putIfAbsent(key, made);
-        return made;
+        caveFields.put(key, made);
+        return made.value();
     }
 
     private double[] legacyField(int x0, int y0, int z0) {
