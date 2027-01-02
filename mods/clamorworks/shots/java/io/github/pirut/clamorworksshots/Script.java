@@ -1274,6 +1274,9 @@ final class Script implements Runnable {
         for (String s : "minecraft:iron_ingot minecraft:copper_ingot minecraft:coal minecraft:stone".split(" ")) had.put(s, 12);
         server(p -> {
             p.setGameMode(GameType.SURVIVAL);
+            // The camera hangs in the air: what it is made of must not fall down and die
+            p.getAbilities().mayfly = p.getAbilities().flying = p.getAbilities().invulnerable = true;
+            p.onUpdateAbilities();
             p.getInventory().clearContent();
             had.forEach((id, n) -> p.getInventory().add(ModItems.stack(id, n)));
         });
@@ -1738,6 +1741,7 @@ final class Script implements Runnable {
 
     private void step(String name, Step s) {
         try {
+            backToLife(name);
             s.run();
         } catch (Throwable t) {
             Shots.LOG.error("[shots] {} failed", name, t);
@@ -1747,6 +1751,20 @@ final class Script implements Runnable {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    /** A player who died would fail every step that is still to come, and look at the wrong thing in the pictures. */
+    private void backToLife(String before) throws Exception {
+        if (!client(() -> mc().player != null && mc().player.isDeadOrDying())) return;
+        Shots.LOG.error("[shots] the player has died before {}", before);
+        failures.add("the player has died before " + before);
+        client(() -> {
+            mc().player.respawn();
+            mc().setScreen(null);
+            return null;
+        });
+        waitFor("a new life", 20_000, () -> client(() -> mc().player != null && !mc().player.isDeadOrDying()));
+        server(p -> p.setGameMode(GameType.CREATIVE));
     }
 
     /** One picture of the demo, from a point towards a point. */

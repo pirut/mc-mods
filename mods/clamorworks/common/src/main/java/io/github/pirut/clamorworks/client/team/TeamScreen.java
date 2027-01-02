@@ -17,6 +17,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.DyeColor;
 
@@ -283,7 +284,13 @@ public final class TeamScreen extends Screen {
             int tall = Math.max(8, listH * listH / (listH + most() * ROW)), at = (listH - 4 - tall) * scroll / most();
             Ui.fill(g, W - LIST_X - 3, listY + 2 + at, 2, tall, Theme.PLATE);
         }
-        if (saidFor > 0) Ui.clipped(g, said, EDGE, h - 36, W - 2 * EDGE, Theme.ALERT);
+        if (saidFor > 0) {
+            // At the foot of the list, over as many rows as it takes
+            List<FormattedCharSequence> rows = font.split(said, W - 2 * LIST_X - 12);
+            int y = listY + listH - 3 - 10 * rows.size();
+            Ui.fill(g, LIST_X + 1, y - 2, W - 2 * LIST_X - 2, 10 * rows.size() + 4, Theme.EDGE);
+            for (int i = 0; i < rows.size(); i++) g.drawString(font, rows.get(i), LIST_X + 5, y + 10 * i + 1, Theme.COPPER_LIGHT, false);
+        }
         g.pose().popPose();
         if (sure && leave != null && leave.isHovered()) {
             tip = m != null && m.getList("members", Tag.TAG_COMPOUND).size() == 1 ? Txt.of("team.last", "You are the last: the team and its research end") : Txt.of("team.leave.tip", "What you have built goes with you");
