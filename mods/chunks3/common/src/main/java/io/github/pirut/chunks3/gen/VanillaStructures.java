@@ -4,6 +4,7 @@ import com.mojang.logging.LogUtils;
 import com.mojang.serialization.MapCodec;
 import io.github.pirut.chunks3.CubeCodec;
 import io.github.pirut.chunks3.CubeWorld;
+import io.github.pirut.chunks3.gen.SurfaceGenerator.Sample;
 import net.minecraft.world.level.levelgen.structure.structures.BuriedTreasureStructure;
 import net.minecraft.world.level.levelgen.structure.structures.OceanMonumentStructure;
 import net.minecraft.world.level.levelgen.structure.structures.OceanRuinStructure;
@@ -24,6 +25,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntBinaryOperator;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
@@ -116,6 +118,9 @@ final class VanillaStructures {
         int seaLevel();
         /** Whether a failure means the generator's data is missing for now (see {@link CubeGenerator#missingData}). */
         default boolean missingData(Throwable failure) { return false; }
+        /** Tracks missing terrain across a layout, including on later uses (see {@link SurfaceGenerator#lackedSince}). */
+        default long lackMark() { return 0; }
+        @Nullable default BooleanSupplier lackedSince(long mark) { return null; }
         Stream<Holder<Biome>> possibleBiomes();
         /** Makes ahead the base cubes (packed section positions) a layout is about to read. */
         default void prepare(LongCollection cubes) {}
@@ -172,8 +177,8 @@ final class VanillaStructures {
     /** The starts reaching chunk columns. */
     private final Generations<List<Start>> columns = new Generations<>(4096);
     /** Bounded generational overlay cache (never wiped wholesale) + single-flight in-flight builders. */
-    private final Generations<Long2ObjectOpenHashMap<Patch>> overlayCache = new Generations<>(256);
-    private final ConcurrentHashMap<Long, CompletableFuture<Long2ObjectOpenHashMap<Patch>>> buildingOverlays = new ConcurrentHashMap<>();
+    private final Generations<Sample<Long2ObjectOpenHashMap<Patch>>> overlayCache = new Generations<>(256);
+    private final ConcurrentHashMap<Long, CompletableFuture<Sample<Long2ObjectOpenHashMap<Patch>>>> buildingOverlays = new ConcurrentHashMap<>();
     /**
      * Starts at real heights for vanilla's structure-at checks: moved copies for shifted deep
      * starts, and settled copies (after {@code placeInChunk}) for {@code shift == 0} surface
@@ -1297,43 +1302,59 @@ final class VanillaStructures {
 
     private Long2ObjectOpenHashMap<Patch> overlay(Start start) {
         long key = startKey(start.kind, start.chunkX, start.chunkZ);
-        Long2ObjectOpenHashMap<Patch> cached = overlayCache.get(key);
-        if (cached != null && (start.frame.shift != 0 || realStarts.get(key) != null)) return cached;
-        CompletableFuture<Long2ObjectOpenHashMap<Patch>> existing = buildingOverlays.get(key);
-        if (existing != null) return joinUnwrapping(existing);
-        CompletableFuture<Long2ObjectOpenHashMap<Patch>> mine = new CompletableFuture<>();
-        existing = buildingOverlays.putIfAbsent(key, mine);
-        if (existing != null) return joinUnwrapping(existing);
+        while (true) {
+            var cached = cachedOverlay(start, key);
+            if (cached != null) return cached.value();
+            var flight = buildingOverlays.get(key);
+            if (flight == null) {
+                var mine = new CompletableFuture<Sample<Long2ObjectOpenHashMap<Patch>>>();
+                flight = buildingOverlays.putIfAbsent(key, mine);
+                if (flight == null) return layOut(start, key, mine);
+            }
+            // A waiter must record the builder's missing terrain on its own thread, just like a cache hit.
+            var made = joinUnwrapping(flight);
+            if (made.usable()) return made.value();
+            // The data arrived during layout. Don't rejoin this completed flight while its owner is returning.
+            buildingOverlays.remove(key, flight);
+        }
+    }
+
+    @Nullable private Sample<Long2ObjectOpenHashMap<Patch>> cachedOverlay(Start start, long key) {
+        var cached = overlayCache.get(key);
+        return cached != null && (start.frame.shift != 0 || realStarts.get(key) != null) && cached.usable() ? cached : null;
+    }
+
+    private Long2ObjectOpenHashMap<Patch> layOut(Start start, long key, CompletableFuture<Sample<Long2ObjectOpenHashMap<Patch>>> mine) {
         try {
-            Long2ObjectOpenHashMap<Patch> afterLock = overlayCache.get(key);
-            if (afterLock != null && (start.frame.shift != 0 || realStarts.get(key) != null)) {
-                mine.complete(afterLock);
-                return afterLock;
+            var cached = cachedOverlay(start, key);
+            if (cached != null) {
+                mine.complete(cached);
+                return cached.value();
             }
-            Long2ObjectOpenHashMap<Patch> built = build(start);
-            overlayCache.put(key, built);
-            mine.complete(built);
+            // Even a start on known ground can fill or cut a foundation on ground that lacks data.
+            long mark = host.lackMark();
+            Long2ObjectOpenHashMap<Patch> built;
+            try {
+                built = build(start);
+            } catch (java.util.concurrent.CancellationException closing) {
+                // The world is closing: nothing half laid out is kept.
+                var empty = new Long2ObjectOpenHashMap<Patch>();
+                mine.complete(new Sample<>(empty, null));
+                return empty;
+            } catch (RuntimeException | LinkageError e) {
+                if (isMissingTerrain(e)) throw e;
+                LOGGER.warn("Cubic world: structure {} failed to place at chunk {}, {}",
+                        registries.registryOrThrow(Registries.STRUCTURE).getKey(start.start.getStructure()), start.chunkX, start.chunkZ, e);
+                if (start.frame.shift == 0) realStarts.put(key, start.start);
+                built = new Long2ObjectOpenHashMap<>();
+            }
+            var made = new Sample<>(built, host.lackedSince(mark));
+            overlayCache.put(key, made);
+            mine.complete(made);
             return built;
-        } catch (java.util.concurrent.CancellationException closing) {
-            // The world is closing: nothing half laid out is kept.
-            Long2ObjectOpenHashMap<Patch> empty = new Long2ObjectOpenHashMap<>();
-            mine.complete(empty);
-            return empty;
-        } catch (RuntimeException | LinkageError e) {
-            if (isMissingTerrain(e)) {
-                mine.completeExceptionally(e);
-                throw e;
-            }
-            LOGGER.warn("Cubic world: structure {} failed to place at chunk {}, {}",
-                    registries.registryOrThrow(Registries.STRUCTURE).getKey(start.start.getStructure()), start.chunkX, start.chunkZ, e);
-            Long2ObjectOpenHashMap<Patch> empty = new Long2ObjectOpenHashMap<>();
-            if (start.frame.shift == 0) realStarts.put(key, start.start);
-            overlayCache.put(key, empty);
-            mine.complete(empty);
-            return empty;
-        } catch (Error err) {
-            mine.completeExceptionally(err);
-            throw err;
+        } catch (RuntimeException | Error failure) {
+            mine.completeExceptionally(failure);
+            throw failure;
         } finally {
             if (!mine.isDone()) {
                 mine.completeExceptionally(new IllegalStateException("single-flight terminated without completion"));

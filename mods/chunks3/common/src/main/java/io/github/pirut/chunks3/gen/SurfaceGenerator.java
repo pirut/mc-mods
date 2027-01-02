@@ -1636,6 +1636,8 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         @Override public int floor(int x, int z) { return below.floor(x, z); }
         @Override public int seaLevel() { return SurfaceGenerator.this.seaLevel() + 1; }
         @Override public boolean missingData(Throwable failure) { return SurfaceGenerator.this.missingData(failure); }
+        @Override public long lackMark() { return SurfaceGenerator.this.lackMark(); }
+        @Override @Nullable public java.util.function.BooleanSupplier lackedSince(long mark) { return SurfaceGenerator.this.lackedSince(mark); }
         @Override public java.util.stream.Stream<Holder<Biome>> possibleBiomes() {
             return biomeRegistry.holders().filter(h -> h.is(BiomeTags.IS_OVERWORLD)).map(h -> (Holder<Biome>) h);
         }
