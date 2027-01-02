@@ -11,9 +11,14 @@ First version.
 - **Research** with six kinds of punch cards, from the first divider to the great bell, and some that never ends.
 - **Echo Gates**: rings you walk or ride through, from one works to the next, in either world.
 - **Trains** on Minecraft's rails: engines, cargo and tank cars, named stations, routes, signals and chain signals.
+- **Trains between worlds**: rails that lead into a nether portal go on at the other side.
+- **Gun Wagons** shoot while the train runs, by themselves or with you at the sight. Long Gun Wagons shell nests far away.
 - **Plans and drones**: copy a piece of your factory, let drones build it, and let them carry things between tagged chests.
 - **Signal cable**: sensors, comparers, calculators and conditions for arms, belts, machines, lamps and signs. A ledger and a map of the works.
 - **Heavy industry**: tuning plates and masts, heavy and light oil, and the ember reactor with its heat pipes and turbines.
+- **Building from the map**: put a plan down on the works map, however far away, and see first what it takes.
+- **The Nether**: echo chambers that work by sound, lava engines, a dynamo that runs on noise, relays, netherite machines, and a deep drill that never runs dry.
+- **Skyship**: flies with a crew of four, with guns, a hold and charges to drop.
 - **Weapons**: four guns, charges, armour plug-ins, a buggy, a crawler and a walker. Four turrets and a listening post.
 - **Din**: machines are loud, sound spreads over the land, and nests that hear it send the Skarn. Wool, leaves, moss and snow soak it up.
 - Works in tall worlds: Earth Platform, Axis Mundi and the Cubic worlds of Chunks3.

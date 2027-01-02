@@ -27,7 +27,7 @@ function tinted(name, [r, g, b]) {
   const key = `${name}#${r},${g},${b}`; if (!LAYER_OF.has(key)) { const px = LAYERS[layer(name)].slice(); for (let i = 0; i < 1024; i += 4) { px[i] *= r / 255; px[i + 1] *= g / 255; px[i + 2] *= b / 255; if (px[i + 3]) px[i + 3] = 255; } LAYER_OF.set(key, LAYERS.length); LAYERS.push(px); }
   return LAYER_OF.get(key);
 }
-const FLUID = { water: [0x4c, 0x86, 0xb8], oil: [0xf0, 0x9a, 0x32] }, FLAG = [[0xe0, 0x8a, 0x2c], [0x3f, 0x8f, 0xc8]];
+const FLUID = { water: [0x4c, 0x86, 0xb8], oil: [0xf0, 0x9a, 0x32], lava: [16, 8, 0].map(b => DATA.fluids.lava >> b & 255) }, FLAG = [[0xe0, 0x8a, 0x2c], [0x3f, 0x8f, 0xc8]];
 /** Blocks among the items ride as small cubes with their own texture. A cube's layer number has a half added, which is how the rest of the page knows. */
 const CUBES = { stone: 'mock_stone', cobblestone: 'mock_cobble', white_wool: 'mock_wool', oak_planks: 'mock_planks', oak_log: 'mock_log', glass: 'mock_glass', iron_block: 'mock_iron', shingles: 'mock_roof' };
 const isCube = lay => lay % 1 > 0;
@@ -51,6 +51,7 @@ ownModel('mock_furnace', [[...WHOLE, { side: 'mock_furnace_side', front: 'mock_f
 ownModel('mock_chest', [[1, 0, 1, 15, 14, 15, { side: 'mock_chest_side', front: 'mock_chest_front', up: 'mock_chest_top', down: 'mock_chest_top' }]]);
 ownModel('mock_wall', [[...WHOLE, { side: 'mock_deep_bricks' }]]); ownModel('mock_wool', [[...WHOLE, { side: 'mock_wool' }]]);
 for (const m of Object.values(DATA.models)) for (const b of m.bones) for (const c of b.name === 'fluid' || b.name === 'window' ? Object.values(FLUID) : b.name === 'flag' ? FLAG : []) for (const q of b.quads) tinted(m.tex[q[0]], c); // before the textures go to the card
+tinted('mock_lava', [150, 104, 104]); // the sea of lava far below is darker than a lake close by
 /** How often the one-pixel layer of a full tank is stretched; in the other machines it is drawn full already. */
 const FULL = { tank: 38, tank_car: 11 };
 const PLACEHOLDER_SIZE = { bore: [3, 3, 3], mixer: [3, 3, 3], still: [3, 4, 3], great_bell: [5, 6, 5], tank: [3, 3, 3], seep_jack: [3, 3, 3], reckoner: [3, 2, 3],
@@ -69,7 +70,7 @@ function placeholder(id) {
 
 // New things that have no model of their own in the game: rails lie flat, clips and shells are flat pictures a pixel thick. The list shows them too.
 if (LAYER_OF.has('high_speed_rail')) { ownModel('high_speed_rail', [[0, 1, 0, 16, 1, 16, { side: null, up: 'high_speed_rail' }], [0, 1, 16, 16, 1, 32, { side: null, up: 'high_speed_rail' }]]); DATA.models.high_speed_rail.own = false; for (const q of DATA.models.high_speed_rail.bones[0].quads) for (let k = 5; k < 25; k += 5) q[k + 4] = q[k + 2] > 16 || (q[k + 2] === 16 && q[7] > 16) ? q[k + 2] - 16 : q[k + 2]; }
-for (const id of ['bolt_clip', 'hard_clip', 'diamond_clip', 'ember_shell']) if (ITEM_PIC.has(id)) { const t = 'item/' + id; ownModel(id, [7.5, 8, 8.5].map(z => [0, 0, z, 16, 16, z, { side: null, front: t, back: t }])); DATA.models[id].own = false; }
+for (const id of ['bolt_clip', 'hard_clip', 'diamond_clip', 'netherite_clip', 'ember_shell']) if (ITEM_PIC.has(id)) { const t = 'item/' + id; ownModel(id, [7.5, 8, 8.5].map(z => [0, 0, z, 16, 16, z, { side: null, front: t, back: t }])); DATA.models[id].own = false; }
 
 const MODELS = new Map();
 function model(id) {
@@ -81,7 +82,9 @@ function model(id) {
   m.hang = m.bones.map((b, i) => b.quads.length || !/^(item|sign)\d*$/.test(b.name) ? null : [i, b.name.startsWith('item') ? 0 : 1]).filter(Boolean);
   m.charge = m.bones.map((b, i) => /^charge\d*$/.test(b.name) ? i : -1).filter(i => i >= 0);
   m.fluid = m.index.get('fluid') ?? m.index.get('window') ?? -1; m.dyed = new Set([m.fluid, m.index.get('flag') ?? -1]);
-  const touched = new Set([...m.hang.map(h => h[0]), ...m.charge, ...(m.fluid < 0 ? [] : [m.fluid]), ...['yaw', 'pitch', 'glass', 'turret', 'cannon', 'gun_yaw', 'gun_pitch', 'thigh', 'shin', 'foot'].filter(n => idx.has(n)).map(n => idx.get(n))]);
+  // what the game's code shows only when something has happened: wounds, holes, a boss's later phases, an anchor out
+  m.shy = m.bones.map((b, i) => /^((hurt|torn)(_2)?|crack[23](_\w+)?|anchor|hoop[12]|rubble\d)$/.test(b.name) ? i : -1).filter(i => i >= 0);
+  const touched = new Set([...m.hang.map(h => h[0]), ...m.charge, ...m.shy, ...(m.fluid < 0 ? [] : [m.fluid]), ...['yaw', 'pitch', 'glass', 'turret', 'cannon', 'gun_yaw', 'gun_pitch', 'thigh', 'shin', 'foot'].filter(n => idx.has(n)).map(n => idx.get(n))]);
   for (const a of Object.values(m.anims)) for (const c of a.channels) if (idx.has(c.bone)) touched.add(idx.get(c.bone));
   // parents first, whatever order the file has
   m.order = []; const seen = new Set();
@@ -91,8 +94,8 @@ function model(id) {
   m.moving = m.bones.map(() => false);
   for (const i of m.order) m.moving[i] = touched.has(i) || (m.parent[i] >= 0 && m.moving[m.parent[i]]);
   m.quadCount = m.bones.reduce((n, b) => n + b.quads.length, 0);
-  let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; const pose = new Pose(m); pose.compute();
-  for (const b of m.bones) { if (b.name.startsWith('puff')) continue; const M = pose.mats[idx.get(b.name)];
+  let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; const pose = new Pose(m); for (const b of m.shy) pose.code.fill(0, b * 3, b * 3 + 3); if (m.anims.idle) pose.apply('idle', 0); pose.compute();
+  for (const b of m.bones) { if (b.name.startsWith('puff') || Math.hypot(pose.mats[idx.get(b.name)][0], pose.mats[idx.get(b.name)][4], pose.mats[idx.get(b.name)][8]) < .01) continue; const M = pose.mats[idx.get(b.name)];
     for (const q of b.quads) for (let k = 5; k < 25; k += 5) { const p = mulPoint(M, q[k], q[k + 1], q[k + 2]); for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], p[a]); hi[a] = Math.max(hi[a], p[a]); } } }
   m.lo = lo; m.hi = hi;
   MODELS.set(id, m); return m;

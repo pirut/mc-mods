@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.skarn;
 
+import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.ModItems;
 import io.github.pirut.clamorworks.core.DinField;
 import io.github.pirut.clamorworks.core.Growth;
@@ -87,6 +88,11 @@ public final class SkarnWorld extends SavedData {
     private final List<Truce> truces = new ArrayList<>();
     /** Squares of {@link NestFields} whose field is known, or was: each is planned once. */
     private final LongOpenHashSet surveyed = new LongOpenHashSet();
+    /**
+     * The Nether: squares whose lode has been looked after, see {@link CaveLodeFeature#mend}. Once for each place and never again, whatever nest may grow
+     * there later, or a lode would be back after it was dug out.
+     */
+    private final LongOpenHashSet mended = new LongOpenHashSet();
     /** Fields that were broken, and until when nothing spreads there. */
     private final List<Truce> ruins = new ArrayList<>();
     /** What has been said once in this world: that they were heard, and what an attack is. */
@@ -571,6 +577,7 @@ public final class SkarnWorld extends SavedData {
         for (int i = (int) (now % 20); i < nests.size(); i += 20) {
             NestField n = nests.get(i);
             if (level.getDifficulty() != Difficulty.PEACEFUL && SkarnConfig.skarn()) n.tick(level, swarm, waking.level, now);
+            if (cinder && !n.geodes.isEmpty() && !mended.contains(NestFields.square(n.centre.getX(), n.centre.getZ()))) mend(n);
             if (n.size() > 0) continue;
             // Broken to the last geode: whoever is left has no home
             nests.remove(i);
@@ -583,6 +590,19 @@ public final class SkarnWorld extends SavedData {
             listen(now, true);
         }
         if (now % 1200 == 610) spread();
+    }
+
+    /** A nest of the Nether that was just found: its lode is made whole, as soon as all the land round it is there. */
+    private void mend(NestField n) {
+        NestFields.Plan plan = Under.round(level, n.centre.getX(), n.centre.getZ());
+        if (plan != null) {
+            BlockPos middle = new BlockPos(plan.x(), plan.y(), plan.z());
+            for (int dy : new int[] {-16, 0, 16}) if (!Chunks.there(level, middle.above(dy), plan.lodeRadius() + 2)) return;
+            int laid = CaveLodeFeature.mend(level, plan);
+            if (laid > 0) Clamorworks.LOG.debug("{} blocks of the lode at {} were gone and are laid again", laid, middle);
+        }
+        mended.add(NestFields.square(n.centre.getX(), n.centre.getZ()));
+        setDirty();
     }
 
     /**
@@ -924,6 +944,7 @@ public final class SkarnWorld extends SavedData {
         }
         tag.put("columns", columns);
         tag.putLongArray("surveyed", surveyed.toLongArray());
+        tag.putLongArray("mended", mended.toLongArray());
         tag.put("truces", write(truces));
         tag.put("ruins", write(ruins));
         return tag;
@@ -959,6 +980,9 @@ public final class SkarnWorld extends SavedData {
         }
         for (int i = 0; i < columns.size(); i++) w.saved.add(columns.getCompound(i));
         for (long s : tag.getLongArray("surveyed")) w.surveyed.add(s);
+        for (long s : tag.getLongArray("mended")) w.mended.add(s);
+        // From a version that knew nothing of this: somebody may have dug where nests were found
+        if (!tag.contains("mended")) for (NestField n : w.nests) if (!n.geodes.isEmpty()) w.mended.add(NestFields.square(n.centre.getX(), n.centre.getZ()));
         read(tag.getList("truces", Tag.TAG_COMPOUND), w.truces);
         read(tag.getList("ruins", Tag.TAG_COMPOUND), w.ruins);
         // A world that has seen attacks before this was said needs no lesson

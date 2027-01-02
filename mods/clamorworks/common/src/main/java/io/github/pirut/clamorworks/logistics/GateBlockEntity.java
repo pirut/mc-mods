@@ -46,7 +46,9 @@ public final class GateBlockEntity extends BlockEntity implements PowerNode, Bui
     /** Ticks in which the ring winds up, and in which the veil then spreads: as {@link Sounds#GATE_OPEN} has it. */
     private static final int WIND = 18, SPREAD = 4;
 
-    private int id;
+    /** Its entry in the book, once somebody has asked for it. */
+    @Nullable
+    private GateBook.Gate entry;
     private double stored;
     /** By its condition on a signal cable. */
     private boolean allowed = true;
@@ -74,30 +76,16 @@ public final class GateBlockEntity extends BlockEntity implements PowerNode, Bui
         return getBlockState().getValue(GateBlock.FACING);
     }
 
-    /** Its entry in the book, which is made if it isn't there: after placing, or if this block was moved or copied by something that knows nothing of it. */
+    /** Its entry in the book, which is made if there is none for this place. */
     GateBook.Gate entry(ServerLevel level) {
         GateBook book = GateBook.of(level.getServer());
-        GateBook.Gate g = id == 0 ? null : book.get(id);
-        if (g == null || g.world != level.dimension() || !g.pos.equals(worldPosition)) {
-            g = book.add(level, worldPosition, front());
-            id = g.id;
-            setChanged();
-        }
+        GateBook.Gate g = entry;
+        if (g == null || book.get(g.id) != g) entry = g = book.at(level, worldPosition, front());
         if (g.front != front()) {
             g.front = front();
             book.setDirty();
         }
         return g;
-    }
-
-    /** Broken, not just unloaded. */
-    void gone() {
-        if (id != 0 && level instanceof ServerLevel server) GateBook.of(server.getServer()).remove(id);
-        id = 0;
-    }
-
-    int id() {
-        return id;
     }
 
     /** What is in its battery. Not called stored(): the grid must not take it for one of its own. */
@@ -315,7 +303,6 @@ public final class GateBlockEntity extends BlockEntity implements PowerNode, Bui
     @Override
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
-        tag.putInt("id", id);
         tag.putDouble("stored", stored);
     }
 
@@ -338,7 +325,6 @@ public final class GateBlockEntity extends BlockEntity implements PowerNode, Bui
             }
             return;
         }
-        id = tag.getInt("id");
         stored = Mth.clamp(tag.getDouble("stored"), 0, GateRules.HOLDS);
     }
 

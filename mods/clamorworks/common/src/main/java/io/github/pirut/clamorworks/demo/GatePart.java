@@ -2,7 +2,9 @@ package io.github.pirut.clamorworks.demo;
 
 import io.github.pirut.clamorworks.logistics.GateBlockEntity;
 import io.github.pirut.clamorworks.world.Chunks;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -30,8 +32,8 @@ import net.minecraft.world.phys.Vec3;
  * side, and the three set out when the land there has been unloaded again.
  */
 final class GatePart extends Part {
-    /** Ticks after which they go even if the land down there is still loaded, and ticks they get to sit and be led again. */
-    private static final int PATIENCE = 1200, SETTLE = 60;
+    /** Ticks after which they go even if the land down there is still loaded, and ticks they get to sit and be led again: all may have to be made first. */
+    private static final int PATIENCE = 1200, SETTLE = 1200;
 
     /** Ingots in the first barrel. When more than that have left it, some have been round. */
     private static final int STOCK = 360;
@@ -42,10 +44,12 @@ final class GatePart extends Part {
     private List<BlockPos> behind = List.of();
     private UUID boat, pig, cow;
 
-    private int ticks, over = -1;
+    private int ticks, over = -1, together = -1;
     /** Items that have left the first barrel, and how many were in it last. */
     private int moved, had;
     private boolean unloaded, waited, asked, seated, led, behindSeen, sideways, nothingForNothing;
+    /** Everything the gate has said, once each. */
+    private final Set<String> said = new LinkedHashSet<>();
     private String last = "not_yet";
 
     GatePart(Site site, boolean nether) {
@@ -160,7 +164,7 @@ final class GatePart extends Part {
             behindSeen = behindSeen || beltItems(level, behind)[1] > 0;
         }
         if (over < 0) go();
-        else if (++over <= SETTLE) arrived();
+        else if (++over <= SETTLE && !(seated && led && (!nether || nothingForNothing))) arrived();
     }
 
     private void go() {
@@ -179,6 +183,7 @@ final class GatePart extends Part {
         if (why == GateBlockEntity.WAIT) waited = true;
         else asked = true;
         last = why.getString().replace(' ', '_');
+        said.add(last);
     }
 
     private void arrived() {
@@ -186,6 +191,7 @@ final class GatePart extends Part {
         if (b == null || p == null || b.distanceToSqr(Vec3.atBottomCenterOf(right)) > 36) return;
         seated |= p.getVehicle() == b;
         led |= far.getEntity(cow) instanceof Mob c && c.getLeashHolder() == p;
+        if (seated && led && together < 0) together = over;
         if (!nether) return;
         GateBlockEntity g = gate(far, right);
         // Put down behind it, where there is room
@@ -197,9 +203,9 @@ final class GatePart extends Part {
     @Override
     protected void facts(Facts f) {
         usual(f);
-        f.put("travellers", last).put("seated", seated).put("led", led).need("over", over >= 0).need("seated", seated).need("led", led);
+        f.put("travellers", last).put("said", said.isEmpty() ? "nothing" : String.join("|", said)).put("together_after", together).put("seated", seated).put("led", led).need("over", over >= 0).need("seated", seated).need("led", led);
         if (nether) {
-            f.put("land_was_unloaded", unloaded).put("waited", waited).need("unloaded", unloaded).need("waited_for_land", waited).need("where_there_is_room", sideways)
+            f.put("stands_there", String.valueOf(Chunks.state(far, right)).replace(' ', '_')).put("land_was_unloaded", unloaded).put("waited", waited).need("unloaded", unloaded).need("waited_for_land", waited).need("where_there_is_room", sideways)
                     .need("nothing_for_nothing", nothingForNothing);
         } else {
             f.put("battery", there() ? (int) gate(level, left).charge() : -1).put("barrel", count(full, null)).put("barrel_2", count(empty, null)).put("moved", moved)

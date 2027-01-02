@@ -94,8 +94,8 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Slime;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.BlockItem;
@@ -1786,7 +1786,7 @@ final class Script implements Runnable {
         float yaw = (float) Math.toDegrees(Math.atan2(-d.x, d.z)), pitch = (float) -Math.toDegrees(Math.atan2(d.y, Math.sqrt(d.x * d.x + d.z * d.z)));
         server(p -> {
             // Slimes that were there before spawning was turned off
-            p.serverLevel().getEntitiesOfClass(Mob.class, p.getBoundingBox().inflate(200), m -> !(m instanceof SkarnEntity)).forEach(Mob::discard);
+            p.serverLevel().getEntitiesOfClass(Slime.class, p.getBoundingBox().inflate(200)).forEach(Slime::discard);
             p.getAbilities().flying = true;
             p.onUpdateAbilities();
             p.connection.teleport(eye.x, eye.y - p.getEyeHeight(), eye.z, yaw, pitch);

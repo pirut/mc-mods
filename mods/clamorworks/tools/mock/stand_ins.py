@@ -257,6 +257,15 @@ def rails(curve=False):
     return im
 
 
+def powered_rail():
+    im = rails(); gold = ['7a5414', 'eac24a']
+    for y in range(16):
+        for x, c in ((2, 1), (3, 0), (12, 0), (13, 1)): im.putpixel((x, y), rgb(gold[c]))
+        if y % 4 in (1, 2):
+            for x in (7, 8): im.putpixel((x, y), rgb('c23a2c' if y % 4 == 1 else '8f2018'))
+    return im
+
+
 def chest(face):
     """A plank chest with dark iron bands and a clasp."""
     im = grain('chest' + face, ['7a5228', '8f6330', 'a27239', 'b48143', 'c49252'], [1, 4, 8, 5, 2], stretch=(4, 1), rough=.2); I = ['26262b', '3a3a42', '5e5f68', '8a8b92']
@@ -378,6 +387,69 @@ def items():
     }
 
 
+RACK = ['3a1618', '4b1d1e', '5d2624', '70302b', '853f35']
+DARK = ['17151a', '211f25', '2c2a31', '393740', '4a4851']
+
+
+def netherrack(n=''): return grain('netherrack' + n, RACK, [2, 5, 8, 5, 2], stretch=(1, 1), rough=.55)
+
+
+def nether_bricks():
+    im = grain('nether bricks', ['2a1216', '35171b', '411d21', '4f2629'], [2, 6, 6, 2], stretch=(2, 1), rough=.3)
+    for y in range(16):
+        for x in range(16):
+            j = (x + (4 if (y // 4) % 2 else 0)) % 8
+            if y % 4 == 3 or j == 7: im.putpixel((x, y), rgb('190a0d'))
+            elif y % 4 == 0: im.putpixel((x, y), rgb('5c2f31'))
+    return im
+
+
+def blackstone(): return grain('blackstone', DARK, [2, 6, 8, 4, 1], stretch=(2, 1), rough=.35)
+
+
+def black_tile(n):
+    """Floor of the Nether works: cut blackstone, a slab or four to a block."""
+    im = grain('black tile' + n, DARK[1:], [3, 8, 5, 1], stretch=(2, 1), rough=.3)
+    for x0, y0, x1, y1 in ([(0, 0, 16, 16)] if n == 'a' else [(0, 0, 8, 8), (8, 0, 16, 8), (0, 8, 8, 16), (8, 8, 16, 16)]):
+        for x in range(x0, x1): im.putpixel((x, y0), rgb('54525c')); im.putpixel((x, y1 - 1), rgb('121015'))
+        for y in range(y0, y1): im.putpixel((x0, y), rgb('54525c' if y < y1 - 1 else '121015')); im.putpixel((x1 - 1, y), rgb('121015'))
+    return im
+
+
+def basalt(top=False):
+    if top:
+        im = grain('basalt top', ['3b3b42', '4a4a52', '5a5a63', '6c6c75'], [3, 6, 5, 2], stretch=(1, 1), rough=.5)
+        for i in range(16):
+            for k in (0, 15): im.putpixel((i, k), rgb('2e2e34')); im.putpixel((k, i), rgb('2e2e34'))
+        return im
+    im = Image.new('RGBA', (16, 16)); r = _rng('basalt'); col = []
+    while len(col) < 16: col += [r.randrange(4)] * r.choice([1, 2, 2, 3])
+    for x in range(16):
+        for y in range(16): im.putpixel((x, y), rgb(['34343a', '43434b', '54545d', '66666f'][max(0, min(3, col[x] + (r.random() < .14) - (r.random() < .14)))]))
+    return im
+
+
+def glowstone(): return grain('glowstone', ['8a5424', 'b87a34', 'e0a94e', 'f8d784', 'fff3c4'], [3, 5, 6, 4, 2], stretch=(2, 2), rough=.35)
+def magma_block(): return grain('magma', ['2b1214', '431a16', '7a2c16', 'd4661f', 'ffb347'], [7, 5, 3, 2, 1], stretch=(2, 1), rough=.3)
+def obsidian(): return grain('obsidian', ['0f0b17', '181224', '231a35', '33264d', '4b3a6e'], [5, 7, 4, 2, 1], stretch=(2, 1), rough=.35)
+
+
+def lava():
+    """Slow blobs, dark skin between them. Tiles on every side and runs downwards."""
+    return grain('lava', ['b8380e', 'd4520f', 'e8721a', 'f5962c', 'ffc45a'], [3, 6, 6, 4, 2], stretch=(3, 2), rough=.12)
+
+
+def portal():
+    """Our own shimmer: rings that run into each other, violet."""
+    import math
+    im = Image.new('RGBA', (16, 16)); ramp = ['3b1466', '5a1f96', '7c35c4', 'a35fe0', 'd6a8f7']; tau = math.tau
+    for x in range(16):
+        for y in range(16):
+            v = math.sin(x / 16 * tau + 1.3 * math.sin(y / 16 * tau)) + math.sin(y / 16 * tau * 2 + 1.7 * math.cos(x / 16 * tau)) + .35 * _rng(f'portal{x},{y}').random()
+            im.putpixel((x, y), rgb(ramp[max(0, min(4, int((v + 2) / 4.35 * 5)))]))
+    return im
+
+
 def more_items():
     """Pictures for the research cards that show a vanilla thing. Drawn here, not copied."""
     wood, slab, cob, iron = planks(), grain('slab', STONE, [1, 3, 8, 6, 2], stretch=(3, 1), rough=.2), cobble(), steel_plate()
@@ -420,12 +492,17 @@ def more_items():
         'smooth_stone': iso(*[smooth()] * 3), 'gold_nugget': _paint(['.aaaa.', 'abbcca', 'abccda', 'accdda', '.aaaa.'], dict(a='6e4a12', b='fbe58a', c='eac24a', d='bd8f2c')),
         'emerald': _paint(['...aaaa...', '..abccba..', '.abccccda.', 'abbccccdda', 'abccccccda', 'abccccccda', 'aeccccccea', 'aeeccccdea', '.aeccccea.', '..aeddea..', '...aaaa...'], dict(a='14532c', b='c8ffd6', c='3fbf6a', d='2a9a52', e='1f7a40')),
         'quartz': _paint(['......aaa.', '.....abba.', '....abbca.', '..aaabbca.', '.abbacbca.', '.abbcacca.', '..abbccda.', '..abccdda.', '...acdda..', '....aaa...'], dict(a='8f8178', b='ffffff', c='ece4da', d='c9bcb0')),
+        'blackstone': iso(*[blackstone()] * 3), 'nether_bricks': iso(*[nether_bricks()] * 3), 'glowstone_dust': _paint(['.....aa.....', '...aabbaa...', '..abcbbcba..', '.abbccbbbba.', 'abcbbbcbbcda', 'abbbcbbbbbda', '.aaddddddaa.', '...aaaaaa...'], dict(a='7a4a1c', b='e0a94e', c='fff3c4', d='b87a34')),
+        'netherite_ingot': ingot('17141a', '6f6a72', '4c474f', '36323a', '27242b'), 'netherite_scrap': lump('2b1a16', '8f6a58', '6b4a3e', '4a322b'), 'powered_rail': powered_rail(),
+        'bell': _paint(['....aa....', '...abba...', '..abccba..', '..abccda..', '..abccda..', '..abccda..', '.abbccdda.', '.abcccdda.', 'abbbccddda', 'aaaaaaaaaa', '...aeea...', '....aa....'], dict(a='6e4a12', b='fbe58a', c='eac24a', d='bd8f2c', e='8a6a24')),
+        'sponge': iso(*[grain('sponge', ['8f8a2a', 'b5ae3a', 'd0c84e', 'e2dc72'], [3, 5, 7, 3], stretch=(1, 1), rough=.6)] * 3), 'white_banner': _paint(['aaaaaaaaaa', 'abbbbbbbba', 'abccccccba', 'abcddddcba', 'abcddddcba', 'abccccccba', 'abccccccba', 'abccccccba', 'abccccccba', 'abccccccba', 'acccccccca', 'accc..ccca', 'ac......ca'], dict(a='8f8d84', b='ffffff', c='ece9dd', d='b0532f')),
         'feather': _paint(['.........aa.', '.......abba.', '.....abbcba.', '....abbcba..', '...abbcbba..', '..abbcbba...', '..abcbba....', '..acbaa.....', '.acaa.......', '.c..........', 'c...........'], dict(a='b9b7ac', b='f4f2ea', c='8b8a80')),
     }
 
 
 def blocks():
-    return {'mock_cobble': cobble(), 'mock_furnace_front': furnace('front'), 'mock_furnace_side': furnace('side'), 'mock_furnace_top': furnace('top'), 'mock_deep_bricks': deep_bricks(), 'mock_wool': wool(), 'mock_wool_red': wool(['6e231c', '8d3026', 'a33a2e', 'b5483a', 'c95f4e']), 'mock_rail': rails(), 'mock_rail_curve': rails(True),
+    return {'mock_rack_a': netherrack('a'), 'mock_rack_b': netherrack('b'), 'mock_nether_bricks': nether_bricks(), 'mock_blackstone': blackstone(), 'mock_black_a': black_tile('a'), 'mock_black_b': black_tile('b'), 'mock_basalt': basalt(), 'mock_basalt_top': basalt(True),
+            'mock_glowstone': glowstone(), 'mock_magma': magma_block(), 'mock_obsidian': obsidian(), 'mock_lava': lava(), 'mock_portal': portal(), 'mock_cobble': cobble(), 'mock_furnace_front': furnace('front'), 'mock_furnace_side': furnace('side'), 'mock_furnace_top': furnace('top'), 'mock_deep_bricks': deep_bricks(), 'mock_wool': wool(), 'mock_wool_red': wool(['6e231c', '8d3026', 'a33a2e', 'b5483a', 'c95f4e']), 'mock_rail': rails(), 'mock_rail_curve': rails(True),
             'mock_chest_front': chest('front'), 'mock_chest_side': chest('side'), 'mock_chest_top': chest('top'), 'mock_glass': glass(), 'mock_roof': roof(), 'mock_iron': steel_plate(),
             'mock_grass_a': grass_top('a'), 'mock_grass_b': grass_top('b'), 'mock_grass_side': grass_side(), 'mock_dirt': dirt(), 'mock_stone': stone(), 'mock_tile_a': tile('a'), 'mock_tile_b': tile('b'), 'mock_tile_c': tile('c'),
             'mock_gravel': gravel(), 'mock_log': log(), 'mock_log_top': log_top(), 'mock_leaves': leaves(), 'mock_blades': blades(), 'mock_flower_a': flower(['.aaa.', 'aabaa', 'abbba', 'aabaa', '.ccc.'], dict(a='ffffff', b='f0c040', c='d8dad6')), 'mock_flower_b': flower(['a.a.a', 'abaaa', 'abaac', 'aaaac', '.acc.'], dict(a='d0563c', b='ee8a6c', c='a33a2e')),

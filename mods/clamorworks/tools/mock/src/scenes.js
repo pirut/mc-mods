@@ -72,14 +72,16 @@ const DAY = { sky: [.77, .78, .81], sun: [.25, .24, .2], fog: [.66, .82, .98], s
 const NIGHT = { sky: [.24, .27, .4], sun: [.09, .1, .15], fog: [.075, .09, .17], skyTop: [.02, .025, .06] };
 const pickOf = (x, z, n) => ((x * 73856093 ^ z * 19349663) >>> 3) % n;
 /** Ground over x0..x1, z0..z1 (blocks) plus a ragged grass rim. floorAt(x, z) gives the top texture, or nothing for grass. */
+const GRASS = { top: ['mock_grass_b', 'mock_grass_a'], rim: 'mock_grass_side', under: 'mock_dirt', deep: 'mock_stone' };
 function island(w, x0, z0, x1, z1, rim, floorAt, o = {}) {
+  const S = o.soil ?? GRASS;
   const inside = (x, z) => x >= x0 && x < x1 && z >= z0 && z < z1, out = (x, z) => Math.max(x0 - x, x - x1 + 1, z0 - z, z - z1 + 1, 0), deep = new Map(), K = (x, z) => x * 1000 + z;
   for (let x = x0 - rim - 1; x <= x1 + rim; x++) for (let z = z0 - rim - 1; z <= z1 + rim; z++) { const d = out(x, z); if (d > rim || (d === rim && pickOf(x, z, 5) < 2)) continue; const e = Math.min(x - x0 + rim, x1 + rim - 1 - x, z - z0 + rim, z1 + rim - 1 - z); deep.set(K(x, z), 2 + Math.min(3, Math.floor(e / 2)) + pickOf(x + 7, z, 2)); }
   for (const [k, d] of deep) {
     const x = Math.floor((k + 500) / 1000), z = k - x * 1000, top = (inside(x, z) && floorAt?.(x, z)) || null, holes = o.hole?.(x, z);
-    if (!holes) w.quad(top ?? (pickOf(x, z, 2) ? 'mock_grass_a' : 'mock_grass_b'), [[x, 0, z + 1, 0, 16], [x + 1, 0, z + 1, 16, 16], [x + 1, 0, z, 16, 0], [x, 0, z, 0, 0]], [0, 1, 0]);
+    if (!holes) w.quad(top ?? S.top[pickOf(x, z, 2)], [[x, 0, z + 1, 0, 16], [x + 1, 0, z + 1, 16, 16], [x + 1, 0, z, 16, 0], [x, 0, z, 0, 0]], [0, 1, 0]);
     for (const [dx, dz, n, c] of [[0, -1, [0, 0, -1], [1, 0, 0, 0]], [0, 1, [0, 0, 1], [0, 1, 1, 1]], [-1, 0, [-1, 0, 0], [0, 0, 0, 1]], [1, 0, [1, 0, 0], [1, 1, 1, 0]]]) {
-      const nd = deep.get(K(x + dx, z + dz)) ?? 0; for (let y = nd; y < d; y++) { const t = y === 0 ? (top ? 'mock_stone' : 'mock_grass_side') : y < 2 ? 'mock_dirt' : 'mock_stone'; w.quad(t, [[x + c[0], -y - 1, z + c[1], 0, 16], [x + c[2], -y - 1, z + c[3], 16, 16], [x + c[2], -y, z + c[3], 16, 0], [x + c[0], -y, z + c[1], 0, 0]], n); }
+      const nd = deep.get(K(x + dx, z + dz)) ?? 0; for (let y = nd; y < d; y++) { const t = y === 0 ? (top ? S.deep : S.rim) : y < 2 ? S.under : S.deep; w.quad(t, [[x + c[0], -y - 1, z + c[1], 0, 16], [x + c[2], -y - 1, z + c[3], 16, 16], [x + c[2], -y, z + c[3], 16, 0], [x + c[0], -y, z + c[1], 0, 0]], n); }
     }
     if (!top && !holes && !o.bare?.(x, z)) { const r = pickOf(x * 3 + 1, z * 5 + 2, 100); const p = o.plants ?? 34; if (r < p) plant(w, x, z, r < p * .79 ? 'mock_blades' : r < p * .91 ? 'mock_flower_a' : 'mock_flower_b'); }
   }
@@ -223,11 +225,11 @@ function worksScene() {
     step, frame(f, dt) { sky(dt); B.draw(w, f); for (const a of arms) a.frame(w, f, dt); fx.draw(w, dt); return f; } };
 }
 /** Straight pieces in a run, else a joint with an arm towards each neighbour, as in blockstates/pipe.json. */
-function pipes(w, cells, ends) {
+function pipes(w, cells, ends, o = {}) {
   const has = (x, z) => [...cells, ...ends].some(c => c[0] === x && c[1] === z);
   for (const [x, z] of cells) {
-    const on = [0, 1, 2, 3].filter(d => has(x + DX[d], z + DZ[d])); if (on.length === 2 && on[1] - on[0] === 2) { w.place('pipe_straight', x, 0, z, on[0]); continue; }
-    w.place('pipe_core', x, 0, z, 0); for (const d of on) w.place('pipe_arm_north', x, 0, z, d);
+    const on = [0, 1, 2, 3].filter(d => has(x + DX[d], z + DZ[d])); if (on.length === 2 && on[1] - on[0] === 2) { w.place('pipe_straight', x, 0, z, on[0], o); continue; }
+    w.place('pipe_core', x, 0, z, 0, o); for (const d of on) w.place('pipe_arm_north', x, 0, z, d, o);
   }
 }
 

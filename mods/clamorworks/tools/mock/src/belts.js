@@ -1,6 +1,6 @@
 // A small belt simulation with the rules of core.belt: 256 units to a block, 64 between items, two lanes, 20 ticks a second.
 const UNIT = 256, GAP = 64, GATE = 112, DX = [0, 1, 0, -1], DZ = [-1, 0, 1, 0], LANE = 3; // lanes run 3 px either side of the middle
-const SPEED = { stone: 16, iron: 32, diamond: 64 };
+const SPEED = { stone: 16, iron: 32, diamond: 64, netherite: 128 };
 // client/logistics/ItemDraw.java: a flat item and a block on a belt, and the same in an arm's hand
 const FLAT = 6 / 16, CUBE = .225, HELD_FLAT = 8 / 16, HELD_CUBE = 6 / 16, STACKING = .016 / UNIT;
 // client/logistics/BeltTracks.java: a dive goes down from 10 px in, and nothing is drawn where it would reach through the back

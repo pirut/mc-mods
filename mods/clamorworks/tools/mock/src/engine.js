@@ -1,7 +1,7 @@
 // One WebGL context, one big skinned mesh per scene, one instanced mesh for items, one for sparks, smoke and tracers.
 let THREE = null, renderer = null, texArray = null, shadowRT = null;
 /** uv 0..16 inside tile n of the shared atlas. */
-const TILE = `vec3 tile(vec2 t, float n){ float c = mod(n,16.); return vec3((vec2(mod(c,4.),floor(c/4.)) + clamp(t/16.,.004,.996))/4., floor(n/16.)); }`;
+const TILE = `vec3 tile(vec2 t, float n){ float c = mod(n,64.); return vec3((vec2(mod(c,8.),floor(c/8.)) + clamp(t/16.,.004,.996))/8., floor(n/64.)); }`; // 64 pictures to a layer: a phone need not have more than 256 layers
 const SHADOW = 2048, MAX_LIGHTS = 30;
 const QUAD_CORNERS = [0, 1, 2, 0, 2, 3];
 
@@ -32,13 +32,13 @@ vec3 lit(vec3 c, float glow){ vec3 l = (uSky + uSunCol*sunlight() + vLamp)*vShad
 vec3 fog(vec3 c){ return mix(c,uFog,smoothstep(uFogR.x,uFogR.y,vDist)); }`;
 
 const WORLD_VERT = `
-in vec4 aInfo; in vec4 aNorm; uniform highp sampler2D uBones; uniform float uTicks;
-out vec2 vUv; flat out float vLayer; flat out float vGlow; flat out float vScroll; out float vDist;
+in vec4 aInfo; in vec4 aNorm; uniform highp sampler2D uBones; uniform float uTicks; uniform vec2 uGate;
+out vec2 vUv; out float vPast; flat out float vLayer; flat out float vGlow; flat out float vScroll; out float vDist;
 ${VERT_COMMON}
-mat4 bone(int i, out float on){ int y=i/256, x=(i-y*256)*4; on=texelFetch(uBones,ivec2(x+3,y),0).x; vec4 a=texelFetch(uBones,ivec2(x,y),0),b=texelFetch(uBones,ivec2(x+1,y),0),c=texelFetch(uBones,ivec2(x+2,y),0);
+mat4 bone(int i, out vec2 on){ int y=i/256, x=(i-y*256)*4; on=texelFetch(uBones,ivec2(x+3,y),0).xy; vec4 a=texelFetch(uBones,ivec2(x,y),0),b=texelFetch(uBones,ivec2(x+1,y),0),c=texelFetch(uBones,ivec2(x+2,y),0);
   return mat4(a.x,b.x,c.x,0., a.y,b.y,c.y,0., a.z,b.z,c.z,0., a.w,b.w,c.w,1.); }
 void main(){
-  float on; mat4 m = bone(int(aInfo.y+.5), on); vec4 w = m*vec4(position,1.);
+  vec2 st; mat4 m = bone(int(aInfo.y+.5), st); float on = st.x; vec4 w = m*vec4(position,1.); vPast = st.y>1.5 ? uGate.y-w.x : st.y>.5 ? w.x-uGate.x : -1.; // a car that goes through a portal ends there
   #ifdef DEPTH
     vUv=uv; vLayer=aInfo.x; gl_Position = uSun*w;
   #else
@@ -47,26 +47,28 @@ void main(){
   #endif
 }`.replace('vDist;', 'vDist;\n#ifdef DEPTH\n#define SKIP 1\n#endif');
 const WORLD_FRAG = `
-precision highp float; in vec2 vUv; flat in float vLayer; flat in float vGlow; flat in float vScroll; uniform float uTicks; out vec4 o;
+precision highp float; in vec2 vUv; in float vPast; flat in float vLayer; flat in float vGlow; flat in float vScroll; uniform float uTicks; out vec4 o;
 ${FRAG_COMMON}
 void main(){
-  vec2 t = vUv; vec2 dx=dFdx(vUv)/64., dy=dFdy(vUv)/64.; if (vScroll>0.) t.y = mod(t.y+uTicks*vScroll/16., 16.);
+  if (vPast>0.) discard; vec2 t = vUv; vec2 dx=dFdx(vUv)/128., dy=dFdy(vUv)/128.; if (vScroll>0.) t.y = mod(t.y+uTicks*vScroll/16., 16.);
   vec4 c = textureGrad(uTex, tile(t,vLayer), dx, dy);
+  #ifndef GHOST
   if (c.a<.35) discard;
+  #endif
   #ifdef GHOST
-    o = vec4(fog(lit(c.rgb,1.)*vec3(.72,.88,1.)+vec3(.1,.16,.2)), .46); return;
+    o = vGlow>.5 ? vec4(fog(c.rgb*1.08), c.a*.82) : vec4(fog(lit(c.rgb,1.)*vec3(.72,.88,1.)+vec3(.1,.16,.2)), .46); return; // a glowing one is a veil, as in a portal
   #endif
   if (vGlow>.01) c.rgb *= .22+.78*vGlow; /* a slit is dark when nothing runs */ o = vec4(fog(lit(c.rgb, vGlow)),1.);
 }`;
-const DEPTH_FRAG = `precision highp float; uniform highp sampler2DArray uTex; in vec2 vUv; flat in float vLayer; out vec4 o; ${TILE} void main(){ if(textureLod(uTex,tile(vUv,vLayer),0.).a<.35) discard; o=vec4(1.); }`;
+const DEPTH_FRAG = `precision highp float; uniform highp sampler2DArray uTex; in vec2 vUv; in float vPast; flat in float vLayer; out vec4 o; ${TILE} void main(){ if(vPast>0. || textureLod(uTex,tile(vUv,vLayer),0.).a<.35) discard; o=vec4(1.); }`;
 
 // Items: the picture as three stacked sheets a sixteenth of its size apart, like a dropped item, or a small cube. aPart: normal and 1 for the cube's corners.
 const ITEM_VERT = `
 in vec4 iPos; in vec4 iRot; in vec4 aPart; // xyz + size; yaw, pitch, layer, 0 lies 1 stands 2 cube
-out vec2 vUv; flat out float vLayer; out float vEdge; out float vDist;
+out float vPast; out vec2 vUv; flat out float vLayer; out float vEdge; out float vDist;
 ${VERT_COMMON}
 void main(){
-  vec3 p = position*iPos.w, n = vec3(0.,1.,0.); if (aPart.w>.5) n = aPart.xyz; else p.y /= 32.;
+  vPast = -1.; vec3 p = position*iPos.w, n = vec3(0.,1.,0.); if (aPart.w>.5) n = aPart.xyz; else p.y /= 32.;
   float c=cos(iRot.y), s=sin(iRot.y); p = vec3(p.x, c*p.y - s*p.z, s*p.y + c*p.z); n = vec3(n.x, c*n.y - s*n.z, s*n.y + c*n.z);
   c=cos(iRot.x); s=sin(iRot.x); p = vec3(c*p.x+s*p.z, p.y, -s*p.x+c*p.z); n = vec3(c*n.x+s*n.z, n.y, -s*n.x+c*n.z);
   if ((aPart.w>.5) != (iRot.w>1.5)) p = vec3(0.); // the other shape folds up into a point
@@ -98,9 +100,9 @@ async function startEngine(canvas) {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
   renderer.autoClear = false; renderer.outputColorSpace = THREE.LinearSRGBColorSpace; // the shaders already write screen colours
   renderer.info.autoReset = true;
-  const deep = Math.ceil(LAYERS.length / 16), px = new Uint8Array(deep * 64 * 64 * 4);
-  LAYERS.forEach((l, i) => { const t = bleed(l), o = ((i >> 4) * 4096 + ((i >> 2) & 3) * 1024 + (i & 3) * 16) * 4; for (let y = 0; y < 16; y++) px.set(t.subarray(y * 64, y * 64 + 64), o + y * 256); });
-  texArray = new THREE.DataArrayTexture(px, 64, 64, deep);
+  const deep = Math.ceil(LAYERS.length / 64), px = new Uint8Array(deep * 128 * 128 * 4);
+  LAYERS.forEach((l, i) => { const t = bleed(l), o = ((i >> 6) * 16384 + ((i >> 3) & 7) * 2048 + (i & 7) * 16) * 4; for (let y = 0; y < 16; y++) px.set(t.subarray(y * 64, y * 64 + 64), o + y * 512); });
+  texArray = new THREE.DataArrayTexture(px, 128, 128, deep);
   texArray.format = THREE.RGBAFormat; texArray.type = THREE.UnsignedByteType; texArray.colorSpace = THREE.NoColorSpace; // shaded in sRGB, as the game does
   texArray.magFilter = THREE.NearestFilter; texArray.minFilter = THREE.NearestMipmapLinearFilter; texArray.generateMipmaps = true; texArray.needsUpdate = true;
 }
@@ -125,6 +127,7 @@ class World {
   }
   quad(tex, pts, n, bone = 0, glow = 0, scroll = 0) { // pts: 4 x [x,y,z,u,v]
     const l = typeof tex === 'number' ? tex : layer(tex); if (this.ghost) this.ghosts.push(this.P.length / 12);
+    if (this.solid && !bone && !this.ghost) this.solid.add(pts, n);
     for (const p of pts) { this.P.push(p[0], p[1], p[2]); this.U.push(p[3], p[4]); this.I.push(l, bone, glow, scroll); this.N.push(n[0] * 127, n[1] * 127, n[2] * 127, 0); }
   }
   /** Plain textured box in blocks, 1 tile per block. tex: name or {up, side, down}. */
@@ -146,9 +149,9 @@ class World {
   }
   /** Puts a model in the world. Bones that can move get a matrix of their own; the rest are merged into the ground mesh. */
   place(id, x, y, z, turns = 0, o = {}) {
-    const m = model(id), base = placement(x, y, z, turns, o.scale ?? 1), pose = new Pose(m); pose.compute(base);
+    const m = model(id), base = placement(x, y, z, turns, o.scale ?? 1), pose = new Pose(m); for (const b of m.shy) pose.code.fill(0, b * 3, b * 3 + 3); pose.compute(base);
     const inst = { id, m, pose, base, x, y, z, turns, anim: o.anim ?? null, time: o.time ?? 0, rate: o.rate ?? 1, slot: m.bones.map(() => 0), free: !!o.free, hidden: false, dirty: true };
-    const tex = m.tex.map(t => layer(o.grade && t.endsWith('_g0') ? t.slice(0, -1) + o.grade : t));
+    const tex = m.tex.map(t => layer(o.swap?.[t] ?? (o.grade && t.endsWith('_g0') ? t.slice(0, -1) + o.grade : t)));
     m.bones.forEach((b, i) => {
       const own = o.free || m.moving[i]; if (own) inst.slot[i] = this.nBones++;
       const M = pose.mats[i];
@@ -169,6 +172,8 @@ class World {
   }
   /** Shows or hides what hangs on a machine's `item` bones, and fills its `charge` bones (0..1). */
   static show(inst, on) { for (const [i, k] of inst.m.hang) if (!k) inst.pose.code.fill(on ? 1 : 0, i * 3, i * 3 + 3); }
+  /** Shows or hides a bone by its name. */
+  static bone(inst, name, on) { const i = inst.m.index.get(name); if (i !== undefined) inst.pose.code.fill(on ? 1 : 0, i * 3, i * 3 + 3); }
   static fill(inst, f) { const i = inst.m.fluid; if (i >= 0) inst.pose.code[i * 3 + 1] = Math.max(.001, f * (FULL[inst.id] ?? 1)); }
   static charge(inst, f) { for (const i of inst.m.charge) inst.pose.code[i * 3 + 1] = Math.max(.001, f); }
   light(x, y, z, r, col) { const l = { p: [x, y, z], r, col, k: 1 }; this.lights.push(l); return l; }
@@ -200,7 +205,7 @@ class World {
     this.shadow = sh;
     const lp = Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector4()), lc = Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector3());
     const d = new THREE.Vector3(...this.sunDir).normalize();
-    this.uni = { uTex: { value: texArray }, uBones: { value: this.boneTex }, uTicks: { value: 0 }, uShadow: { value: sh.depthTexture }, uSun: { value: new THREE.Matrix4() }, uSunDir: { value: d },
+    this.uni = { uTex: { value: texArray }, uBones: { value: this.boneTex }, uTicks: { value: 0 }, uGate: { value: new THREE.Vector2(...(this.opts.gate ?? [1e9, -1e9])) }, uShadow: { value: sh.depthTexture }, uSun: { value: new THREE.Matrix4() }, uSunDir: { value: d },
       uSky: { value: new THREE.Vector3(...this.sky) }, uSunCol: { value: new THREE.Vector3(...this.sun) }, uFog: { value: new THREE.Vector3(...this.fogCol) },
       uFogR: { value: new THREE.Vector2(...(this.opts.fogRange ?? [400, 800])) }, uLights: { value: lp }, uLightCol: { value: lc }, uLightN: { value: 0 } };
     const mk = (vs, fs, extra = {}) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: this.uni, vertexShader: vs, fragmentShader: fs, side: THREE.DoubleSide, toneMapped: false, ...extra });
@@ -210,7 +215,7 @@ class World {
     const add = (geo, mat, dep, order = 0) => { const a = new THREE.Mesh(geo, mat); a.frustumCulled = false; a.renderOrder = order; this.scene.add(a); if (dep) { const b = new THREE.Mesh(geo, dep); b.frustumCulled = false; this.depthScene.add(b); } return a; };
     if (this.opts.skyTop) { // a plain two-tone sky behind everything
       const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
-      add(sg, new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { a: { value: new THREE.Vector3(...this.opts.skyTop) }, b: { value: new THREE.Vector3(...this.fogCol) } }, depthTest: false, depthWrite: false,
+      add(sg, new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: this.skyUni = { a: { value: new THREE.Vector3(...this.opts.skyTop) }, b: { value: new THREE.Vector3(...this.fogCol) } }, depthTest: false, depthWrite: false,
         vertexShader: 'out float h; void main(){ h = position.y*.5+.5; gl_Position = vec4(position.xy,1.,1.); }', fragmentShader: 'precision highp float; in float h; uniform vec3 a; uniform vec3 b; out vec4 o; void main(){ o = vec4(mix(b,a,clamp(h,0.,1.)),1.); }' }), null, -5);
     }
     add(g, mk(WORLD_VERT, WORLD_FRAG), mkDepth(WORLD_VERT));
@@ -231,7 +236,7 @@ class World {
     add(fg, new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { uTex: this.uni.uTex }, vertexShader: FX_VERT, fragmentShader: FX_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide }), null, 5);
     return this;
   }
-  setBone(slot, m, on = 1) { this.boneData.set(m, slot * 16); this.boneData[slot * 16 + 12] = on; }
+  setBone(slot, m, on = 1, cut = 0) { this.boneData.set(m, slot * 16); this.boneData[slot * 16 + 12] = on; this.boneData[slot * 16 + 13] = cut; }
   dispose() { for (const s of [this.scene, this.depthScene]) s.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); this.boneTex.dispose(); }
   /** Poses every model; call once a frame before drawing. */
   pose(dt) {
@@ -239,7 +244,7 @@ class World {
       if (i.hidden) { if (i.wasHidden) continue; i.wasHidden = true; for (const s of i.slot) if (s) this.boneData.fill(0, s * 16, s * 16 + 16); continue; }
       i.wasHidden = false; i.time += dt * i.rate; i.pose.reset();
       if (i.anim) i.pose.apply(i.anim, i.time); if (i.over) i.pose.apply(...i.over);
-      const mats = i.pose.compute(i.base); for (let k = 0; k < mats.length; k++) if (i.slot[k]) this.setBone(i.slot[k], mats[k], i.lit?.[k] ?? i.on ?? 1);
+      const mats = i.pose.compute(i.base); for (let k = 0; k < mats.length; k++) if (i.slot[k]) this.setBone(i.slot[k], mats[k], i.lit?.[k] ?? i.on ?? 1, i.cut ?? 0);
     }
   }
   item(x, y, z, size, yaw, pitch, lay, stands = 0) {
@@ -252,6 +257,8 @@ class World {
   }
   /** A pixel star at a muzzle: one picture in the first tick, another in the second, turned at random. */
   flash(p, size, tick, turn) { const n = 'muzzle_flash_' + tick; if (tick < 2 && LAYER_OF.has(n)) this.fx(p, p, size, [-1, layer(n), turn], 1); }
+  /** The light and the sky of another land, for a scene that has two. */
+  mood(m) { const u = this.uni; u.uSky.value.set(...m.sky); u.uSunCol.value.set(...m.sun); u.uFog.value.set(...m.fog); u.uFogR.value.set(...(m.fogRange ?? [400, 800])); this.fogCol = m.fog; this.skyUni.a.value.set(...m.skyTop); this.skyUni.b.value.set(...m.fog); }
   begin() { this.nItems = 0; this.nFx = 0; }
   draw(camera, box, target = null, f = 0) {
     const u = this.uni; this.boneTex.needsUpdate = true; u.uTicks.value = (this.ticks + f - 1) % 4096; // items are drawn between the last tick and this one

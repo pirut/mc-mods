@@ -18,6 +18,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.DyeColor;
 
@@ -195,7 +196,8 @@ public final class GateScreen extends Screen {
             int room = LINES * LINE, bar = Math.max(8, room * LINES / goals.size()), at = (room - bar) * scroll / (goals.size() - LINES);
             Ui.fill(g, W - 10, LIST_Y + 1 + at, 1, bar, Theme.EDGE);
         }
-        Ui.clipped(g, Txt.of("gate.company", "A quarter more for each who comes along"), 8, H - 18, W - 92, Theme.SOFT);
+        List<FormattedCharSequence> company = font.split(Txt.of("gate.company", "A quarter more for each who comes along"), W - 92);
+        for (int i = 0; i < company.size(); i++) g.drawString(font, company.get(i), 8, H - 14 - 5 * company.size() + 10 * i, Theme.SOFT, false);
         g.pose().popPose();
         if (over >= 0 && may) Ui.note(g, List.of(goals.getCompound(over).getInt("id") == goal ? Txt.of("gate.unset", "Click to lead nowhere") : Txt.of("gate.set", "Click to lead there")), mx, my);
     }

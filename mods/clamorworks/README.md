@@ -152,6 +152,19 @@ A cable carries numbers: how much is in a chest, on a belt, in a tank. Click one
   **turbine** makes up to 360 power from that. Kept between 560 and 760 degrees the reactor finds its note: cells last longer and come out
   glowing. At 1150 it cracks. Steam that nobody uses does not cool it, so use the power or turn it down.
 
+## The Nether
+
+The best things in the mod come out of the Nether. Go there with the first big research behind you: it has Skarn of its own, and they don't burn.
+
+- **First weeks there.** Quartz and glowstone lodes, the **lava engine** (150 power out of a lava lake), and the **echo chamber**, which makes echo crystals by sound: a
+  quarter of its pace in silence, four times in the loudest yard. Crystals become echo cards, with parts from the Overworld, so both works need each other. The
+  cards open **trains through portals**, the **echo relay** (signal cable from one world to the other), the **hush post** (swallows noise), the
+  **Din Dynamo** (up to 240 power out of the noise itself), and two plug-ins: **Cinder Lining** to walk on lava, **Echo Plug-in** to see Skarn, nests and lodes through rock.
+- **Settled there.** Ancient lodes give netherite scrap, slowly. From that come **netherite belts** and the **netherite fabricator**, twice as fast as diamond,
+  and **netherite clips**. Also **Echo Gates** between your works, the **Howler**, and the **deep drill**: it stands on bedrock and never runs dry.
+- **After the Colossus.** Every Mother Seam in the far Nether has one under it. His **Seam Heart** makes **Stone Guards**, and the **Skyship**: it flies anywhere, in both worlds, with a
+  crew of four, two guns, a large hold and charges to drop.
+
 ## Weapons and vehicles
 
 - **Repeater rifle, scatter gun, blast launcher, flame lance**, and charges to throw. Blasts hurt Skarn and nests, never your blocks.
@@ -288,7 +301,7 @@ For operators, all but `/clamorworks lodes`.
 ## Known gaps
 
 - This is a first alpha. It is tested by short automatic runs. Nobody has played a whole game yet.
-- How often nests go after trains, and how well the Cinder Skarn find their way through real caves, comes from calculation and made-up caves.
+- How often nests go after trains comes from calculation.
 - Busy, unplanned railways can jam. Signals keep trains from ever hitting each other, not from waiting on each other.
 - The balance of research, waves and noise comes from calculation and short test runs, not from long play.
 - Both loaders are played by automatic runs, in a game window and on a server. Fabric's run in the window takes fewer pictures than NeoForge's.
@@ -301,7 +314,7 @@ For operators, all but `/clamorworks lodes`.
 
 ## For developers
 
-- [docs/SPEC.md](docs/SPEC.md) and [docs/SPEC2.md](docs/SPEC2.md) are the blueprints: content, model format, code layout.
+- [docs/SPEC.md](docs/SPEC.md), [SPEC2](docs/SPEC2.md), [SPEC3](docs/SPEC3.md) and [SPEC4](docs/SPEC4.md) are the blueprints, one for each round of building: content, model format, code layout.
 - `python3 tools/gen/build_all.py` writes every generated asset and data file (Pillow and a JDK needed). Recipes come from
   `core/Recipes.java` and the books in `core/book`; names and tips from `tools/gen/data.py` and `tools/gen/names`.
 - Sounds are made by `python3 tools/gen/sounds.py` (numpy, scipy, ffmpeg), nothing is recorded, and measured by `tools/gen/check_sounds.py`. Which there are and how

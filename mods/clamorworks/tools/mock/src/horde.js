@@ -2,10 +2,10 @@
 // A crowd as client/skarn/SkarnMesh.java draws one: from afar every Skarn is two still poses of its `_far` model, swapped at each half stride.
 const HORDE_VERT = `
 in vec4 aLayers; in vec3 aNorm; in vec2 aHow; in vec4 iAt; in vec4 iIs; // pose and glow; x y z yaw; strides, grade, scale, hit
-out vec2 vUv; flat out float vLayer; flat out float vGlow; flat out float vHit; out float vDist;
+out float vPast; out vec2 vUv; flat out float vLayer; flat out float vGlow; flat out float vHit; out float vDist;
 ${VERT_COMMON}
 void main(){
-  float s = fract(iIs.x), on = step(abs(aHow.x - step(.5,s)), .25), c = cos(iAt.w), n = sin(iAt.w); vec3 p = (position - vec3(8.,0.,8.))/16.*iIs.z*on; p.y += .05*abs(sin(s*6.283))*on*iIs.z;
+  vPast = -1.; float s = fract(iIs.x), on = step(abs(aHow.x - step(.5,s)), .25), c = cos(iAt.w), n = sin(iAt.w); vec3 p = (position - vec3(8.,0.,8.))/16.*iIs.z*on; p.y += .05*abs(sin(s*6.283))*on*iIs.z;
   vec4 w = vec4(c*p.x - n*p.z + iAt.x, p.y + iAt.y, n*p.x + c*p.z + iAt.z, 1.); int g = int(iIs.y+.5); vUv = uv; vLayer = g==0 ? aLayers.x : g==1 ? aLayers.y : g==2 ? aLayers.z : aLayers.w;
   #ifdef DEPTH
     gl_Position = uSun*w;

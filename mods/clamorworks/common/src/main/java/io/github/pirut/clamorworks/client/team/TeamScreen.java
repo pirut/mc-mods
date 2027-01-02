@@ -288,8 +288,8 @@ public final class TeamScreen extends Screen {
             // At the foot of the list, over as many rows as it takes
             List<FormattedCharSequence> rows = font.split(said, W - 2 * LIST_X - 12);
             int y = listY + listH - 3 - 10 * rows.size();
-            Ui.fill(g, LIST_X + 1, y - 2, W - 2 * LIST_X - 2, 10 * rows.size() + 4, Theme.EDGE);
-            for (int i = 0; i < rows.size(); i++) g.drawString(font, rows.get(i), LIST_X + 5, y + 10 * i + 1, Theme.COPPER_LIGHT, false);
+            Ui.fill(g, LIST_X + 1, y - 2, W - 2 * LIST_X - 2, 10 * rows.size() + 4, Theme.PLATE_LIGHT);
+            for (int i = 0; i < rows.size(); i++) g.drawString(font, rows.get(i), LIST_X + 5, y + 10 * i + 1, Theme.LABEL, false);
         }
         g.pose().popPose();
         if (sure && leave != null && leave.isHovered()) {

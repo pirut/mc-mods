@@ -34,7 +34,8 @@ public final class GateFiller extends FillerBlock {
     }
 
     public GateFiller() {
-        super(BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_BLACK).strength(5, 30).sound(SoundType.POLISHED_DEEPSLATE).noOcclusion().noLootTable()
+        // Solid also where nothing is: or a bucket, or lava that runs by, would wash the whole gate away through its opening
+        super(BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_BLACK).strength(5, 30).sound(SoundType.POLISHED_DEEPSLATE).noOcclusion().noLootTable().forceSolidOn()
                 .pushReaction(PushReaction.BLOCK).isValidSpawn((s, l, p, t) -> false).isRedstoneConductor((s, l, p) -> false).isSuffocating((s, l, p) -> false)
                 .isViewBlocking((s, l, p) -> false));
         registerDefaultState(defaultBlockState().setValue(ACROSS, Direction.Axis.X));

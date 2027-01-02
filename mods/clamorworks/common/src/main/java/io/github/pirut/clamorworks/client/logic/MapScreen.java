@@ -151,6 +151,8 @@ public final class MapScreen extends Screen {
         h = height - 2 * EDGE - MAP_Y - FOOT - 6;
         if (!placed && minecraft.player != null) {
             placed = true;
+            // Before the plan in hand is taken: the first look at a new world forgets what was chosen in the last one
+            MapStore.here();
             MapStore.pick("");
             viewX = minecraft.player.getX();
             viewZ = minecraft.player.getZ();

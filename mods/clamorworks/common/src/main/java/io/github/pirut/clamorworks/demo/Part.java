@@ -89,6 +89,16 @@ public abstract class Part {
     /** Every server tick while it stands. */
     protected void watch() {}
 
+    /** Whether Skarn that other parts have sent for are taken away when they stray onto this one's floor. For parts that have no defences. */
+    protected boolean closed() {
+        return false;
+    }
+
+    private void keepOut() {
+        if (!closed() || near == null || level.getGameTime() % 10 != 0) return;
+        for (SkarnEntity e : level.getEntitiesOfClass(SkarnEntity.class, AABB.encapsulatingFullBlocks(near, far).inflate(4, 8, 4))) e.discard();
+    }
+
     /** Once more, for who comes late: another group for the turrets to shoot at, for example. Not every part has something. */
     public void again() {}
 
@@ -106,7 +116,9 @@ public abstract class Part {
     }
 
     final void watchSafely() {
-        if (trouble == null) safely(this::watch);
+        if (trouble != null) return;
+        safely(this::keepOut);
+        safely(this::watch);
     }
 
     /** The first thing that went wrong after it was built, or null. */

@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.logistics;
 
+import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.core.book.NetherBook;
 import io.github.pirut.clamorworks.core.gate.GateRules;
 import io.github.pirut.clamorworks.team.Teams;
@@ -24,10 +25,14 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.saveddata.SavedData;
 import org.jetbrains.annotations.Nullable;
 
-/** Every Echo Gate of a game, in all its worlds, whether the land it stands in is loaded or not. Saved with the overworld. Server thread only. */
+/**
+ * Every Echo Gate of a game, in all its worlds, whether the land it stands in is loaded or not. A gate is known by its place alone: what its block
+ * entity has or hasn't saved makes no difference, so land that comes and goes can't part two gates. Saved with the overworld. Server thread only.
+ */
 final class GateBook extends SavedData {
     private static final String NAME = "clamorworks_gates";
     static final int LONGEST = 24;
@@ -67,20 +72,34 @@ final class GateBook extends SavedData {
         return gates.values();
     }
 
-    Gate add(ServerLevel level, BlockPos pos, Direction front) {
-        // What stood in the same place before is gone, even if nobody said so
-        gates.values().removeIf(g -> g.world == level.dimension() && g.pos.equals(pos));
-        Gate g = new Gate(++last, level.dimension(), pos, front, "Gate " + last);
+    @Nullable
+    private Gate find(ServerLevel level, BlockPos pos) {
+        for (Gate g : gates.values()) if (g.world == level.dimension() && g.pos.equals(pos)) return g;
+        return null;
+    }
+
+    /** The gate that stands at a place; one that isn't known yet is put down. */
+    Gate at(ServerLevel level, BlockPos pos, Direction front) {
+        Gate g = find(level, pos);
+        if (g != null) return g;
+        g = new Gate(++last, level.dimension(), pos, front, "Gate " + last);
         gates.put(g.id, g);
         setDirty();
         return g;
     }
 
-    /** A gate is no more: whoever led there leads nowhere now. */
-    void remove(int id) {
-        if (gates.remove(id) == null) return;
-        for (Gate g : gates.values()) if (g.goal == id) g.goal = 0;
+    /** The block at a place was a gate and is something else now. */
+    void gone(ServerLevel level, BlockPos pos, BlockState now) {
+        Gate g = find(level, pos);
+        if (g != null) remove(g, "it was replaced by " + now);
+    }
+
+    /** A gate is no more: whoever led there leads nowhere now. Only for one whose block is gone for certain. */
+    void remove(Gate gate, String why) {
+        if (!gates.remove(gate.id, gate)) return;
+        for (Gate g : gates.values()) if (g.goal == gate.id) g.goal = 0;
         setDirty();
+        Clamorworks.LOG.info("Echo Gate \"{}\" at {} in {} is off the list: {}", gate.name, gate.pos.toShortString(), gate.world.location(), why);
     }
 
     // ------------------------------------------------------------------ whose

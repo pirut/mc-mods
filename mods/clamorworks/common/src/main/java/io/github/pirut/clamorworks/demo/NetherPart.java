@@ -36,6 +36,11 @@ final class NetherPart extends Part {
     }
 
     @Override
+    protected boolean closed() {
+        return true;
+    }
+
+    @Override
     public String id() {
         return "nether";
     }

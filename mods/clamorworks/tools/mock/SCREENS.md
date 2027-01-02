@@ -210,9 +210,41 @@ On the page a phone is narrower than any game window: a way then shows only the 
 "Makes first" or, in ALERT, "Missing", and slots from x 72. With something in the queue the field ends 22 px higher: a groove, then a raised plate 20 x 20 for each line from x 8, its
 progress 16 x 2 at the bottom in COPPER_LIGHT, and "Making 4 Cog" after them. In the world the same lines stand at the left edge, half way up, on 90000000.
 
-## 10. Planner (`PlannerScreen`): the same panel
+## 12. Planner (`PlannerScreen`): the same panel
 
 Plates at y 3: back (8), book (26), ledger (44), list (62), tree (80). Second line at y 23: the thing `sunken(8, 23, 18, 18)` and its name; at the right a minus, the number (44 wide), a plus,
 "a minute". The field starts at y 44. List: research that is missing as plates with its icons, "To build" (slots with numbers, 20 apart), power and noise, "To bring", "Left over", then a line of 21 for
 each kind of machine: plate with how many, arrow filled as far as they are busy, product, amount, power at the right. Tree: 9 px further in for each step down, with a fold plate 9 x 9. A click on
 either opens the ways, machines and tuning plates for that one thing.
+
+On the page a click on a thing plans that thing instead, and only "Plan its power too" can be switched; ways, tiers and plates are the best that is researched in the Overworld.
+
+## 13. Teams (`TeamScreen`): 236 x 150..236
+
+| part | place |
+| --- | --- |
+| head | title (8, 7); at the right the team's name with a square 8 x 8 of its colour before it, or "You work with everyone" SOFT |
+| name | box (8, 20, 158, 16) and a button (170, 19, 58, 18): "Found" or "Rename"; a mere member sees a line in its place |
+| colours | leader only: 16 squares 12 x 12, 13 apart, from (8, 41); WHITE frame round the one that is used |
+| list | `sunken(6, y, 224, h, WELL)`, y 58 for the leader, 32 for a member, 42 without a team; rows of 13. Headings COPPER_LIGHT, a dot 6 x 6 (green here, DIM away, or a team's colour), names WHITE or PLATE, small raised plates at the right |
+| said | at the foot of the list on black, COPPER_LIGHT, for eight seconds |
+| foot | box for a player's name and "Invite" at H-58; "Leave the team", then "Really leave?" (8, H-25, 100) and "Back" (170, H-25, 58) |
+
+## 14. Settings (`SettingsScreen`): W = clamp(width - 16, 220, 360), H = clamp(height - 16, 160, 300)
+
+Plate with the arrow back (8, 3), title (30, 7), two tabs at the right: "World" and "Yours". World only: five presets as tabs at y 23, the one that fits what is set in COPPER. The field starts at
+y 43 (Yours: 23). A row is 28 high or more: a groove, the name (10, y+5), its line under it from y+15, SOFT, and the control, 96 wide, at the right: a tab for a switch or a choice; for a number its
+value at y+4, then minus, a gauge that can be dragged, and plus at y+14.
+
+## 15. Works map with a plan (`MapScreen`, `MapBuild`, `LibraryScreen`): the whole window
+
+| part | place |
+| --- | --- |
+| map | `sunken(6, 19, ...)`, 27 free at the right for the layers' plates (18 x 18, up to 19 apart; COPPER shown, DIM hidden), 25 at the foot |
+| foot | "To me" 50, "-" and "+" 16, "Build" 42, and "Ledger" 50 at the right, all 16 high |
+| build panel | 128 wide, 3 px in from the map's corner: four tools 18 x 18, 20 apart, and "Undo"; the plan on a plate 20 high; "Turn" and "Mirror"; "Height" with - and +; what to do with things in the way |
+| forecast | lines of 10 under it: blocks and height, room, tower (2F6B3A, 8A5A10 for a part, ALERT for none), builders, power SOFT, "Not in stock:" with the items |
+| plan | as it looks from above, one block a square, hanging on the pointer in a frame 8FC8FF; set down it pales, fills up as it is built, and has a bar 3 high under it; 9BE08A when done |
+| library | 184 x 232: search and sorting, 36 slots, the plans you carry, name, size, and what to do with it |
+
+The map on the page is a drawn stand-in and its numbers are worked out there: blocks and things from the plan, power from `core/drone/Cost`, reach 32 blocks round the tower.

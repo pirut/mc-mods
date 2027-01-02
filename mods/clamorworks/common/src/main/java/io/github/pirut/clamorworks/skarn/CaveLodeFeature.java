@@ -2,6 +2,7 @@ package io.github.pirut.clamorworks.skarn;
 
 import io.github.pirut.clamorworks.nether.NetherContent;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.WorldGenLevel;
@@ -62,26 +63,50 @@ public class CaveLodeFeature extends Feature<LodeFeature.Config> {
 
     /** The share of a chunk in the lode that lies in the middle of a nest. Every chunk comes to the same patch by itself. */
     static boolean guarded(WorldGenLevel level, NestFields.Plan nest, int cx, int cz) {
+        return patch(level, nest, cx * 16, cz * 16, cx * 16 + 15, cz * 16 + 15, false) > 0;
+    }
+
+    /**
+     * Lays again what the world has poured over since: on basalt the game puts pools of lava on level floor, also across the border into a chunk that is
+     * done already. For a level in which all of that land is loaded, once, when a nest is seen for the first time. What was built there stays. Returns how
+     * many blocks were missing and are there now.
+     */
+    static int mend(ServerLevel level, NestFields.Plan nest) {
         int r = nest.lodeRadius();
-        if (r == 0) return false;
+        return patch(level, nest, nest.x() - r, nest.z() - r, nest.x() + r, nest.z() + r, true);
+    }
+
+    /** How much higher or lower than the middle a block of the lode may lie. */
+    private static final int SLOPE = 2;
+
+    /** @param missing only where no lode is. Returns how many blocks were laid. */
+    private static int patch(WorldGenLevel level, NestFields.Plan nest, int fromX, int fromZ, int toX, int toZ, boolean missing) {
+        int r = nest.lodeRadius(), laid = 0;
+        if (r == 0) return 0;
         Block lode = switch (nest.lode()) {
             case NestFields.ANCIENT -> NetherContent.LODE_ANCIENT.get();
             case NestFields.QUARTZ -> NetherContent.LODE_QUARTZ.get();
             default -> NetherContent.LODE_GLOW.get();
         };
-        boolean any = false;
-        for (int x = Math.max(cx * 16, nest.x() - r); x <= Math.min(cx * 16 + 15, nest.x() + r); x++) {
-            for (int z = Math.max(cz * 16, nest.z() - r); z <= Math.min(cz * 16 + 15, nest.z() + r); z++) {
-                long die = Mth.getSeed(x, nest.y(), z) >> 20;
+        for (int x = Math.max(fromX, nest.x() - r); x <= Math.min(toX, nest.x() + r); x++) {
+            for (int z = Math.max(fromZ, nest.z() - r); z <= Math.min(toZ, nest.z() + r); z++) {
+                // By the column alone: the same nest may lie at another height in another level
+                long die = Mth.getSeed(x, 0, z) >> 20;
                 double d = part(x - nest.x(), z - nest.z(), r, nest.x() & 7, nest.z() & 7);
                 int rich = nest.lode() == NestFields.ANCIENT ? 4 : 6;
                 float roll = (die & 1023) / 1024f;
+                if (d > 1 || ragged(d, roll) || missing && has(level, x, nest.y() - 1, z)) continue;
                 // This one is whole: where the cave has no level floor it gets one
-                if (!lay(level, x, z, nest.y() - 1, 2, lode, d, rich, roll) && d <= 1 && !ragged(d, roll) && level(level, x, nest.y() - 1, z, d)) lay(level, x, z, nest.y() - 1, 0, lode, d, rich, roll);
-                any |= d <= 1;
+                if (lay(level, x, z, nest.y() - 1, SLOPE, lode, d, rich, roll)
+                        || level(level, x, nest.y() - 1, z, d) && lay(level, x, z, nest.y() - 1, 0, lode, d, rich, roll)) laid++;
             }
         }
-        return any;
+        return laid;
+    }
+
+    private static boolean has(WorldGenLevel level, int x, int y, int z) {
+        for (int dy = -SLOPE; dy <= SLOPE; dy++) if (level.getBlockState(new BlockPos(x, y + dy, z)).getBlock() instanceof LodeBlock) return true;
+        return false;
     }
 
     /** Makes the floor of one column of a patch, unless something stands there that somebody built. */

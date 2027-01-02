@@ -113,7 +113,7 @@ public final class GateBlock extends BaseEntityBlock implements BigBlock {
     @Override
     public void onRemove(BlockState state, Level level, BlockPos pos, BlockState next, boolean moving) {
         boolean gone = !state.is(next.getBlock());
-        if (gone && level instanceof ServerLevel && level.getBlockEntity(pos) instanceof GateBlockEntity gate) gate.gone();
+        if (gone && level instanceof ServerLevel server) GateBook.of(server.getServer()).gone(server, pos, next);
         super.onRemove(state, level, pos, next, moving);
         if (gone) BigBlock.clear(level, pos, RADIUS, HEIGHT);
     }

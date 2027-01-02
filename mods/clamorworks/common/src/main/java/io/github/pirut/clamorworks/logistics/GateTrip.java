@@ -30,6 +30,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -46,27 +47,32 @@ final class GateTrip {
     private static final int LAND = 3;
     /** Blocks around the far gate that have to be there before anybody goes: a little more than its platform. */
     private static final int THERE = 6;
+    /** From the middle of a gate to just beyond its platform. */
+    private static final int ROUND = 3;
     private static final int MOST_LED = 4;
     private static final double LEASH = 10;
     private static final double NOISE = 40;
     /** What {@link #pass} says while the land over there is still being loaded. */
     static final Component WAIT = Txt.of("gate.wait", "The other side is on its way. Stay in the ring");
-    /** Ticks until riders mount again, and how long that is tried. */
-    private static final int REST = 3, TRIES = 200;
+    /** Ticks until riders mount again, and how long that is tried: a player may take a while to see the other world. */
+    private static final int REST = 3, TRIES = 1200;
     /** Ticks for which a mount that came out is remembered although nobody sits on it. */
     private static final int REMEMBER = 40;
 
     /** Who gets back onto what, or takes what by the leash again. */
     private static final class Again {
         final ServerLevel level;
+        /** The gate they stand at: its land stays until they are together again. */
+        final BlockPos at;
         final UUID who, mount;
         final boolean led;
         /** Everybody who was on the way with them. */
         final Set<UUID> party;
         int in = REST, tries = TRIES;
 
-        Again(ServerLevel level, Entity who, Entity mount, boolean led, Set<UUID> party) {
+        Again(ServerLevel level, BlockPos at, Entity who, Entity mount, boolean led, Set<UUID> party) {
             this.level = level;
+            this.at = at;
             this.who = who.getUUID();
             this.mount = mount.getUUID();
             this.led = led;
@@ -108,6 +114,7 @@ final class GateTrip {
                 i.remove();
             } else {
                 busy.add(a.mount);
+                if (a.tries % 20 == 0) load(a.level, a.at);
             }
         }
     }
@@ -162,10 +169,22 @@ final class GateTrip {
 
     private static void load(MinecraftServer server, GateBook.Gate to) {
         ServerLevel far = server.getLevel(to.world);
-        if (far == null) return;
-        ChunkPos c = new ChunkPos(to.pos);
-        far.getChunkSource().addRegionTicket(TICKET, c, LAND, c);
-        Chunks.keep(far, "clamorworks_gate_" + to.id, Foresight.KEEP, to.pos, LAND);
+        if (far != null) load(far, to.pos);
+    }
+
+    private static void load(ServerLevel level, BlockPos gate) {
+        ChunkPos c = new ChunkPos(gate);
+        level.getChunkSource().addRegionTicket(TICKET, c, LAND, c);
+        Chunks.keep(level, List.of("clamorworks_gate", gate), Foresight.KEEP, gate, LAND);
+    }
+
+    /** Whether everything on a gate's platform lives: only then does the game find an animal there that has just come. Takes longer than the land itself. */
+    private static boolean alive(ServerLevel level, BlockPos gate) {
+        for (int i = 0; i < 4; i++) {
+            BlockPos p = gate.offset((i & 1) == 0 ? -ROUND : ROUND, 0, (i & 2) == 0 ? -ROUND : ROUND);
+            if (!Chunks.there(level, p) || !level.isPositionEntityTicking(p)) return false;
+        }
+        return true;
     }
 
     /**
@@ -193,12 +212,17 @@ final class GateTrip {
         if (far == null) return Txt.of("gate.no_world", "The world on the other side is gone");
         load(level.getServer(), to);
         if (!Chunks.there(far, to.pos, THERE)) return WAIT;
-        if (!(Chunks.entity(far, to.pos) instanceof GateBlockEntity other) || other.id() != to.id) {
+        BlockState stands = Chunks.state(far, to.pos);
+        if (stands == null) return WAIT;
+        if (!(stands.getBlock() instanceof GateBlock)) {
             // Something took it away without a word
-            book.remove(to.id);
+            book.remove(to, "there is " + stands + " in its place");
             gate.changed(level);
             return Txt.of("gate.gone", "The gate on the other side is gone");
         }
+        if (!(Chunks.entity(far, to.pos) instanceof GateBlockEntity other)) return WAIT;
+        // Who comes with others finds them again over there, and that at once
+        if ((all.size() > 1 || !led.isEmpty()) && !alive(far, to.pos)) return WAIT;
         if (!other.allowed()) return Txt.of("gate.other_held", "The gate on the other side is closed");
         boolean back = false;
         Vec3 spot = spot(far, to, all, way);
@@ -219,19 +243,19 @@ final class GateTrip {
         for (Entity e : seats.keySet()) e.stopRiding();
         if (!send(root, far, spot, turn, other)) {
             // Something else in the game doesn't want them to leave
-            for (Map.Entry<Entity, Entity> s : seats.entrySet()) AGAIN.add(new Again(level, s.getKey(), s.getValue(), false, party));
+            for (Map.Entry<Entity, Entity> s : seats.entrySet()) AGAIN.add(new Again(level, gate.getBlockPos(), s.getKey(), s.getValue(), false, party));
             return Txt.of("gate.kept", "Something keeps you here");
         }
         gate.pay(price);
         Sounds.GATE_PASS.at(level, gate.getBlockPos());
         Din.emit(level, gate.getBlockPos(), NOISE);
         for (Entity e : seats.keySet()) send(e, far, spot, turn, other);
-        for (Map.Entry<Entity, Entity> s : seats.entrySet()) AGAIN.add(new Again(far, s.getKey(), s.getValue(), false, party));
+        for (Map.Entry<Entity, Entity> s : seats.entrySet()) AGAIN.add(new Again(far, to.pos, s.getKey(), s.getValue(), false, party));
         for (Map.Entry<Mob, Entity> l : leashes.entrySet()) {
             Mob m = l.getKey();
             m.dropLeash(true, false);
             send(m, far, beside(far, to, m, root, spot), turn, other);
-            AGAIN.add(new Again(far, m, l.getValue(), true, party));
+            AGAIN.add(new Again(far, to.pos, m, l.getValue(), true, party));
         }
         Sounds.GATE_PASS.at(far, to.pos);
         Din.emit(far, to.pos, NOISE);

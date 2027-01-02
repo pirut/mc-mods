@@ -14,7 +14,7 @@ from cwlib import ASSETS
 
 SRC, OUT = os.path.join(HERE, 'src'), os.path.join(HERE, 'dist', 'clamorworks-mocks.html')
 THREE = 'https://cdn.jsdelivr.net/npm/three@0.185.0/build/three.module.min.js'
-PARTS = ['data.js', 'about.js', 'font.js', 'screens.js', 'engine.js', 'belts.js', 'scenes.js', 'horde.js', 'trains.js', 'drones.js', 'viewer.js', 'main.js']
+PARTS = ['data.js', 'about.js', 'font.js', 'screens.js', 'screens2.js', 'engine.js', 'belts.js', 'scenes.js', 'horde.js', 'pack.js', 'walk.js', 'trains.js', 'nether.js', 'drones.js', 'viewer.js', 'tree.js', 'main.js']
 
 
 def read(name, mode='r'):
@@ -107,7 +107,45 @@ def from_elements(path, name):
     return {'id': name, 'size': [1, 1, 2], 'anims': {}, 'bones': [{'name': 'root', 'parent': None, 'pivot': [8, 0, 8], 'rot': [0, 0, 0], 'baked': True, 'quads': quads}]}
 
 
+WORDS = 'page|planner|hands|team|settings|setting|preset|mapplan|plan|library|map|grade|noise|way|screen|thing|tower|alert|ledger|group|bonus|howler|gate|recipe|train|tuned|guard|skyship|status|loom|echo|dynamo|lode|ore|color'
+
+
+def said_by_the_game(words):
+    """The words the screens say, by the keys of the language file without the mod's name."""
+    return {k[12:]: v for k, v in words.items() if re.match(rf'clamorworks\.({WORDS})\.', k)}
+
+
 GUNS = ('repeater_rifle', 'scatter_gun', 'blast_launcher', 'flame_lance')
+
+
+def plan_tree(p, item, amount, path):
+    """What goes into what, out of a plan's steps; the page does the same sum (screens2.js)."""
+    makers = [(i, s, o) for i, s in enumerate(p['steps']) for o in s[7] if o[0] == item]
+    raw = next((n for q, n in p['raw'] if q == item), 0); every, out = sum(m[2][1] for m in makers) + raw, []
+    for i, s, o in makers:
+        mine, part = amount * o[1] / every, o[2]
+        if not part or i in path: out.append([item, mine, i, 0, 2 if part else 3, []]); continue
+        out.append([item, mine, i, s[2] * mine / o[1] * part, 0, [n for q, m in s[6] for n in plan_tree(p, q, m * mine / o[1] * part, path + [i])]])
+    if raw: out.append([item, amount * raw / every, -1, 0, 1, []])
+    return out
+
+
+def slim(plans):
+    """A plan's tree is four fifths of it and follows from its steps, once it is known which share of a step each product pays for. Trees that don't are kept."""
+    near = lambda a, b: abs(a - b) <= 2e-3 * max(1, abs(a))
+    key = lambda n: (n[0], n[2], n[4])
+    def same(a, b, deep=0): return deep > 9 or key(a) == key(b) and near(a[1], b[1]) and near(a[3], b[3]) and len(a[5]) == len(b[5]) and all(same(x, y, deep + 1) for x, y in zip(sorted(a[5], key=key), sorted(b[5], key=key)))
+    for p in (p for pair in plans.values() for p in pair if p and 'tree' in p):
+        for s in p['steps']:
+            for o in s[7]: o.append(int(o[0] == s[0]))
+        def walk(n):
+            if n[4] in (0, 3):
+                s = p['steps'][n[2]]; o = next(o for o in s[7] if o[0] == n[0])
+                if n[4] == 3 or s[2]: o[2] = 0 if n[4] == 3 else round(n[3] / (s[2] * n[1] / o[1]), 5)
+            for i in n[5]: walk(i)
+        walk(p['tree'])
+        if same(p['tree'], plan_tree(p, p['tree'][0], p['tree'][1], [])[0]): del p['tree']
+    return plans
 
 
 def core():
@@ -116,10 +154,11 @@ def core():
     if shutil.which('javac'):
         with tempfile.TemporaryDirectory() as d:
             src = glob.glob(os.path.join(ASSETS, '../../../java/io/github/pirut/clamorworks/core/**/*.java'), recursive=True)
-            c = subprocess.run(['javac', '-d', d, *src, os.path.join(HERE, 'DumpCore.java')], capture_output=True, text=True)
+            c = subprocess.run(['javac', '-d', d, '-sourcepath', os.path.join(ASSETS, '../../../java'), *src, os.path.join(HERE, 'DumpCore.java')], capture_output=True, text=True)
             r = subprocess.run(['java', '-cp', d, 'DumpCore'], capture_output=True, text=True) if c.returncode == 0 else c
             if r.returncode == 0:
-                with open(cache, 'w') as f: f.write(r.stdout)
+                known = json.loads(r.stdout); known['plans'] = slim(known['plans'])
+                with open(cache, 'w') as f: f.write('{' + ',\n'.join(json.dumps(k) + ':' + ('[\n' + ',\n'.join(json.dumps(i, separators=(',', ':')) for i in v) + ']' if isinstance(v, list) else '{\n' + ',\n'.join(json.dumps(i) + ':' + json.dumps(w, separators=(',', ':')) for i, w in v.items()) + '}') for k, v in known.items()) + '}\n')
             else: print('  warning: core not read, using core.json:', r.stderr.strip().splitlines()[-1][:160] if r.stderr.strip() else '')
     with open(cache) as f: return json.load(f)
 
@@ -138,8 +177,8 @@ def main():
     cells, sheets = cut_sheets(models), {}
     used = {q['t'] for m in models.values() for b in m['bones'] for q in b['quads']}
     used |= {t[:-3] + g for t in used if t.endswith('_g0') for g in ('_g1', '_g2', '_g3')}
-    used |= {f'{t}_surface' for t in ('stone', 'iron', 'diamond')}
-    used |= {t for t in ('high_speed_rail', 'high_speed_rail_corner', 'muzzle_flash_0', 'muzzle_flash_1') if os.path.exists(os.path.join(ASSETS, 'textures', 'block', t + '.png'))}
+    used |= {f'{t}_surface' for t in ('stone', 'iron', 'diamond', 'netherite')}
+    used |= {t for t in ('high_speed_rail', 'high_speed_rail_corner', 'muzzle_flash_0', 'muzzle_flash_1', 'echo_veil', 'flow_lava') if os.path.exists(os.path.join(ASSETS, 'textures', 'block', t + '.png'))}
     blocks, items = {}, {}
     for t in sorted(used):
         sheet, x, y = cells.get(t, (t, 0, 0)); p = os.path.join(ASSETS, 'textures', 'block', sheet + '.png')
@@ -156,7 +195,7 @@ def main():
     block_img = blocks.get
     for i, m in models.items():    # slot pictures for the things that are blocks
         name = re.sub(r'_(straight|0)$', '', i)
-        name = re.sub(r'_(entry|in|core|green)$', '', name)
+        name = re.sub(r'_(entry|in|core|green|on)$', '', name)
         if name in items or re.search(r'_(left|right|up|down|exit|out|far|red|amber|[1-3])$', i): continue
         pic = icons.icon(m, block_img, flat=i in GUNS)
         if pic: items[name] = tile(pic)
@@ -165,6 +204,7 @@ def main():
     craft = [{'out': (r['out'] or [[r['id'], 1]])[0][0], 'n': (r['out'] or [['', 1]])[0][1], 'need': dict(r['in']), 'ticks': r['ticks'], 'tech': r['tech']} for r in known['recipes'] if r['cat'] == 'CRAFT']
     with open(os.path.join(ASSETS, '../../../java/io/github/pirut/clamorworks/logistics/ArmKind.java')) as f:   # cycle, reach, power, noise, load
         arms = {m[1]: [float(v) for v in m[2].split(',')[:5]] for m in re.finditer(r'\("(\w+_arm)", ([\d., ]+)\)', f.read())}
+    words = {}
     lang, names, look, titles, tips = os.path.join(ASSETS, 'lang', 'en_us.json'), {}, {}, {}, {}
     if os.path.exists(lang):
         with open(lang) as f: words = json.load(f)
@@ -187,7 +227,7 @@ def main():
         m['tex'] = used_here
         for b in m['bones']:
             b['quads'] = [[used_here.index(q['t']), q['g'], *q['n'], *q['v']] for q in b['quads']]
-    data = json.dumps({'models': models, 'atlas': atlas([*blocks.values(), *items.values()]), 'block': list(blocks), 'item': list(items), 'recipes': craft, 'techs': known['techs'], 'names': names, 'look': look, 'titles': titles, 'posts': posts, 'tips': tips, 'big': b64(big.getvalue()), 'arms': arms, **{k: known.get(k, {}) for k in ('ways', 'things', 'fluids', 'specs')}}, separators=(',', ':')).encode()
+    data = json.dumps({'models': models, 'atlas': atlas([*blocks.values(), *items.values()]), 'block': list(blocks), 'item': list(items), 'recipes': craft, 'techs': known['techs'], 'names': names, 'look': look, 'titles': titles, 'posts': posts, 'tips': tips, 'big': b64(big.getvalue()), 'arms': arms, **{k: known.get(k, {}) for k in ('ways', 'things', 'fluids', 'specs', 'deeds', 'settings', 'presets', 'belts', 'echo', 'plans')}, 'words': said_by_the_game(words)}, separators=(',', ':')).encode()
     packed = b64(gzip.compress(data, 9, mtime=0))
 
     js = '\n'.join(f'// ---- {p}\n{read(p)}' for p in PARTS).replace('__THREE_URL__', THREE)
