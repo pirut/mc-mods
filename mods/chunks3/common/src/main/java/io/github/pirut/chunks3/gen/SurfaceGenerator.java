@@ -180,6 +180,8 @@ public abstract class SurfaceGenerator implements CubeGenerator {
     /** A mark on what the calling thread has lacked so far, for {@link #lackedSince}. */
     protected long lackMark() { return 0; }
 
+    @Override public long generationMark() { return lackMark(); }
+
     /**
      * For a generator that makes ground without data it will have later: null where this thread lacked nothing since the
      * mark, and what it made is kept as usual. Otherwise a test asked before each later use of it: whether it may still
@@ -187,6 +189,11 @@ public abstract class SurfaceGenerator implements CubeGenerator {
      * {@link #columnGrid} that works on other threads must carry what they lack back to the calling one.
      */
     @Nullable protected java.util.function.BooleanSupplier lackedSince(long mark) { return null; }
+
+    /** A derived value that would be expensive to recompute at every block while a file is missing. */
+    record Sample<T>(T value, @Nullable java.util.function.BooleanSupplier passing) {
+        boolean usable() { return passing == null || passing.getAsBoolean(); }
+    }
 
     /** The cover {@link #wooded} goes by; {@code kept} is the near column's, where one is in memory. */
     protected Surface woodedSurface(int x, int z, int ground, int water, @Nullable Surface kept) {
@@ -1589,7 +1596,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
      * column, for biome searches (/locate biome, biome compasses) that sample far and wide.
      */
     @Override public Holder<Biome> biome(int x, int y, int z) {
-        Column cached = columns.get(columnKey(x >> 4, z >> 4));
+        Column cached = kept(columnKey(x >> 4, z >> 4));
         if (cached != null) {
             int lx = x & 15, lz = z & 15;
             int gi = (lz + 1) * 18 + lx + 1;
@@ -1629,6 +1636,8 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         @Override public int floor(int x, int z) { return below.floor(x, z); }
         @Override public int seaLevel() { return SurfaceGenerator.this.seaLevel() + 1; }
         @Override public boolean missingData(Throwable failure) { return SurfaceGenerator.this.missingData(failure); }
+        @Override public long lackMark() { return SurfaceGenerator.this.lackMark(); }
+        @Override @Nullable public java.util.function.BooleanSupplier lackedSince(long mark) { return SurfaceGenerator.this.lackedSince(mark); }
         @Override public java.util.stream.Stream<Holder<Biome>> possibleBiomes() {
             return biomeRegistry.holders().filter(h -> h.is(BiomeTags.IS_OVERWORLD)).map(h -> (Holder<Biome>) h);
         }
@@ -1778,6 +1787,8 @@ public abstract class SurfaceGenerator implements CubeGenerator {
     private CaveInfo caveInfo(Column col, int x0, int z0) {
         CaveInfo cached = col.caveInfo;
         if (cached != null) return cached;
+        // Even a complete column may borrow a stand-in from outside its border.
+        long mark = lackMark();
         int[] floor = new int[256], roof = new int[256], baseCeiling = new int[256];
         int minFloor = Integer.MAX_VALUE, maxFloor = Integer.MIN_VALUE;
         for (int lz = 0; lz < 16; lz++) for (int lx = 0; lx < 16; lx++) {
@@ -1800,7 +1811,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
             maxNear = Math.max(maxNear, Math.max(Math.max(p1, p2), Math.max(p3, p4)));
         }
         CaveInfo made = new CaveInfo(floor, roof, baseCeiling, minFloor, maxFloor, minNear, maxNear, maxNear - minNear > 1);
-        col.caveInfo = made;
+        if (mark == lackMark()) col.caveInfo = made;
         return made;
     }
 
@@ -1808,6 +1819,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         int[] cached = ci.cliffCeiling;
         if (cached != null) return cached;
         int shell = Underground.CLIFF_SHELL;
+        long mark = lackMark();
         int side = 16 + 2 * shell;
         int[] near = new int[side * side];
         for (int nz = 0; nz < side; nz++) for (int nx = 0; nx < side; nx++) {
@@ -1835,7 +1847,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
             }
             ceiling[idx] = cap - r;
         }
-        ci.cliffCeiling = ceiling;
+        if (mark == lackMark()) ci.cliffCeiling = ceiling;
         return ceiling;
     }
 

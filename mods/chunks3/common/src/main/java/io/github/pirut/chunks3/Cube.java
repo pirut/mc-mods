@@ -21,13 +21,15 @@ public final class Cube {
      * marked so in the save, so far terrain need not read them and a later version could remake them.
      */
     volatile boolean edited;
+    /** A generated stand-in. Its first real edit commits the whole cube to the ordinary save path. */
+    boolean provisional;
     /** Changed since the last save. */
     volatile boolean dirty;
     /** Blocks changed since the last save, so far terrain showing this cube must be remade. */
     volatile boolean reshaped;
     /** Raised by each change that does not make the cube edited, so that a copy being stored is seen to be old. Owner thread. */
     volatile int unsaved;
-    /** Its save records generator extras owed or since settled, so it is always written at once (see ServerCubeWorld). */
+    /** Write synchronously and keep loaded on failure, for generator extras or edits to a stand-in. */
     boolean syncSave;
 
     public Cube(int x, int y, int z, LevelChunkSection section) {
@@ -82,7 +84,7 @@ public final class Cube {
     public Map<BlockPos, BlockEntity> blockEntities() { return blockEntities; }
     public boolean modified() { return modified; }
     /** A change by play: blocks or block entities. */
-    public void markModified() { modified = true; dirty = true; edited = true; }
+    public void markModified() { modified = true; dirty = true; edited = true; provisional = false; }
     /** To be saved again without counting as a change by play, as when its first animals spawn. */
     void markUnsaved() { modified = true; dirty = true; unsaved++; }
     public boolean contains(BlockPos pos) {

@@ -335,6 +335,25 @@ class FarColumnHooksTest {
         assertNull(heights.lackedSince(mark), "complete now");
     }
 
+    @Test void cachedFloorsAndCaveFieldsRememberTheirMissingGround() {
+        Halves maps = new Halves();
+        Underground under = maps.underground();
+        under.vanillaCaves(true);
+        assertEquals(66, under.floor(0, 0, 90));
+        double[] field = under.caveField(0, 64, 0);
+        long mark = maps.generationMark();
+        assertEquals(66, under.floor(0, 0, 90));
+        assertNotEquals(mark, maps.generationMark());
+        mark = maps.generationMark();
+        assertSame(field, under.caveField(0, 64, 0));
+        assertNotEquals(mark, maps.generationMark());
+        maps.arrive();
+        mark = maps.generationMark();
+        assertEquals(70, under.floor(0, 0, 90));
+        assertNotSame(field, under.caveField(0, 64, 0));
+        assertEquals(mark, maps.generationMark());
+    }
+
     @Test void oneTestStandsForAllThatAChunkLacks() {
         for (int later = 0; later < 2; later++) {
             Halves halves = new Halves();

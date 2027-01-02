@@ -2,6 +2,7 @@ package io.github.pirut.chunks3.gen;
 
 import com.mojang.serialization.MapCodec;
 import io.github.pirut.chunks3.Cubic;
+import io.github.pirut.chunks3.gen.SurfaceGenerator.Sample;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -120,7 +121,7 @@ final class ModOres {
     private volatile DimensionType dimensionType;
     /** Null until the first cube asks. Empty when no mod adds ores, which is the usual test world. */
     private volatile List<Added> added;
-    private final VanillaStructures.Generations<ConcurrentHashMap<Integer, List<Drop>>> placed = new VanillaStructures.Generations<>(2048);
+    private final VanillaStructures.Generations<ConcurrentHashMap<Integer, Sample<List<Drop>>>> placed = new VanillaStructures.Generations<>(2048);
 
     ModOres(SurfaceGenerator terrain, Underground under, long seed, Registry<Biome> biomes) {
         this.terrain = terrain;
@@ -164,11 +165,12 @@ final class ModOres {
         for (int dz = -REACH; dz <= REACH; dz++) for (int dx = -REACH; dx <= REACH; dx++) {
             int nx = cx + dx, nz = cz + dz;
             int chunkCenterX = (nx << 4) + 8, chunkCenterZ = (nz << 4) + 8;
+            long mark = terrain.lackMark();
             int chunkFloor = under.floor(chunkCenterX, chunkCenterZ, terrain.surfaceY(chunkCenterX, chunkCenterZ));
             if (y1 < minRealY(chunkFloor)) continue;
             for (int index : active) {
                 Added ore = ores.get(index);
-                for (Drop drop : drops(nx, nz, index, ore, chunkFloor)) {
+                for (Drop drop : drops(nx, nz, index, ore, chunkFloor, mark)) {
                     if (drop.y < y0 || drop.y > y1 || (drop.x >> 4) != cx || (drop.z >> 4) != cz) continue;
                     if (!kept(ore, drop)) continue;
                     BlockState here = section.getBlockState(drop.x & 15, drop.y & 15, drop.z & 15);
@@ -200,11 +202,18 @@ final class ModOres {
         return ore.biomes.contains(terrain.biomeAt(drop.x, drop.y, drop.z).value());
     }
 
-    private List<Drop> drops(int chunkX, int chunkZ, int index, Added ore, int chunkFloor) {
+    private List<Drop> drops(int chunkX, int chunkZ, int index, Added ore, int chunkFloor, long mark) {
         long chunkKey = ChunkPos.asLong(chunkX, chunkZ);
-        ConcurrentHashMap<Integer, List<Drop>> byOre = placed.get(chunkKey);
+        ConcurrentHashMap<Integer, Sample<List<Drop>>> byOre = placed.get(chunkKey);
         if (byOre == null) byOre = placed.putIfAbsent(chunkKey, new ConcurrentHashMap<>());
-        return byOre.computeIfAbsent(index, key -> generate(chunkX, chunkZ, index, ore, chunkFloor));
+        Sample<List<Drop>> cached = byOre.get(index);
+        if (cached != null && cached.usable()) return cached.value();
+        // Keep feature placement single-flight. The floor was sampled before the feature ran.
+        return byOre.compute(index, (key, existing) -> {
+            if (existing != null && existing.usable()) return existing;
+            List<Drop> made = generate(chunkX, chunkZ, index, ore, chunkFloor);
+            return new Sample<>(made, terrain.lackedSince(mark));
+        }).value();
     }
 
     private List<Drop> generate(int chunkX, int chunkZ, int index, Added ore, int chunkFloor) {

@@ -66,6 +66,8 @@ import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadType;
 import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Tests for natural structure toggle ({@code generateStructures == false}) and surface slope/terrain
@@ -1444,6 +1446,167 @@ class VanillaStructuresTest {
             int most = java.util.Collections.max(made.values());
             assertTrue(most <= (ahead ? 2 : 1), "a cube made " + most + " times");
         }
+    }
+
+    /** Only the fill just outside the piece, in the next chunk, needs the missing data. */
+    private static class Foundation implements VanillaStructures.Host {
+        final ChunkPos at = new RandomSpreadStructurePlacement(24, 8, RandomSpreadType.LINEAR, 12345).getPotentialStructureChunk(1L, 0, 0);
+        final ThreadLocal<Long> marks = ThreadLocal.withInitial(() -> 0L);
+        final java.util.concurrent.atomic.AtomicInteger builds = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.CountDownLatch filling = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CompletableFuture<Void> release = new java.util.concurrent.CompletableFuture<>();
+        final VanillaStructures structures;
+        volatile boolean ready;
+
+        final TestStructure hall = new TestStructure(plains, GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.BEARD_THIN, 15);
+
+        Foundation() {
+            structures = new VanillaStructures(null, singleStructureRegistries("test_foundation", hall, 24, 8), randomState, true, this, 1L);
+        }
+
+        @Override public int ground(int x, int z) { return 100; }
+        @Override public int water(int x, int z) { return 62; }
+        @Override public int floor(int x, int z) { return 100; }
+        @Override public int seaLevel() { return 63; }
+        @Override public Holder<Biome> biome(int x, int y, int z) { return plains; }
+        @Override public Stream<Holder<Biome>> possibleBiomes() { return Stream.of(plains); }
+        @Nullable @Override public LevelChunkSection cube(int cx, int cy, int cz) { return null; }
+        @Override public BlockState fill(int x, int y, int z, int depth) {
+            if (x == at.getMinBlockX() + 16 && z == at.getMinBlockZ() && y == 99) {
+                builds.incrementAndGet();
+                if (!ready) {
+                    marks.set(lackMark() + 1);
+                    filling.countDown();
+                    release.join();
+                    return Blocks.DIRT.defaultBlockState();
+                }
+            }
+            return Blocks.STONE.defaultBlockState();
+        }
+
+        @Override public long lackMark() { return marks.get(); }
+        @Override @Nullable public java.util.function.BooleanSupplier lackedSince(long mark) {
+            return mark == lackMark() ? null : () -> {
+                if (ready) return false;
+                marks.set(lackMark() + 1);
+                return true;
+            };
+        }
+
+        record Result(Block block, boolean provisional) {}
+        Result place() {
+            var section = new LevelChunkSection(SurfacePacketFixtures.biomes());
+            long mark = lackMark();
+            structures.place(section, at.x + 1, 6, at.z, new ArrayList<>(), new ArrayList<>());
+            return new Result(section.getBlockState(0, 3, 0).getBlock(), lackMark() != mark);
+        }
+    }
+
+    /** Only the first ground read, during start selection, lacks data. The overlay itself has no gaps. */
+    private static final class StartGround extends Foundation {
+        boolean cliff;
+
+        @Override public int ground(int x, int z) {
+            if (ready) return 100;
+            if (filling.getCount() != 0) {
+                marks.set(lackMark() + 1);
+                filling.countDown();
+                release.join();
+            }
+            return cliff ? 100 + 2 * (x - at.getMinBlockX()) : 100;
+        }
+
+        @Override public BlockState fill(int x, int y, int z, int depth) {
+            return (ready ? Blocks.STONE : Blocks.DIRT).defaultBlockState();
+        }
+
+        boolean startIsTemporary() {
+            long mark = lackMark();
+            assertNotNull(structures.startOf(hall, at.x, at.z));
+            return lackMark() != mark;
+        }
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aTemporaryStartOrRejectionExpiresAlongWithItsColumnAndSettledCopy(boolean cliff) {
+        var ground = new StartGround();
+        ground.cliff = cliff;
+        ground.release.complete(null);
+        var expected = new Foundation.Result(cliff ? Blocks.AIR : Blocks.DIRT, true);
+        assertEquals(expected, ground.place());
+        assertEquals(expected, ground.place(), "cached column still marks its worker");
+        int x = ground.at.x + 1, z = ground.at.z;
+        var old = ground.structures.startsAt(x, z);
+        assertEquals(cliff, old.isEmpty());
+        assertTrue(ground.structures.laidOut(x, z));
+        long mark = ground.lackMark();
+        assertEquals(cliff, ground.structures.startsAt(x, z).isEmpty());
+        assertTrue(ground.lackMark() > mark, "known column still marks its worker");
+
+        ground.ready = true;
+        assertFalse(ground.structures.laidOut(x, z));
+        assertFalse(ground.startIsTemporary());
+        var current = ground.structures.startsAt(x, z).getFirst();
+        if (!cliff) assertTrue(current != old.getFirst(), "the settled copy belonged to the temporary start");
+        assertEquals(new Foundation.Result(Blocks.STONE, false), ground.place());
+        assertEquals(new Foundation.Result(Blocks.STONE, false), ground.place());
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aWaitingWorkerChecksTheStartOnItsOwnThread(boolean arrives) throws Exception {
+        var ground = new StartGround();
+        var builder = new java.util.concurrent.FutureTask<>(ground::startIsTemporary);
+        var waiter = new java.util.concurrent.FutureTask<>(ground::startIsTemporary);
+        Thread other = new Thread(waiter);
+        try {
+            new Thread(builder).start();
+            assertTrue(ground.filling.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            other.start();
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+            while (other.getState() != Thread.State.WAITING && !waiter.isDone() && System.nanoTime() < deadline) Thread.onSpinWait();
+            assertEquals(Thread.State.WAITING, other.getState(), "second worker joined the unfinished start");
+            ground.ready = arrives;
+        } finally {
+            ground.release.complete(null);
+        }
+        assertTrue(builder.get(10, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(!arrives, waiter.get(10, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(!arrives, ground.startIsTemporary());
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aCachedFoundationStaysProvisionalUntilItsDataArrives(boolean arrives) {
+        var foundation = new Foundation();
+        foundation.release.complete(null);
+        assertEquals(new Foundation.Result(Blocks.DIRT, true), foundation.place());
+        foundation.ready = arrives;
+        for (int i = 0; i < 4; i++) {
+            assertEquals(new Foundation.Result(arrives ? Blocks.STONE : Blocks.DIRT, !arrives), foundation.place());
+        }
+        assertEquals(arrives ? 2 : 1, foundation.builds.get());
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aWaitingWorkerChecksTheFoundationOnItsOwnThread(boolean arrives) throws Exception {
+        var foundation = new Foundation();
+        var builder = new java.util.concurrent.FutureTask<>(foundation::place);
+        var waiter = new java.util.concurrent.FutureTask<>(foundation::place);
+        Thread other = new Thread(waiter);
+        try {
+            new Thread(builder).start();
+            assertTrue(foundation.filling.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            other.start();
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+            while (other.getState() != Thread.State.WAITING && !waiter.isDone() && System.nanoTime() < deadline) Thread.onSpinWait();
+            assertEquals(Thread.State.WAITING, other.getState(), "second worker joined the unfinished layout");
+            foundation.ready = arrives;
+        } finally {
+            foundation.release.complete(null);
+        }
+        assertEquals(new Foundation.Result(Blocks.DIRT, true), builder.get(10, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(new Foundation.Result(arrives ? Blocks.STONE : Blocks.DIRT, !arrives),
+                waiter.get(10, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(arrives ? 2 : 1, foundation.builds.get());
     }
 
     private static VanillaStructures.Host hostOf(IntBinaryOperator ground) {
