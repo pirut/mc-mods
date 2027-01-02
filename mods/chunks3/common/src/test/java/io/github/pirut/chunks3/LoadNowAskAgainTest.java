@@ -150,6 +150,41 @@ class LoadNowAskAgainTest {
         assertEquals(1, failures(world[0]), "one failure, not one of each load");
     }
 
+    /** A task of the server's own, run while the first try is still waited for, loads the same cube: one failure between them. */
+    @Test void aLoadNestedInTheFirstWaitLeavesTheFailureToTheOneAroundIt() throws Exception {
+        for (boolean broken : new boolean[] {false, true}) {
+            CountDownLatch inside = new CountDownLatch(1);
+            List<Object> nested = new ArrayList<>();
+            ServerCubeWorld[] world = new ServerCubeWorld[1];
+            Asks generator = new Asks() {
+                @Override public LevelChunkSection generate(int x, int y, int z) {
+                    if (calls.incrementAndGet() == 1) {
+                        server.tell(new TickTask(0, () -> {
+                            inside.countDown();
+                            nested.add(world[0].loadNow(1, 2, 3) == null);
+                        }));
+                        try {
+                            assertTrue(inside.await(20, TimeUnit.SECONDS));
+                            // The nested load comes to its own wait.
+                            Thread.sleep(200);
+                        } catch (InterruptedException stopped) { /* the test is over */ }
+                    }
+                    if (broken) throw new IllegalStateException("broken");
+                    throw new Again();
+                }
+            };
+            world[0] = world(generator);
+            long began = System.nanoTime();
+            assertNull(world[0].loadNow(1, 2, 3));
+            long took = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began);
+            assertEquals(List.of(true), nested);
+            assertEquals(1, failures(world[0]), broken ? "told once that it is broken" : "one failure, not one of each load");
+            assertTrue(broken ? generator.calls.get() == 1 : generator.calls.get() > 1, generator.calls + " tries");
+            assertTrue(took < 10_000, took + " ms");
+            storage.close();
+        }
+    }
+
     /** What only asks to be asked again is missing for now: 5 s to 60 s, not the 30 s to 5 min of a broken generator. */
     @Test void askingAgainBacksOffAsMissingDataDoes() {
         Throwable wrapped = new IllegalStateException("wrapped", new Again());

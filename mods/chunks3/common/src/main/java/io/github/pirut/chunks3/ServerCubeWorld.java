@@ -840,27 +840,33 @@ public final class ServerCubeWorld extends CubeWorld {
             waited.add(key);
         }
         if (waits.isEmpty() && asked == null) return true;
-        CompletableFuture<Void> all = CompletableFuture.allOf(waits.toArray(new CompletableFuture<?>[0]));
-        // Stops waiting when the server is asked to stop, so a generator that never answers can't keep it from stopping.
-        // Released Axis Mundi wraps this call to add its sky-hold timeout to the stop condition.
-        try (var draining = serverTasks.draining(this::pollChunkSources)) {
-            ServerTasks.await(server.getServer(), draining, all::isDone, () -> !admitting());
-        }
-        for (int i = 0; i < waits.size(); i++) {
-            long key = waited.getLong(i);
-            if (syncLoads.get(key) == waits.get(i)) syncLoads.remove(key);
-            Ready result = waits.get(i).isCompletedExceptionally() ? null : waits.get(i).getNow(null);
-            if (result == null || closed || cubes.containsKey(key)) continue;
-            if (!refusing() && askedAgain(result) != null) {
-                if (asked == null) asked = new LinkedHashMap<>();
-                asked.put(key, result);
-                continue;
+        // A task run in the wait may load the same cubes. It tries them again too, but one failure is counted, by this load.
+        Set<Long> own = syncRetries.own(waited);
+        try {
+            CompletableFuture<Void> all = CompletableFuture.allOf(waits.toArray(new CompletableFuture<?>[0]));
+            // Stops waiting when the server is asked to stop, so a generator that never answers can't keep it from stopping.
+            // Released Axis Mundi wraps this call to add its sky-hold timeout to the stop condition.
+            try (var draining = serverTasks.draining(this::pollChunkSources)) {
+                ServerTasks.await(server.getServer(), draining, all::isDone, () -> !admitting());
             }
-            // A worker asked for the same cube earlier gives a stale copy now: it is dropped when it comes, and the
-            // request stays out till then, so no newer one can finish first.
-            takeSync(result);
-        }
-        if (asked != null) syncRetries.run(asked);
+            for (int i = 0; i < waits.size(); i++) {
+                long key = waited.getLong(i);
+                if (syncLoads.get(key) == waits.get(i)) syncLoads.remove(key);
+                Ready result = waits.get(i).isCompletedExceptionally() ? null : waits.get(i).getNow(null);
+                if (result == null || closed || cubes.containsKey(key)) continue;
+                if (!refusing() && askedAgain(result) != null) {
+                    if (asked == null) asked = new LinkedHashMap<>();
+                    asked.put(key, result);
+                    continue;
+                }
+                // This failure was taken by a load that a task made during the wait.
+                if (!syncRetries.settle(key) && result.section == null) continue;
+                // A worker asked for the same cube earlier gives a stale copy now: it is dropped when it comes, and the
+                // request stays out till then, so no newer one can finish first.
+                takeSync(result);
+            }
+            if (asked != null) syncRetries.run(asked, own);
+        } finally { syncRetries.release(own); }
         return allLoaded(keys);
     }
 
