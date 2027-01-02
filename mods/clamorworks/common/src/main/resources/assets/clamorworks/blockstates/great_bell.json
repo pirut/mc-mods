@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "clamorworks:block/great_bell"
+    },
+    "facing=east": {
+      "model": "clamorworks:block/great_bell",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "clamorworks:block/great_bell",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "clamorworks:block/great_bell",
+      "y": 270
+    }
+  }
+}

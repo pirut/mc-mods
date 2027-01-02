@@ -1,0 +1,28 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "clamorworks:pipe"
+    },
+    {
+      "item": "clamorworks:pipe"
+    },
+    {
+      "item": "clamorworks:pipe"
+    },
+    {
+      "item": "clamorworks:cog"
+    },
+    {
+      "item": "clamorworks:cog"
+    },
+    {
+      "item": "minecraft:bucket"
+    }
+  ],
+  "result": {
+    "id": "clamorworks:intake_pump",
+    "count": 1
+  }
+}

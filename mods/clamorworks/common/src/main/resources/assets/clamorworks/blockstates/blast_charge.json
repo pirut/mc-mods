@@ -1,0 +1,21 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "clamorworks:block/blast_charge"
+      },
+      {
+        "model": "clamorworks:block/blast_charge",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/blast_charge",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/blast_charge",
+        "y": 270
+      }
+    ]
+  }
+}

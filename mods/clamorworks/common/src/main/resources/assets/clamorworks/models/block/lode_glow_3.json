@@ -1,0 +1,8 @@
+{
+  "parent": "block/cube_bottom_top",
+  "textures": {
+    "top": "clamorworks:block/lode_glow_3_top",
+    "side": "clamorworks:block/lode_glow_3_side",
+    "bottom": "clamorworks:block/lode_glow_bed"
+  }
+}

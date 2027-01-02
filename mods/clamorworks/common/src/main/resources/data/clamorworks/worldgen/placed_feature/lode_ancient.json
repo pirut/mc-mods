@@ -1,0 +1,27 @@
+{
+  "feature": "clamorworks:lode_ancient",
+  "placement": [
+    {
+      "type": "minecraft:rarity_filter",
+      "chance": 90
+    },
+    {
+      "type": "minecraft:in_square"
+    },
+    {
+      "type": "minecraft:height_range",
+      "height": {
+        "type": "minecraft:uniform",
+        "min_inclusive": {
+          "above_bottom": 33
+        },
+        "max_inclusive": {
+          "above_bottom": 44
+        }
+      }
+    },
+    {
+      "type": "minecraft:biome"
+    }
+  ]
+}

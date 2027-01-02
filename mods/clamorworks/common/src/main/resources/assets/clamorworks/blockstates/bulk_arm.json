@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "clamorworks:block/bulk_arm"
+    },
+    "facing=east": {
+      "model": "clamorworks:block/bulk_arm",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "clamorworks:block/bulk_arm",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "clamorworks:block/bulk_arm",
+      "y": 270
+    }
+  }
+}

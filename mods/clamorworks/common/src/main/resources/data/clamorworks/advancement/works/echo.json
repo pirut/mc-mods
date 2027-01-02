@@ -1,0 +1,27 @@
+{
+  "parent": "clamorworks:works/crystal",
+  "display": {
+    "icon": {
+      "id": "clamorworks:echo_card"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.echo.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.echo.description"
+    },
+    "frame": "goal"
+  },
+  "criteria": {
+    "has": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "clamorworks:echo_card"
+          }
+        ]
+      }
+    }
+  }
+}

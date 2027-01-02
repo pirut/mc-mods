@@ -1,0 +1,24 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.pirut.clamorworks.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "AboardMixin",
+    "BlockItemMixin",
+    "EntityFireMixin",
+    "GetOffMixin",
+    "LavaWalkMixin",
+    "PlayerHandsMixin",
+    "RepairItemRecipeMixin"
+  ],
+  "client": [
+    "CameraMixin",
+    "ContainerScreenAccessor",
+    "HumanoidModelMixin",
+    "RecipeBookAccessor"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

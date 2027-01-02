@@ -1,0 +1,12 @@
+{
+  "replace": false,
+  "values": [
+    "clamorworks:drone_tower",
+    "clamorworks:sensor",
+    "clamorworks:comparer",
+    "clamorworks:calculator",
+    "clamorworks:constant_board",
+    "clamorworks:ledger_board",
+    "clamorworks:station_post"
+  ]
+}

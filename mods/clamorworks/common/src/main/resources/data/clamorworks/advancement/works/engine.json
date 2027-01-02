@@ -1,0 +1,33 @@
+{
+  "parent": "clamorworks:works/steel",
+  "display": {
+    "icon": {
+      "id": "clamorworks:engine"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.engine.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.engine.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "riding": {
+      "trigger": "minecraft:started_riding",
+      "conditions": {
+        "player": [
+          {
+            "condition": "minecraft:entity_properties",
+            "entity": "this",
+            "predicate": {
+              "vehicle": {
+                "type": "clamorworks:engine"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

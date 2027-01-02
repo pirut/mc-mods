@@ -1,0 +1,155 @@
+{
+ "blocks": {
+  "tuning_mast": [
+   "Tuning Mast",
+   "Holds three tuning plates. Every machine within 6 blocks gets 40% of what they do. The next mast counts half as much."
+  ],
+  "pump": [
+   "Pump",
+   "Moves up to 500 a second. Without power it is a one-way valve. Redstone shuts it."
+  ],
+  "pipe_dive": [
+   "Pipe Tunnel",
+   "Reaches up to 12 blocks. Place one at each end."
+  ],
+  "ember_reactor": [
+   "Ember Reactor",
+   "In tune from 560 to 760 degrees: cells last longer and come out glowing. Up to drive 3 it is safe: it holds itself back. Above that it can crack. Redstone cuts it off."
+  ],
+  "heat_pipe": [
+   "Heat Pipe",
+   "The far end is cooler: keep it short, or lay several side by side."
+  ],
+  "heat_exchanger": [
+   "Heat Exchanger",
+   "Works from 260 degrees, at full pace from 700. Hot water from a turbine takes less heat."
+  ],
+  "turbine": [
+   "Turbine",
+   "Makes 360 power, and gives hot water back. Lead that to the exchanger again."
+  ],
+  "lode_ember": [
+   "Ember Lode",
+   "Lies 700 blocks and more from where the world began. The map marks the ones you came near."
+  ]
+ },
+ "items": {
+  "stone_swift_plate": [
+   "Stone Swift Plate",
+   "Faster, for more power and noise."
+  ],
+  "stone_thrifty_plate": [
+   "Stone Thrifty Plate",
+   "Less power or fuel, and a little slower."
+  ],
+  "stone_plenty_plate": [
+   "Stone Plenty Plate",
+   "Now and then one for nothing. Slower, and hungry for power."
+  ],
+  "stone_quiet_plate": [
+   "Stone Quiet Plate",
+   "Less noise, and a little slower."
+  ],
+  "iron_swift_plate": [
+   "Iron Swift Plate",
+   "Faster, for more power and noise."
+  ],
+  "iron_thrifty_plate": [
+   "Iron Thrifty Plate",
+   "Less power or fuel, and a little slower."
+  ],
+  "iron_plenty_plate": [
+   "Iron Plenty Plate",
+   "Now and then one for nothing. Slower, and hungry for power."
+  ],
+  "iron_quiet_plate": [
+   "Iron Quiet Plate",
+   "Less noise, and a little slower."
+  ],
+  "diamond_swift_plate": [
+   "Diamond Swift Plate",
+   "Faster, for more power and noise."
+  ],
+  "diamond_thrifty_plate": [
+   "Diamond Thrifty Plate",
+   "Less power or fuel, and a little slower."
+  ],
+  "diamond_plenty_plate": [
+   "Diamond Plenty Plate",
+   "Now and then one for nothing. Slower, and hungry for power."
+  ],
+  "diamond_quiet_plate": [
+   "Diamond Quiet Plate",
+   "Less noise, and a little slower."
+  ],
+  "drum": [
+   "Drum",
+   "Use it on a tank, by hand or with an arm, to fill it. Holds 200."
+  ],
+  "drum_water": [
+   "Drum of Water",
+   "Use it on a tank, by hand or with an arm, to empty it."
+  ],
+  "drum_crude": [
+   "Drum of Oil",
+   "Use it on a tank, by hand or with an arm, to empty it."
+  ],
+  "drum_heavy": [
+   "Drum of Heavy Oil",
+   "Use it on a tank, by hand or with an arm, to empty it."
+  ],
+  "drum_light": [
+   "Drum of Light Oil",
+   "Use it on a tank, by hand or with an arm, to empty it."
+  ],
+  "drum_vapor": [
+   "Drum of Vapor",
+   "Use it on a tank, by hand or with an arm, to empty it."
+  ],
+  "drum_acid": [
+   "Drum of Acid",
+   "Use it on a tank, by hand or with an arm, to empty it."
+  ],
+  "drum_grease": [
+   "Drum of Grease",
+   "Use it on a tank, by hand or with an arm, to empty it."
+  ],
+  "raw_ember": [
+   "Raw Ember",
+   "Comes from ember lodes, 700 blocks and more from where the world began. Wash it in acid in a mixer."
+  ],
+  "ember_grain": [
+   "Ember Grain",
+   "Goes into ember cells."
+  ],
+  "bright_ember": [
+   "Bright Ember",
+   "From glowing cells. Makes bright cells, or star cards."
+  ],
+  "ember_cell": [
+   "Ember Cell",
+   "Fuel for an ember reactor."
+  ],
+  "bright_cell": [
+   "Bright Cell",
+   "Fuel for an ember reactor. Lasts four times as long."
+  ],
+  "spent_cell": [
+   "Spent Cell",
+   "Burnt out. Wash it in acid in a mixer to get some ember back."
+  ],
+  "glowing_cell": [
+   "Glowing Cell",
+   "From a reactor that ran in tune. Wash it in acid in a mixer: there is a bright ember in it."
+  ],
+  "fuel_brick": [
+   "Fuel Brick",
+   "Burns as long as two pieces of coal."
+  ]
+ },
+ "entities": {},
+ "no_loot": [
+  "lode_ember"
+ ],
+ "axe": []
+}

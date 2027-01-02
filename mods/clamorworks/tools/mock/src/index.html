@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f1f2ef" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#18181b" media="(prefers-color-scheme: dark)">
+<title>Clamorworks mocks</title>
+<meta name="claude:search" content="Interactive 3D mocks for Clamorworks, an original Minecraft factory mod. Walk through a factory in the Nether with a stick under your thumb: echo chambers and a dynamo that run on noise, a deep drill, netherite belts, a Howler against burning stone creatures, trains going through a portal and echo gates to step through. Watch belts and works, a night attack by over three hundred Skarn, gun wagons shooting from moving trains, and drones that build a hut. Turn every model, from the twelve-block Colossus to the Skyship. See what the Nether unlocks, rung by rung. Below are the mod's screens: crafting by hand, production planner, placing a plan from the map, teams, settings, fabricator, how it's made, research, train route, drone tower, ember reactor and noise map. Blocky pixel look, phone friendly.">
+<link rel="modulepreload" href="__THREE_URL__" crossorigin>
+<style>/*CSS*/</style>
+</head>
+<body>
+<header><h1>Clamorworks</h1><p>A factory mod for Minecraft</p></header>
+<main>
+  <section aria-label="Stage">
+    <div class="stage" id="stage">
+      <canvas id="gl" tabindex="0" aria-label="3D view. Drag to turn, pinch to zoom, arrow keys turn, plus and minus zoom."></canvas>
+      <div class="labels" id="labels" aria-hidden="true"></div>
+      <div class="veil" id="veil"></div>
+      <div class="stick" id="stick" hidden aria-hidden="true"><i></i></div>
+      <p class="hint" id="hint"></p>
+      <div class="about" id="about" role="status"></div>
+      <p class="status" id="status" role="status">Loading the models</p>
+      <div class="tools">
+        <button type="button" id="names" aria-label="Names" aria-pressed="true"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 4h16v9h-6l-2 3-2-3H2zm2 2v5h12V6zm1.500 1.500h9v2h-9z" fill-rule="evenodd"/></svg></button>
+        <button type="button" id="pause" aria-label="Pause"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="i-pause" d="M5 4h3.4v12H5zM11.6 4H15v12h-3.4z"/><path class="i-play" d="M6 3.6 16 10 6 16.4z"/></svg></button>
+        <button type="button" id="full" aria-label="Full view"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="i-open" d="M3 8V3h5v2H5v3zM12 3h5v5h-2V5h-3zM3 12h2v3h3v2H3zM15 12h2v5h-5v-2h3z"/><path class="i-close" d="m4.9 3.5 5.1 5.1 5.1-5.1 1.4 1.4-5.1 5.1 5.1 5.1-1.4 1.4-5.1-5.1-5.1 5.1-1.4-1.4 5.1-5.1-5.1-5.1z"/></svg></button>
+      </div>
+    </div>
+    <div class="scenes" role="tablist" aria-label="Scenes" id="stops"></div>
+    <div class="row rides" id="rides" role="group" aria-label="Look from"></div>
+    <p class="caption" id="caption"></p>
+    <div class="facts" id="facts"></div>
+  </section>
+
+  <section class="viewer" id="viewer" hidden aria-label="Model viewer">
+    <h2 id="m-name"></h2><p class="what" id="m-what"></p><p class="quiet" id="m-info"></p>
+    <div class="row" id="m-anims" role="group" aria-label="Animations"></div>
+    <div class="row" id="m-grades" role="group" aria-label="Skarn grade"></div>
+    <div class="groups" id="m-groups" role="tablist" aria-label="Model groups"></div>
+    <div class="grid" id="m-grid"></div>
+  </section>
+
+  <section class="tree" aria-label="What the Nether opens">
+    <h2>What the Nether opens</h2><p class="lead">The best things in the mod are down there. Tap one to see it.</p>
+    <div id="tree"></div>
+  </section>
+
+  <section class="screens" aria-label="In-game screens">
+    <div class="head"><h2>Screens</h2><div class="row" id="to" role="group" aria-label="Go to a screen"></div></div>
+    <figure class="s-hand"><canvas id="s-hand"></canvas><figcaption><h3>Crafting by hand</h3><p>One, five, or all you have the stuff for. Missing parts are made on the way. Tap a line at the foot to take it back.</p><div class="row"><button type="button" id="hand-up" aria-label="Up">&uarr;</button><button type="button" id="hand-down" aria-label="Down">&darr;</button><button type="button" id="hand-more">Get more stuff</button></div><div class="hud-back hand-back"><canvas id="s-hands"></canvas></div><p>The same queue at the edge of the screen while you walk on.</p></figcaption></figure>
+    <figure class="s-plan"><canvas id="s-plan"></canvas><figcaption><h3>Planner</h3><p>So many a minute of anything: which machines, how many arms and belts, what power and how loud. Tap the two plates in the middle to see it as a list or as a tree.</p><div class="row"><input type="search" id="plan-look" class="seek" placeholder="Plan something else" aria-label="Plan something else" autocomplete="off" spellcheck="false" enterkeyhint="search"><button type="button" id="plan-less" aria-label="Fewer">&minus;</button><button type="button" id="plan-more" aria-label="More">+</button><button type="button" id="plan-up" aria-label="Up">&uarr;</button><button type="button" id="plan-down" aria-label="Down">&darr;</button></div></figcaption></figure>
+    <figure class="s-map"><canvas id="s-map"></canvas><figcaption><h3>Placing a plan from the map</h3><p>It hangs on the pointer and says at once whether a drone tower reaches it, what is missing and what power it takes. On a phone: tap where it should go, then tap the plan to set it down. Drones build it from there. Drag to move the map.</p></figcaption></figure>
+    <figure class="s-team"><canvas id="s-team"></canvas><figcaption><h3>Teams</h3><p>One research and one ledger for all in it. Let Juno in, hand the team over, or leave and found your own.</p></figcaption></figure>
+    <figure class="s-set"><canvas id="s-set"></canvas><figcaption><h3>Settings</h3><p>Five presets on top, and a line on what each setting does. Tap a name for what is normal.</p><div class="row"><button type="button" id="set-up" aria-label="Up">&uarr;</button><button type="button" id="set-down" aria-label="Down">&darr;</button></div></figcaption></figure>
+    <figure class="s-fab"><canvas id="s-fab"></canvas><figcaption><h3>Fabricator</h3><p>Tap a recipe to make it.</p><button type="button" class="plain" id="fab-more">More recipes</button></figcaption></figure>
+    <figure class="s-book"><canvas id="s-book"></canvas><figcaption><h3>How it's made</h3><p>Press H on any item, in any screen, and its page opens. Every picture leads to its own page.</p><div class="row"><input type="search" id="look" class="seek" placeholder="Search" aria-label="Search the handbook" autocomplete="off" spellcheck="false" enterkeyhint="search"><button type="button" id="book-up" aria-label="Up">&uarr;</button><button type="button" id="book-down" aria-label="Down">&darr;</button></div></figcaption></figure>
+    <figure class="s-loom"><canvas id="s-loom"></canvas><figcaption><h3>Research</h3><p>Holes are punched as a card is worked out. The small plates on top show one system at a time. Drag to look around, tap a card to read it.</p><div class="row"><input type="search" id="seek" class="seek" placeholder="Search" aria-label="Search the research" autocomplete="off" spellcheck="false" enterkeyhint="search"><button type="button" id="loom-out" aria-label="Zoom out">&minus;</button><button type="button" id="loom-in" aria-label="Zoom in">+</button></div></figcaption></figure>
+    <figure class="s-train"><canvas id="s-train"></canvas><figcaption><h3>Train route</h3><p>Where it goes, and when it leaves. Tap a station or a rule to change it.</p></figcaption></figure>
+    <figure class="s-tower"><canvas id="s-tower"></canvas><figcaption><h3>Drone Tower</h3><p>It says what the drones take now and what each item costs. Tap a line to hear why.</p></figcaption></figure>
+    <figure class="s-wish"><canvas id="s-wish"></canvas><figcaption><h3>Request Tag</h3><p>Tap an item to see what it costs to have one brought here.</p></figcaption></figure>
+    <figure class="s-react"><canvas id="s-react"></canvas><figcaption><h3>Ember Reactor</h3><p>Keep its heat in the green and it gets in tune: cells last longer. Tap a number to change the drive. At 5 it cracks.</p></figcaption></figure>
+    <figure class="s-din"><canvas id="s-din"></canvas><figcaption><h3>Noise map</h3><p>One square is one chunk. Where it glows, a nest wakes.</p></figcaption></figure>
+    <figure class="s-stamp"><canvas id="s-stamp"></canvas><figcaption><h3>Copying settings</h3><p>Look at a block and press C, look at the next one and press X.</p><div class="row"><button type="button" id="stamp-c">C: copy</button><button type="button" id="stamp-x">X: paste</button></div></figcaption></figure>
+    <figure class="s-hud"><div class="hud-back"><canvas id="s-hud"></canvas></div><figcaption><h3>Tuning fork</h3><p>On screen while you hold it.</p><label>Loudness <input type="range" id="din" min="0" max="48" value="17"></label></figcaption></figure>
+  </section>
+</main>
+<footer><p>Ingots, ores, rails, chests, the furnace, bricks, wool, grass, trees, netherrack, lava, the portal and the map's land are stand-ins drawn for this page. In the game they are Minecraft's own.</p></footer>
+
+<script type="application/octet-stream" id="cw-data">/*DATA*/</script>
+<script type="module">/*JS*/</script>
+</body>
+</html>

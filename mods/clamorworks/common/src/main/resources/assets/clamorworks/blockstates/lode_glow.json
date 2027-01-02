@@ -1,0 +1,140 @@
+{
+  "variants": {
+    "richness=0": [
+      {
+        "model": "clamorworks:block/lode_glow_0"
+      },
+      {
+        "model": "clamorworks:block/lode_glow_0",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/lode_glow_0",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/lode_glow_0",
+        "y": 270
+      }
+    ],
+    "richness=1": [
+      {
+        "model": "clamorworks:block/lode_glow_0"
+      },
+      {
+        "model": "clamorworks:block/lode_glow_0",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/lode_glow_0",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/lode_glow_0",
+        "y": 270
+      }
+    ],
+    "richness=2": [
+      {
+        "model": "clamorworks:block/lode_glow_1"
+      },
+      {
+        "model": "clamorworks:block/lode_glow_1",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/lode_glow_1",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/lode_glow_1",
+        "y": 270
+      }
+    ],
+    "richness=3": [
+      {
+        "model": "clamorworks:block/lode_glow_1"
+      },
+      {
+        "model": "clamorworks:block/lode_glow_1",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/lode_glow_1",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/lode_glow_1",
+        "y": 270
+      }
+    ],
+    "richness=4": [
+      {
+        "model": "clamorworks:block/lode_glow_2"
+      },
+      {
+        "model": "clamorworks:block/lode_glow_2",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/lode_glow_2",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/lode_glow_2",
+        "y": 270
+      }
+    ],
+    "richness=5": [
+      {
+        "model": "clamorworks:block/lode_glow_2"
+      },
+      {
+        "model": "clamorworks:block/lode_glow_2",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/lode_glow_2",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/lode_glow_2",
+        "y": 270
+      }
+    ],
+    "richness=6": [
+      {
+        "model": "clamorworks:block/lode_glow_3"
+      },
+      {
+        "model": "clamorworks:block/lode_glow_3",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/lode_glow_3",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/lode_glow_3",
+        "y": 270
+      }
+    ],
+    "richness=7": [
+      {
+        "model": "clamorworks:block/lode_glow_3"
+      },
+      {
+        "model": "clamorworks:block/lode_glow_3",
+        "y": 90
+      },
+      {
+        "model": "clamorworks:block/lode_glow_3",
+        "y": 180
+      },
+      {
+        "model": "clamorworks:block/lode_glow_3",
+        "y": 270
+      }
+    ]
+  }
+}

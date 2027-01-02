@@ -1,0 +1,37 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "minecraft:crafting_table"
+    },
+    {
+      "item": "minecraft:cobblestone"
+    },
+    {
+      "item": "minecraft:cobblestone"
+    },
+    {
+      "item": "minecraft:cobblestone"
+    },
+    {
+      "item": "minecraft:cobblestone"
+    },
+    {
+      "item": "clamorworks:cog"
+    },
+    {
+      "item": "clamorworks:cog"
+    },
+    {
+      "item": "clamorworks:relay"
+    },
+    {
+      "item": "clamorworks:relay"
+    }
+  ],
+  "result": {
+    "id": "clamorworks:stone_fabricator",
+    "count": 1
+  }
+}

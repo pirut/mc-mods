@@ -1,0 +1,18 @@
+{
+ "blocks": {
+  "howler": ["Howler", "No clips, no oil. Louder works fill it faster. Breaks small Skarn and stones in the air, throws a pack over, and does little to one big one. Never hurts people, animals or blocks."],
+  "tuner": ["Tuning Stand", "Makes Stone Guards: Skarn that are on your side. Set one down where it should stand."],
+  "mother_seam": ["Mother Seam", "Break it, and something gets up."]
+ },
+ "items": {
+  "seam_heart": ["Seam Heart", "What beat in a Mother Seam. A Tuning Stand needs one, and so does a Skyship."],
+  "tuned_ram": ["Tuned Ram", "Set it down to wake it. It charges at Skarn and hurts nobody else. Use it with an empty hand to tell it what to do."],
+  "tuned_monolith": ["Tuned Monolith", "Set it down to wake it. Slow, heavy and hard to move. Use it with an empty hand to tell it what to do."],
+  "colossus_egg": ["Colossus Spawn Egg", null]
+ },
+ "entities": {
+  "colossus": "The Colossus", "colossus_shard": "Basalt Pipe"
+ },
+ "no_loot": ["mother_seam"],
+ "axe": []
+}

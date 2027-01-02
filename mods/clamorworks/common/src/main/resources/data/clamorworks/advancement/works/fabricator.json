@@ -1,0 +1,28 @@
+{
+  "parent": "clamorworks:works/research",
+  "display": {
+    "icon": {
+      "id": "clamorworks:stone_fabricator"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.fabricator.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.fabricator.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "placed": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:block_state_property",
+            "block": "clamorworks:stone_fabricator"
+          }
+        ]
+      }
+    }
+  }
+}

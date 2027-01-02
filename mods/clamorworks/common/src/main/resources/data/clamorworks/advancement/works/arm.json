@@ -1,0 +1,185 @@
+{
+  "parent": "clamorworks:works/belt",
+  "display": {
+    "icon": {
+      "id": "clamorworks:swing_arm"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.arm.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.arm.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "arm": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:location_check",
+            "predicate": {
+              "block": {
+                "blocks": [
+                  "clamorworks:burner_arm",
+                  "clamorworks:swing_arm",
+                  "clamorworks:long_arm",
+                  "clamorworks:quick_arm",
+                  "clamorworks:bulk_arm"
+                ]
+              }
+            }
+          },
+          {
+            "condition": "minecraft:any_of",
+            "terms": [
+              {
+                "condition": "minecraft:location_check",
+                "predicate": {
+                  "block": {
+                    "blocks": [
+                      "minecraft:furnace",
+                      "minecraft:blast_furnace",
+                      "minecraft:smoker"
+                    ]
+                  }
+                },
+                "offsetX": 1
+              },
+              {
+                "condition": "minecraft:location_check",
+                "predicate": {
+                  "block": {
+                    "blocks": [
+                      "minecraft:furnace",
+                      "minecraft:blast_furnace",
+                      "minecraft:smoker"
+                    ]
+                  }
+                },
+                "offsetX": -1
+              },
+              {
+                "condition": "minecraft:location_check",
+                "predicate": {
+                  "block": {
+                    "blocks": [
+                      "minecraft:furnace",
+                      "minecraft:blast_furnace",
+                      "minecraft:smoker"
+                    ]
+                  }
+                },
+                "offsetZ": 1
+              },
+              {
+                "condition": "minecraft:location_check",
+                "predicate": {
+                  "block": {
+                    "blocks": [
+                      "minecraft:furnace",
+                      "minecraft:blast_furnace",
+                      "minecraft:smoker"
+                    ]
+                  }
+                },
+                "offsetZ": -1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "furnace": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:location_check",
+            "predicate": {
+              "block": {
+                "blocks": [
+                  "minecraft:furnace",
+                  "minecraft:blast_furnace",
+                  "minecraft:smoker"
+                ]
+              }
+            }
+          },
+          {
+            "condition": "minecraft:any_of",
+            "terms": [
+              {
+                "condition": "minecraft:location_check",
+                "predicate": {
+                  "block": {
+                    "blocks": [
+                      "clamorworks:burner_arm",
+                      "clamorworks:swing_arm",
+                      "clamorworks:long_arm",
+                      "clamorworks:quick_arm",
+                      "clamorworks:bulk_arm"
+                    ]
+                  }
+                },
+                "offsetX": 1
+              },
+              {
+                "condition": "minecraft:location_check",
+                "predicate": {
+                  "block": {
+                    "blocks": [
+                      "clamorworks:burner_arm",
+                      "clamorworks:swing_arm",
+                      "clamorworks:long_arm",
+                      "clamorworks:quick_arm",
+                      "clamorworks:bulk_arm"
+                    ]
+                  }
+                },
+                "offsetX": -1
+              },
+              {
+                "condition": "minecraft:location_check",
+                "predicate": {
+                  "block": {
+                    "blocks": [
+                      "clamorworks:burner_arm",
+                      "clamorworks:swing_arm",
+                      "clamorworks:long_arm",
+                      "clamorworks:quick_arm",
+                      "clamorworks:bulk_arm"
+                    ]
+                  }
+                },
+                "offsetZ": 1
+              },
+              {
+                "condition": "minecraft:location_check",
+                "predicate": {
+                  "block": {
+                    "blocks": [
+                      "clamorworks:burner_arm",
+                      "clamorworks:swing_arm",
+                      "clamorworks:long_arm",
+                      "clamorworks:quick_arm",
+                      "clamorworks:bulk_arm"
+                    ]
+                  }
+                },
+                "offsetZ": -1
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "arm",
+      "furnace"
+    ]
+  ]
+}

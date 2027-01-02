@@ -1,0 +1,8 @@
+{
+  "replace": false,
+  "values": [
+    "clamorworks:geode",
+    "clamorworks:lode_iron",
+    "clamorworks:lode_copper"
+  ]
+}

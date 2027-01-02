@@ -1,0 +1,10 @@
+{
+  "replace": false,
+  "values": [
+    "clamorworks:gear_bolt",
+    "clamorworks:gear_blast",
+    "clamorworks:gear_flame",
+    "clamorworks:gear_zap",
+    "clamorworks:gear_crush"
+  ]
+}

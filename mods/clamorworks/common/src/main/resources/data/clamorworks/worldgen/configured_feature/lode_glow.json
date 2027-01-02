@@ -1,0 +1,9 @@
+{
+  "type": "clamorworks:cave_lode",
+  "config": {
+    "lode": "clamorworks:lode_glow",
+    "min_radius": 4,
+    "max_radius": 6,
+    "richness": 3
+  }
+}

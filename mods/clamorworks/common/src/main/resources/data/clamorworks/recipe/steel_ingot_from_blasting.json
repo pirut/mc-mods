@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:blasting",
+  "category": "misc",
+  "ingredient": {
+    "item": "clamorworks:steel_blend"
+  },
+  "result": {
+    "id": "clamorworks:steel_ingot"
+  },
+  "experience": 0.5,
+  "cookingtime": 100
+}

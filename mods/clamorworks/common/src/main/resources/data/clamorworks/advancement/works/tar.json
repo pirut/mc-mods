@@ -1,0 +1,27 @@
+{
+  "parent": "clamorworks:works/oil",
+  "display": {
+    "icon": {
+      "id": "clamorworks:tar_card"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.tar.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.tar.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "has": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "clamorworks:tar_card"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "parent": "clamorworks:works/nest",
+  "display": {
+    "icon": {
+      "id": "clamorworks:long_gun"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.long_gun.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.long_gun.description"
+    },
+    "frame": "goal"
+  },
+  "criteria": {
+    "placed": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:block_state_property",
+            "block": "clamorworks:long_gun"
+          }
+        ]
+      }
+    }
+  }
+}

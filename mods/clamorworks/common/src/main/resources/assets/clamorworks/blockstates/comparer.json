@@ -1,0 +1,34 @@
+{
+  "variants": {
+    "facing=north,on=false": {
+      "model": "clamorworks:block/comparer"
+    },
+    "facing=north,on=true": {
+      "model": "clamorworks:block/comparer_on"
+    },
+    "facing=east,on=false": {
+      "model": "clamorworks:block/comparer",
+      "y": 90
+    },
+    "facing=east,on=true": {
+      "model": "clamorworks:block/comparer_on",
+      "y": 90
+    },
+    "facing=south,on=false": {
+      "model": "clamorworks:block/comparer",
+      "y": 180
+    },
+    "facing=south,on=true": {
+      "model": "clamorworks:block/comparer_on",
+      "y": 180
+    },
+    "facing=west,on=false": {
+      "model": "clamorworks:block/comparer",
+      "y": 270
+    },
+    "facing=west,on=true": {
+      "model": "clamorworks:block/comparer_on",
+      "y": 270
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "parent": "clamorworks:works/wave",
+  "display": {
+    "icon": {
+      "id": "clamorworks:skarn_shard"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.nest.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.nest.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "code": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

@@ -1,0 +1,168 @@
+{
+ "blocks": {
+  "flame_turret": [
+   "Flame Turret",
+   "Reaches 11 blocks and hurts everything in its cone. Any oil will do; light oil burns hottest. Does nothing to Cinder Skarn."
+  ],
+  "long_gun": [
+   "Long Gun",
+   "Crouch and use it to choose what it fires at. Or look through a spyglass and click: it shells that place."
+  ],
+  "blast_charge": [
+   "Blast Charge",
+   "Throw it. Or crouch and set it on the ground: it goes off when a Skarn steps near. Never hurts blocks or you."
+  ],
+  "listening_post": [
+   "Listening Post",
+   "Hears 192 blocks around. Shows nests and Skarn on the Works Map. A comparator reads how many."
+  ]
+ },
+ "items": {
+  "repeater_rifle": [
+   "Repeater Rifle",
+   "Hold use to fire. Crouch to aim better."
+  ],
+  "scatter_gun": [
+   "Scatter Gun",
+   "Ten pellets at once. For crowds, up close."
+  ],
+  "blast_launcher": [
+   "Blast Launcher",
+   "Throws shells that burst and never break blocks. Fires what is in your other hand first."
+  ],
+  "flame_lance": [
+   "Flame Lance",
+   "Burns everything in front of you, and leaves the ground burning. Does nothing to Cinder Skarn."
+  ],
+  "scatter_shell": [
+   "Scatter Shell",
+   "For the scatter gun."
+  ],
+  "blast_shell": [
+   "Blast Shell",
+   "For the blast launcher and the crawler's cannon."
+  ],
+  "ember_shell": [
+   "Ember Shell",
+   "For the blast launcher and the crawler's cannon. One truly big bang: stand well back. Never breaks blocks."
+  ],
+  "long_shell": [
+   "Long Shell",
+   "For the long gun. Put them in by hand or by arm."
+  ],
+  "fire_flask": [
+   "Fire Flask",
+   "Oil for the flame lance and the crawler's sprayer. Lasts five seconds."
+  ],
+  "slow_charge": [
+   "Goo Charge",
+   "Throw it. Skarn wade through the goo at a third of their pace."
+  ],
+  "swarm_charge": [
+   "Hopper Charge",
+   "Throw it. Six wind-up tin hoppers jump at the nearest Skarn."
+  ],
+  "repair_kit": [
+   "Repair Kit",
+   "Use it on damaged blocks: mends everything within 3 blocks. Mends vehicles too."
+  ],
+  "swivel_mount": [
+   "Rifle Mount",
+   "Use it on a buggy. Comes with its rifle."
+  ],
+  "buggy": [
+   "Buggy",
+   "Two seats, fast, lean on the jump key to slide. Burns coal from its trunk. Crouch and use it to open the trunk."
+  ],
+  "crawler": [
+   "Crawler",
+   "Tracks, a cannon, and a flame sprayer on the jump key. Drives over Skarn. Crouch and use it to open the trunk."
+  ],
+  "walker": [
+   "Walker",
+   "Steps over everything and shoots by itself. Crouch and click through a spyglass: it walks there alone."
+  ],
+  "skyship": [
+   "Skyship",
+   "Flies anywhere. One at the wheel, two at the guns, one to mend it on the way. Burns lava drums or ember cells. Left beside a fence, it ties itself up."
+  ],
+  "plug_cell": [
+   "Cell Plug-in",
+   "Holds 160 charge for the other plug-ins."
+  ],
+  "plug_big_cell": [
+   "Big Cell Plug-in",
+   "Holds 1000 charge."
+  ],
+  "plug_sun": [
+   "Sun Plug-in",
+   "Makes charge in daylight. Standing near a power pole charges armour faster."
+  ],
+  "plug_shield": [
+   "Shield Plug-in",
+   "Takes 6 hearts of damage before you do. Grows back from charge."
+  ],
+  "plug_runner": [
+   "Runner Plug-in",
+   "You run a fifth faster."
+  ],
+  "plug_spring": [
+   "Spring Plug-in",
+   "Jump two blocks, step up one, fall softer."
+  ],
+  "plug_night": [
+   "Night Eyes Plug-in",
+   "See in the dark."
+  ],
+  "plug_zapper": [
+   "Zapper Plug-in",
+   "Strikes the three nearest Skarn within 5 blocks, twice a second."
+  ],
+  "plug_pulse": [
+   "Pulse Plug-in",
+   "When three or more Skarn come close, a thud slows them all."
+  ],
+  "plug_hush": [
+   "Hush Plug-in",
+   "Your guns and engines make half the noise."
+  ],
+  "plug_echo": [
+   "Echo Plug-in",
+   "Strike a tuning fork: for some seconds you see Skarn, nests and lodes within 48 blocks through rock. Marks show where more Skarn are."
+  ],
+  "plug_cinder": [
+   "Cinder Lining",
+   "Walk on lava and through fire while your cells last. It counts down, and warns you before the end."
+  ]
+ },
+ "entities": {
+  "gear_shell": "Shell",
+  "spill": "Spill",
+  "tin_hopper": "Tin Hopper",
+  "buggy": "Buggy",
+  "crawler": "Crawler",
+  "walker": "Walker",
+  "skyship": "Skyship"
+ },
+ "no_loot": [],
+ "axe": [],
+ "extra": {
+  "key.clamorworks.plugs": "Armour plug-ins",
+  "key.categories.clamorworks": "Clamorworks",
+  "death.attack.clamorworks.gear_bolt": "%1$s was shot by %2$s",
+  "death.attack.clamorworks.gear_bolt.player": "%1$s was shot by %2$s",
+  "death.attack.clamorworks.gear_bolt.item": "%1$s was shot by %2$s using %3$s",
+  "death.attack.clamorworks.gear_blast": "%1$s was blown up",
+  "death.attack.clamorworks.gear_blast.player": "%1$s was blown up by %2$s",
+  "death.attack.clamorworks.gear_blast.item": "%1$s was blown up by %2$s using %3$s",
+  "death.attack.clamorworks.gear_flame": "%1$s stood in burning oil",
+  "death.attack.clamorworks.gear_flame.player": "%1$s was burnt by %2$s",
+  "death.attack.clamorworks.gear_flame.item": "%1$s was burnt by %2$s using %3$s",
+  "death.attack.clamorworks.gear_zap": "%1$s was zapped by %2$s",
+  "death.attack.clamorworks.gear_zap.player": "%1$s was zapped by %2$s",
+  "death.attack.clamorworks.gear_zap.item": "%1$s was zapped by %2$s using %3$s",
+  "death.attack.clamorworks.gear_crush": "%1$s was run over by %2$s",
+  "death.attack.clamorworks.gear_crush.player": "%1$s was run over by %2$s",
+  "death.attack.clamorworks.gear_crush.item": "%1$s was run over by %2$s using %3$s"
+ }
+}

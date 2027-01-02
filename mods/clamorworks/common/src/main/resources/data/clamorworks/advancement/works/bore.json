@@ -1,0 +1,28 @@
+{
+  "parent": "clamorworks:works/research",
+  "display": {
+    "icon": {
+      "id": "clamorworks:bore"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.bore.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.bore.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "placed": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:block_state_property",
+            "block": "clamorworks:bore"
+          }
+        ]
+      }
+    }
+  }
+}

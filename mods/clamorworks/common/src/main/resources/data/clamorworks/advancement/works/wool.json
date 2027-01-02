@@ -1,0 +1,42 @@
+{
+  "parent": "clamorworks:works/fork",
+  "display": {
+    "icon": {
+      "id": "minecraft:white_wool"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.wool.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.wool.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "has": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "clamorworks:tuning_fork"
+          }
+        ]
+      }
+    },
+    "wool": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:location_check",
+            "predicate": {
+              "block": {
+                "blocks": "#minecraft:wool"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

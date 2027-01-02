@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "clamorworks:block/pipe_dive"
+    },
+    "facing=east": {
+      "model": "clamorworks:block/pipe_dive",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "clamorworks:block/pipe_dive",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "clamorworks:block/pipe_dive",
+      "y": 270
+    }
+  }
+}

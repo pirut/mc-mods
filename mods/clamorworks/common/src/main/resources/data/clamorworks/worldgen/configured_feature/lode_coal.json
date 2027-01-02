@@ -1,0 +1,9 @@
+{
+  "type": "clamorworks:lode",
+  "config": {
+    "lode": "clamorworks:lode_coal",
+    "min_radius": 4,
+    "max_radius": 8,
+    "richness": 4
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "parent": "clamorworks:works/echo",
+  "display": {
+    "icon": {
+      "id": "clamorworks:deep_drill"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.floor.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.floor.description"
+    },
+    "frame": "goal"
+  },
+  "criteria": {
+    "placed": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:block_state_property",
+            "block": "clamorworks:deep_drill"
+          }
+        ]
+      }
+    }
+  }
+}

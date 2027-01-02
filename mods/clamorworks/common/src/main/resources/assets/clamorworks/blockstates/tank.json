@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "clamorworks:block/tank"
+    },
+    "facing=east": {
+      "model": "clamorworks:block/tank",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "clamorworks:block/tank",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "clamorworks:block/tank",
+      "y": 270
+    }
+  }
+}

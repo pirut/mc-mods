@@ -1,0 +1,10 @@
+{
+ "items": {
+  "netherite_clip": ["Netherite Clip", "In a Crossbow Turret: 16 damage a bolt, 30 blocks far. Also for rifles and scatter guns."],
+  "skarn_chipper_cinder_egg": ["Cinder Chipper Spawn Egg", null],
+  "skarn_ram_cinder_egg": ["Cinder Ram Spawn Egg", null],
+  "skarn_lobber_cinder_egg": ["Cinder Lobber Spawn Egg", null],
+  "skarn_monolith_cinder_egg": ["Cinder Monolith Spawn Egg", null],
+  "spire_cinder_egg": ["Cinder Spire Spawn Egg", null]
+ }
+}

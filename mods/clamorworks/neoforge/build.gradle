@@ -1,0 +1,47 @@
+plugins {
+    id 'mcmods.neoforge'
+}
+
+dependencies {
+    // Recipes in its list. The whole mod, as on Fabric; only mezz.jei.api is for us
+    compileOnly("maven.modrinth:jei:${jei_neoforge_version}") { transitive = false }
+    // Next to ours in the runs of this folder, for CI's checks: CLAMORWORKS_WITH=jei. Without it we run alone.
+    if (providers.environmentVariable('CLAMORWORKS_WITH').getOrElse('').split(',')*.trim().contains('jei')) {
+        runtimeOnly("maven.modrinth:jei:${jei_neoforge_version}") { transitive = false }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CI-only screenshots and checks (.github/workflows/clamorworks-screenshots.yml). The driver is its own mod
+// (clamorworksshots) in its own source set: never in the release jar (`jar` packages sourceSets.main only), loaded only
+// by the shotsClient run, and idle unless CLAMORWORKS_SHOTS_OUT is set. Most of it is in ../shots, shared with Fabric.
+// ---------------------------------------------------------------------------------------------------------------
+sourceSets {
+    shots {
+        java.srcDir '../shots/java'
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+configurations {
+    shotsImplementation.extendsFrom implementation
+    shotsCompileOnly.extendsFrom compileOnly
+}
+
+neoForge {
+    addModdingDependenciesTo(sourceSets.shots)
+    mods {
+        clamorworksshots { sourceSet sourceSets.shots }
+    }
+    runs {
+        client { loadedMods = [mods."${mod_id}", mods.pirutlib] }
+        server { loadedMods = [mods."${mod_id}", mods.pirutlib] }
+        shotsClient {
+            client()
+            loadedMods = [mods."${mod_id}", mods.pirutlib, mods.clamorworksshots]
+            gameDirectory = project.file('run-shots')
+            jvmArguments.addAll('-Xmx3G')
+            programArguments.addAll('--width', '1280', '--height', '720')
+        }
+    }
+}

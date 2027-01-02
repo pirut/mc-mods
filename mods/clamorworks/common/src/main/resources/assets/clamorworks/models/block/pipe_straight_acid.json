@@ -1,0 +1,6 @@
+{
+  "parent": "clamorworks:block/pipe_straight",
+  "textures": {
+    "t1": "clamorworks:block/flow_acid"
+  }
+}

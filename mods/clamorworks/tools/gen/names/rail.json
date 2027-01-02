@@ -1,0 +1,30 @@
+{
+  "blocks": {
+    "high_speed_rail": ["High-Speed Rail", "Use it on a plain rail to swap the two."],
+    "station_post": ["Station Post", "Stand where the train comes from and put it beside the rail."],
+    "rail_signal": ["Rail Signal", "Stand where the train comes from and put it beside the rail. One train at a time goes past it."],
+    "chain_signal": ["Chain Signal", "Stand where the train comes from and put it beside the rail."]
+  },
+  "items": {
+    "engine": ["Engine", "Pulls a train. Better fuel than coal pulls harder. Put it on any rail, get in and drive, or give it a route."],
+    "cargo_car": ["Cargo Car", "36 stacks. Put it on the rail behind a train to couple it."],
+    "tank_car": ["Tank Car", "Carries 2400 of one fluid. Pipes at a Station Post fill and empty it."],
+    "gun_wagon": ["Gun Wagon", "Shoots Skarn while the train runs. Arms load it with clips. Get on to aim yourself."],
+    "gun_car": ["Long Gun Wagon", "A Long Gun on wheels. It fires while its train stands, and loads with the steam of the engine."]
+  },
+  "entities": {
+    "engine": "Engine",
+    "cargo_car": "Cargo Car",
+    "tank_car": "Tank Car",
+    "gun_wagon": "Gun Wagon",
+    "gun_car": "Long Gun Wagon",
+    "coupled_cart": "Minecart"
+  },
+  "no_loot": [],
+  "axe": ["station_post"],
+  "extra": {
+    "death.attack.clamorworks.run_over": "%1$s didn't hear the train",
+    "death.attack.clamorworks.run_over.player": "%1$s didn't hear the train",
+    "death.attack.clamorworks.run_over.item": "%1$s didn't hear the train"
+  }
+}

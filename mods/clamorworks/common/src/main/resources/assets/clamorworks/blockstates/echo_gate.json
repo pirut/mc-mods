@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "clamorworks:block/echo_gate"
+    },
+    "facing=east": {
+      "model": "clamorworks:block/echo_gate",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "clamorworks:block/echo_gate",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "clamorworks:block/echo_gate",
+      "y": 270
+    }
+  }
+}

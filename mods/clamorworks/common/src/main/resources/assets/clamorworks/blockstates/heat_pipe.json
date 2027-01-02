@@ -1,0 +1,952 @@
+{
+  "multipart": [
+    {
+      "when": {
+        "glow": "0",
+        "north": "true",
+        "east": "false",
+        "south": "true",
+        "west": "false",
+        "up": "false",
+        "down": "false"
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_straight_0"
+      }
+    },
+    {
+      "when": {
+        "glow": "0",
+        "north": "false",
+        "east": "true",
+        "south": "false",
+        "west": "true",
+        "up": "false",
+        "down": "false"
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_straight_0",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "glow": "0",
+        "north": "false",
+        "east": "false",
+        "south": "false",
+        "west": "false",
+        "up": "true",
+        "down": "true"
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_straight_0",
+        "x": 90
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "0",
+            "north": "false",
+            "east": "false",
+            "south": "false",
+            "west": "false",
+            "up": "false",
+            "down": "false"
+          },
+          {
+            "glow": "0",
+            "north": "true",
+            "south": "false"
+          },
+          {
+            "glow": "0",
+            "east": "true",
+            "west": "false"
+          },
+          {
+            "glow": "0",
+            "south": "true",
+            "north": "false"
+          },
+          {
+            "glow": "0",
+            "west": "true",
+            "east": "false"
+          },
+          {
+            "glow": "0",
+            "up": "true",
+            "down": "false"
+          },
+          {
+            "glow": "0",
+            "down": "true",
+            "up": "false"
+          },
+          {
+            "glow": "0",
+            "north": "true",
+            "east": "true"
+          },
+          {
+            "glow": "0",
+            "north": "true",
+            "up": "true"
+          },
+          {
+            "glow": "0",
+            "east": "true",
+            "up": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_core_0"
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "0",
+            "north": "true",
+            "south": "false"
+          },
+          {
+            "glow": "0",
+            "north": "true",
+            "east": "true"
+          },
+          {
+            "glow": "0",
+            "north": "true",
+            "west": "true"
+          },
+          {
+            "glow": "0",
+            "north": "true",
+            "up": "true"
+          },
+          {
+            "glow": "0",
+            "north": "true",
+            "down": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_0"
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "0",
+            "east": "true",
+            "west": "false"
+          },
+          {
+            "glow": "0",
+            "east": "true",
+            "north": "true"
+          },
+          {
+            "glow": "0",
+            "east": "true",
+            "south": "true"
+          },
+          {
+            "glow": "0",
+            "east": "true",
+            "up": "true"
+          },
+          {
+            "glow": "0",
+            "east": "true",
+            "down": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_0",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "0",
+            "south": "true",
+            "north": "false"
+          },
+          {
+            "glow": "0",
+            "south": "true",
+            "east": "true"
+          },
+          {
+            "glow": "0",
+            "south": "true",
+            "west": "true"
+          },
+          {
+            "glow": "0",
+            "south": "true",
+            "up": "true"
+          },
+          {
+            "glow": "0",
+            "south": "true",
+            "down": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_0",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "0",
+            "west": "true",
+            "east": "false"
+          },
+          {
+            "glow": "0",
+            "west": "true",
+            "north": "true"
+          },
+          {
+            "glow": "0",
+            "west": "true",
+            "south": "true"
+          },
+          {
+            "glow": "0",
+            "west": "true",
+            "up": "true"
+          },
+          {
+            "glow": "0",
+            "west": "true",
+            "down": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_0",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "0",
+            "up": "true",
+            "down": "false"
+          },
+          {
+            "glow": "0",
+            "up": "true",
+            "north": "true"
+          },
+          {
+            "glow": "0",
+            "up": "true",
+            "east": "true"
+          },
+          {
+            "glow": "0",
+            "up": "true",
+            "south": "true"
+          },
+          {
+            "glow": "0",
+            "up": "true",
+            "west": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_0",
+        "x": 270
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "0",
+            "down": "true",
+            "up": "false"
+          },
+          {
+            "glow": "0",
+            "down": "true",
+            "north": "true"
+          },
+          {
+            "glow": "0",
+            "down": "true",
+            "east": "true"
+          },
+          {
+            "glow": "0",
+            "down": "true",
+            "south": "true"
+          },
+          {
+            "glow": "0",
+            "down": "true",
+            "west": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_0",
+        "x": 90
+      }
+    },
+    {
+      "when": {
+        "glow": "1",
+        "north": "true",
+        "east": "false",
+        "south": "true",
+        "west": "false",
+        "up": "false",
+        "down": "false"
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_straight_1"
+      }
+    },
+    {
+      "when": {
+        "glow": "1",
+        "north": "false",
+        "east": "true",
+        "south": "false",
+        "west": "true",
+        "up": "false",
+        "down": "false"
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_straight_1",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "glow": "1",
+        "north": "false",
+        "east": "false",
+        "south": "false",
+        "west": "false",
+        "up": "true",
+        "down": "true"
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_straight_1",
+        "x": 90
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "1",
+            "north": "false",
+            "east": "false",
+            "south": "false",
+            "west": "false",
+            "up": "false",
+            "down": "false"
+          },
+          {
+            "glow": "1",
+            "north": "true",
+            "south": "false"
+          },
+          {
+            "glow": "1",
+            "east": "true",
+            "west": "false"
+          },
+          {
+            "glow": "1",
+            "south": "true",
+            "north": "false"
+          },
+          {
+            "glow": "1",
+            "west": "true",
+            "east": "false"
+          },
+          {
+            "glow": "1",
+            "up": "true",
+            "down": "false"
+          },
+          {
+            "glow": "1",
+            "down": "true",
+            "up": "false"
+          },
+          {
+            "glow": "1",
+            "north": "true",
+            "east": "true"
+          },
+          {
+            "glow": "1",
+            "north": "true",
+            "up": "true"
+          },
+          {
+            "glow": "1",
+            "east": "true",
+            "up": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_core_1"
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "1",
+            "north": "true",
+            "south": "false"
+          },
+          {
+            "glow": "1",
+            "north": "true",
+            "east": "true"
+          },
+          {
+            "glow": "1",
+            "north": "true",
+            "west": "true"
+          },
+          {
+            "glow": "1",
+            "north": "true",
+            "up": "true"
+          },
+          {
+            "glow": "1",
+            "north": "true",
+            "down": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_1"
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "1",
+            "east": "true",
+            "west": "false"
+          },
+          {
+            "glow": "1",
+            "east": "true",
+            "north": "true"
+          },
+          {
+            "glow": "1",
+            "east": "true",
+            "south": "true"
+          },
+          {
+            "glow": "1",
+            "east": "true",
+            "up": "true"
+          },
+          {
+            "glow": "1",
+            "east": "true",
+            "down": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_1",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "1",
+            "south": "true",
+            "north": "false"
+          },
+          {
+            "glow": "1",
+            "south": "true",
+            "east": "true"
+          },
+          {
+            "glow": "1",
+            "south": "true",
+            "west": "true"
+          },
+          {
+            "glow": "1",
+            "south": "true",
+            "up": "true"
+          },
+          {
+            "glow": "1",
+            "south": "true",
+            "down": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_1",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "1",
+            "west": "true",
+            "east": "false"
+          },
+          {
+            "glow": "1",
+            "west": "true",
+            "north": "true"
+          },
+          {
+            "glow": "1",
+            "west": "true",
+            "south": "true"
+          },
+          {
+            "glow": "1",
+            "west": "true",
+            "up": "true"
+          },
+          {
+            "glow": "1",
+            "west": "true",
+            "down": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_1",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "1",
+            "up": "true",
+            "down": "false"
+          },
+          {
+            "glow": "1",
+            "up": "true",
+            "north": "true"
+          },
+          {
+            "glow": "1",
+            "up": "true",
+            "east": "true"
+          },
+          {
+            "glow": "1",
+            "up": "true",
+            "south": "true"
+          },
+          {
+            "glow": "1",
+            "up": "true",
+            "west": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_1",
+        "x": 270
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "1",
+            "down": "true",
+            "up": "false"
+          },
+          {
+            "glow": "1",
+            "down": "true",
+            "north": "true"
+          },
+          {
+            "glow": "1",
+            "down": "true",
+            "east": "true"
+          },
+          {
+            "glow": "1",
+            "down": "true",
+            "south": "true"
+          },
+          {
+            "glow": "1",
+            "down": "true",
+            "west": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_1",
+        "x": 90
+      }
+    },
+    {
+      "when": {
+        "glow": "2",
+        "north": "true",
+        "east": "false",
+        "south": "true",
+        "west": "false",
+        "up": "false",
+        "down": "false"
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_straight_2"
+      }
+    },
+    {
+      "when": {
+        "glow": "2",
+        "north": "false",
+        "east": "true",
+        "south": "false",
+        "west": "true",
+        "up": "false",
+        "down": "false"
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_straight_2",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "glow": "2",
+        "north": "false",
+        "east": "false",
+        "south": "false",
+        "west": "false",
+        "up": "true",
+        "down": "true"
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_straight_2",
+        "x": 90
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "2",
+            "north": "false",
+            "east": "false",
+            "south": "false",
+            "west": "false",
+            "up": "false",
+            "down": "false"
+          },
+          {
+            "glow": "2",
+            "north": "true",
+            "south": "false"
+          },
+          {
+            "glow": "2",
+            "east": "true",
+            "west": "false"
+          },
+          {
+            "glow": "2",
+            "south": "true",
+            "north": "false"
+          },
+          {
+            "glow": "2",
+            "west": "true",
+            "east": "false"
+          },
+          {
+            "glow": "2",
+            "up": "true",
+            "down": "false"
+          },
+          {
+            "glow": "2",
+            "down": "true",
+            "up": "false"
+          },
+          {
+            "glow": "2",
+            "north": "true",
+            "east": "true"
+          },
+          {
+            "glow": "2",
+            "north": "true",
+            "up": "true"
+          },
+          {
+            "glow": "2",
+            "east": "true",
+            "up": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_core_2"
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "2",
+            "north": "true",
+            "south": "false"
+          },
+          {
+            "glow": "2",
+            "north": "true",
+            "east": "true"
+          },
+          {
+            "glow": "2",
+            "north": "true",
+            "west": "true"
+          },
+          {
+            "glow": "2",
+            "north": "true",
+            "up": "true"
+          },
+          {
+            "glow": "2",
+            "north": "true",
+            "down": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_2"
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "2",
+            "east": "true",
+            "west": "false"
+          },
+          {
+            "glow": "2",
+            "east": "true",
+            "north": "true"
+          },
+          {
+            "glow": "2",
+            "east": "true",
+            "south": "true"
+          },
+          {
+            "glow": "2",
+            "east": "true",
+            "up": "true"
+          },
+          {
+            "glow": "2",
+            "east": "true",
+            "down": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_2",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "2",
+            "south": "true",
+            "north": "false"
+          },
+          {
+            "glow": "2",
+            "south": "true",
+            "east": "true"
+          },
+          {
+            "glow": "2",
+            "south": "true",
+            "west": "true"
+          },
+          {
+            "glow": "2",
+            "south": "true",
+            "up": "true"
+          },
+          {
+            "glow": "2",
+            "south": "true",
+            "down": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_2",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "2",
+            "west": "true",
+            "east": "false"
+          },
+          {
+            "glow": "2",
+            "west": "true",
+            "north": "true"
+          },
+          {
+            "glow": "2",
+            "west": "true",
+            "south": "true"
+          },
+          {
+            "glow": "2",
+            "west": "true",
+            "up": "true"
+          },
+          {
+            "glow": "2",
+            "west": "true",
+            "down": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_2",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "2",
+            "up": "true",
+            "down": "false"
+          },
+          {
+            "glow": "2",
+            "up": "true",
+            "north": "true"
+          },
+          {
+            "glow": "2",
+            "up": "true",
+            "east": "true"
+          },
+          {
+            "glow": "2",
+            "up": "true",
+            "south": "true"
+          },
+          {
+            "glow": "2",
+            "up": "true",
+            "west": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_2",
+        "x": 270
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "glow": "2",
+            "down": "true",
+            "up": "false"
+          },
+          {
+            "glow": "2",
+            "down": "true",
+            "north": "true"
+          },
+          {
+            "glow": "2",
+            "down": "true",
+            "east": "true"
+          },
+          {
+            "glow": "2",
+            "down": "true",
+            "south": "true"
+          },
+          {
+            "glow": "2",
+            "down": "true",
+            "west": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "clamorworks:block/heat_pipe_arm_north_2",
+        "x": 90
+      }
+    }
+  ]
+}

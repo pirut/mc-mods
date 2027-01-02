@@ -1,0 +1,27 @@
+{
+  "parent": "clamorworks:works/bore",
+  "display": {
+    "icon": {
+      "id": "clamorworks:steel_ingot"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.steel.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.steel.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "has": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "clamorworks:steel_ingot"
+          }
+        ]
+      }
+    }
+  }
+}

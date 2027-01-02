@@ -1,0 +1,28 @@
+{
+  "parent": "clamorworks:works/dig",
+  "display": {
+    "icon": {
+      "id": "clamorworks:stone_belt"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.belt.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.belt.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "placed": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:block_state_property",
+            "block": "clamorworks:stone_belt"
+          }
+        ]
+      }
+    }
+  }
+}

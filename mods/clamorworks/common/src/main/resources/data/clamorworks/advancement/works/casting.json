@@ -1,0 +1,28 @@
+{
+  "parent": "clamorworks:works/star",
+  "display": {
+    "icon": {
+      "id": "clamorworks:great_bell"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.casting.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.casting.description"
+    },
+    "frame": "goal"
+  },
+  "criteria": {
+    "placed": {
+      "trigger": "minecraft:placed_block",
+      "conditions": {
+        "location": [
+          {
+            "condition": "minecraft:block_state_property",
+            "block": "clamorworks:great_bell"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "clamorworks:block/heat_exchanger"
+    },
+    "facing=east": {
+      "model": "clamorworks:block/heat_exchanger",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "clamorworks:block/heat_exchanger",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "clamorworks:block/heat_exchanger",
+      "y": 270
+    }
+  }
+}

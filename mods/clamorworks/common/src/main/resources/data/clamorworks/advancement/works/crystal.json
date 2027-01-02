@@ -1,0 +1,27 @@
+{
+  "parent": "clamorworks:works/lava",
+  "display": {
+    "icon": {
+      "id": "clamorworks:echo_crystal"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.crystal.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.crystal.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "has": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "clamorworks:echo_crystal"
+          }
+        ]
+      }
+    }
+  }
+}

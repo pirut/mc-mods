@@ -1,0 +1,33 @@
+{
+  "parent": "clamorworks:works/motor",
+  "display": {
+    "icon": {
+      "id": "clamorworks:buggy"
+    },
+    "title": {
+      "translate": "advancements.clamorworks.buggy.title"
+    },
+    "description": {
+      "translate": "advancements.clamorworks.buggy.description"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "riding": {
+      "trigger": "minecraft:started_riding",
+      "conditions": {
+        "player": [
+          {
+            "condition": "minecraft:entity_properties",
+            "entity": "this",
+            "predicate": {
+              "vehicle": {
+                "type": "clamorworks:buggy"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

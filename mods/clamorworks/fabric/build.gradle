@@ -1,0 +1,63 @@
+plugins {
+    id 'mcmods.fabric'
+}
+
+// Asked for in the one place that has it: Maven Central, asked first otherwise, turns busy CI runners away (429)
+repositories {
+    exclusiveContent {
+        forRepository { maven { url = 'https://maven.fabricmc.net/' } }
+        filter { includeGroup 'teamreborn' }
+    }
+}
+
+dependencies {
+    // javax.annotation.Nullable, which NeoForge brings along and Fabric does not.
+    compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+    // The button for our settings in its list; used only where it is installed
+    modCompileOnly("maven.modrinth:modmenu:${modmenu_version}") { transitive = false }
+    // Cables of other mods: theirs is a library (from Fabric's own maven) that those mods bring along
+    modCompileOnly("teamreborn:energy:${energy_version}") { transitive = false }
+    // Recipes in its list. The whole mod, as its API alone comes in other names; only mezz.jei.api is for us
+    modCompileOnly("maven.modrinth:jei:${jei_fabric_version}") { transitive = false }
+}
+
+// Other mods next to ours in the runs of this folder, for CI's checks: CLAMORWORKS_WITH=energy,jei. Without it we run alone.
+def with = providers.environmentVariable('CLAMORWORKS_WITH').getOrElse('').split(',')*.trim()
+dependencies {
+    if ('energy' in with) modLocalRuntime("teamreborn:energy:${energy_version}") { transitive = false }
+    if ('jei' in with) modLocalRuntime("maven.modrinth:jei:${jei_fabric_version}") { transitive = false }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CI-only screenshots and checks, the same as NeoForge's: the driver is in ../shots, its Fabric side in src/shots. A mod
+// of its own (clamorworksshots) in its own source set: never in the release jar, loaded only by the shotsClient run, and
+// idle unless CLAMORWORKS_SHOTS_OUT is set.
+// ---------------------------------------------------------------------------------------------------------------
+sourceSets {
+    shots {
+        java.srcDir '../shots/java'
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
+        runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output
+    }
+}
+loom {
+    mixin {
+        // As in Pirut Lib: Fabric Loader 0.16's Mixin needs the refmap
+        useLegacyMixinAp = true
+        defaultRefmapName = 'clamorworks.refmap.json'
+    }
+    runs {
+        shotsClient {
+            client()
+            source sourceSets.shots
+            runDir 'run-shots'
+            vmArgs '-Xmx3G'
+            programArgs '--width', '1280', '--height', '720'
+        }
+    }
+    // Which class and resource folders are one mod
+    mods {
+        clamorworks { sourceSet sourceSets.main }
+        clamorworksshots { sourceSet sourceSets.shots }
+    }
+}
