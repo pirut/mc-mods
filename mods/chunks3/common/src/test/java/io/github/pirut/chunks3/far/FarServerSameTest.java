@@ -197,9 +197,12 @@ class FarServerSameTest {
         assertEquals(1, client.come().size(), "sent again, still a guess");
         // Whatever the client says of it.
         assertEquals(List.of(), client.check(client.last.stamp(), new long[] {KEY}, new int[] {(int) server.cache.now() + 1}));
+        assertEquals(list(KEY), client.come());
+        assertEquals(99, client.has.get(KEY).drops()[0]);
+        assertEquals(0, client.said.get(KEY).asOf());
         land.guessed = false;
         assertEquals(List.of(), client.check(KEY));
-        client.come();
+        assertEquals(list(KEY), client.come());
         assertNotEquals(99, client.has.get(KEY).drops()[0]);
         assertTrue(client.said.get(KEY).asOf() > 0);
         assertEquals(list(KEY), client.check(KEY));
