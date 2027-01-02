@@ -181,6 +181,9 @@ public final class Swarm {
         int fell;
         /** A party after a train that ran past: it wants the line, and has had enough after so many blocks of it. 0: an attack like any other. */
         int enough;
+        /** How many set out as columns and how many got there; and where those gave up that didn't, for {@link #account}. */
+        int sent, reached;
+        final List<String> strayed = new ArrayList<>();
 
         Attack(BlockPos target) {
             this.target = target.immutable();
@@ -299,6 +302,38 @@ public final class Swarm {
         int n = 0;
         for (int i = 0; i < count; i++) if (units[i].attack != null) n++;
         return n;
+    }
+
+    /** The last attack that is over. */
+    @Nullable
+    private Attack ended;
+
+    /** For tests: how the attack on a place goes, or how it went if it is over, with where those are who haven't got there. Null if there was none. */
+    @Nullable
+    public String account(BlockPos at) {
+        Attack a = ended != null && ended.target.closerThan(at, 48) ? ended : null;
+        for (Attack b : attacks) if (b.target.closerThan(at, 48)) a = b;
+        if (a == null) return null;
+        List<String> where = new ArrayList<>();
+        for (Far f : far) if (f.attack == a) where.add(f.size() + "_under_way_at:" + Mth.floor(f.x) + "," + Mth.floor(f.y) + "," + Mth.floor(f.z));
+        int late = 0;
+        for (int i = 0; i < count; i++) {
+            if (units[i].attack != a || units[i].there) continue;
+            late++;
+            if (where.size() < 16) where.add(where(units[i]));
+        }
+        return "sent=" + a.sent + " reached=" + a.reached + " fell=" + a.fell + " broke=" + a.broke + " on_foot=" + late + " strayed=" + a.strayed.size() + " over=" + a.over
+                + " where=" + String.join(";", where) + " strayed_at=" + String.join(";", a.strayed.subList(0, Math.min(16, a.strayed.size())));
+    }
+
+    /** Kind, place and what holds it up: what the way through the caves says there, for how many thoughts it has been blocked, and how often it has tried in vain. */
+    private String where(SkarnEntity e) {
+        String way = "";
+        if (e.attack != null && e.attack.route.cave != null) {
+            int lead = e.attack.route.cave.way(e.getX(), e.getY(), e.getZ(), new float[5]);
+            way = lead < 0 ? ":lost" : new String[] {":walks", ":digs_ahead", ":digs_up", ":digs_down", ":climbs"}[Math.min(lead, 4)];
+        }
+        return e.kind().name().charAt(0) + ":" + e.blockPosition().getX() + "," + e.blockPosition().getY() + "," + e.blockPosition().getZ() + way + ":" + e.blocked + "/" + e.idle;
     }
 
     /** Tells of the columns out where nobody sees them, for the listening post: each one's middle and how many are in it. */
@@ -465,6 +500,7 @@ public final class Swarm {
         }
         wake(e, null);
         e.attack = a;
+        e.there = false;
         e.prey = null;
         e.crumbleIn = -1;
         a.alive++;
@@ -491,6 +527,7 @@ public final class Swarm {
         f.left[SkarnKind.MONOLITH.ordinal()] = wave.monoliths();
         f.wait = wait;
         a.far += f.size();
+        a.sent += f.size();
         far.add(f);
     }
 
@@ -630,6 +667,7 @@ public final class Swarm {
             a.route.used = now;
             if (a.alive <= 0 && a.far <= 0) {
                 i.remove();
+                ended = a;
                 if (!a.over && a.fell >= 8) Step.WAVE.near(level, a.target);
                 if (a.told && (a.fell > 0 || a.broke > 0)) Warnings.over(level, a.target, a.fell, a.broke, a.end);
             }
@@ -739,7 +777,12 @@ public final class Swarm {
     private void think(SkarnEntity e, int i, long now) {
         e.wantX = e.wantZ = 0;
         e.pace = 1;
+        if (e.attack != null && !e.there && flat(e, e.attack.target) < 12 && Math.abs(e.getY() - e.attack.target.getY()) < 10) {
+            e.there = true;
+            e.attack.reached++;
+        }
         if (e.crumbleIn >= 0 && (e.crumbleIn -= THINK) <= 0) {
+            if (e.attack != null && !e.there && e.attack.strayed.size() < 40) e.attack.strayed.add(where(e));
             e.crumble();
             return;
         }

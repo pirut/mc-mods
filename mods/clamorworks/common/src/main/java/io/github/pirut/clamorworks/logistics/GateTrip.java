@@ -61,13 +61,16 @@ final class GateTrip {
         final ServerLevel level;
         final UUID who, mount;
         final boolean led;
+        /** Everybody who was on the way with them. */
+        final Set<UUID> party;
         int in = REST, tries = TRIES;
 
-        Again(ServerLevel level, UUID who, UUID mount, boolean led) {
+        Again(ServerLevel level, Entity who, Entity mount, boolean led, Set<UUID> party) {
             this.level = level;
-            this.who = who;
-            this.mount = mount;
+            this.who = who.getUUID();
+            this.mount = mount.getUUID();
             this.led = led;
+            this.party = party;
         }
     }
 
@@ -93,8 +96,10 @@ final class GateTrip {
                 if (a.led) {
                     if (who instanceof Mob m && !m.isLeashed() && m.distanceToSqr(mount) < LEASH * LEASH) m.setLeashedTo(mount, true);
                     else who.spawnAtLocation(Items.LEAD);
-                } else if (!who.isPassenger() && who.distanceToSqr(mount) < LEASH * LEASH) {
-                    who.startRiding(mount, true);
+                } else if (who.distanceToSqr(mount) < LEASH * LEASH) {
+                    // An empty boat takes in whatever touches it
+                    for (Entity e : List.copyOf(mount.getPassengers())) if (!a.party.contains(e.getUUID())) e.stopRiding();
+                    if (!who.isPassenger()) who.startRiding(mount, true);
                 }
                 i.remove();
             } else if (--a.tries <= 0) {
@@ -209,23 +214,24 @@ final class GateTrip {
         for (Entity e : all) if (e.getVehicle() != null) seats.put(e, e.getVehicle());
         Map<Mob, Entity> leashes = new LinkedHashMap<>();
         for (Mob m : led) leashes.put(m, m.getLeashHolder());
+        Set<UUID> party = new HashSet<>();
+        for (Entity e : all) party.add(e.getUUID());
         for (Entity e : seats.keySet()) e.stopRiding();
         if (!send(root, far, spot, turn, other)) {
             // Something else in the game doesn't want them to leave
-            for (Map.Entry<Entity, Entity> s : seats.entrySet()) AGAIN.add(new Again(level, s.getKey().getUUID(), s.getValue().getUUID(), false));
+            for (Map.Entry<Entity, Entity> s : seats.entrySet()) AGAIN.add(new Again(level, s.getKey(), s.getValue(), false, party));
             return Txt.of("gate.kept", "Something keeps you here");
         }
         gate.pay(price);
         Sounds.GATE_PASS.at(level, gate.getBlockPos());
         Din.emit(level, gate.getBlockPos(), NOISE);
         for (Entity e : seats.keySet()) send(e, far, spot, turn, other);
-        for (Map.Entry<Entity, Entity> s : seats.entrySet()) AGAIN.add(new Again(far, s.getKey().getUUID(), s.getValue().getUUID(), false));
+        for (Map.Entry<Entity, Entity> s : seats.entrySet()) AGAIN.add(new Again(far, s.getKey(), s.getValue(), false, party));
         for (Map.Entry<Mob, Entity> l : leashes.entrySet()) {
             Mob m = l.getKey();
             m.dropLeash(true, false);
-            Vec3 at = spot(far, to, List.of(m), back ? -way : way);
-            send(m, far, at == null ? spot : at, turn, other);
-            AGAIN.add(new Again(far, m.getUUID(), l.getValue().getUUID(), true));
+            send(m, far, beside(far, to, m, root, spot), turn, other);
+            AGAIN.add(new Again(far, m, l.getValue(), true, party));
         }
         Sounds.GATE_PASS.at(far, to.pos);
         Din.emit(far, to.pos, NOISE);
@@ -245,6 +251,18 @@ final class GateTrip {
             if (who.stream().allMatch(e -> free(far, e.getDimensions(e.getPose()).makeBoundingBox(at.add(0, Math.max(0, e.getY() - root.getY()), 0)).deflate(1e-3)))) return at;
         }
         return null;
+    }
+
+    /** For who is led: to the left or right of their leader, and clear of what that one rides, or a boat would take them in. The same spot if there is no room. */
+    private static Vec3 beside(ServerLevel far, GateBook.Gate to, Entity who, Entity root, Vec3 spot) {
+        double aside = root.getBbWidth() / 2 + who.getBbWidth() / 2 + 0.35;
+        if (aside > GateRules.EDGE) return spot;
+        Direction right = to.front.getClockWise();
+        for (int side = 1; side >= -1; side -= 2) {
+            Vec3 at = spot.add(right.getStepX() * side * aside, 0, right.getStepZ() * side * aside);
+            if (free(far, who.getDimensions(who.getPose()).makeBoundingBox(at).deflate(1e-3))) return at;
+        }
+        return spot;
     }
 
     private static boolean free(ServerLevel level, AABB box) {

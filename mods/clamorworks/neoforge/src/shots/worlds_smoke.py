@@ -79,7 +79,7 @@ def nether(rcon, proc, problems):
         time.sleep(10)
         answer = land.cmd(check)
         found = re.findall(r';geodes:(\d+)/(\d+);\w+:(\d+)/(\d+)', answer)
-        if 'camp=' in answer and found and all(int(a) >= int(b) * 0.4 and int(c) >= int(d) * 0.4 for a, b, c, d in found): break
+        if 'camp=' in answer and found and all(int(a) >= max(5, int(b) * 0.8) and int(c) >= int(d) * 0.85 for a, b, c, d in found): break
     s.cinder(rcon, problems, AXIS, DEEP)
     for p in places: land.cmd(f'forceload remove {p}')
 
@@ -150,6 +150,8 @@ def cubic(rcon, proc, problems, lines):
 
 def cubic_again(rcon, proc, problems, lines):
     land = In(rcon, CUBIC, PEAK)
+    answer = world(land, problems, 'land=cubes', 'starts=1', 'nests=true')
+    if int(re.search(r'chunks_sown=(\d+)|$', answer)[1] or 0) < 500: problems.append(f'after a restart nobody knows which land has been sown: {answer}')
     answer = s.works(land, proc, f'{VAULT} recount', s.VAULT_LIMIT_S)
     if 'works=true' not in answer: problems.append(f'{PEAK} blocks up, after a restart something is missing or doubled: {answer}')
     land.y = GROUND

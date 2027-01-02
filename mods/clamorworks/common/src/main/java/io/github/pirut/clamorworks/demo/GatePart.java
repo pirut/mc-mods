@@ -33,6 +33,9 @@ final class GatePart extends Part {
     /** Ticks after which they go even if the land down there is still loaded, and ticks they get to sit and be led again. */
     private static final int PATIENCE = 1200, SETTLE = 60;
 
+    /** Ingots in the first barrel. When more than that have left it, some have been round. */
+    private static final int STOCK = 360;
+
     private final boolean nether;
     private BlockPos left, right, full, empty;
     private ServerLevel far;
@@ -40,7 +43,9 @@ final class GatePart extends Part {
     private UUID boat, pig, cow;
 
     private int ticks, over = -1;
-    private boolean unloaded, waited, asked, seated, led, round, sideways, nothingForNothing;
+    /** Items that have left the first barrel, and how many were in it last. */
+    private int moved, had;
+    private boolean unloaded, waited, asked, seated, led, behindSeen, sideways, nothingForNothing;
     private String last = "not_yet";
 
     GatePart(Site site, boolean nether) {
@@ -74,7 +79,7 @@ final class GatePart extends Part {
         behind = List.copyOf(belts.subList(from, belts.size()));
         full = box(5, 14);
         empty = box(-5, 14);
-        stock(full, Items.GOLD_INGOT, 1200);
+        stock(full, Items.GOLD_INGOT, STOCK);
         arm("bulk_arm", 5, 13, BACK);
         arm("bulk_arm", -5, 13, AHEAD);
         arm("bulk_arm", -5, 15, AHEAD);
@@ -126,8 +131,11 @@ final class GatePart extends Part {
         Entity b = EntityType.BOAT.create(level);
         Mob p = EntityType.PIG.create(level), c = EntityType.COW.create(level);
         if (b == null || p == null || c == null) throw new IllegalStateException("nobody to send");
+        // The cow beside the boat: whatever touches one with a free seat is taken in, and then drops its lead
+        Direction aside = back.getClockWise();
         for (Entity e : new Entity[] {b, p, c}) {
-            e.moveTo(at.x, at.y, at.z, back.getOpposite().toYRot(), 0);
+            double off = e == c ? 1.6 : 0;
+            e.moveTo(at.x + aside.getStepX() * off, at.y, at.z + aside.getStepZ() * off, back.getOpposite().toYRot(), 0);
             if (e instanceof Mob m) {
                 m.setNoAi(true);
                 m.setPersistenceRequired();
@@ -145,7 +153,12 @@ final class GatePart extends Part {
     protected void watch() {
         ticks++;
         if (!nether && !there()) return;
-        if (!nether && !round) round = count(empty, null) > 0 && beltItems(level, behind)[1] > 0;
+        if (!nether) {
+            int now = count(full, null);
+            moved += Math.max(0, had - now);
+            had = now;
+            behindSeen = behindSeen || beltItems(level, behind)[1] > 0;
+        }
         if (over < 0) go();
         else if (++over <= SETTLE) arrived();
     }
@@ -189,8 +202,8 @@ final class GatePart extends Part {
             f.put("land_was_unloaded", unloaded).put("waited", waited).need("unloaded", unloaded).need("waited_for_land", waited).need("where_there_is_room", sideways)
                     .need("nothing_for_nothing", nothingForNothing);
         } else {
-            f.put("battery", there() ? (int) gate(level, left).charge() : -1).put("barrel", count(full, null)).put("barrel_2", count(empty, null))
-                    .need("asked_for_power_first", asked).need("goods_go_round", round);
+            f.put("battery", there() ? (int) gate(level, left).charge() : -1).put("barrel", count(full, null)).put("barrel_2", count(empty, null)).put("moved", moved)
+                    .need("asked_for_power_first", asked).need("goods_go_round", behindSeen && moved > STOCK);
         }
     }
 }

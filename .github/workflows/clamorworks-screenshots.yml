@@ -53,7 +53,7 @@ jobs:
             with: jei
             artifact: clamorworks-jei-fabric
     concurrency:
-      group: ${{ matrix.artifact }}-${{ github.ref }}
+      group: clamorworks-client-${{ matrix.artifact }}-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 75

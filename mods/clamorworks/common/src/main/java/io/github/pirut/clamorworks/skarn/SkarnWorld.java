@@ -327,7 +327,7 @@ public final class SkarnWorld extends SavedData {
 
     /** For tests: whether nests are planned in a level, how many fields are known, and what has been sown. */
     public static String describe(ServerLevel level) {
-        return " nests=" + Home.nests(level) + " fields=" + of(level, false).fields() + (Home.nether(level) == null ? "" : " cinder_fields=" + of(level, true).fields()) + (Home.sown(level) ? Sowing.of(level).describe() : "");
+        return " nests=" + Home.nests(level) + " fields=" + of(level, false).fields() + (Home.nether(level) == null ? "" : " cinder_fields=" + of(level, true).fields()) + (Home.sown(level) ? Sowing.of(level).describe(level) : "");
     }
 
     /** Whether the Skarn may do anything at all here. */
@@ -563,7 +563,7 @@ public final class SkarnWorld extends SavedData {
         if (now % 200 == 70) {
             for (ServerPlayer p : level.players()) {
                 BlockPos works = loudest(p.blockPosition(), cinder ? REACH : 200);
-                if (works != null) survey(works);
+                if (works != null) survey(works, false);
             }
         }
         if (nests.isEmpty()) return;
@@ -587,11 +587,11 @@ public final class SkarnWorld extends SavedData {
 
     /**
      * Takes note of the fields the world has planned within reach of loud works, whether anybody has been there or not. Otherwise who never leaves
-     * home would never be found.
+     * home would never be found. {@code wait}: also for those that take a moment to work out; else they follow the next time.
      */
-    private void survey(BlockPos works) {
+    private void survey(BlockPos works, boolean wait) {
         if (asleep() || !(cinder ? Home.nether(level) != null : Home.nests(level))) return;
-        for (NestFields.Plan plan : cinder ? Under.around(level, works.getX(), works.getZ(), REACH) : NestFields.around(level.getSeed(), works.getX(), works.getZ(), REACH, Home.start(level, works))) {
+        for (NestFields.Plan plan : cinder ? Under.around(level, works.getX(), works.getZ(), REACH, wait) : NestFields.around(level.getSeed(), works.getX(), works.getZ(), REACH, Home.start(level, works))) {
             if (!surveyed.add(NestFields.square(plan.x(), plan.z()))) continue;
             NestField n = new NestField(middle(plan, works));
             boolean known = false;
@@ -638,7 +638,7 @@ public final class SkarnWorld extends SavedData {
             waking.level = awake;
             waking.unrest = 0;
         }
-        survey(works);
+        survey(works, true);
         List<NestField> ours = new ArrayList<>(nests);
         if (other != 0) {
             nests.clear();
@@ -697,7 +697,7 @@ public final class SkarnWorld extends SavedData {
      */
     public int hurry(BlockPos works) {
         if (asleep()) return 0;
-        survey(works);
+        survey(works, true);
         for (int i = 0; i < 20; i++) din().emit(works, 50, cinder);
         NestField first = null;
         for (NestField n : nests) {
@@ -734,8 +734,8 @@ public final class SkarnWorld extends SavedData {
             }
             double loud = n.rumble + beside;
             // Who only comes through, and be it with a gun or a buggy, is no works: nobody gathers because of that
-            BlockPos works = loud < stirs ? null : works(n.centre);
-            double felt = works == null ? 0 : Waking.feels(loud, cinder);
+            BlockPos works = loud < stirs && n.fill < full ? null : works(n.centre);
+            double felt = works == null || loud < stirs ? 0 : Waking.feels(loud, cinder);
             most = Math.max(most, felt);
             // In quiet it forgets, slowly
             n.fill = felt > 0 ? Math.min(full * 4, n.fill + Waking.fills(felt)) : Math.max(0, n.fill - 0.05);
@@ -754,7 +754,8 @@ public final class SkarnWorld extends SavedData {
                 BlockPos target = loudest(n.centre, 160);
                 if (target != null && n.rouse(swarm, target) > 0) n.angryUntil = now + ANGER;
             }
-            if (n.fill >= full && now >= n.restUntil && (ready == null || n.fill > ready.fill)) ready = n;
+            // One that no works are within reach of must not stand in the way of the others, however full it is from better days
+            if (works != null && n.fill >= full && now >= n.restUntil && (ready == null || n.fill > ready.fill)) ready = n;
         }
         waking.stir(most, 1);
         setDirty();

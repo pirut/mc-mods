@@ -68,7 +68,6 @@ final class ChoirPart extends Part {
         guard();
         seam = site.at(0, 0, SEAM_Z);
         SeamWorld.plant(level, seam);
-        battery();
         later(80, this::again);
     }
 
@@ -88,7 +87,7 @@ final class ChoirPart extends Part {
         Guards.put(level, site.at(20, 0, 16), true);
     }
 
-    /** Turrets before the seam: he goes for those as long as nobody else is there. */
+    /** Turrets before the seam: he goes for those as long as nobody else is there. Only once he is up: they shoot at nests in sight, and would wake him themselves. */
     private void battery() {
         for (int x = -6; x <= 6; x += 4) {
             BlockPos p = site.at(x, 0, SEAM_Z - 22);
@@ -125,6 +124,7 @@ final class ChoirPart extends Part {
             return;
         }
         if (c == null) return;
+        if (moves.isEmpty()) battery();
         if (!closed && level.getBlockState(seam).is(ChoirContent.MOTHER_SEAM.get())) closed = cells() == 124;
         moves.add(c.shown());
         phase = Math.max(phase, c.phase());

@@ -3,12 +3,14 @@ package io.github.pirut.clamorworks.skarn;
 import io.github.pirut.clamorworks.core.HomeLodes;
 import io.github.pirut.clamorworks.world.Lands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BushBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 
@@ -53,15 +55,47 @@ final class Ground {
         BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
         for (int i = 0; i <= 2 * reach; i++) {
             int y = near + ((i & 1) == 0 ? i / 2 : -(i + 1) / 2);
-            if (y <= low(level) + 2 || y + room >= high(level) || !level.getBlockState(at.set(x, y + 1, z)).canBeReplaced() || !isNether(level.getBlockState(at.set(x, y, z)))) continue;
+            if (y <= low(level) + 2 || y + room >= high(level) || !isSoft(level.getBlockState(at.set(x, y + 1, z))) || !isNether(level.getBlockState(at.set(x, y, z)))) continue;
             boolean free = true;
             for (int up = 1; up <= room && free; up++) {
                 BlockState s = level.getBlockState(at.set(x, y + up, z));
-                free = s.getFluidState().isEmpty() && (s.isAir() || s.canBeReplaced());
+                free = s.getFluidState().isEmpty() && (s.isAir() || s.canBeReplaced() || s.getBlock() instanceof BushBlock);
             }
             if (free) return y;
         }
         return NONE;
+    }
+
+    /** Whether nobody built what is there: the Nether's own rock and ore, lava, air and what grows. */
+    static boolean isWild(BlockState s) {
+        return isNether(s) || isSoft(s) || s.getBlock() instanceof LodeBlock;
+    }
+
+    /** Nothing to stand on, with the mushrooms and fungi, which the game doesn't count as something that gives way. */
+    private static boolean isSoft(BlockState s) {
+        return isOpen(s) || s.getBlock() instanceof BushBlock;
+    }
+
+    /** How deep a hole under a shelf is filled up; over a deeper one it hangs. */
+    private static final int FILLED = 8;
+
+    /**
+     * Makes one column of a level floor in the Nether: firm at {@code pos}, {@code free} blocks over it cut out of the rock, and no lava that runs in from
+     * the side. Under it rock down to the next ground, or {@code hang} blocks of it where that is far.
+     */
+    static void shelf(WorldGenLevel level, BlockPos pos, int free, int hang) {
+        BlockState rock = Blocks.BLACKSTONE.defaultBlockState();
+        if (!isNether(level.getBlockState(pos))) level.setBlock(pos, rock, Block.UPDATE_CLIENTS);
+        int deep = 0;
+        while (deep < FILLED && isSoft(level.getBlockState(pos.below(deep + 1)))) deep++;
+        for (int i = 1; i <= (deep == FILLED ? hang : deep); i++) level.setBlock(pos.below(i), rock, Block.UPDATE_CLIENTS);
+        for (int up = 1; up <= free; up++) {
+            BlockPos p = pos.above(up);
+            if (!level.getBlockState(p).isAir()) level.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+            for (Direction side : Direction.Plane.HORIZONTAL) {
+                if (!level.getFluidState(p.relative(side)).isEmpty()) level.setBlock(p.relative(side), rock, Block.UPDATE_CLIENTS);
+            }
+        }
     }
 
     /** The first height above all blocks. */

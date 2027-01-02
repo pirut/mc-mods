@@ -20,7 +20,7 @@ final class NestFields {
     /** The farthest a geode lies from the middle of its field, in blocks. */
     static final int WIDE = 44;
     /** Blocks between two geodes. */
-    private static final int APART = 7;
+    static final int APART = 7;
 
     /** In the Nether fields are as near as anything can be to each other, larger, and only kept off the place under the start of the world. */
     static final int CINDER_CALM = 110;

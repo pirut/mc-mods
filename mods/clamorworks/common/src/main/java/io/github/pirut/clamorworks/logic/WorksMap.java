@@ -17,6 +17,7 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -82,7 +83,7 @@ final class WorksMap {
                 MapRegion region = MapRegion.of(level, sheet.land(), cx >> 5, cz >> 5);
                 int k = (cz & 31) * MapRegion.SIZE + (cx & 31);
                 MapRegion.Tile old = region.tiles[k];
-                if (old != null && now - old.seen < (old.works() ? FRESH_WORKS : FRESH) && now >= old.seen) continue;
+                if (old != null && now - old.seen < (old.works() || old.half ? FRESH_WORKS : FRESH) && now >= old.seen) continue;
                 MapRegion.Tile drawn = draw(sheet, chunk, old, now, MapGround.Look.of(p, sheet, chunk), p.blockPosition().getY());
                 // One a tick, whether it comes to anything or not
                 if (drawn == null) break;
@@ -105,7 +106,7 @@ final class WorksMap {
                 if (chunk == null) continue;
                 MapRegion region = MapRegion.of(level, sheet.land(), cx >> 5, cz >> 5);
                 int k = (cz & 31) * MapRegion.SIZE + (cx & 31);
-                MapRegion.Tile t = draw(sheet, chunk, region.tiles[k], (int) (level.getGameTime() / 20), new MapGround.Look(sheet, chunk, sheet.under() ? MapGround.middle(level) : 0), at.getY());
+                MapRegion.Tile t = draw(sheet, chunk, region.tiles[k], (int) (level.getGameTime() / 20), new MapGround.Look(sheet, chunk, !sheet.under() ? 0 : Lands.cubic(level) ? at.getY() + 12 : MapGround.middle(level)), at.getY());
                 if (t == null) continue;
                 region.tiles[k] = t;
                 region.setDirty();
@@ -118,7 +119,10 @@ final class WorksMap {
 
     // ------------------------------------------------------------------ drawing
 
-    /** Null if not all of it is loaded. {@code near}: the height of whoever it is drawn for. */
+    /**
+     * Null if not all of it is loaded; where land is kept in cubes, if none of it is. There somebody high up, on a floor in the sky, has that loaded and not
+     * the ground beside it: of what isn't there the map keeps what it had. {@code near}: the height of whoever it is drawn for.
+     */
     private static MapRegion.Tile draw(MapGround.Sheet sheet, LevelChunk chunk, MapRegion.Tile old, int now, MapGround.Look look, int near) {
         ServerLevel level = sheet.level();
         byte[] colors = new byte[256];
@@ -127,6 +131,9 @@ final class WorksMap {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         int x0 = chunk.getPos().getMinBlockX(), z0 = chunk.getPos().getMinBlockZ();
         byte ore = 0;
+        // Columns that aren't there
+        BitSet missing = new BitSet(256);
+        boolean cubic = Lands.cubic(level);
         MapGround.Look before = north == null ? null : new MapGround.Look(sheet, north, look.from);
         for (int x = 0; x < 16; x++) above[x] = before == null ? MapGround.NONE : before.top(x0 + x, z0 - 1);
         for (int z = 0; z < 16; z++) {
@@ -134,13 +141,21 @@ final class WorksMap {
                 int y = look.top(x0 + x, z0 + z);
                 if (y == MapGround.NONE) {
                     // Between the islands of the End there is nothing, loaded or not
-                    if (sheet.land() != Lands.ABOVE) return null;
+                    if (sheet.land() != Lands.ABOVE) {
+                        if (!cubic) return null;
+                        missing.set(z * 16 + x);
+                    }
                     above[x] = y;
                     continue;
                 }
                 pos.set(x0 + x, y, z0 + z);
                 BlockState s = look.at(x0 + x, y, z0 + z);
-                if (s == null) return null;
+                if (s == null) {
+                    if (!cubic) return null;
+                    missing.set(z * 16 + x);
+                    above[x] = MapGround.NONE;
+                    continue;
+                }
                 MapColor color = s.getMapColor(level, pos);
                 MapColor.Brightness light;
                 if (color == MapColor.WATER) {
@@ -158,6 +173,7 @@ final class WorksMap {
                 if (ore == 0) ore = (byte) (1 + Finds.kind(s));
             }
         }
+        if (missing.cardinality() == 256) return null;
         long[] belts = new long[4];
         ByteArrayList turrets = new ByteArrayList();
         for (BlockEntity be : Chunks.things(level, chunk.getPos().x, chunk.getPos().z, near, Chunks.ALL)) {
@@ -165,9 +181,18 @@ final class WorksMap {
             if (be instanceof BeltBlockEntity) belts[z >> 2] |= 1L << ((z & 3) * 16 + x);
             else if (be instanceof TurretBlockEntity || be instanceof DefenceBlockEntity) turrets.add((byte) (z << 4 | x));
         }
+        if (old != null && !missing.isEmpty()) {
+            for (int i = missing.nextSetBit(0); i >= 0; i = missing.nextSetBit(i + 1)) {
+                colors[i] = old.colors[i];
+                belts[i >> 6] |= old.belts[i >> 6] & 1L << (i & 63);
+            }
+            for (byte b : old.turrets) if (missing.get(b & 255) && !turrets.contains(b)) turrets.add(b);
+        }
         // A drill on a lode hides it: what was seen before still counts
         if (ore == 0 && old != null) ore = old.ore;
-        return new MapRegion.Tile(colors, belts, turrets.toByteArray(), ore, now, look.from);
+        MapRegion.Tile drawn = new MapRegion.Tile(colors, belts, turrets.toByteArray(), ore, now, look.from);
+        drawn.half = !missing.isEmpty();
+        return drawn;
     }
 
     private static boolean wet(BlockState s) {

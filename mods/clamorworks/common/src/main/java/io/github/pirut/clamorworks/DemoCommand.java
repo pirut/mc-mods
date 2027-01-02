@@ -91,7 +91,7 @@ public final class DemoCommand {
                 .then(Commands.literal("lodes").executes(c -> lodes(c.getSource()))
                         .then(operator("check").executes(c -> lodesCheck(c.getSource()))))
                 .then(operator("forecast").executes(c -> forecast(c.getSource()))
-                        .then(operator("send").executes(c -> hurry(c.getSource()))))
+                        .then(operator("send").executes(c -> hurry(c.getSource(), false)).then(operator("yard").executes(c -> hurry(c.getSource(), true)))))
                 .then(SettingsCommand.under(operator("settings")))
                 .then(operator("world").executes(c -> world(c.getSource())))
                 .then(operator("seam").executes(c -> seam(c.getSource())))
@@ -324,8 +324,9 @@ public final class DemoCommand {
         return a == null ? "never" : String.format(Locale.ROOT, "%.1fh:%d", a.hours(), a.size());
     }
 
-    /** The nests round here have heard enough, now: the attack they would send sets out from where they lie. */
-    private static int hurry(CommandSourceStack source) {
+    /** The nests round here have heard enough, now: the attack they would send sets out from where they lie. {@code yard}: with something here for them to break, which a test needs to see all of them arrive. */
+    private static int hurry(CommandSourceStack source, boolean yard) {
+        if (yard) LodeScan.yard(source.getLevel(), BlockPos.containing(source.getPosition()));
         int sent = SkarnWorld.at(source.getLevel(), BlockPos.containing(source.getPosition())).hurry(BlockPos.containing(source.getPosition()));
         source.sendSuccess(() -> Component.literal("sent=" + sent), true);
         return sent;
@@ -350,6 +351,11 @@ public final class DemoCommand {
         String timing = String.format(Locale.ROOT, "skarn=%d asleep=%d far=%d near=%d swarm_ms=%.2f swarm_worst_ms=%.2f tick_ms=%.2f", s.awake(), s.asleep(), s.far(), skarn.swarm().near(pos.getX(), pos.getZ(), 14, new SkarnEntity[500]), s.average(), s.worst(), tick);
         Clamorworks.LOG.info("Swarm: {}", timing);
         source.sendSuccess(() -> Component.literal(timing), false);
+        String attack = skarn.swarm().account(pos);
+        if (attack != null) {
+            Clamorworks.LOG.info("Attack: {}", attack);
+            source.sendSuccess(() -> Component.literal(" attack: " + attack), false);
+        }
         source.sendSuccess(() -> Txt.of("demo.din", "Noise here: %s. Geodes stir at %s. Skarn %s%% awake, grade %s of 4.",
                 number(Din.at(level, pos)), number(skarn.stirsAt()), Math.round(skarn.waking() * 100), skarn.grade() + 1), false);
         source.sendSuccess(() -> geode == null ? Txt.of("demo.no_geode", "No nest found yet")

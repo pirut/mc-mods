@@ -192,7 +192,7 @@ To play without them, set `skarn=false`, or play on Peaceful. Those on their way
 - Once in every region of the far Nether, 420 blocks and more from where it begins, lies a **Mother Seam** in a hall of its own, with some hundred sleeping Skarn round it. You
   hear it beat. The tuning fork points to it, the listening post hears it 450 blocks off, and with *Something Larger* researched the works map shows the nearest one.
 - It grows while you are still on your way, and only where nobody has built and no portal is near. Where somebody stays within 120 blocks it goes elsewhere in the region.
-- When it is hurt, by you, by an explosion or by a long gun, it shuts, and the **Colossus** stands up. Everything he does is announced. He lifts his foot: jump when the ring comes through the
+- When it is hurt, by you, by an explosion, by a long gun or by a turret that has it in sight, it shuts, and the **Colossus** stands up. Everything he does is announced. He lifts his foot: jump when the ring comes through the
   ground, or be far off. He draws back his long arm: step back, to his left side, or right under it. Seven pipes leave his back: get off the rings on the ground. Seven pipes light up one
   after the other: he roars, and every turret within 48 blocks is deaf for six seconds.
 - Hit him from the front, where his seam is: his back takes half. Twice he goes down on his knee, and then every hit counts double.
@@ -278,7 +278,7 @@ For operators, all but `/clamorworks lodes`.
 | `/clamorworks lodes` | where the nearest lode of each kind is, as far as the land is known. This one is for every player |
 | `/clamorworks lodes check` | where the four lodes near the spawn should be, and whether they are whole. In the Nether: the two nearest nests, how many geodes stand, and the lodes in them. Makes that land if it isn't there yet |
 | `/clamorworks forecast` | what would attack works at the start of this world in a day of play, hour by hour, and whether it grows as it should; also with the nests of five other seeds. Takes some seconds. In the Nether: for a works right there, begun early and begun late |
-| `/clamorworks forecast send` | the nearest nests send their attack now |
+| `/clamorworks forecast send` | the nearest nests send their attack now. With `yard`: a test floor full of belts is laid where you stand first, over whatever is there |
 | `/clamorworks world` | how this world keeps its land, and what has been put into it |
 | `/clamorworks din` | the Din here, how awake the Skarn are, the nearest nest, and what the swarm costs the server |
 | `/clamorworks seam` | in the Nether: where the nearest Mother Seam lies and how it is doing |

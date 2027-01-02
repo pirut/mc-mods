@@ -26,6 +26,8 @@ final class MapRegion extends SavedData {
         final int seen;
         /** Land under a roof: the height from which it was looked down to the floor. */
         final int from;
+        /** Not all of it was loaded, as can be where land is kept in cubes: it is looked at again sooner. Not saved. */
+        boolean half;
 
         Tile(byte[] colors, long[] belts, byte[] turrets, byte ore, int seen, int from) {
             this.colors = colors;

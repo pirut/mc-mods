@@ -7,6 +7,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BushBlock;
 import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
 
@@ -53,7 +54,7 @@ public class CaveLodeFeature extends Feature<LodeFeature.Config> {
         int placed = 0;
         for (int x = -radius; x <= radius; x++) {
             for (int z = -radius; z <= radius; z++) {
-                if (lay(level, near.getX() + x, near.getZ() + z, middle, lode, part(x, z, radius, a, b), richness, random.nextFloat())) placed++;
+                if (lay(level, near.getX() + x, near.getZ() + z, middle, 3, lode, part(x, z, radius, a, b), richness, random.nextFloat())) placed++;
             }
         }
         return placed;
@@ -72,11 +73,28 @@ public class CaveLodeFeature extends Feature<LodeFeature.Config> {
         for (int x = Math.max(cx * 16, nest.x() - r); x <= Math.min(cx * 16 + 15, nest.x() + r); x++) {
             for (int z = Math.max(cz * 16, nest.z() - r); z <= Math.min(cz * 16 + 15, nest.z() + r); z++) {
                 long die = Mth.getSeed(x, nest.y(), z) >> 20;
-                any |= lay(level, x, z, nest.y() - 1, lode, part(x - nest.x(), z - nest.z(), r, nest.x() & 7, nest.z() & 7),
-                        nest.lode() == NestFields.ANCIENT ? 4 : 6, (die & 1023) / 1024f);
+                double d = part(x - nest.x(), z - nest.z(), r, nest.x() & 7, nest.z() & 7);
+                int rich = nest.lode() == NestFields.ANCIENT ? 4 : 6;
+                float roll = (die & 1023) / 1024f;
+                // This one is whole: where the cave has no level floor it gets one
+                if (!lay(level, x, z, nest.y() - 1, 2, lode, d, rich, roll) && d <= 1 && !ragged(d, roll) && level(level, x, nest.y() - 1, z, d)) lay(level, x, z, nest.y() - 1, 0, lode, d, rich, roll);
+                any |= d <= 1;
             }
         }
         return any;
+    }
+
+    /** Makes the floor of one column of a patch, unless something stands there that somebody built. */
+    private static boolean level(WorldGenLevel level, int x, int y, int z, double d) {
+        for (int dy = 0; dy <= ROOM; dy++) if (!Ground.isWild(level.getBlockState(new BlockPos(x, y + dy, z)))) return false;
+        // Thickest in the middle where it hangs
+        Ground.shelf(level, new BlockPos(x, y, z), ROOM, 2 + (int) Math.round(3 * (1 - d)));
+        return true;
+    }
+
+    /** The last ring is ragged. */
+    private static boolean ragged(double d, float die) {
+        return d > 0.82 && die < 0.33f;
     }
 
     /** How far out a block lies in a patch, 0 to 1; more if it is outside. Two slow waves round the rim, so that none is a plain circle. */
@@ -85,13 +103,13 @@ public class CaveLodeFeature extends Feature<LodeFeature.Config> {
         return Math.sqrt(x * x + z * z) / Math.max(1, rim);
     }
 
-    private static boolean lay(WorldGenLevel level, int x, int z, int middle, Block lode, double d, int richness, float die) {
-        // The last ring is ragged
-        if (d > 1 || d > 0.82 && die < 0.33f) return false;
-        int y = Ground.cave(level, x, z, middle, 3, ROOM - 1);
+    private static boolean lay(WorldGenLevel level, int x, int z, int middle, int slope, Block lode, double d, int richness, float die) {
+        if (d > 1 || ragged(d, die)) return false;
+        int y = Ground.cave(level, x, z, middle, slope, ROOM - 1);
         if (y == Ground.NONE) return false;
         int rich = Mth.clamp((int) Math.round(richness * (1.05 - 0.85 * d) + die * 1.6 - 0.8), 0, LodeBlock.MAX_RICHNESS);
         BlockPos pos = new BlockPos(x, y, z);
+        if (level.getBlockState(pos.above()).getBlock() instanceof BushBlock) level.setBlock(pos.above(), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
         Ground.surface(level, pos, lode.defaultBlockState().setValue(LodeBlock.RICHNESS, rich));
         // Firm ground under it, and nothing that runs out when it is dug
         if (Ground.isOpen(level.getBlockState(pos.below())) || level.getBlockState(pos.below()).is(Blocks.GRAVEL)) {

@@ -157,9 +157,13 @@ final class Sowing extends SavedData {
         setDirty();
     }
 
-    private void meet(ServerLevel level) {
-        // The spawn point of an Overworld is where people begin. In other levels that is known when somebody stands there
+    /** The spawn point of an Overworld is where people begin. In other levels that is known when somebody stands there. */
+    private void spawn(ServerLevel level) {
         if (homes.isEmpty() && level.dimension() == Level.OVERWORLD) begin(level, level.getSharedSpawnPos());
+    }
+
+    private void meet(ServerLevel level) {
+        spawn(level);
         for (ServerPlayer p : level.players()) {
             if (p.isSpectator() || met.contains(p.getUUID())) continue;
             BlockPos at = p.blockPosition();
@@ -207,6 +211,7 @@ final class Sowing extends SavedData {
     private boolean visit(ServerLevel level, int cx, int cz) {
         int x = (cx << 4) + 8, z = (cz << 4) + 8;
         if (!there(level, x, z)) return false;
+        look(level, new BlockPos(x, 0, z));
         Home home = nearest(level, x, z);
         // The ore near the start goes first, and nothing else may lie in its way
         if (away(home, x, z) < HomeLodes.FAR + HomeLodes.WIDE + 32 && !home.ready()) return false;
@@ -287,7 +292,8 @@ final class Sowing extends SavedData {
     /** What has been put down since the server started, for tests: how many chunks, and of each kind how many. */
     private final Map<String, Integer> counts = new TreeMap<>();
 
-    String describe() {
+    String describe(ServerLevel level) {
+        spawn(level);
         return " starts=" + homes.size() + " chunks_sown=" + done.size() + " put=" + counts.toString().replace(" ", "");
     }
 

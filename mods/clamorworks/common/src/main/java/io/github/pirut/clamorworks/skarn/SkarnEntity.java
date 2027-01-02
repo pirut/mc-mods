@@ -102,6 +102,8 @@ public abstract class SkarnEntity extends Monster {
     int careful, climbing;
     final float[] climb = new float[5];
     double markX, markZ;
+    /** It has reached the place its attack goes for. */
+    boolean there;
     /** Damage that turrets have promised it, and until when that counts. */
     private float promised;
     private long promisedUntil;

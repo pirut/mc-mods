@@ -1,5 +1,6 @@
 package io.github.pirut.clamorworks.skarn;
 
+import io.github.pirut.clamorworks.Clamorworks;
 import io.github.pirut.clamorworks.core.HomeLodes;
 import io.github.pirut.clamorworks.world.Lands;
 import java.util.ArrayList;
@@ -12,6 +13,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
@@ -70,7 +72,7 @@ public final class LodeScan {
      */
     public static Map<String, String> below(ServerLevel level, BlockPos at) {
         Map<String, String> out = new LinkedHashMap<>();
-        List<NestFields.Plan> plans = new ArrayList<>(Under.around(level, at.getX(), at.getZ(), AROUND));
+        List<NestFields.Plan> plans = new ArrayList<>(Under.around(level, at.getX(), at.getZ(), AROUND, true));
         plans.sort(Comparator.comparingDouble(p -> Math.hypot(p.x() - at.getX(), p.z() - at.getZ())));
         out.put("cinder_nests", String.valueOf(plans.size()));
         for (int i = 0; i < Math.min(FIELDS, plans.size()); i++) {
@@ -80,7 +82,8 @@ public final class LodeScan {
             }
             int geodes = 0, lode = 0, planned = 0, r = p.lodeRadius();
             String what = "none";
-            for (int g = 0; g < p.size(); g++) if (find(level, p.geodes()[g * 2], p.y(), p.geodes()[g * 2 + 1], 26, SkarnContent.GEODE.get()) != null) geodes++;
+            List<Under.Den> dens = Under.dens(level, p);
+            for (Under.Den d : dens) if (find(level, d.x(), d.y(), d.z(), 6, SkarnContent.GEODE.get()) != null) geodes++;
             for (int x = -r; x <= r; x++) {
                 for (int z = -r; z <= r; z++) {
                     if (x * x + z * z > r * r * 0.64) continue;
@@ -91,7 +94,7 @@ public final class LodeScan {
                     what = id(b);
                 }
             }
-            out.put("nest_" + i, "at:" + p.x() + "," + p.y() + "," + p.z() + ";geodes:" + geodes + "/" + p.size() + ";" + what + ":" + lode + "/" + planned);
+            out.put("nest_" + i, "at:" + p.x() + "," + p.y() + "," + p.z() + ";geodes:" + geodes + "/" + dens.size() + ";" + what + ":" + lode + "/" + planned);
         }
         level.getChunk(at);
         for (int i = 0; i < 400; i++) {
@@ -104,6 +107,17 @@ public final class LodeScan {
             break;
         }
         return out;
+    }
+
+    /** For tests: a works that takes a while to eat, belts on a floor of their own, so that an attack isn't over before the last of it is there. */
+    public static void yard(ServerLevel level, BlockPos at) {
+        for (int x = -7; x <= 7; x++) {
+            for (int z = -7; z <= 7; z++) {
+                for (int y = 4; y >= 0; y--) level.setBlockAndUpdate(at.offset(x, y, z), Blocks.AIR.defaultBlockState());
+                level.setBlockAndUpdate(at.offset(x, -1, z), Blocks.BLACKSTONE.defaultBlockState());
+                if (Math.abs(x) < 6 && Math.abs(z) < 6) level.setBlockAndUpdate(at.offset(x, 0, z), BuiltInRegistries.BLOCK.get(Clamorworks.id("stone_belt")).defaultBlockState());
+            }
+        }
     }
 
     /** {@code what}, or any lode if that is null, in a column near a height; else null. */

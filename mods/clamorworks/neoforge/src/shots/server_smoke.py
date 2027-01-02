@@ -221,8 +221,8 @@ def cinder(rcon, problems, level='minecraft:the_nether', height=64):
     nests = re.findall(r'at:\S+?;geodes:(\d+)/(\d+);(\w+):(\d+)/(\d+)', answer)
     if not nests: problems.append(f'no nests in the Nether: {answer}')
     for geodes, planned, lode, blocks, whole in nests:
-        if int(geodes) < int(planned) * 0.4: problems.append(f'only {geodes} of {planned} geodes of a nest in the Nether are there')
-        if int(blocks) < int(whole) * 0.4: problems.append(f'only {blocks} of {whole} blocks of the {lode} of a nest in the Nether are there')
+        if int(geodes) < max(5, int(planned) * 0.8): problems.append(f'only {geodes} of {planned} geodes of a nest in the Nether are there')
+        if int(blocks) < int(whole) * 0.85: problems.append(f'only {blocks} of {whole} blocks of the {lode} of a nest in the Nether are there')
     camp = re.search(r'camp=(-?\d+),(-?\d+),(-?\d+)', answer)
     if not camp:
         problems.append(f'no cave floor near the middle of the Nether: {answer}')
@@ -233,18 +233,21 @@ def cinder(rcon, problems, level='minecraft:the_nether', height=64):
     land = f'{x - 64} {z - 64} {x + 64} {z + 64}'
     rcon.cmd(f'execute in {level} positioned {x} {y} {z} run forceload add {land}')
     time.sleep(10)
-    sent = int(re.search(r'sent=(\d+)|$', rcon.cmd(there.format(f'{x} {y} {z}') + 'forecast send'))[1] or 0)
-    end, seen, near = time.monotonic() + CINDER_LIMIT_S, 0, 0
-    # There is nothing to break, so whoever gets there looks round and lies down soon: never all of them at once
-    enough = max(3, sent * 0.1)
-    while sent and near < enough and time.monotonic() < end:
-        time.sleep(3)
-        answer = rcon.cmd(there.format(f'{x} {y} {z}') + 'din')
-        seen = max(seen, int(re.search(r'skarn=(\d+)|$', answer)[1] or 0))
-        near = max(near, int(re.search(r'near=(\d+)|$', answer)[1] or 0))
-    print(f'the Nether: {sent} set out, {seen} came up, {near} at the works at {x}, {y}, {z}', flush=True)
+    # A floor full of belts to break, so that it isn't over before the last of them is there
+    sent = int(re.search(r'sent=(\d+)|$', rcon.cmd(there.format(f'{x} {y} {z}') + 'forecast send yard'))[1] or 0)
+    began = time.monotonic()
+    there_by, account, got, over = {}, '', 0, False
+    while sent and got < sent and not over and time.monotonic() < began + CINDER_LIMIT_S:
+        time.sleep(5)
+        account = (re.search(r'attack: (.*)|$', rcon.cmd(there.format(f'{x} {y} {z}') + 'din'))[1] or '').strip()
+        got, over = int(re.search(r'reached=(\d+)|$', account)[1] or 0), 'over=true' in account
+        for share in (0.5, 0.9):
+            if got >= sent * share: there_by.setdefault(share, round(time.monotonic() - began))
+    print(f'the Nether: {sent} set out, {got} reached the works at {x}, {y}, {z}; half of them after {there_by.get(0.5)} s, nine in ten after {there_by.get(0.9)} s', flush=True)
+    # Says of each that isn't there where it is and what it is about
+    if got < sent: print(f'the Nether: the others: {account}', flush=True)
     if sent < 5: problems.append(f'the nests of the Nether sent {sent} Skarn')
-    elif near < enough: problems.append(f'of {sent} Cinder Skarn {seen} came up and only {near} found the works at {x} {y} {z}')
+    elif got < sent * 0.7: problems.append(f'of {sent} Cinder Skarn only {got} reached the works at {x} {y} {z}: {account}')
     rcon.cmd(f'execute in {level} run forceload remove {land}')
 
 

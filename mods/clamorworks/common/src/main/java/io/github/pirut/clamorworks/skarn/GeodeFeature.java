@@ -54,20 +54,38 @@ public class GeodeFeature extends Feature<NoneFeatureConfiguration> {
         NestFields.Plan plan = Under.round(level.getLevel(), cx * 16 + 8, cz * 16 + 8);
         if (plan == null) return false;
         boolean any = CaveLodeFeature.guarded(level, plan, cx, cz);
-        for (int i = 0; i < plan.size(); i++) {
-            int x = plan.geodes()[i * 2], z = plan.geodes()[i * 2 + 1];
-            if (x >> 4 == cx && z >> 4 == cz) any |= den(level, x, plan.y(), z, random) != null;
+        for (Under.Den d : Under.dens(level.getLevel(), plan)) {
+            if (d.x() >> 4 != cx || d.z() >> 4 != cz) continue;
+            // Where the floor is level enough it stands on it as it is
+            any |= den(level, d.x(), d.y(), d.z(), NEAR, random) != null || hew(level, d.x(), d.y(), d.z(), random) != null;
         }
         return any;
     }
 
-    /** How far up and down from the middle of their field geodes of the Nether look for a floor. */
-    private static final int STOREYS = 22;
+    /** How far up and down geodes of the Nether look for a floor: those that spread, and those whose place was planned. */
+    private static final int STOREYS = 22, NEAR = 4;
+
+    /** Cuts the place for a geode out of the rock, or builds it up over a slope or a hole. Null if something stands there that somebody built. */
+    @Nullable
+    private static BlockPos hew(WorldGenLevel level, int x, int y, int z, RandomSource random) {
+        for (BlockPos p : BlockPos.betweenClosed(x - 2, y - 1, z - 2, x + 2, y + GeodeBlock.HEIGHT + 1, z + 2)) if (!Ground.isWild(level.getBlockState(p))) return null;
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) Ground.shelf(level, new BlockPos(x + dx, y - 1, z + dz), GeodeBlock.HEIGHT + 2, 4 - Math.max(Math.abs(dx), Math.abs(dz)));
+        }
+        BlockPos pos = new BlockPos(x, y, z);
+        stand(level, pos, SkarnEntity.CINDERS, random, Blocks.BLACKSTONE, Blocks.SMOOTH_BASALT, Blocks.MAGMA_BLOCK);
+        return pos;
+    }
 
     /** {@link #put} for caves: on the floor nearest to a height, away from lava. Returns its bottom middle block, or null. Also for a live level. */
     @Nullable
     public static BlockPos den(WorldGenLevel level, int x, int y, int z, RandomSource random) {
-        int floor = Ground.cave(level, x, z, y - 1, STOREYS, GeodeBlock.HEIGHT + 2);
+        return den(level, x, y, z, STOREYS, random);
+    }
+
+    @Nullable
+    private static BlockPos den(WorldGenLevel level, int x, int y, int z, int reach, RandomSource random) {
+        int floor = Ground.cave(level, x, z, y - 1, reach, GeodeBlock.HEIGHT + 2);
         if (floor == Ground.NONE) return null;
         for (int dx = -2; dx <= 2; dx++) {
             for (int dz = -2; dz <= 2; dz++) {
