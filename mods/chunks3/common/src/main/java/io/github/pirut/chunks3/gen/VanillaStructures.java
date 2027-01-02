@@ -155,7 +155,9 @@ final class VanillaStructures {
      * {@code low} is the lowest real height its layout may write: in a frame at vanilla's depths, down
      * to the frame's bottom, where YUNG's stronghold legs and zombie dungeon legs reach over a void.
      */
-    private record Start(int kind, int chunkX, int chunkZ, StructureStart start, Frame frame, BoundingBox reach, int low) {}
+    private record Start(int kind, int chunkX, int chunkZ, StructureStart start, Frame frame, BoundingBox reach, int low, long key) {
+        Start underKey(long key) { return new Start(kind, chunkX, chunkZ, start, frame, reach, low, key); }
+    }
     /** The part of an overlay in one cube: block indices and states, block entity and entity tags, and pending ticks. */
     record Patch(short[] at, BlockState[] states, List<CompoundTag> blockEntities, List<CompoundTag> entities,
                  List<CubeCodec.PendingTick<Block>> blockTicks, List<CubeCodec.PendingTick<Fluid>> fluidTicks) {}
@@ -171,11 +173,14 @@ final class VanillaStructures {
     private final List<Kind> kinds;
     /** Each structure's decoration step and index within it, from which vanilla seeds its placement. */
     private final Map<Structure, int[]> seeding = new HashMap<>();
-    private final Generations<Optional<Start>> starts = new Generations<>(16384);
+    private final Generations<Sample<Optional<Start>>> starts = new Generations<>(16384);
     /** Single-flight deduplication for cold start computations so concurrent workers never re-run the same start. */
-    private final ConcurrentHashMap<Long, CompletableFuture<Optional<Start>>> computingStarts = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, CompletableFuture<Sample<Optional<Start>>>> computingStarts = new ConcurrentHashMap<>();
+    /** Temporary layouts must never share overlays or settled copies with a later start in the same chunk. */
+    private static final int PASSING = 0xFFFFF; // reserved structure set index
+    private final java.util.concurrent.atomic.AtomicLong passing = new java.util.concurrent.atomic.AtomicLong();
     /** The starts reaching chunk columns. */
-    private final Generations<List<Start>> columns = new Generations<>(4096);
+    private final Generations<Sample<List<Start>>> columns = new Generations<>(4096);
     /** Bounded generational overlay cache (never wiped wholesale) + single-flight in-flight builders. */
     private final Generations<Sample<Long2ObjectOpenHashMap<Patch>>> overlayCache = new Generations<>(256);
     private final ConcurrentHashMap<Long, CompletableFuture<Sample<Long2ObjectOpenHashMap<Patch>>>> buildingOverlays = new ConcurrentHashMap<>();
@@ -191,7 +196,7 @@ final class VanillaStructures {
      * always resolves the latest settled/moved {@link StructureStart} from {@link #realStarts}
      * without any stale-snapshot publication race.
      */
-    private final Generations<List<Start>> known = new Generations<>(4096);
+    private final Generations<Sample<List<Start>>> known = new Generations<>(4096);
     /**
      * Columns and starts being laid out aside, at most {@link #MOST_QUEUED} at once. Mob spawns
      * probing every chunk round every player, and columns loaded from the save, may fill only
@@ -525,7 +530,7 @@ final class VanillaStructures {
             catch (RuntimeException e) { if (isMissingTerrain(e)) continue; throw e; }
             if (start == null || !wanted.test(start.start.getStructure())) continue;
             if (start.frame.shift == 0) {
-                StructureStart settled = realStarts.get(startKey(start.kind, start.chunkX, start.chunkZ));
+                StructureStart settled = realStarts.get(start.key);
                 if (settled != null) return settled.getBoundingBox().getCenter();
             }
             BlockPos centre = start.start.getBoundingBox().getCenter().above(start.frame.shift);
@@ -570,11 +575,11 @@ final class VanillaStructures {
         if (!generate) return List.of();
         long key = ChunkPos.asLong(cx, cz);
         boolean server = onServerThread.getAsBoolean();
-        List<Start> knownLaid = known.get(key);
-        List<Start> laid = knownLaid != null ? knownLaid : columns.get(key); // laid out when the column's cubes generated or loaded
-        List<StructureStart> ready = laid == null ? null : (server ? realIfMade(laid) : real(laid));
+        var knownLaid = usable(known, key);
+        var laid = knownLaid != null ? knownLaid : usable(columns, key); // laid out when the column's cubes generated or loaded
+        List<StructureStart> ready = laid == null ? null : (server ? realIfMade(laid.value()) : real(laid.value()));
         if (ready != null) {
-            if (allRealStartsPresent(laid)) {
+            if (allRealStartsPresent(laid.value())) {
                 if (knownLaid == null) known.offer(key, laid); // the server thread: kept only if no other thread is writing
             } else if (server && !backingOff(key)) {
                 ask(asked, key, () -> startsLaidOut(cx, cz, true), probe);
@@ -605,7 +610,7 @@ final class VanillaStructures {
             return List.of();
         }
         try {
-            if (wanted != null && !columns.containsKey(key)) return only(real(reaching(cx, cz, holding)), wanted);
+            if (wanted != null && usable(columns, key) == null) return only(real(reaching(cx, cz, holding)), wanted);
             return only(startsLaidOut(cx, cz, false), wanted);
         } catch (StartFailed failed) {
             return List.of(); // nothing kept: asked again next time
@@ -627,25 +632,25 @@ final class VanillaStructures {
 
     private List<StructureStart> startsLaidOut(int cx, int cz, boolean settle) {
         long key = ChunkPos.asLong(cx, cz);
-        List<Start> laid = columns.get(key);
-        if (laid == null) laid = known.get(key);
+        var laid = usable(columns, key);
+        if (laid == null) laid = usable(known, key);
         if (laid == null) {
-            laid = reaching(cx, cz, kind -> true);
-            if (!settle) laid = columns.putIfAbsent(key, laid);
+            laid = reaching(cx, cz);
+            if (!settle) laid = keep(columns, key, laid);
         }
-        for (Start start : laid) {
+        for (Start start : laid.value()) {
             if (start.frame.shift != 0) real(start);
-            else if (settle && realStarts.get(startKey(start.kind, start.chunkX, start.chunkZ)) == null) overlay(start);
+            else if (settle && realStarts.get(start.key) == null) overlay(start);
         }
-        if (settle) laid = columns.putIfAbsent(key, laid);
-        if (allRealStartsPresent(laid)) known.put(key, laid);
+        if (settle) laid = keep(columns, key, laid);
+        if (allRealStartsPresent(laid.value())) known.put(key, laid);
         failed.remove(key);
-        return real(laid);
+        return real(laid.value());
     }
 
     private boolean allRealStartsPresent(List<Start> laid) {
         for (Start start : laid) {
-            if (realStarts.get(startKey(start.kind, start.chunkX, start.chunkZ)) == null) return false;
+            if (realStarts.get(start.key) == null) return false;
         }
         return true;
     }
@@ -655,7 +660,7 @@ final class VanillaStructures {
         if (laid.isEmpty()) return List.of();
         List<StructureStart> real = new ArrayList<>(laid.size());
         for (Start start : laid) {
-            long key = startKey(start.kind, start.chunkX, start.chunkZ);
+            long key = start.key;
             StructureStart made = realStarts.get(key);
             if (made == null && start.frame.shift == 0) made = start.start;
             if (made == null) return null;
@@ -675,9 +680,9 @@ final class VanillaStructures {
         if (!generate || closed) return;
         long key = ChunkPos.asLong(cx, cz);
         if (backingOff(key)) return;
-        List<Start> knownLaid = known.get(key);
-        List<Start> laid = knownLaid != null ? knownLaid : columns.get(key);
-        if (laid != null && allRealStartsPresent(laid)) {
+        var knownLaid = usable(known, key);
+        var laid = knownLaid != null ? knownLaid : usable(columns, key);
+        if (laid != null && allRealStartsPresent(laid.value())) {
             if (knownLaid == null) known.offer(key, laid);
             return;
         }
@@ -693,9 +698,9 @@ final class VanillaStructures {
     boolean ready(int cx, int cz) {
         if (!generate || closed) return true;
         long key = ChunkPos.asLong(cx, cz);
-        List<Start> knownLaid = known.get(key);
-        List<Start> laid = knownLaid != null ? knownLaid : columns.get(key);
-        if (laid != null && allRealStartsPresent(laid)) {
+        var knownLaid = usable(known, key);
+        var laid = knownLaid != null ? knownLaid : usable(columns, key);
+        if (laid != null && allRealStartsPresent(laid.value())) {
             if (knownLaid == null) known.offer(key, laid);
             return true;
         }
@@ -723,7 +728,7 @@ final class VanillaStructures {
     int queued() { return queued.get(); }
 
     /** Whether a chunk column's starts are laid out and published. For tests. */
-    boolean laidOut(int cx, int cz) { return known.get(ChunkPos.asLong(cx, cz)) != null; }
+    boolean laidOut(int cx, int cz) { return usable(known, ChunkPos.asLong(cx, cz)) != null; }
 
     /**
      * Lays something out aside for the server thread, once per key and at most {@link #MOST_QUEUED}
@@ -780,21 +785,21 @@ final class VanillaStructures {
                 if (kind.set.value().structures().stream().noneMatch(e -> e.structure().value() == structure)) continue;
                 if (!startsInForLookup(kind, chunkX, chunkZ)) continue;
                 long key = startKey(kind.index, chunkX, chunkZ);
-                Optional<Start> cached = starts.get(key);
+                var cached = usable(starts, key);
                 if (cached == null) {
                     Kind laying = kind;
                     ask(askedStarts, key, () -> {
                         Start made = start(laying, chunkX, chunkZ);
                         if (made != null) {
                             if (made.frame.shift != 0) real(made); // a deep start's copy too, so the next ask only reads
-                            else if (realStarts.get(key) == null) overlay(made);
+                            else if (realStarts.get(made.key) == null) overlay(made);
                         }
                     }, probe);
                     continue;
                 }
-                Start start = cached.orElse(null);
+                Start start = cached.value().orElse(null);
                 if (start == null || start.start.getStructure() != structure) continue;
-                StructureStart made = realStarts.get(key);
+                StructureStart made = realStarts.get(start.key);
                 if (made == null) {
                     if (start.frame.shift != 0) {
                         ask(askedStarts, key, () -> real(start), probe); // a deep start's copy, made aside
@@ -840,7 +845,7 @@ final class VanillaStructures {
 
     /** A start as it stands in the real world: settled copies for surface structures, moved copies for deep ones. */
     private StructureStart real(Start start) {
-        long key = startKey(start.kind, start.chunkX, start.chunkZ);
+        long key = start.key;
         StructureStart cached = realStarts.get(key);
         if (cached != null) return cached;
         if (start.frame.shift == 0) return start.start;
@@ -961,18 +966,37 @@ final class VanillaStructures {
         return Thread.holdsLock(STARTS) || START_DEPTH.get() > 0;
     }
 
+    /** A hit on temporary ground also marks the calling worker's generation as temporary. */
+    @Nullable private static <T> Sample<T> usable(Generations<Sample<T>> cache, long key) {
+        var had = cache.get(key);
+        return had != null && had.usable() ? had : null;
+    }
+
+    private static <T> Sample<T> keep(Generations<Sample<T>> cache, long key, Sample<T> made) {
+        var had = cache.putIfAbsent(key, made);
+        if (had == made || had.usable()) return had;
+        cache.put(key, made);
+        return made;
+    }
+
     /** The starts reaching a chunk column, in a fixed order. */
     private List<Start> column(int cx, int cz) {
         if (!generate) return List.of();
         long key = ChunkPos.asLong(cx, cz);
-        List<Start> cached = columns.get(key);
-        if (cached != null) return cached;
+        var cached = usable(columns, key);
+        if (cached != null) return cached.value();
         if (isReentrantStart()) return reaching(cx, cz, kind -> true);
-        List<Start> made = columns.putIfAbsent(key, reaching(cx, cz, kind -> true));
+        var made = keep(columns, key, reaching(cx, cz));
         // Deep starts' moved copies are made here (a few milliseconds), so the server thread only reads them.
-        for (Start start : made) if (start.frame.shift != 0) real(start);
-        if (known.get(key) == null && allRealStartsPresent(made)) known.put(key, made);
-        return made;
+        for (Start start : made.value()) if (start.frame.shift != 0) real(start);
+        if (usable(known, key) == null && allRealStartsPresent(made.value())) known.put(key, made);
+        return made.value();
+    }
+
+    private Sample<List<Start>> reaching(int cx, int cz) {
+        long mark = host.lackMark();
+        List<Start> found = reaching(cx, cz, kind -> true);
+        return new Sample<>(found, host.lackedSince(mark));
     }
 
     /** The starts of some structure sets reaching a chunk column, in a fixed order. */
@@ -1013,24 +1037,34 @@ final class VanillaStructures {
      */
     @Nullable private Start start(Kind kind, int chunkX, int chunkZ) {
         long key = startKey(kind.index, chunkX, chunkZ);
-        Optional<Start> cached = starts.get(key);
-        if (cached != null) return cached.orElse(null);
-        // Reentrant calls from inside makeStart / synchronized(STARTS) must stay cache-only to avoid
-        // self-join deadlocks and AB-BA lock inversion across computingStarts and STARTS.
-        if (isReentrantStart()) return null;
-        CompletableFuture<Optional<Start>> inFlight = computingStarts.get(key);
-        if (inFlight != null) return joinUnwrapping(inFlight).orElse(null);
-        StartFailure recent = startFailures.get(key);
-        if (recent != null && System.nanoTime() - recent.at < startRetryNanos) throw new StartFailed(null); // inside its backoff: not tried
-        CompletableFuture<Optional<Start>> mine = new CompletableFuture<>();
-        inFlight = computingStarts.putIfAbsent(key, mine);
-        if (inFlight != null) return joinUnwrapping(inFlight).orElse(null);
+        while (true) {
+            var cached = usable(starts, key);
+            if (cached != null) return cached.value().orElse(null);
+            // Reentrant callbacks must stay cache-only to avoid self-joins and lock inversion with STARTS.
+            if (isReentrantStart()) return null;
+            var flight = computingStarts.get(key);
+            if (flight == null) {
+                StartFailure recent = startFailures.get(key);
+                if (recent != null && System.nanoTime() - recent.at < startRetryNanos) throw new StartFailed(null);
+                var mine = new CompletableFuture<Sample<Optional<Start>>>();
+                flight = computingStarts.putIfAbsent(key, mine);
+                if (flight == null) return computeStart(key, mine, kind, chunkX, chunkZ);
+            }
+            var made = joinUnwrapping(flight);
+            if (made.usable()) return made.value().orElse(null);
+            // Data arrived while waiting. Retire this completed flight before trying again.
+            computingStarts.remove(key, flight);
+        }
+    }
+
+    @Nullable private Start computeStart(long key, CompletableFuture<Sample<Optional<Start>>> mine, Kind kind, int chunkX, int chunkZ) {
         try {
-            Optional<Start> afterLock = starts.get(key);
+            var afterLock = usable(starts, key);
             if (afterLock != null) {
                 mine.complete(afterLock);
-                return afterLock.orElse(null);
+                return afterLock.value().orElse(null);
             }
+            long mark = host.lackMark();
             Start made = null;
             try {
                 try { made = makeStart(kind, chunkX, chunkZ); }
@@ -1067,9 +1101,14 @@ final class VanillaStructures {
                 throw err;
             }
             startFailures.remove(key);
-            Optional<Start> kept = starts.putIfAbsent(key, Optional.ofNullable(made));
+            BooleanSupplier missing = host.lackedSince(mark);
+            if (missing != null && made != null) {
+                long nth = passing.getAndIncrement();
+                made = made.underKey(startKey(PASSING, (int) (nth >> 22), (int) nth));
+            }
+            var kept = keep(starts, key, new Sample<>(Optional.ofNullable(made), missing));
             mine.complete(kept);
-            return kept.orElse(null);
+            return kept.value().orElse(null);
         } finally {
             if (!mine.isDone()) {
                 mine.completeExceptionally(new IllegalStateException("single-flight terminated without completion"));
@@ -1153,7 +1192,8 @@ final class VanillaStructures {
                     }
                 box = new BoundingBox(box.minX(), Math.min(box.minY(), low - 48), box.minZ(), box.maxX(), Math.max(box.maxY(), high + 32), box.maxZ());
             }
-            return new Start(kind.index, chunkX, chunkZ, made, frame, box, lowestWrite(box.minY(), frame.minY, frame.shift));
+            return new Start(kind.index, chunkX, chunkZ, made, frame, box, lowestWrite(box.minY(), frame.minY, frame.shift),
+                    startKey(kind.index, chunkX, chunkZ));
         } finally {
             if (depth == 0) START_DEPTH.remove(); else START_DEPTH.set(depth);
         }
@@ -1301,7 +1341,7 @@ final class VanillaStructures {
     // Layout: a structure's blocks, once -------------------------------------------------------
 
     private Long2ObjectOpenHashMap<Patch> overlay(Start start) {
-        long key = startKey(start.kind, start.chunkX, start.chunkZ);
+        long key = start.key;
         while (true) {
             var cached = cachedOverlay(start, key);
             if (cached != null) return cached.value();
@@ -1432,7 +1472,7 @@ final class VanillaStructures {
     }
 
     private Long2ObjectOpenHashMap<Patch> build(Start start) {
-        long key = startKey(start.kind, start.chunkX, start.chunkZ);
+        long key = start.key;
         Frame frame = start.frame;
         int[] yBounds = StructureLevel.bounds(start.low, start.reach.maxY(), frame.minY, frame.height, frame.shift);
         if (yBounds == null) {

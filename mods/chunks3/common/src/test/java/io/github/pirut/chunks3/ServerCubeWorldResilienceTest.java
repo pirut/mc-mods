@@ -118,6 +118,36 @@ class ServerCubeWorldResilienceTest {
     }
 
     @Test
+    void temporarySkyTopsServeCurrentReadersButNeverSurviveTheNextVisit() {
+        var tasks = new ArrayList<Runnable>();
+        var mark = new AtomicLong();
+        var missing = new AtomicBoolean(true);
+        var primer = new ServerCubeWorld.TopPrimer((x, z) -> {
+            if (!missing.get()) return new int[]{64};
+            mark.incrementAndGet();
+            return new int[]{120};
+        }, tasks::add, tries -> Runnable::run, () -> false, 0, MISSING, mark::get);
+
+        assertEquals(120, primer.baselineNow(1, 2)[0]);
+        assertNull(primer.getIfReady(CubeKey.column(1, 2)));
+        var first = primer.prime(1, 2);
+        assertSame(first, primer.prime(1, 2));
+        var next = first.thenCompose(tops -> {
+            assertEquals(120, tops[0]);
+            missing.set(false);
+            return primer.prime(1, 2);
+        });
+        tasks.removeFirst().run();
+        assertEquals(1, tasks.size(), "the next visit gets a new read, even from a completion callback");
+        tasks.removeFirst().run();
+        assertEquals(64, next.join()[0]);
+        assertSame(next.join(), primer.baselineNow(1, 2));
+        var real = primer.baselineNow(3, 4);
+        assertEquals(64, real[0]);
+        assertSame(real, primer.prime(3, 4).join());
+    }
+
+    @Test
     void topPrimerCapsRetriesAndEvictsFailedFuturesSoPendingNeverLeaks() {
         AtomicInteger calls = new AtomicInteger();
         AtomicBoolean fail = new AtomicBoolean(true);

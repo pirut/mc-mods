@@ -34,6 +34,34 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VegetationTest {
+    @Test void openWaterIsJudgedAgainWhenTheMissingCoastArrives() {
+        var coast = new SurfacePacketFixtures.Country(5) {
+            boolean missing = true;
+            long mark;
+            @Override protected void ground(int x, int z, int[] out) {
+                if (missing) mark++;
+                out[0] = missing ? 20 : 5;
+                out[1] = 15;
+            }
+            @Override protected long lackMark() { return mark; }
+            @Override protected java.util.function.BooleanSupplier lackedSince(long before) {
+                return before == mark ? null : () -> {
+                    if (!missing) return false;
+                    mark++;
+                    return true;
+                };
+            }
+        };
+        var plants = new Vegetation(coast);
+        assertFalse(plants.openWater(0, 0, 15));
+        long mark = coast.mark;
+        assertFalse(plants.openWater(1, 1, 15));
+        assertTrue(coast.mark > mark, "the next cube still used a temporary coast");
+        coast.missing = false;
+        assertTrue(plants.openWater(2, 2, 15));
+        assertTrue(plants.openWater(3, 3, 15));
+    }
+
     @Test void freezingOceanColumnsStayBareWhileTemperateColdOceansKeepKelp() {
         var biomes = SurfacePacketFixtures.biomes();
         for (var biome : List.of(Biomes.COLD_OCEAN, Biomes.DEEP_COLD_OCEAN,

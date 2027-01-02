@@ -309,10 +309,11 @@ final class Vegetation {
      * whether the same water reaches out a hundred and seven hundred blocks in nearly every direction. Reefs grow only there:
      * enclosed pools, such as Ha Long Bay's karst lagoons, are too brackish and still for coral.
      */
-    private boolean openWater(int x, int z, int water) {
+    boolean openWater(int x, int z, int water) {
         long key = it.unimi.dsi.fastutil.HashCommon.mix((long) (x >> 2) << 32 | (z >> 2) & 0xFFFFFFFFL);
         Boolean known = openWater.get(key);
         if (known != null) return known;
+        long mark = gen.lackMark();
         int cx = (x & ~3) + 2, cz = (z & ~3) + 2;
         boolean open = true;
         // Near and far: a lagoon behind barrier islands, such as Lake Worth Lagoon, is wide but has a sand and seagrass floor.
@@ -326,6 +327,7 @@ final class Vegetation {
             }
             open = same >= 6;
         }
+        if (gen.lackMark() != mark) return open;
         if (openWater.size() > 1 << 16) openWater.clear();
         openWater.putIfAbsent(key, open);
         return open;

@@ -614,7 +614,7 @@ public final class ServerCubeWorld extends CubeWorld {
         if (!admitted(this::admitting)) return Ready.failed(key, x, y, z, (RuntimeException) null);
         try {
             Ready made = Ready.generate(generator, key, x, y, z, null);
-            return server.getServer().isSameThread() ? made : made.withBaseline(baselineNow(x, z));
+            return server.getServer().isSameThread() ? made : made.withBaseline(topPrimer.baselineNow(x, z));
         } catch (RuntimeException failure) {
             return Ready.failed(key, x, y, z, failure);
         }
@@ -665,7 +665,7 @@ public final class ServerCubeWorld extends CubeWorld {
             tries -> CompletableFuture.delayedExecutor(Math.min(30, 1L << Math.min(tries, 5)), TimeUnit.SECONDS, net.minecraft.Util.ioPool()),
             () -> closing,
             TopPrimer.MAX_RETRIES,
-            this::missingData);
+            this::missingData, () -> generator().generationMark());
 
     /** Any thread. Whether a failure is the generator's data missing for now, worth reading again (see {@link FailureRetries}). */
     private boolean missingData(Throwable failure) { return failureRetries.isTransient(failure); }
@@ -684,20 +684,6 @@ public final class ServerCubeWorld extends CubeWorld {
         int[] tops = new int[256];
         for (int i = 0; i < 256; i++) tops[i] = generator.skyTopY((cubeX << 4) + (i & 15), (cubeZ << 4) + (i >> 4));
         return tops;
-    }
-
-    /** Workers, for a cube just generated, whose data is in: its column's sky tops, kept for the column's other cubes. */
-    @Nullable private int[] baselineNow(int cubeX, int cubeZ) {
-        long column = CubeKey.column(cubeX, cubeZ);
-        int[] had = topPrimer.getIfReady(column);
-        if (had != null) return had;
-        try {
-            int[] tops = baselineOf(cubeX, cubeZ);
-            topPrimer.recordKnown(column, tops);
-            return tops;
-        } catch (RuntimeException missing) {
-            return null;
-        }
     }
 
     /**
@@ -2749,6 +2735,7 @@ public final class ServerCubeWorld extends CubeWorld {
 
         private final ConcurrentHashMap<Long, CompletableFuture<int[]>> primed = new ConcurrentHashMap<>();
         private final BiFunction<Integer, Integer, int[]> baselineReader;
+        private final LongSupplier generationMark;
         private final Executor ioExecutor;
         private final IntFunction<Executor> retryScheduler;
         private final BooleanSupplier isClosing;
@@ -2789,12 +2776,34 @@ public final class ServerCubeWorld extends CubeWorld {
 
         TopPrimer(BiFunction<Integer, Integer, int[]> baselineReader, Executor ioExecutor,
                   IntFunction<Executor> retryScheduler, BooleanSupplier isClosing, int maxRetries, Predicate<Throwable> transientFailure) {
+            this(baselineReader, ioExecutor, retryScheduler, isClosing, maxRetries, transientFailure, () -> 0);
+        }
+
+        TopPrimer(BiFunction<Integer, Integer, int[]> baselineReader, Executor ioExecutor,
+                  IntFunction<Executor> retryScheduler, BooleanSupplier isClosing, int maxRetries,
+                  Predicate<Throwable> transientFailure, LongSupplier generationMark) {
+            this.generationMark = generationMark;
             this.baselineReader = baselineReader;
             this.ioExecutor = ioExecutor;
             this.retryScheduler = retryScheduler;
             this.isClosing = isClosing;
             this.maxRetries = Math.max(0, maxRetries);
             this.transientFailure = transientFailure;
+        }
+
+        /** Workers, for a cube just generated, whose data is in: its column's sky tops, kept for the column's other cubes. */
+        @Nullable int[] baselineNow(int cubeX, int cubeZ) {
+            long column = CubeKey.column(cubeX, cubeZ);
+            int[] had = getIfReady(column);
+            if (had != null) return had;
+            try {
+                long mark = generationMark.getAsLong();
+                int[] tops = baselineReader.apply(cubeX, cubeZ);
+                if (generationMark.getAsLong() == mark) recordKnown(column, tops);
+                return tops;
+            } catch (RuntimeException missing) {
+                return null;
+            }
         }
 
         CompletableFuture<int[]> prime(int cubeX, int cubeZ) {
@@ -2826,8 +2835,12 @@ public final class ServerCubeWorld extends CubeWorld {
                         return;
                     }
                     try {
-                        into.complete(baselineReader.apply(cubeX, cubeZ));
+                        long mark = generationMark.getAsLong();
+                        int[] tops = baselineReader.apply(cubeX, cubeZ);
                         failed.remove(column);
+                        // Serve existing waiters, but let even a completion callback request fresh tops.
+                        if (generationMark.getAsLong() != mark) primed.remove(column, into);
+                        into.complete(tops);
                     } catch (RuntimeException failure) {
                         if (!isClosing.getAsBoolean() && !into.isCancelled()
                                 && tries < maxRetries && transientFailure.test(failure)) {
