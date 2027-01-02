@@ -40,6 +40,10 @@ shows most of the Earth-side glue.
   clients as `FarScale` (it was `EarthScale`).
 - `EarthGenerator.missingData(failure)` returns true for `MissingTerrainException`, so the engine retries a
   cube instead of failing it.
+- `EarthGenerator.askAgain(failure)` returns true for `TerrainNotYetException`, which the server thread gets instead of
+  a wait, so `loadNow` tries again for a second at most. Earth's own engine only parks the server thread in between;
+  Chunks3 also runs the server's tasks there, as generators may post some. Once Earth depends on Chunks3, look again at
+  its callers that hold things half done across `loadNow` (`/place`, respawning, Axiom).
 
 ## Since build 74 (ported up to build 87)
 

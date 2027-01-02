@@ -79,6 +79,7 @@ The rest of the API:
 | `CubeGenerator.prepareAround(PlayerMotion)` | Called on the server thread every `prepareAroundTicks()` ticks for each player, with their cube, velocity, look and the reach cubes are made in, so data can be fetched ahead of them in 3D. Must not block; costs nothing when left out |
 | `CubeGenerator.generationMark()` | Advance the calling thread's counter whenever generation uses a stand-in for missing data, including on cache hits. The cube stays playable and is remade after unload unless edited. `SurfaceGenerator` uses its existing `lackMark()` |
 | `CubeGenerator.missingData(...)` | Failures it claims are retried sooner (5 s doubling to 60 s) than other failures (30 s to 5 min) |
+| `CubeGenerator.askAgain(...)` | Failures it claims only ask to be asked again in a moment (data on its way, with no future to give): `loadNow` then tries up to 20 times within a second, running the server's tasks in between, rather than give no cube. The worlds of a server share that second. They count as `missingData` too |
 | `portal.CubicPortals`, `portal.PortalIndex` | The cubic world's portal blocks, frames and reciprocal frame links |
 | `util.DataWaits` | A generator that downloads its data marks the waits, so the far workers start other columns meanwhile |
 | `/cubes enter`, `leave`, `where`, `status`, `light`, `find`, `locate`, `structures` | Debug commands |

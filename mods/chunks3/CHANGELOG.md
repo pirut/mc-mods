@@ -6,6 +6,9 @@
   every level sharper, which made twice the distance cost about four times the columns. If you had saved a farther
   distance, you keep that distance, the land inside it is now as sharp as at the default distance, and it is much faster.
   A higher far terrain sharpness brings back about the old picture.
+- An edit past the loaded cubes (WorldEdit, `/place`, a jigsaw block) is no longer lost when the land there is only a
+  moment away from being ready. The game tries again for up to a second, and one line in the log names what it still
+  could not load. Generators say so with `CubeGenerator.askAgain`; for others nothing changes.
 
 ## 0.1.0-beta.16
 

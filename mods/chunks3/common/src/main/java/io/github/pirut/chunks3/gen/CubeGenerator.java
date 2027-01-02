@@ -241,7 +241,16 @@ public interface CubeGenerator {
      * after other failures (5 s, doubling to 60 s, rather than 30 s to 5 min). Asked of each failure in the cause chain.
      * Data that is merely on its way is better thrown as {@link CubePending}.
      */
-    default boolean missingData(Throwable failure) { return false; }
+    default boolean missingData(Throwable failure) { return askAgain(failure); }
+    /**
+     * Whether a failure while generating only asks to be asked again in a moment: what the cube needs is on its way, and
+     * was not waited for (a generator does not hold up the server thread). Asked of each failure in the cause chain. A
+     * load that must have the cube now ({@code ServerCubeWorld.loadNow}) then tries again up to 19 times, running the
+     * server's own tasks in between, for a second at most; workers ask again later, as after any failure. With a future
+     * to give, {@link CubePending} is better.
+     * Answer false for data that may not come. What is claimed here counts as {@link #missingData} too.
+     */
+    default boolean askAgain(Throwable failure) { return false; }
 
     // Climate, for weather and temperature mods (ProtoManly's Weather, Cold Sweat, Homeostatic, Tough as Nails). None by
     // default: those mods then keep their own weather and temperatures, with the cubes' heights. Never block or fetch.
