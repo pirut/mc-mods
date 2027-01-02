@@ -1,5 +1,6 @@
 package io.github.pirut.chunks3;
 
+import io.github.pirut.chunks3.gen.CubeGenerator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.RandomSource;
@@ -44,8 +45,14 @@ public final class CubicSpawns {
     /** As vanilla's bats, but under the column's ground instead of under sea level. */
     private static boolean bat(EntityType<Bat> type, ServerLevelAccessor level, MobSpawnType spawn, BlockPos pos, RandomSource random) {
         if (!(CubicLevel.of(level.getLevel()) instanceof ServerCubeWorld cubes)) return false;
-        if (pos.getY() >= cubes.generator().surfaceY(pos.getX(), pos.getZ()) || random.nextBoolean()) return false;
+        if (!underKnownGround(cubes.generator(), pos) || random.nextBoolean()) return false;
         return level.getMaxLocalRawBrightness(pos) <= random.nextInt(4) && Mob.checkMobSpawnRules(type, level, spawn, pos, random);
+    }
+
+    /** Ground that isn't known yet may have to be read, which would hold the server up: nothing spawns under it until it is. */
+    static boolean underKnownGround(CubeGenerator generator, BlockPos pos) {
+        int ground = generator.surfaceYIfKnown(pos.getX(), pos.getZ());
+        return ground != CubeGenerator.UNKNOWN_Y && pos.getY() < ground;
     }
 
     /** As vanilla's surface water animals, but within 13 blocks under the top of the water they are in. */
